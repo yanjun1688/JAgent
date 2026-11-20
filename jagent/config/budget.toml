@@ -7,7 +7,6 @@ max_wall_s = 120.0
 transient_per_step = 3
 max_repairs = 2
 max_plan_attempts = 3
-max_advice_attempts = 3
 max_clarify_rounds = 3
 # 证据包：最多带几步、每步观测值截断到多少字符（原 session.py 里写死的 8 / 600）。
 evidence_max_steps = 8

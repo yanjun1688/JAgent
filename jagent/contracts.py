@@ -784,7 +784,6 @@ class Budget:
     transient_per_step: int = 3
     max_repairs: int = 2
     max_plan_attempts: int = 3
-    max_advice_attempts: int = 3
     max_clarify_rounds: int = 3
     #: 证据包最多带几步（只取尾部，足以支撑结论）。
     evidence_max_steps: int = 8
@@ -828,7 +827,6 @@ class Budget:
             "transient_per_step",
             "max_repairs",
             "max_plan_attempts",
-            "max_advice_attempts",
             "max_clarify_rounds",
             "evidence_max_steps",
             "evidence_clip_chars",
