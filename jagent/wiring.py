@@ -34,6 +34,7 @@ from .harness.executor import Executor
 from .harness.fold import World, fold
 from .harness.human import HumanCenter
 from .harness.judge import JudgePort
+from .harness.ownership import owner_session_id
 from .harness.registry import ToolRegistry, build_default_registry
 from .harness.repair import HeuristicRepairer
 from .harness.report import Reporter
@@ -120,6 +121,16 @@ class App:
     def session_for(self, session_id: str | None = None) -> Session:
         """取（或惰性装配）一个对话的 Session；缺省 ``s_main``。"""
         return self.stack_for(session_id).session
+
+    def session_for_run(self, run_id: str) -> Session:
+        """按 run 归属路由入口（decide/cancel/查询），不误用默认会话的 Runner（RVW-15）。
+
+        所有权只从事件事实解析，与 ``Session._writer_for_run`` 共用唯一解析器。
+        找不到 RUN_STARTED 时回落到默认会话——调用方通常已对未知 run 做过 404。
+        """
+
+        owner = owner_session_id(self.store.read(run_id=run_id), run_id)
+        return self.session_for(owner)
 
     def create_session(self) -> str:
         """新建一个对话，返回 session_id。首条消息落事件前不出现在列表里

@@ -56,6 +56,7 @@ from ..gate.rules import scan_reply
 from ..grounding import CHECK_CITATIONS, CHECK_DIRECTIVES
 from ..harness.fold import RunState, SessionState, World
 from ..harness.human import HumanCenter
+from ..harness.ownership import owner_session_id
 from ..harness.plancheck import PlanIssue, first_message
 from ..harness.writer import Writer
 from ..ports import AdviceGatePort
@@ -1131,13 +1132,11 @@ class Session:
                 self.cancel_run(run_id, reason="ttl_expired")
 
     def _writer_for_run(self, run_id: str) -> Writer:
-        """跨会话入口：按 run 的首条 RUN_STARTED 归属打戳，不盖默认会话的 id（RVW-15）。"""
+        """跨会话入口：按 run 的 owner 打戳，不盖默认会话的 id（RVW-15）。"""
 
-        for event in self.writer.store.read(run_id=run_id):
-            if event.type is EventType.RUN_STARTED and event.session_id:
-                if event.session_id != self.writer.session_id:
-                    return Writer(self.writer.store, self.world, event.session_id)
-                break
+        owner = owner_session_id(self.writer.store.read(run_id=run_id), run_id)
+        if owner is not None and owner != self.writer.session_id:
+            return Writer(self.writer.store, self.world, owner)
         return self.writer
 
     def cancel_run(self, run_id: str, reason: str = "user cancelled") -> TurnOutcome:

@@ -217,7 +217,7 @@ def create_app(  # noqa: C901 - 预存复杂度热点（架构审计 §3 P1-1 Go
             len(payload.comment or ""),
         )
         try:
-            outcome = app_obj.session.resume_run(run_id, decision, comment=payload.comment or "")
+            outcome = app_obj.session_for_run(run_id).resume_run(run_id, decision, comment=payload.comment or "")
         except KeyError:
             return _error(404, "没有找到这次任务。")
         except RunStateError:
@@ -232,7 +232,7 @@ def create_app(  # noqa: C901 - 预存复杂度热点（架构审计 §3 P1-1 Go
             return _error(404, "没有找到这次任务。")
         logger.info("run cancel requested run=%s reason=%s", run_id, payload.reason or "")
         try:
-            outcome = app_obj.session.cancel_run(run_id, reason=payload.reason or "用户取消")
+            outcome = app_obj.session_for_run(run_id).cancel_run(run_id, reason=payload.reason or "用户取消")
         except RunStateError:
             # 终态（completed/failed）不可取消；对用户说清楚而不是 500。
             return _error(409, "这次任务已经结束，不能取消。")
@@ -245,7 +245,7 @@ def create_app(  # noqa: C901 - 预存复杂度热点（架构审计 §3 P1-1 Go
             return _error(404, "没有找到这次任务。")
         result = run.result
         needs_human = run.status == RunStatus.WAITING_HUMAN or bool(run.approval)
-        question = _pending_question(app_obj) if needs_human and not run.approval else None
+        question = _pending_question(app_obj, run_id) if needs_human and not run.approval else None
         # 批准的对象必须可见：用户批的是"要执行什么"，不是一个 hash（红队 RT-H3）。
         approval = run.approval or {}
         return JSONResponse(
@@ -450,9 +450,12 @@ def _result_payload(result: Result) -> dict[str, Any]:
     }
 
 
-def _pending_question(app_obj: App) -> dict[str, Any] | None:
-    """当前挂起的问题（如果有）。审批闸口本身不是一个「问题」，所以为 None。"""
-    question = app_obj.session.pending_question
+def _pending_question(app_obj: App, run_id: str) -> dict[str, Any] | None:
+    """当前挂起的问题（如果有）。审批闸口本身不是一个「问题」，所以为 None。
+
+    按 run owner 取，不读默认会话——跨会话的 waiting_human run 也要能问到问题。
+    """
+    question = app_obj.session_for_run(run_id).pending_question
     if question is None:
         return None
     return {
