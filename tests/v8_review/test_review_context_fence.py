@@ -47,10 +47,6 @@ def _assert_fenced(prompt: str) -> None:
     )
 
 
-@pytest.mark.known_bug(
-    id="RVW-46a",
-    reason="LLMRouter._prompt 把 turns/memory 以裸 '- ' 行拼入，证据侧有的 nonce 围栏与数据声明这里没有",
-)
 def test_router_prompt_fences_history_and_memory() -> None:
     model = CapturingModel()
     router = LLMRouter(model, config=load_config())
@@ -66,10 +62,6 @@ def test_router_prompt_fences_history_and_memory() -> None:
     _assert_fenced(model.prompts[-1])
 
 
-@pytest.mark.known_bug(
-    id="RVW-46b",
-    reason="LLMPlanner._prompt 把 turns/memory 以裸 '- ' 行拼入，同一份数据围栏口径与 Propose/Repair 不一致",
-)
 def test_planner_prompt_fences_history_and_memory() -> None:
     model = CapturingModel()
     planner = LLMPlanner(model, ToolRegistry(), config=load_config())

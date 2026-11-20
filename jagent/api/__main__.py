@@ -19,15 +19,18 @@ import os
 from pathlib import Path
 from typing import Any
 
+_DOTENV_SOURCE = "<not loaded>"
 
-def _load_dotenv() -> tuple[dict[str, str], str]:
-    """读 .env（CWD → 仓库根，找到第一个为止），返回 (合并后的环境, 来源)。
+
+def _load_dotenv() -> dict[str, str]:
+    """读 .env（CWD → 仓库根，找到第一个为止），返回合并后的环境映射。
 
     不装 python-dotenv：产品只需要 KEY=VALUE，注释与空行跳过即可。
     环境变量优先于文件，避免部署时被仓库里的文件覆盖。
-    来源写进启动日志——.env 找不到时是"没配"而不是"读了个空文件"，
-    两种静默降级必须可区分（运维视角）。
+    来源另存到 `_DOTENV_SOURCE` 写进启动日志——`.env` 找不到时是"没配"而不是
+    "读了个空文件"，两种静默降级必须可区分（RVW-21：消费者拿到的是 Mapping）。
     """
+    global _DOTENV_SOURCE
     merged = dict(os.environ)
     candidates = (
         ("cwd", Path.cwd() / ".env"),
@@ -45,8 +48,10 @@ def _load_dotenv() -> tuple[dict[str, str], str]:
             key, _, value = line.partition("=")
             key, value = key.strip(), value.strip().strip('"').strip("'")
             merged.setdefault(key, value)
-        return merged, str(candidate)
-    return merged, "<unset：没有找到 .env，全部依赖真实环境变量>"
+        _DOTENV_SOURCE = str(candidate)
+        return merged
+    _DOTENV_SOURCE = "<unset：没有找到 .env，全部依赖真实环境变量>"
+    return merged
 
 
 def _probe(model: Any) -> bool:
@@ -68,7 +73,8 @@ def main() -> None:
     root = os.environ.get("JAGENT_DATA_DIR", "data/v8_http")
     host = os.environ.get("JAGENT_HOST", "127.0.0.1")
     port = int(os.environ.get("JAGENT_PORT", "8021"))
-    env, env_source = _load_dotenv()
+    env = _load_dotenv()
+    env_source = _DOTENV_SOURCE
 
     model = None
     try:

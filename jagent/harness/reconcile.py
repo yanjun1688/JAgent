@@ -137,6 +137,30 @@ def _requeue(
     writer.step_to(run_id, step_id, "pending", reason)
 
 
+def _approval_recorded(writer: Writer | None, run_id: str, step_id: str) -> bool:
+    """调用方传的 `approved` 还必须在事件日志里有真实批准才作数（RVW-29）。
+
+    无 writer / 无日志 / 找不到对应 token 的批准时一律返回 False，宁可再问一次人。
+    """
+
+    if writer is None:
+        return False
+    events = writer.store.read(run_id=run_id)
+    tokens = {
+        str(event.payload.get("token"))
+        for event in events
+        if event.type is EventType.APPROVAL_REQUESTED and event.payload.get("step_id") == step_id
+    }
+    if not tokens:
+        return False
+    return any(
+        event.type is EventType.APPROVAL_RESOLVED
+        and event.payload.get("applied") is True
+        and str(event.payload.get("token")) in tokens
+        for event in events
+    )
+
+
 def reconcile_in_doubt(
     run: RunState,
     registry: Any = None,
@@ -161,7 +185,7 @@ def reconcile_in_doubt(
         elif policy is Idempotency.KEYED:
             if writer is not None:
                 _requeue(writer, run.run_id, step_id, RETRY_KEYED)
-        elif step_id in approved:
+        elif step_id in approved and _approval_recorded(writer, run.run_id, step_id):
             if writer is not None:
                 _requeue(writer, run.run_id, step_id, RETRY_APPROVED)
         else:

@@ -12,7 +12,6 @@ from __future__ import annotations
 
 import threading
 
-import pytest
 
 from jagent.contracts import EventType, Plan, Step, plan_to_dict
 from jagent.harness.fold import RunState, StepState, World, apply_event
@@ -27,10 +26,6 @@ from .conftest import raw_event, start_run
 # --------------------------------------------------------------------------- #
 
 
-@pytest.mark.known_bug(
-    id="RVW-07",
-    reason="Writer.run_to 只校验转移，成功路径既不 emit 事件也不改投影——死且坏",
-)
 def test_run_to_emits_a_run_state_event(harness) -> None:
     start_run(harness.writer, "r1")
     assert harness.world.runs["r1"].status == "running"
@@ -46,10 +41,6 @@ def test_run_to_emits_a_run_state_event(harness) -> None:
 # --------------------------------------------------------------------------- #
 
 
-@pytest.mark.known_bug(
-    id="RVW-08",
-    reason="_apply_terminal_guard 读 world.runs 时不持 world.lock，两个写者可同时通过 running→completed 守卫",
-)
 def test_two_writers_cannot_both_commit_a_terminal_event(harness, monkeypatch) -> None:
     start_run(harness.writer, "r1")
     barrier = threading.Barrier(2, timeout=5)
@@ -91,10 +82,6 @@ def test_two_writers_cannot_both_commit_a_terminal_event(harness, monkeypatch) -
 # --------------------------------------------------------------------------- #
 
 
-@pytest.mark.known_bug(
-    id="RVW-09",
-    reason="HumanCenter.resolve 先读投影里的 approval 再 emit，中间无锁/CAS，两个并发决策都可 applied=True",
-)
 def test_approval_token_is_atomic_one_time(harness, monkeypatch) -> None:
     start_run(harness.writer, "r1")
     human = HumanCenter(harness.writer)
@@ -131,10 +118,6 @@ def test_approval_token_is_atomic_one_time(harness, monkeypatch) -> None:
 # --------------------------------------------------------------------------- #
 
 
-@pytest.mark.known_bug(
-    id="RVW-10",
-    reason="fold._plan_amended 直接写 st.status='pending'，不写 step.state_changed，绕过 STEP_TRANSITIONS",
-)
 def test_plan_amended_invalidation_is_auditable_as_a_state_change(harness) -> None:
     start_run(harness.writer, "r1")
     plan = Plan(steps=(Step(id="s1", tool="probe"),))
@@ -165,10 +148,6 @@ def test_plan_amended_invalidation_is_auditable_as_a_state_change(harness) -> No
 # --------------------------------------------------------------------------- #
 
 
-@pytest.mark.known_bug(
-    id="RVW-11",
-    reason="fold._plan_amended 对缺 plan 的历史事件 raise ValueError，违背 fold '宽容历史、只记 diagnostic' 契约",
-)
 def test_legacy_plan_amended_does_not_crash_replay(harness) -> None:
     start_run(harness.writer, "r1")
 
@@ -191,10 +170,6 @@ def test_legacy_plan_amended_does_not_crash_replay(harness) -> None:
 # --------------------------------------------------------------------------- #
 
 
-@pytest.mark.known_bug(
-    id="RVW-12",
-    reason="World.fingerprint 不含 end_fp/verified_result 等恢复对账依赖字段，两次不同重放得到相同指纹",
-)
 def test_fingerprint_reflects_recovery_decision_state() -> None:
     first, second = World(), World()
     for world, end_fp in ((first, "fp-a"), (second, "fp-b")):
@@ -212,10 +187,6 @@ def test_fingerprint_reflects_recovery_decision_state() -> None:
 # --------------------------------------------------------------------------- #
 
 
-@pytest.mark.known_bug(
-    id="RVW-13",
-    reason="HeuristicRepairer 用 min(current*2, 120)，current>120 时反而把超时改小",
-)
 def test_repair_never_shortens_an_existing_timeout() -> None:
     plan = Plan(steps=(Step(id="s1", tool="shell.exec", args={"timeout_s": 200.0}),))
 
@@ -235,10 +206,6 @@ def test_repair_never_shortens_an_existing_timeout() -> None:
 # --------------------------------------------------------------------------- #
 
 
-@pytest.mark.known_bug(
-    id="RVW-14",
-    reason="snapshot_runs 只返回 list(world.runs.values())，调用方拿到的是活引用，锁形同虚设",
-)
 def test_snapshot_runs_is_a_real_snapshot(harness) -> None:
     start_run(harness.writer, "r1")
 

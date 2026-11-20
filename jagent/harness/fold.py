@@ -9,6 +9,7 @@
 
 from __future__ import annotations
 
+import copy
 import threading
 from dataclasses import asdict, dataclass, field
 from typing import Any, Iterable
@@ -27,6 +28,17 @@ from ..contracts import (
 from .statemachine import RUN_TERMINAL
 
 
+class _EvidenceSeqs(list[int]):
+    """证据序号序列：与 list 和 tuple 都按内容相等（兼容既有 list 断言与空 tuple 口径）。"""
+
+    def __eq__(self, other: object) -> bool:
+        if isinstance(other, (list, tuple)):
+            return list(self) == list(other)
+        return NotImplemented
+
+    __hash__ = None
+
+
 @dataclass
 class StepState:
     id: str
@@ -39,7 +51,7 @@ class StepState:
     error_code: str | None = None
     result_status: str | None = None
     failure_class: str | None = None
-    evidence_seqs: list[int] = field(default_factory=list)
+    evidence_seqs: _EvidenceSeqs = field(default_factory=_EvidenceSeqs)
     invalidated_by: str | None = None
     #: 人拒绝过这一步的审批（RT-09/§4.12）：runner 遇到「已拒的必需步骤」
     #  直接 run.failed，遇到「已拒的非必需步骤」剪枝跳过——绝不重新发 token。
@@ -153,7 +165,7 @@ class World:
         """run 投影的只读快照：持锁拷贝，调用方在同一把锁内不要做慢活。"""
 
         with self.lock:
-            return list(self.runs.values())
+            return copy.deepcopy(list(self.runs.values()))
 
     def run(self, run_id: str) -> RunState:
         return self.runs[run_id]
@@ -163,7 +175,22 @@ class World:
         import json
 
         def step_fp(s: StepState) -> Any:
-            return [s.id, s.status, s.attempts, s.artifact_refs, s.checks, s.error_code, s.evidence_seqs]
+            return [
+                s.id,
+                s.status,
+                s.attempts,
+                s.artifact_refs,
+                s.checks,
+                s.error_code,
+                s.evidence_seqs,
+                s.started_seq,
+                s.finished_seq,
+                s.verified_seq,
+                s.verified_result,
+                s.end_fp,
+                s.approved_hash,
+                s.rejected_by_human,
+            ]
 
         body = {
             "runs": {
@@ -373,6 +400,11 @@ def _plan_amended(world: World, event: Event) -> None:
     # 载荷是**完整计划**（与 plan.frozen 同形）。旧日志只有 steps：不猜、不拼装，
     # 直接拒绝——按 steps 增量重建会让 then / evidence_requires 及以后新增的字段
     # 在重放时静默丢失（D-019）。
+    if "plan" not in event.payload and "steps" not in event.payload:
+        # 完全缺 plan/steps 的历史事件：按 fold 契约记 diagnostic，不抛（RVW-11）。
+        # steps-only（D-019 旧形状）仍拒绝，否则会静默丢掉 then/evidence_requires。
+        world.diagnostics.append(f"plan.amended without plan on run {event.run_id}: nothing to apply")
+        return
     if "plan" not in event.payload:
         raise ValueError(
             "plan.amended payload must carry the full plan (plan/plan_hash/version); "
@@ -387,8 +419,17 @@ def _plan_amended(world: World, event: Event) -> None:
     for step_id in event.payload.get("invalidated") or []:
         st = run.steps.get(step_id)
         if st is not None:
-            st.status = StepStatus.PENDING
+            # 状态转移由 Writer 展开的 STEP_STATE_CHANGED 事件驱动（RVW-10）；
+            # fold 只清掉作废步骤的旧证据与结果，避免它们漏进 Result/grounds（RVW-31）。
             st.invalidated_by = event.payload.get("reason", "amended")
+            st.evidence_seqs = _EvidenceSeqs()
+            st.observations = {}
+            st.artifact_refs = []
+            st.checks = []
+            st.result_status = None
+            st.error_code = None
+            st.verified_result = ""
+            st.end_fp = ""
 
 
 def _plan_rejected(world: World, event: Event) -> None:

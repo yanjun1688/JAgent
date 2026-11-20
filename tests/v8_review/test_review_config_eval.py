@@ -30,10 +30,6 @@ from .conftest import raw_event
 # --------------------------------------------------------------------------- #
 
 
-@pytest.mark.known_bug(
-    id="RVW-18",
-    reason="load_config 的必检清单不含 config/eval/tasks.toml，rglob 只是把它从 hash 里静默省略，启动照常成功",
-)
 def test_missing_eval_corpus_refuses_startup(tmp_path: Path) -> None:
     package = tmp_path / "pkg"
     config_dir = package / "config"
@@ -52,10 +48,6 @@ def test_missing_eval_corpus_refuses_startup(tmp_path: Path) -> None:
 # --------------------------------------------------------------------------- #
 
 
-@pytest.mark.known_bug(
-    id="RVW-19",
-    reason="planner 的 ## 硬约束 / 输出格式是 Python 字面量，config_hash 只覆盖 config/**，改合规行为不改变 run 指纹",
-)
 def test_planner_compliance_rules_are_externalized_into_hashed_config() -> None:
     source = Path(llm_planner.__file__).read_text(encoding="utf-8")
 
@@ -69,10 +61,6 @@ def test_planner_compliance_rules_are_externalized_into_hashed_config() -> None:
 # --------------------------------------------------------------------------- #
 
 
-@pytest.mark.known_bug(
-    id="RVW-20",
-    reason="_check_advice_delivered 从 advice.delivered 顶层读 fallback，report 模式的真值在 delivery.fallback 里",
-)
 def test_report_mode_delivery_fallback_is_read_from_the_payload() -> None:
     event = raw_event(
         event_type=EventType.ADVICE_DELIVERED,
@@ -112,10 +100,6 @@ def test_report_mode_delivery_fallback_is_read_from_the_payload() -> None:
 # --------------------------------------------------------------------------- #
 
 
-@pytest.mark.known_bug(
-    id="RVW-21",
-    reason="_load_dotenv 返回 (env, source) 二元组，mcp_check 却把整个元组传给需要 Mapping 的 mcp_servers_from_env",
-)
 def test_load_dotenv_returns_a_mapping_for_its_consumers() -> None:
     env = _load_dotenv()
 

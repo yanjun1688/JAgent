@@ -37,6 +37,7 @@ sensor 列取值：`numbers.grounded` / `citations.grounded` / `directives.absen
 |---|---|---|
 | router | type 只能是 gather/execute/advise；只分类不写计划 | unverified：分类结果由后续路径（有无 plan / 有无 evidence）间接校验，没有直接 sensor |
 | planner | 每步必须有 verify；工具必须已注册；needs ⊆ observations；无环；步数上限 | unverified：由 plancheck 草稿自检 + Verifier 逐步断言兜底，不是单一 sensor |
+| planner_rules | 硬约束与输出格式（外置自 config/prompts/planner_rules.md） | unverified：与 planner 同源，由 plancheck 草稿自检 + Verifier 逐步断言兜底 |
 | planner_select | 只能从目录里选工具，不编造名字 | unverified：选中的名字进 planner 起草，未注册工具由 plancheck 拒绝 |
 | propose | 不得给出可执行动作；不得承诺收益；结论不超出引用范围 | directives.absent |
 | propose | 正文数字必须来自引用证据 | numbers.grounded |

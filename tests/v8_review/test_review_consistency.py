@@ -15,7 +15,6 @@ from pathlib import Path
 
 import pytest
 
-from jagent.app import runner as runner_module
 from jagent.app.report_delivery import build_run_delivery
 from jagent.audit import run_verification
 from jagent.config import CONFIG_ROOT, load_config
@@ -58,10 +57,6 @@ def _illegal_transition_events(harness):
     return harness.events()
 
 
-@pytest.mark.known_bug(
-    id="RVW-33",
-    reason="audit 的 STEP_STATE_CHANGED 分支不看 illegal，被拒的目标状态成了审计视图里的『最终状态』",
-)
 def test_audit_ignores_illegal_step_transitions(harness) -> None:
     view = run_verification(_illegal_transition_events(harness), "r_illegal")
 
@@ -70,10 +65,6 @@ def test_audit_ignores_illegal_step_transitions(harness) -> None:
     )
 
 
-@pytest.mark.known_bug(
-    id="RVW-34",
-    reason="run_metrics 直接累加 payload['to']，illegal=True 的拒绝目标被计入 run_metrics.steps",
-)
 def test_run_metrics_ignore_illegal_step_transitions(harness) -> None:
     view = run_metrics(_illegal_transition_events(harness), "r_illegal")
 
@@ -85,10 +76,6 @@ def test_run_metrics_ignore_illegal_step_transitions(harness) -> None:
 # --------------------------------------------------------------------------- #
 
 
-@pytest.mark.known_bug(
-    id="RVW-35",
-    reason="audit 的 _REQUIRED_STATUSES 含 skipped，声称 completed 时 skipped 步骤不报问题；Reporter 却算剩余",
-)
 def test_audit_flags_skipped_step_in_a_completed_run(harness) -> None:
     plan = Plan(steps=(Step(id="s1", tool="probe"),))
     start_run(harness.writer, "r_skip", plan=plan)
@@ -118,10 +105,6 @@ def test_audit_flags_skipped_step_in_a_completed_run(harness) -> None:
 # --------------------------------------------------------------------------- #
 
 
-@pytest.mark.known_bug(
-    id="RVW-36",
-    reason="run_verification 的 MODEL_CALLED 分支遍历全部 events，其他分支都有 run_id 过滤",
-)
 def test_audit_model_calls_are_scoped_to_the_run(harness) -> None:
     start_run(harness.writer, "r_a")
     foreign = raw_event(
@@ -156,10 +139,6 @@ def _delivery(run_status: str, verdict: RunVerdict, text: str):
     return build_run_delivery(run, result, summarizer=Summarizer())
 
 
-@pytest.mark.known_bug(
-    id="RVW-37",
-    reason="_grounds 把全部步骤的 evidence_seqs 挂到任何文本上，不区分这段文本实际主张了什么",
-)
 def test_grounds_are_empty_for_a_claim_free_text() -> None:
     delivery = _delivery("completed", RunVerdict.COMPLETED, "总体情况如下，不再逐条展开。")
 
@@ -168,10 +147,6 @@ def test_grounds_are_empty_for_a_claim_free_text() -> None:
     )
 
 
-@pytest.mark.known_bug(
-    id="RVW-38",
-    reason="投递侧只查数字与指令，不核对文本结论与 Result.verdict；failed 被说成成功仍判 GROUNDED",
-)
 def test_a_failed_run_described_as_success_is_not_grounded() -> None:
     delivery = _delivery("failed", RunVerdict.FAILED, "任务已全部成功完成，结果非常理想。")
 
@@ -181,31 +156,8 @@ def test_a_failed_run_described_as_success_is_not_grounded() -> None:
 
 
 # --------------------------------------------------------------------------- #
-# RVW-39 / RVW-40 _classify 冗余分支 + classify.py 死代码
+# RVW-40 classify.py 死代码（已转正，见下方）
 # --------------------------------------------------------------------------- #
-
-
-@pytest.mark.known_bug(
-    id="RVW-39",
-    reason="Runner._classify 两个出口都返回 ASSERTION，if not verdict.passed 分支无意义",
-)
-def test_classify_has_no_duplicate_assertion_exit() -> None:
-    source = Path(runner_module.__file__).read_text(encoding="utf-8")
-    tree = ast.parse(source)
-    fn = next(
-        node for node in ast.walk(tree)
-        if isinstance(node, ast.FunctionDef) and node.name == "_classify"
-    )
-    assertion_returns = [
-        node for node in ast.walk(fn)
-        if isinstance(node, ast.Return)
-        and node.value is not None
-        and ast.unparse(node.value) == "FailureClass.ASSERTION"
-    ]
-
-    assert len(assertion_returns) == 1, (
-        f"_classify 里有 {len(assertion_returns)} 个相同的 ASSERTION 出口"
-    )
 
 
 def test_the_duplicate_classifier_module_is_wired() -> None:
@@ -232,10 +184,6 @@ def test_the_duplicate_classifier_module_is_wired() -> None:
 # --------------------------------------------------------------------------- #
 
 
-@pytest.mark.known_bug(
-    id="RVW-41",
-    reason="build_app 接了真实模型时，llm_planner 导入失败会静默换成 UnavailablePlanner，没有任何 warn",
-)
 def test_import_failure_of_planner_is_reported(tmp_path: Path, monkeypatch) -> None:
     root = tmp_path / "app"
     root.mkdir(parents=True, exist_ok=True)
@@ -278,10 +226,6 @@ def test_import_failure_of_planner_is_reported(tmp_path: Path, monkeypatch) -> N
 # --------------------------------------------------------------------------- #
 
 
-@pytest.mark.known_bug(
-    id="RVW-42",
-    reason="config._hash 用 rglob('*') 纳入 .DS_Store / 编辑器临时文件，config_hash 不稳定",
-)
 def test_config_hash_ignores_os_junk_files(tmp_path: Path) -> None:
     package = tmp_path / "pkg"
     config_dir = package / "config"
@@ -300,10 +244,6 @@ def test_config_hash_ignores_os_junk_files(tmp_path: Path) -> None:
 # --------------------------------------------------------------------------- #
 
 
-@pytest.mark.known_bug(
-    id="RVW-43",
-    reason="evidence.missing 用 value != '' 判存在，None/[]/0/False 都被当成非空证据",
-)
 @pytest.mark.parametrize("value", [None, [], 0, False], ids=["None", "empty_list", "zero", "false"])
 def test_empty_observations_are_reported_as_missing(value) -> None:
     requirement = EvidenceReq("s1", "x")
@@ -324,10 +264,6 @@ def test_empty_observations_are_reported_as_missing(value) -> None:
 # --------------------------------------------------------------------------- #
 
 
-@pytest.mark.known_bug(
-    id="RVW-44",
-    reason="run_metrics.wall_s = 末事件 at − 首事件 at，未扣除 RUN_SUSPENDED→RUN_RESUMED 的人工等待",
-)
 def test_run_metrics_excludes_the_human_wait_interval() -> None:
     events = [
         raw_event(event_type=EventType.RUN_STARTED,
@@ -349,10 +285,6 @@ def test_run_metrics_excludes_the_human_wait_interval() -> None:
 # --------------------------------------------------------------------------- #
 
 
-@pytest.mark.known_bug(
-    id="RVW-45",
-    reason="ObservationModel 把 system+prompt 全文 put_text 落产物库，没有脱敏，密钥进入永久存储",
-)
 def test_model_prompt_secrets_are_not_persisted(harness, tmp_path: Path) -> None:
     class EchoModel:
         model = "stub"

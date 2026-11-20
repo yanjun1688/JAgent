@@ -33,7 +33,8 @@ CHECK_DIRECTIVES = "directives.absent"
 # --------------------------------------------------------------------------- #
 
 #: 数字本体：``17.19`` / ``1,234`` / ``0.88``。
-NUMBER = re.compile(r"\d[\d,]*(?:\.\d+)?")
+#: 逗号只在合法千分位（1,234）里算数字的一部分；`1,2` 是两个数，不能被拼成 12（RVW-27）。
+NUMBER = re.compile(r"\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?")
 
 #: "数字声明"（R3 口径）：带计量单位的数字才值得当作断言。
 NUMBER_CLAIM = re.compile(
@@ -171,13 +172,35 @@ def body_numbers(text: str) -> list[tuple[str, set[str]]]:
     return claims
 
 
+def _inside_ascii_identifier(text: str, start: int, end: int) -> bool:
+    """数字是否嵌在 ASCII 标识符（run_id / 哈希 / 文件名）里——那种数字不是事实。"""
+
+    def ascii_word(ch: str) -> bool:
+        return ch.isascii() and (ch.isalnum() or ch == "_")
+
+    return (start > 0 and ascii_word(text[start - 1])) or (end < len(text) and ascii_word(text[end]))
+
+
 def all_number_variants(text: str) -> set[str]:
-    """证据（观测 / artifact 全文）里所有数字的等价写法；不豁免。"""
+    """证据（观测 / artifact 全文）里出现过的数字的等价写法，用于接地对账。"""
 
     out: set[str] = set()
     for match in NUMBER.finditer(text):
+        if _inside_ascii_identifier(text, match.start(), match.end()):
+            continue
         out |= variants(text, match)
     return out
+
+
+def _contains_number(text: str, raw: str) -> bool:
+    """原样数字是否作为独立 token 出现（不嵌在标识符里、不被逗号拼接）。"""
+
+    index = text.find(raw)
+    while index >= 0:
+        if not _inside_ascii_identifier(text, index, index + len(raw)):
+            return True
+        index = text.find(raw, index + 1)
+    return False
 
 
 def number_claims(text: str) -> tuple[str, ...]:
@@ -200,7 +223,7 @@ def _haystack(values: Iterable[Any]) -> str:
             parts.append(json.dumps(value, ensure_ascii=False, default=str))
         except (TypeError, ValueError):  # pragma: no cover - default=str 已兜底
             parts.append(str(value))
-    return ",".join(parts).replace(",", "")
+    return ",".join(parts)
 
 
 def ungrounded_numbers(text: str, *facts: Any, allowed: Iterable[str] | None = None) -> list[str]:
@@ -219,7 +242,7 @@ def ungrounded_numbers(text: str, *facts: Any, allowed: Iterable[str] | None = N
         if variants_here & known:
             continue
         # 退路：正文里的原样数字直接出现在事实文本里（如"共 2 步"里的计数）。
-        if raw.replace(",", "") in fact_text:
+        if _contains_number(fact_text, raw):
             continue
         missing.append(raw)
     return missing

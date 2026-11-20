@@ -116,7 +116,7 @@ class HeuristicRepairer:
         except (TypeError, ValueError):
             return None
 
-        timeout_s = min(current * 2.0, MAX_TIMEOUT_S)
+        timeout_s = max(current, min(current * 2.0, MAX_TIMEOUT_S))
         new_step = dataclasses.replace(step, args={**step.args, "timeout_s": timeout_s})
 
         # 只换这一个 step，其它保持原对象（不重建、不重排、不动 version）。

@@ -938,6 +938,11 @@ class Session:
         return payload
 
     # ------------------------------------------------------------------ 人工 --
+    def _restore_resume_context(self, run_id: str, context: Any) -> None:
+        """resume 失败/仍等待时把 turn 上下文放回，避免下次降级成空决策（RVW-16）。"""
+        if context is not None:
+            self._pending_turns[run_id] = context
+
     def resume_run(self, run_id: str, decision: str = "approve", *, comment: str = "") -> TurnOutcome:
         run = self.world.runs[run_id]
         if run.status in (RunStatus.COMPLETED, RunStatus.FAILED, RunStatus.CANCELLED):
@@ -950,6 +955,8 @@ class Session:
         step_id = run.approval["step_id"]
         ok = self.human.resolve(run_id, token, decision, comment=comment)
         if not ok:
+            # token 过期/重复：恢复上下文不能丢，否则下次成功解析只能降级成空决策（RVW-16）。
+            self._restore_resume_context(run_id, context)
             return TurnOutcome(status=RunStatus.WAITING_HUMAN, run_id=run_id)
 
         # 拒绝：这一步不做，整个 run 就此结束。不能让它回到"再问一次确认"的死循环。
@@ -973,11 +980,16 @@ class Session:
                 text="好的，这一步我跳过了，这次任务就停在这里。需要我做别的事随时说。",
             )
 
+        if decision == "amend":
+            # amend 不是 approve：不能用原参数恢复执行（RVW-23）。停在等待人确认，
+            # 由后续带新参数的重新规划路径接手；绝不折叠成 approved={step_id}。
+            self._restore_resume_context(run_id, context)
+            return TurnOutcome(status=RunStatus.WAITING_HUMAN, run_id=run_id)
+
         approved = frozenset({step_id})
         outcome = self.runner.resume(run_id, approved_steps=approved)
         if outcome.status == RunStatus.WAITING_HUMAN:
-            if context is not None:
-                self._pending_turns[run_id] = context
+            self._restore_resume_context(run_id, context)
             return TurnOutcome(status=RunStatus.WAITING_HUMAN, run_id=run_id, result=outcome.result)
         if outcome.status == RunStatus.CANCELLED:
             # 审批/恢复窗口里被取消（D-028）：resume 的一致收尾——通知、不合成。
@@ -1118,6 +1130,16 @@ class Session:
             if expires_at and time.time() > expires_at:
                 self.cancel_run(run_id, reason="ttl_expired")
 
+    def _writer_for_run(self, run_id: str) -> Writer:
+        """跨会话入口：按 run 的首条 RUN_STARTED 归属打戳，不盖默认会话的 id（RVW-15）。"""
+
+        for event in self.writer.store.read(run_id=run_id):
+            if event.type is EventType.RUN_STARTED and event.session_id:
+                if event.session_id != self.writer.session_id:
+                    return Writer(self.writer.store, self.world, event.session_id)
+                break
+        return self.writer
+
     def cancel_run(self, run_id: str, reason: str = "user cancelled") -> TurnOutcome:
         """取消入口（D-028）：按 run 当前状态分派，事件只写一次。
 
@@ -1134,7 +1156,7 @@ class Session:
         if run.status == RunStatus.CANCELLED:
             return TurnOutcome(status="answered", run_id=run_id, text=_CANCEL_NOTICE)
         if run.status == RunStatus.WAITING_HUMAN:
-            self.writer.emit(EventType.RUN_CANCELLED, {"reason": reason}, run_id=run_id)
+            self._writer_for_run(run_id).emit(EventType.RUN_CANCELLED, {"reason": reason}, run_id=run_id)
             self._emit_cancel_notice()
             self._pending_turns.pop(run_id, None)
             return TurnOutcome(status="answered", run_id=run_id, text=_CANCEL_NOTICE)

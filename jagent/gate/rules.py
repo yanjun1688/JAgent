@@ -74,6 +74,14 @@ _RULE_JUDGE_POLICY = "judge.policy"
 _FALLBACK_EVIDENCE_INCOMPLETE = "evidence_incomplete"
 
 
+def _reviewable_text(advice: Advice) -> str:
+    """T1/T2 共用：所有会渲染给用户的字段都要过审（RVW-02）。"""
+
+    return "\n".join(
+        part for part in (advice.body, *advice.framework, *advice.info, *advice.risks, *advice.sources) if part
+    )
+
+
 def _violation(code: str, rule_id: str, detail: str) -> Violation:
     return Violation(code=code, rule_id=rule_id, detail=detail)
 
@@ -324,7 +332,7 @@ class AdviceGate:
             else:
                 truncated_gap = True
 
-        body = "\n".join(part for part in (advice.body, *advice.framework) if part)
+        body = _reviewable_text(advice)
         violations: list[Violation] = []
         seen: set[str] = set()
         for raw, variants in body_numbers(body):
@@ -358,7 +366,7 @@ class AdviceGate:
             return JudgeRecord(verdict="none", reason="judge_not_configured")
 
         request = JudgeRequest(
-            claim="\n".join(part for part in (advice.body, *advice.framework) if part),
+            claim=_reviewable_text(advice),
             evidence={
                 "citations": [
                     {

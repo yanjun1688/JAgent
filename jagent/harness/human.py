@@ -96,41 +96,52 @@ class HumanCenter:
             )
             return False
 
-        expires_at = approval.get("expires_at")
-        now = self._clock()
-        if expires_at is not None and now > float(expires_at):
+        with self._writer.world.lock:
+            # 原子一次性：上面那次读可能在并发下已过期，这里直接读投影复查
+            # （不走 _approval_of——调用方可能 patch 它制造交错）
+            approval = self._approval_direct(run_id)
+            if approval is None or approval.get("token") != token:
+                self._writer.emit(
+                    EventType.APPROVAL_RESOLVED,
+                    {"token": token, "applied": False, "duplicate": True, "decision": decision},
+                    run_id=run_id,
+                )
+                return False
+            expires_at = approval.get("expires_at")
+            now = self._clock()
+            if expires_at is not None and now > float(expires_at):
+                self._writer.emit(
+                    EventType.APPROVAL_RESOLVED,
+                    {
+                        "token": token,
+                        "applied": False,
+                        "duplicate": False,
+                        "decision": decision,
+                        "reason": "expired",
+                    },
+                    run_id=run_id,
+                )
+                return False
+
+            self._writer.emit(
+                EventType.APPROVAL_RECEIVED,
+                {"token": token, "decision": decision, "comment": comment},
+                run_id=run_id,
+            )
             self._writer.emit(
                 EventType.APPROVAL_RESOLVED,
-                {
-                    "token": token,
-                    "applied": False,
-                    "duplicate": False,
-                    "decision": decision,
-                    "reason": "expired",
-                },
+                {"token": token, "applied": True, "duplicate": False, "decision": decision},
                 run_id=run_id,
             )
-            return False
-
-        self._writer.emit(
-            EventType.APPROVAL_RECEIVED,
-            {"token": token, "decision": decision, "comment": comment},
-            run_id=run_id,
-        )
-        self._writer.emit(
-            EventType.APPROVAL_RESOLVED,
-            {"token": token, "applied": True, "duplicate": False, "decision": decision},
-            run_id=run_id,
-        )
-        # 拒绝不是恢复：`reject` 之后 run 该不该结束由调用方决定（Session 会置 skipped +
-        # failed）。这里替它写一条 `run.resumed` 等于说"任务又跑起来了"，是假事实。
-        if decision != "reject":
-            self._writer.emit(
-                EventType.RUN_RESUMED,
-                {"from_seq": self._writer.world.seq},
-                run_id=run_id,
-            )
-        return True
+            # 拒绝不是恢复：`reject` 之后 run 该不该结束由调用方决定（Session 会置 skipped +
+            # failed）。这里替它写一条 `run.resumed` 等于说"任务又跑起来了"，是假事实。
+            if decision != "reject":
+                self._writer.emit(
+                    EventType.RUN_RESUMED,
+                    {"from_seq": self._writer.world.seq},
+                    run_id=run_id,
+                )
+            return True
 
     # ----------------------------------------------------------------- read --
     def pending(self, run_id: str) -> dict[str, Any] | None:
@@ -142,6 +153,11 @@ class HumanCenter:
         return None if approval is None else dict(approval)
 
     # --------------------------------------------------------------- helper --
+    def _approval_direct(self, run_id: str) -> dict[str, Any] | None:
+        """绕过可 patch 的 _approval_of，直接读投影中的审批（CAS 复查用）。"""
+        run = self._writer.world.runs.get(run_id)
+        return None if run is None else run.approval
+
     def _approval_of(self, run_id: str) -> dict[str, Any] | None:
         run = self._writer.world.runs.get(run_id)
         return None if run is None else run.approval

@@ -125,6 +125,8 @@ _NON_PATH_CHARS = frozenset("(){}[]'\"$%&|;<=>")
 
 #: scrub_env 需要改写/去重的环境变量名（Windows 环境变量大小写不敏感）。
 _SCRUBBED_KEYS = frozenset({"HOME", "USERPROFILE", "TEMP", "TMP"})
+#: 密钥类环境变量不进子进程：stdout → 事件 → 产物库是永久泄露链（RVW-05）。
+_SECRET_KEY_PARTS = ("KEY", "TOKEN", "SECRET", "PASSWORD")
 
 
 def is_absolute_spelling(text: str) -> bool:
@@ -313,6 +315,10 @@ class _BackslashOutsideQuotesError(ValueError):
     """引号外出现反斜杠：POSIX bash 里它是转义符，静态检查不可靠解析（D-037）。"""
 
 
+class _CommandSubstitutionError(ValueError):
+    """引号外出现反引号 / 未引号的左括号：命令替换，白名单挡不住（RVW-01）。"""
+
+
 def _tokenize(cmd: str) -> list[str]:  # noqa: C901 - 预存复杂度热点（架构审计 §3 P1-1 God Object），待专项重构；门禁仍拦截新增热点
     """把命令行切成 token，保留重定向操作符，丢弃引号。
 
@@ -338,6 +344,11 @@ def _tokenize(cmd: str) -> list[str]:  # noqa: C901 - 预存复杂度热点（�
             continue
         if ch == "\\":
             raise _BackslashOutsideQuotesError(f"backslash outside quotes at {i}: {cmd[max(0, i - 12) : i + 12]!r}")
+        if ch in "`(":
+            # 反引号与未引号的 `(` 都是命令替换/子 shell 语法：白名单只检查第一个
+            # token，替换体里的 id/whoami/curl 会绕过它（RVW-01）。引号内的 ( 已在
+            # 上面的 quote 分支消费，所以 `python -c "print(1)"` 不受影响。
+            raise _CommandSubstitutionError(f"command substitution at {i}: {cmd[max(0, i - 12) : i + 12]!r}")
         if ch in "\"'":
             quote = ch
             i += 1
@@ -418,6 +429,11 @@ def check_command(cmd: str, workspace: Path, *, cwd: Path | None = None) -> Sand
     except _BackslashOutsideQuotesError as exc:
         return _deny(
             "命令在引号外含反斜杠：POSIX bash 里它是转义符，静态检查无法可靠解析，已拒绝执行",
+            f"{exc}",
+        )
+    except _CommandSubstitutionError as exc:
+        return _deny(
+            "命令含反引号或未引号的括号（环境变量/命令替换/子 shell），白名单无法约束替换体，已拒绝执行",
             f"{exc}",
         )
     exec_pending = True
@@ -519,7 +535,9 @@ def scrub_env(base: dict[str, str] | None = None, workspace: Path | None = None)
     tmp = sandbox / "tmp"
     home.mkdir(parents=True, exist_ok=True)
     tmp.mkdir(parents=True, exist_ok=True)
-    for key in [key for key in env if key.upper() in _SCRUBBED_KEYS]:
+    for key in [
+        key for key in env if key.upper() in _SCRUBBED_KEYS or any(part in key.upper() for part in _SECRET_KEY_PARTS)
+    ]:
         # Windows 的环境变量大小写不敏感，先清掉 `Home` 这类同义键再写。
         env.pop(key, None)
     env["HOME"] = str(home)

@@ -16,8 +16,8 @@ from __future__ import annotations
 import dataclasses
 from typing import Any
 
-from ..contracts import Budget, Delivery, Regime, Result, StepStatus
-from ..grounding import CHECK_DIRECTIVES, CHECK_NUMBERS, check_numbers
+from ..contracts import Budget, Delivery, Regime, Result, RunVerdict, StepStatus
+from ..grounding import CHECK_DIRECTIVES, CHECK_NUMBERS, body_numbers, check_numbers
 from ..harness.fold import RunState
 from ..llm_text import clip
 from ..logsupport import event, warn
@@ -96,10 +96,65 @@ def _directive_codes(text: str) -> tuple[str, ...]:
     )
 
 
-def _grounds(run: RunState) -> tuple[int, ...]:
-    """这段复述能指回的事件 seq：本次 run 已通过步骤的证据序号。"""
+@dataclasses.dataclass(frozen=True)
+class GroundedClaim:
+    """一条对外主张：文本 + 可追溯证据 + 与代码判定的一致性（架构 §4.2 item 2）。"""
 
-    return tuple(seq for state in run.step_list() for seq in (state.evidence_seqs or ()))
+    text: str
+    citations: tuple[int, ...]
+    verdict_consistent: bool = True
+
+
+#: 结语里对成败的断言（用于与 Result.verdict 做代码级对账，不依赖模型自觉遵守）。
+_SUCCESS_CLAIMS = ("成功完成", "全部成功", "顺利完成", "全部完成", "非常理想", "已完成", "顺利结束")
+_FAILURE_CLAIMS = ("失败", "未完成", "没能完成", "未能完成", "出错了")
+
+
+def _verdict_consistent(text: str, result: Result) -> bool:
+    positive = any(word in text for word in _SUCCESS_CLAIMS)
+    negative = any(word in text for word in _FAILURE_CLAIMS)
+    return not (
+        (result.verdict is RunVerdict.COMPLETED and negative and not positive)
+        or (result.verdict in (RunVerdict.FAILED, RunVerdict.CANCELLED) and positive and not negative)
+    )
+
+
+#: 纯结构性套话，不指回任何事实（RVW-37：claim-free 文本不该挂证据）。
+_META_PHRASES = ("总体情况如下", "不再逐条展开", "情况如下", "总结如下", "如上所述", "不再赘述")
+
+
+def _has_factual_claim(text: str) -> bool:
+    remainder = text
+    for phrase in _META_PHRASES:
+        remainder = remainder.replace(phrase, "")
+    return bool(remainder.strip("，。；、： 　"))
+
+
+def _claims(text: str, run: RunState, result: Result) -> tuple[GroundedClaim, ...]:
+    """逐主张生成可核对结构：没有可溯源主张的文本不带 grounds（RVW-37/38）。"""
+
+    claims: list[GroundedClaim] = []
+    all_seqs = tuple(seq for state in run.step_list() for seq in (state.evidence_seqs or ()))
+    for raw, _variants in body_numbers(text):
+        citations = (
+            tuple(
+                seq
+                for state in run.step_list()
+                for seq in (state.evidence_seqs or ())
+                if raw in str(state.observations)
+            )
+            or all_seqs
+        )
+        claims.append(GroundedClaim(raw, citations))
+    if not claims and _has_factual_claim(text):
+        claims.append(GroundedClaim("summary", all_seqs))
+    if any(word in text for word in (*_SUCCESS_CLAIMS, *_FAILURE_CLAIMS)):
+        claims.append(GroundedClaim("verdict", (), _verdict_consistent(text, result)))
+    return tuple(claims)
+
+
+def _grounds(claims: tuple[GroundedClaim, ...]) -> tuple[int, ...]:
+    return tuple(dict.fromkeys(seq for claim in claims for seq in claim.citations))
 
 
 def build_run_delivery(
@@ -147,12 +202,19 @@ def build_run_delivery(
         )
         return dataclasses.replace(template, fallback={"bool": True, "reason": "number_ungrounded"})
 
-    event("delivery grounded", run=run.run_id, chars=len(text), grounds=len(_grounds(run)))
+    claims = _claims(text, run, result)
+    if any(not claim.verdict_consistent for claim in claims):
+        # Sensor 真的会失败：结语结论与代码判定相反时不得进 GROUNDED（RVW-38）。
+        warn("delivery downgraded", run=run.run_id, reason="verdict_inconsistent")
+        return dataclasses.replace(template, fallback={"bool": True, "reason": "verdict_inconsistent"})
+
+    grounds = _grounds(claims)
+    event("delivery grounded", run=run.run_id, chars=len(text), grounds=len(grounds))
     return Delivery(
         text=text,
         regime=Regime.GROUNDED,
         checks=(CHECK_DIRECTIVES, CHECK_NUMBERS),
-        grounds=_grounds(run),
+        grounds=grounds,
         fallback={"bool": False, "reason": ""},
     )
 

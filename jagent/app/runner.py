@@ -207,10 +207,10 @@ class Runner:
         # 边界取消（D-028）：用户意图优先于一切防线，含下面的 plan-None 检查。
         if run_id in self._cancel_requested:
             return self._cancel(run_id, self._cancel_requested.pop(run_id))
+        # I1：终态是吸收态，任何 drive 都不得改写它（RVW-30）。守卫不能只在 plan is None 分支里。
+        if run.status in RUN_TERMINAL:
+            return RunOutcome(run_id=run_id, status=run.status)
         if run.plan is None:
-            if run.status in RUN_TERMINAL:
-                # 已终态的半写 run：安静返回当前态，不写事件（吸收态）。
-                return RunOutcome(run_id=run_id, status=run.status)
             # BUG2-09：半写 run（崩溃在 plan.frozen 之前）不是"零步任务"——
             # 伪装成 completed(0/0) 会把故障漂白成成功。fail-closed。
             return self._fail(run_id, "no_frozen_plan")
@@ -226,8 +226,10 @@ class Runner:
             if run_id in self._cancel_requested:
                 return self._cancel(run_id, self._cancel_requested.pop(run_id))
 
-            if time.time() - started > self.budget.max_wall_s:
+            cumulative = float(run.budget.get("wall_s") or 0.0)
+            if cumulative + (time.time() - started) > self.budget.max_wall_s:
                 # BUG2-12：墙钟也是账——超时出口记 wall_s，budget_used 不再恒 0。
+                # RVW-28：跨 drive 累计读的是账本里的 wall_s，不是本次 started。
                 self.writer.budget(run_id, "wall_s", delta=time.time() - started)
                 return self._fail(run_id, "wall_clock_exceeded")
 
@@ -738,13 +740,7 @@ class Runner:
             version=amended.version,
             invalidated=invalidated or "-",
         )
-        for sid in invalidated:
-            status = run.steps[sid].status
-            if status == StepStatus.PASSED:
-                self.writer.step_to(run_id, sid, StepStatus.STALE, "upstream_changed")
-                self.writer.step_to(run_id, sid, StepStatus.PENDING, "invalidated")
-            elif status == StepStatus.FAILED:
-                self.writer.step_to(run_id, sid, StepStatus.PENDING, "repaired")
+        # 失效步骤的 STALE→PENDING 转移已由 Writer 在 PLAN_AMENDED 展开时统一发出（RVW-10）。
         return True
 
     def _invalidated_steps(self, run: Any, old_plan: Plan, new_plan: Plan, failed_step_id: str) -> list[str]:
@@ -793,7 +789,8 @@ class Runner:
 
     def _finish(self, run_id: str) -> RunOutcome:
         run = self.writer.world.runs[run_id]
-        remaining = [s.id for s in run.steps.values() if s.status != StepStatus.PASSED]
+        # 非必需步骤被人工合法跳过后不算未完成（RVW-17）。
+        remaining = [s.id for s in run.steps.values() if s.status not in (StepStatus.PASSED, StepStatus.SKIPPED)]
         if remaining:
             return self._fail(run_id, f"unfinished:{','.join(remaining)}")
         result = self.reporter.render(run, status_override=RunStatus.COMPLETED)
@@ -814,7 +811,7 @@ class Runner:
         exhausted_step = _repair_budget_step(reason)
         if exhausted_step is not None:
             reason, note = _repair_budget_failure(run, exhausted_step, self.budget.max_repairs)
-        run.fail_reason = reason
+        # fail_reason 只由 fold._run_failed 写（I1：状态是 fold），此处不再直接赋值（RVW-30）。
         result = self.reporter.render(run, status_override=RunStatus.FAILED)
         if note:
             result = dataclasses.replace(result, summary=f"{result.summary}；{note}")

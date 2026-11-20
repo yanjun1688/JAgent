@@ -27,6 +27,7 @@ REQUIRED_PROMPTS: tuple[str, ...] = (
     "router",
     "planner",
     "planner_select",
+    "planner_rules",
     "propose",
     "judge",
     "repair",
@@ -36,6 +37,10 @@ REQUIRED_PROMPTS: tuple[str, ...] = (
 
 class ConfigError(RuntimeError):
     """配置缺失或损坏：启动必须失败；不存在"用内联默认值继续跑"的分支。"""
+
+
+#: 非 prompt 的必需配置文件；缺失即拒绝启动（I6）。
+REQUIRED_FILES: tuple[str, ...] = ("eval/tasks.toml",)
 
 
 @dataclass(frozen=True)
@@ -67,6 +72,9 @@ def load_config(root: Path | None = None) -> Config:
     if missing:
         names = ", ".join(f"{name}.md" for name in missing)
         raise ConfigError(f"缺少 prompt 文件：{names}（目录 {root / 'prompts'}）")
+    missing_files = [name for name in REQUIRED_FILES if not (root / name).is_file()]
+    if missing_files:
+        raise ConfigError(f"缺少必需配置：{', '.join(missing_files)}（目录 {root}）")
     policy_path = _policy_path(root)
     return Config(
         root=root,
@@ -108,17 +116,41 @@ def _policy_path(root: Path) -> Path:
     return path
 
 
+_JUNK_PARTS = (".DS_Store", "Thumbs.db", "__pycache__")
+_JUNK_SUFFIXES = (".swp", ".tmp")
+
+
+def _config_files(root: Path, policy_path: Path) -> list[tuple[str, Path]]:
+    """`config/**` + `gate/policy.md` 的确定性文件枚举，过滤 OS/编辑器垃圾（RVW-42）。
+
+    `_hash` 与 `config_manifest` 必须共用它，否则「指纹覆盖面」与「清单」会分叉。
+    """
+
+    package = root.parent
+
+    def keep(path: Path) -> bool:
+        return (
+            path.is_file()
+            and path.name not in _JUNK_PARTS
+            and not path.name.startswith(".")
+            and not path.name.endswith(_JUNK_SUFFIXES)
+            and "__pycache__" not in path.parts
+        )
+
+    entries = [(path.relative_to(package).as_posix(), path) for path in sorted(root.rglob("*")) if keep(path)]
+    entries.append((policy_path.relative_to(package).as_posix(), policy_path))
+    return sorted(entries)
+
+
 def _hash(root: Path, policy_path: Path) -> str:
     """sha256 over 排序后的 ``(相对路径, 字节)``：``config/**`` + ``gate/policy.md``。
 
     相对路径一律相对包目录（``config/`` 的父目录），所以同一份配置换机器/换工作区
     仍得到同一个 hash；绝对路径不参与。
     """
-    package = root.parent
-    entries = [(path.relative_to(package).as_posix(), path) for path in sorted(root.rglob("*")) if path.is_file()]
-    entries.append((policy_path.relative_to(package).as_posix(), policy_path))
+    entries = _config_files(root, policy_path)
     digest = hashlib.sha256()
-    for relative, path in sorted(entries):
+    for relative, path in entries:
         digest.update(relative.encode("utf-8"))
         digest.update(b"\0")
         digest.update(path.read_bytes())
@@ -134,11 +166,9 @@ def config_manifest(root: Path | None = None) -> dict[str, str]:
     用两份 manifest 的差异把 config_hash 变化归因到具体文件。
     """
     root = CONFIG_ROOT if root is None else Path(root).resolve()
-    package = root.parent
     policy_path = root.parent / "gate" / "policy.md"
-    entries = [(path.relative_to(package).as_posix(), path) for path in sorted(root.rglob("*")) if path.is_file()]
-    entries.append((policy_path.relative_to(package).as_posix(), policy_path))
-    return {relative: hashlib.sha256(path.read_bytes()).hexdigest() for relative, path in sorted(entries)}
+    entries = _config_files(root, policy_path)
+    return {relative: hashlib.sha256(path.read_bytes()).hexdigest() for relative, path in entries}
 
 
 @lru_cache(maxsize=1)

@@ -15,6 +15,7 @@ LLM 组件按栈装配的原因：`model.called` 观测视图带**本栈 writer*
 from __future__ import annotations
 
 import uuid
+import warnings
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -161,7 +162,12 @@ class App:
                     from .agent.llm_planner import LLMPlanner
 
                     planner = LLMPlanner(observed("planner"), shared.registry, config=shared.config)
-                except ImportError:
+                except ImportError as exc:
+                    warnings.warn(
+                        f"llm_planner 导入失败，降级为 UnavailablePlanner: {exc}",
+                        RuntimeWarning,
+                        stacklevel=2,
+                    )
                     planner = UnavailablePlanner()
             if propose is None:
                 try:

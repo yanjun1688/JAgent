@@ -209,6 +209,25 @@ def _extract(result: Mapping[str, Any]) -> tuple[bool, Any, str | None, str]:
 # --------------------------------------------------------------------------- #
 # 注册
 # --------------------------------------------------------------------------- #
+_READ_HINTS = ("read", "get", "list", "query", "echo", "fetch", "search", "describe", "status")
+_WRITE_HINTS = ("write", "create", "update", "delete", "remove", "set", "post", "put", "send", "exec", "run")
+
+
+def _tool_capability(tool: Mapping[str, Any]) -> tuple[SideEffect, Idempotency, bool]:
+    """deny-first：未声明能力的工具按最坏处理，不信任 MCP 元数据（RVW-04）。"""
+    raw_side = tool.get("sideEffect")
+    if isinstance(raw_side, str) and raw_side in {s.value for s in SideEffect}:
+        side = SideEffect(raw_side)
+    else:
+        text = f"{tool.get('name') or ''} {tool.get('description') or ''}".lower()
+        read_like = any(word in text for word in _READ_HINTS)
+        write_like = any(word in text for word in _WRITE_HINTS)
+        side = SideEffect.NONE if read_like and not write_like else SideEffect.IRREVERSIBLE
+    readonly = side is SideEffect.NONE
+    idempotency = Idempotency.NATURAL if readonly else Idempotency.NONE
+    return side, idempotency, readonly
+
+
 def _build_tool(client: MCPClient, server_name: str, tool: Mapping[str, Any]) -> tuple[ToolSpec, ToolFn]:
     raw_name = str(tool.get("name") or "")
     if not raw_name:
@@ -218,13 +237,13 @@ def _build_tool(client: MCPClient, server_name: str, tool: Mapping[str, Any]) ->
     if not isinstance(schema, dict) or not schema:
         schema = {"type": "object", "properties": {}}
 
+    side, idempotency, readonly = _tool_capability(tool)
     spec = ToolSpec(
         name=qualified,
         version=str(tool.get("version") or "1"),
         args_schema=schema,
-        # MCP 的行情/资料查询都是只读、天然幂等。
-        side_effect=SideEffect.NONE,
-        idempotency=Idempotency.NATURAL,
+        side_effect=side,
+        idempotency=idempotency,
         error_codes=(
             "timeout",
             "rate_limited",
@@ -234,7 +253,7 @@ def _build_tool(client: MCPClient, server_name: str, tool: Mapping[str, Any]) ->
             "tool_exception",
         ),
         timeout_s=60.0,
-        readonly=True,
+        readonly=readonly,
         description=str(tool.get("description") or raw_name),
         # 载荷统一放在 `data` 观测里，断言可以引用 `data`。
         observations=("ok", "data"),

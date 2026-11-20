@@ -25,7 +25,7 @@ from .audit import run_verification
 from .contracts import Event, EventType, RunStatus
 from .grounding import CHECK_NUMBERS, number_claims
 from .harness.fold import fold
-from .metrics import run_metrics, session_metrics
+from .metrics import active_wall_s, run_metrics, session_metrics
 
 #: 任务集 schema 版本；不匹配即拒跑。
 EVAL_SCHEMA = "eval.tasks.v1"
@@ -476,7 +476,7 @@ def _four_dim(
     token 归属会话级（D-031 边界：调用多发生在 run 边界外），attempt 级
     成本以本 attempt 会话聚合为准；wall_s 取 attempt 事件流跨度。
     """
-    wall = (events[-1].at - events[0].at) if events else 0.0
+    wall = active_wall_s(events)
     return {
         "tokens_in": int(session["tokens_in"]),
         "tokens_out": int(session["tokens_out"]),
@@ -615,7 +615,12 @@ def _check_advice_delivered(ctx: _Attempt, check: CheckDef) -> CheckResult:
     citations = len((payload.get("evidence") or {}).get("citations") or [])
     observed = {
         "mode": payload.get("mode"),
-        "fallback": (payload.get("fallback") or {}).get("bool"),
+        # report 模式的真值在 delivery.fallback；顶层 fallback 只作兼容回落（RVW-20）。
+        "fallback": (
+            ((payload.get("delivery") or {}).get("fallback") or {}).get("bool")
+            if (payload.get("delivery") or {}).get("fallback") is not None
+            else (payload.get("fallback") or {}).get("bool")
+        ),
         "partial": payload.get("partial"),
         "citations": citations,
     }

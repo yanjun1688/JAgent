@@ -27,8 +27,11 @@ SCHEMA_VERSION = 1
 def _normalize(value: Any) -> Any:
     if isinstance(value, bool):  # bool 是 int 的子类，必须先判
         return value
-    if isinstance(value, (int, float)):
-        return float(value)
+    if isinstance(value, int):
+        # 转成 float 会在 2^53 以上丢失精度，让两笔不同的大整数金额得到同一摘要（RVW-24/25）。
+        return value
+    if isinstance(value, float):
+        return value
     if isinstance(value, str) or value is None:
         return value
     if isinstance(value, dict):
@@ -702,6 +705,12 @@ class Result:
     remaining_plan: tuple[str, ...] = ()
     budget_used: dict[str, float] = field(default_factory=dict)
     generated_by: str = "template"
+
+
+def is_legal_transition(payload: dict[str, Any]) -> bool:
+    """`illegal=True` 的状态转移是「被拒的事实」，不得被投影当成真实终态（RVW-33/34）。"""
+
+    return not bool(payload.get("illegal"))
 
 
 def result_from_dict(data: dict[str, Any]) -> Result:

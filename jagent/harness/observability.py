@@ -9,6 +9,7 @@ wiring 给每个组件发一个带 purpose 标签的视图，``ModelPort`` 签�
 from __future__ import annotations
 
 import logging
+import re
 import time
 from typing import Any, cast
 
@@ -16,6 +17,15 @@ from ..contracts import EventType
 from ..logsupport import blocks, event, warn
 
 logger = logging.getLogger(__name__)
+
+_SECRET_ASSIGNMENT = re.compile(r"(?i)\b(key|token|secret|password)\s*[=:]\s*\S+")
+_SECRET_BEARER = re.compile(r"\bsk-[A-Za-z0-9_-]{8,}")
+
+
+def redact(text: str) -> str:
+    """落盘前脱敏：产物库是永久存储，密钥不能跟着 prompt/reply 进去（RVW-45）。"""
+
+    return _SECRET_BEARER.sub("<redacted>", _SECRET_ASSIGNMENT.sub(r"\1=<redacted>", text))
 
 
 class ObservationModel:
@@ -104,4 +114,4 @@ class ObservationModel:
     def _store(self, text: str) -> str | None:
         if self._artifacts is None or not text:
             return None
-        return cast(str, self._artifacts.put_text(text).artifact_id)
+        return cast(str, self._artifacts.put_text(redact(text)).artifact_id)

@@ -19,7 +19,24 @@ from __future__ import annotations
 from collections.abc import Iterable
 from typing import Any
 
-from .contracts import Event, EventType, RunStatus
+from .contracts import Event, EventType, RunStatus, is_legal_transition
+
+
+def active_wall_s(events: list[Event]) -> float:
+    """本轮活跃墙钟：最近一次 RUN_RESUMED 到末事件，没有恢复时用整段跨度（RVW-44）。
+
+    人工挂起期间不算执行时间；之前各轮的执行时间已由 `run.budget["wall_s"]`
+    跨 drive 累计（RVW-28），所以这里只报当前这一轮。评估体系的四维指标与
+    `run_metrics` 共用这一个口径，避免 `budget_within(wall_s=...)` 与审计分叉。
+    """
+
+    if not events:
+        return 0.0
+    start = events[0].at
+    for event in events:
+        if event.type is EventType.RUN_RESUMED:
+            start = event.at
+    return max(events[-1].at - start, 0.0)
 
 
 def session_metrics(events: Iterable[Event]) -> dict[str, Any]:  # noqa: C901 - 预存复杂度热点（架构审计 §3 P1-1 God Object），待专项重构；门禁仍拦截新增热点
@@ -150,7 +167,7 @@ def run_metrics(events: Iterable[Event], run_id: str) -> dict[str, Any]:
             fail_reason = str(event.payload.get("reason") or "")
         elif kind is EventType.RUN_CANCELLED:
             verdict = RunStatus.CANCELLED
-        elif kind is EventType.STEP_STATE_CHANGED:
+        elif kind is EventType.STEP_STATE_CHANGED and is_legal_transition(event.payload):
             to = str(event.payload.get("to") or "")
             steps[to] = steps.get(to, 0) + 1
         elif kind is EventType.STEP_INVALIDATED:
@@ -159,8 +176,6 @@ def run_metrics(events: Iterable[Event], run_id: str) -> dict[str, Any]:
             kind_name = str(event.payload.get("kind") or "")
             budget[kind_name] = budget.get(kind_name, 0.0) + float(event.payload.get("delta") or 0.0)
 
-    started_at = in_run[0].at
-    ended_at = in_run[-1].at
     return {
         "run_id": run_id,
         "verdict": verdict,
@@ -168,6 +183,6 @@ def run_metrics(events: Iterable[Event], run_id: str) -> dict[str, Any]:
         "steps": steps,
         "budget": budget,
         "invalidations": invalidated,
-        "wall_s": round(max(ended_at - started_at, 0.0), 3),
+        "wall_s": round(active_wall_s(in_run), 3),
         "events": len(in_run),
     }

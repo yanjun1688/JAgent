@@ -13,7 +13,7 @@ from __future__ import annotations
 from collections.abc import Iterable
 from typing import Any
 
-from .contracts import Event, EventType, RunStatus, StepStatus, plan_from_dict
+from .contracts import Event, EventType, RunStatus, StepStatus, is_legal_transition, plan_from_dict
 
 _REQUIRED_STATUSES = (StepStatus.PASSED, StepStatus.SKIPPED)
 
@@ -24,7 +24,7 @@ def run_verification(events: Iterable[Event], run_id: str) -> dict[str, Any]:  #
     - ``claimed``：run 级事件的结论（completed / failed / cancelled + 原因）；
     - ``steps``：每步的工具、参数、观测、断言逐条结果、最终状态、尝试次数、
       是否被失效过——「完成了」的每一条证据都在这里；
-    - ``model_calls``：本次会话的全部模型调用（purpose / token / 耗时）；
+    - ``model_calls``：本次 run 的模型调用（purpose / token / 耗时）；
     - ``consistent`` / ``problems``：声称与证据的对账结论——completed 必须所有
       必需步骤 passed 且断言通过；failed 必须有可追溯的失败原因。
     """
@@ -82,11 +82,12 @@ def run_verification(events: Iterable[Event], run_id: str) -> dict[str, Any]:  #
             }
         elif kind is EventType.STEP_INVALIDATED and event.run_id == run_id:
             invalidated.append({"step_id": payload.get("step_id"), "reason": payload.get("reason")})
-        elif kind is EventType.MODEL_CALLED:
+        elif kind is EventType.MODEL_CALLED and event.run_id == run_id:
             model_calls.append(dict(payload))
 
     plan_steps = {
-        step.id: {"tool": step.tool, "args": dict(step.args or {})} for step in (plan.steps if plan is not None else ())
+        step.id: {"tool": step.tool, "args": dict(step.args or {}), "required": step.required}
+        for step in (plan.steps if plan is not None else ())
     }
 
     steps: list[dict[str, Any]] = []
@@ -94,7 +95,11 @@ def run_verification(events: Iterable[Event], run_id: str) -> dict[str, Any]:  #
     for step_id, meta in plan_steps.items():
         status: str = StepStatus.PENDING
         for event in in_run:
-            if event.type is EventType.STEP_STATE_CHANGED and event.payload.get("step_id") == step_id:
+            if (
+                event.type is EventType.STEP_STATE_CHANGED
+                and event.payload.get("step_id") == step_id
+                and is_legal_transition(event.payload)
+            ):
                 status = str(event.payload.get("to") or status)
         entry = {
             "step_id": step_id,
@@ -110,8 +115,11 @@ def run_verification(events: Iterable[Event], run_id: str) -> dict[str, Any]:  #
             "invalidated": any(i.get("step_id") == step_id for i in invalidated),
         }
         steps.append(entry)
-        if claimed_verdict == RunStatus.COMPLETED and status not in _REQUIRED_STATUSES:
-            problems.append(f"声称 completed 但步骤 {step_id} 终态是 {status!r}")
+        if claimed_verdict == RunStatus.COMPLETED:
+            # 非必需步骤被合法跳过不构成矛盾；必需步骤 skipped 必须报问题（RVW-35）。
+            skipped_required = status == StepStatus.SKIPPED and meta.get("required", True)
+            if status not in _REQUIRED_STATUSES or skipped_required:
+                problems.append(f"声称 completed 但步骤 {step_id} 终态是 {status!r}")
         if claimed_verdict == "completed" and entry["verified"] != "pass":
             problems.append(f"声称 completed 但步骤 {step_id} 断言结果缺失或未通过")
 

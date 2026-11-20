@@ -83,7 +83,6 @@ _ALLOWED_NODES: frozenset[type[ast.AST]] = frozenset(
         # binop 的算子节点
         ast.Add,
         ast.Sub,
-        ast.Mult,
         ast.Div,
     }
 )

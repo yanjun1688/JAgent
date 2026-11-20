@@ -10,7 +10,6 @@ from __future__ import annotations
 from jagent.app.runner import RunnerDeps
 from pathlib import Path
 
-import pytest
 
 from jagent.app.runner import Runner
 from jagent.contracts import Budget, EventType, Plan, Step
@@ -49,10 +48,6 @@ def _runner(harness) -> Runner:
 # --------------------------------------------------------------------------- #
 
 
-@pytest.mark.known_bug(
-    id="RVW-15",
-    reason="API 的 decision/cancel 调 app_obj.session（默认 s_main），不是 run 所属会话，事件被打上错误的 session_id",
-)
 def test_cancel_of_another_sessions_run_keeps_the_owner_session_id(tmp_path: Path) -> None:
     root = tmp_path / "app"
     root.mkdir(parents=True, exist_ok=True)
@@ -85,10 +80,6 @@ def test_cancel_of_another_sessions_run_keeps_the_owner_session_id(tmp_path: Pat
 # --------------------------------------------------------------------------- #
 
 
-@pytest.mark.known_bug(
-    id="RVW-16",
-    reason="Session.resume_run 先 pop _pending_turns 再 resolve；resolve=False（过期/重复 token）时不回滚，上下文永久丢失",
-)
 def test_failed_resolution_preserves_resume_context(tmp_path: Path, monkeypatch) -> None:
     root = tmp_path / "app"
     root.mkdir(parents=True, exist_ok=True)
@@ -116,10 +107,6 @@ def test_failed_resolution_preserves_resume_context(tmp_path: Path, monkeypatch)
 # --------------------------------------------------------------------------- #
 
 
-@pytest.mark.known_bug(
-    id="RVW-17",
-    reason="Runner 把被人工拒绝的非必需步骤剪枝为 skipped，但 _finish/_next_step 只认 passed，run 反而 failed",
-)
 def test_run_completes_when_only_a_non_required_step_was_skipped(harness) -> None:
     start_run(harness.writer, "r_skip")
     plan = Plan(

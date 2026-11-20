@@ -12,6 +12,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any
 
@@ -83,6 +84,27 @@ def deterministic_nonce(payload: str, length: int = 8) -> str:
     """
 
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()[:length]
+
+
+def untrusted_block(title: str, lines: Sequence[str], *, tag: str, payload: str) -> list[str]:
+    """不可信文本块（历史 / 记忆等）：确定性 nonce 围栏 + 数据声明（D-003）。
+
+    Router / Planner 这类每次必跑的入口过去把 turns/memory 裸拼成 `- ` 行，
+    与证据/建议/修复侧的围栏口径不一致（RVW-46a/b）。各站点只提供数据与
+    nonce 载荷，围栏的唯一实现仍在本模块。
+    """
+
+    fence = make_fence(tag, deterministic_nonce(payload))
+    body = fence.escape("\n".join(lines))
+    return [
+        "",
+        title,
+        DECLARATION,
+        FENCE_RULE,
+        fence.open,
+        fence.data_lines(body),
+        fence.close,
+    ]
 
 
 def clip(text: Any, limit: int, *, marker: str = TRUNCATED) -> str:
