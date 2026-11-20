@@ -15,6 +15,7 @@
 
 from __future__ import annotations
 
+from jagent.wiring import BuildOptions
 from jagent.contracts import IntentDecision, IntentType, ReplyDraft
 from jagent.wiring import build_app
 from tests.support import DraftPlanner
@@ -47,8 +48,8 @@ def test_router_sees_real_conversation_history(tmp_path) -> None:
     router = RecordingRouter(_decision())
     app = build_app(
         tmp_path,
-        planner=DraftPlanner([ReplyDraft("好的，记住了你的偏好。"), ReplyDraft("这次先不记。")]),
-        router=router,
+        options=BuildOptions(planner=DraftPlanner([ReplyDraft("好的，记住了你的偏好。"), ReplyDraft("这次先不记。")]),
+        router=router),
     )
 
     app.session.handle_turn("我叫张三，做保守投资的。")
@@ -70,7 +71,7 @@ def test_old_turns_collapse_into_a_count_line(tmp_path) -> None:
     计数行不编造内容。"""
     router = RecordingRouter(_decision())
     drafts = [ReplyDraft(f"回复 {i}") for i in range(12)]
-    app = build_app(tmp_path, planner=DraftPlanner(drafts), router=router)
+    app = build_app(tmp_path, options=BuildOptions(planner=DraftPlanner(drafts), router=router))
 
     for i in range(6):
         app.session.handle_turn(f"第 {i} 轮的消息")

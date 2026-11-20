@@ -48,8 +48,9 @@ import ast
 import json
 import re
 from collections.abc import Sequence
+from dataclasses import dataclass
 from datetime import datetime
-from typing import Any
+from typing import Any, cast
 
 from ..config import Config, load_config
 from ..contracts import (
@@ -74,6 +75,7 @@ from ..contracts import (
     plan_to_dict,
 )
 from ..harness.plancheck import PlanIssue, check_plan, first_message
+from ..llm_text import parse_model_json_object
 from ..ports import ModelPort, ModelUnavailable
 
 #: 代码围栏的标记（解析用，不是 prompt）。
@@ -93,6 +95,28 @@ _MODES: dict[str, str] = {
     "advice": "advice",
     "memory": "entries",
 }
+
+
+@dataclass(frozen=True)
+class PromptContext:
+    """``_prompt`` 的 11 个参数分组（整洁度 Finding 5）。
+
+    只分组参数，prompt 内容一字不改：本对象在 ``draft()`` 组装一次，
+    ``_prompt`` 开头拆回局部变量，后续渲染逻辑与之前逐行相同。
+    """
+
+    decision: IntentDecision
+    slots: dict[str, Slot]
+    tools: list[dict[str, Any]]
+    text: str
+    replan_of: Plan | None
+    failure: dict[str, Any] | None
+    problems: list[str]
+    attempt: int
+    evidence: dict[str, Any] | None = None
+    turns: Sequence[str] = ()
+    memory: Sequence[str] = ()
+
 
 #: 长期记忆的合法类别（D-030：M5 四类全做）。
 _MEMORY_CATEGORIES = frozenset({"user", "feedback", "project", "reference"})
@@ -202,8 +226,10 @@ def _compact_tool(tool: dict[str, Any]) -> dict[str, Any]:
     23 个 MCP 工具带完整 JSON Schema 会把 prompt 撑到几十 KB，慢模型直接超时；
     这里只留：名字、参数名与类型、必填项、观测名、副作用、短描述。
     """
-    args = tool.get("args") if isinstance(tool.get("args"), dict) else {}
-    properties = args.get("properties") if isinstance(args.get("properties"), dict) else {}
+    raw_args = tool.get("args")
+    args: dict[str, Any] = raw_args if isinstance(raw_args, dict) else {}
+    raw_properties = args.get("properties")
+    properties: dict[str, Any] = raw_properties if isinstance(raw_properties, dict) else {}
 
     def _property(value: Any) -> Any:
         if not isinstance(value, dict):
@@ -222,9 +248,7 @@ def _compact_tool(tool: dict[str, Any]) -> dict[str, Any]:
         "name": tool.get("name"),
         "args": {
             "required": list(args.get("required") or []),
-            "properties": {
-                key: _property(value) for key, value in properties.items()
-            },
+            "properties": {key: _property(value) for key, value in properties.items()},
         },
         "observations": list(tool.get("observations") or []),
         "side_effect": tool.get("side_effect"),
@@ -284,10 +308,7 @@ class LLMPlanner:
         if len(tools) <= self._select_threshold or not (text or "").strip():
             return tools
 
-        catalog = "\n".join(
-            f"- {tool.get('name')}: {str(tool.get('description') or '')[:120]}"
-            for tool in tools
-        )
+        catalog = "\n".join(f"- {tool.get('name')}: {str(tool.get('description') or '')[:120]}" for tool in tools)
         prompt = f"用户请求：\n{(text or '').strip()[:1500]}\n\n工具目录：\n{catalog}\n\n只输出 JSON。"
         try:
             reply = self._model.complete(
@@ -309,20 +330,9 @@ class LLMPlanner:
         return chosen or tools
 
     def _parse_selection(self, raw: str) -> list[str]:
-        body = _strip_fence(raw)
-        if not body:
-            return []
         try:
-            data = json.loads(body)
-        except json.JSONDecodeError:
-            start, end = body.find("{"), body.rfind("}")
-            if start < 0 or end <= start:
-                return []
-            try:
-                data = json.loads(body[start : end + 1])
-            except json.JSONDecodeError:
-                return []
-        if not isinstance(data, dict):
+            data = parse_model_json_object(raw)
+        except ValueError:
             return []
         items = data.get("tools")
         if not isinstance(items, list):
@@ -340,9 +350,7 @@ class LLMPlanner:
         specs 以 registry 为准；测试/裁剪场景里 descriptor 可能还没进 registry，
         用 descriptor 的 `observations` 补一份只读视图，避免把"本次可见的工具"误判成未知工具。
         """
-        specs: dict[str, ToolSpec] = {
-            name: self._registry.get(name) for name in self._registry.names()
-        }
+        specs: dict[str, ToolSpec] = {name: self._registry.get(name) for name in self._registry.names()}
         for descriptor in descriptors:
             name = descriptor.get("name")
             if not name or name in specs:
@@ -355,7 +363,7 @@ class LLMPlanner:
             )
         return check_plan(plan, specs, max_steps=self._max_steps)
 
-    def plan(
+    def plan(  # noqa: C901 - 预存复杂度热点（架构审计 §3 P1-1 God Object），待专项重构；门禁仍拦截新增热点
         self,
         *,
         decision: IntentDecision,
@@ -388,17 +396,19 @@ class LLMPlanner:
         descriptors = _index(available)
         problems: list[str] = [f"{issue.code}: {issue.detail}" for issue in (feedback or ())]
         prompt = self._prompt(
-            decision=decision,
-            slots=slots,
-            tools=available,
-            text=text,
-            replan_of=replan_of,
-            failure=failure,
-            problems=problems,
-            attempt=attempt,
-            evidence=evidence,
-            turns=turns,
-            memory=memory,
+            ctx=PromptContext(
+                decision=decision,
+                slots=slots,
+                tools=available,
+                text=text,
+                replan_of=replan_of,
+                failure=failure,
+                problems=problems,
+                attempt=attempt,
+                evidence=evidence,
+                turns=turns,
+                memory=memory,
+            )
         )
         try:
             reply = self._model.complete(system=self._system, prompt=prompt, temperature=0.0)
@@ -413,9 +423,7 @@ class LLMPlanner:
         # 已有证据时只允许收尾（advice/reply）；再出 steps 就是没听约束，
         # 立刻失败，调用方会退回普通收尾。
         if evidence is not None and parsed[0] == "steps":
-            raise self._draft_error(
-                ["已有证据时只允许 advice/reply 模式，模型却输出了 steps"], raw
-            )
+            raise self._draft_error(["已有证据时只允许 advice/reply 模式，模型却输出了 steps"], raw)
 
         kind, payload = parsed
         if kind == "steps":
@@ -442,6 +450,7 @@ class LLMPlanner:
                 )
             return plan
 
+        draft: PlannerDraft | None
         if kind == "clarify":
             draft, problems = self._clarify_draft(payload)
         elif kind == "reply":
@@ -452,7 +461,7 @@ class LLMPlanner:
             draft, problems = self._advice_draft(payload)
         if problems:
             raise self._draft_error(problems, raw)
-        return draft
+        return cast(PlannerDraft, draft)
 
     @staticmethod
     def _outage(exc: ModelUnavailable) -> PlanDraftError:
@@ -489,9 +498,7 @@ class LLMPlanner:
         if mode is None and isinstance(data.get("steps"), list):
             mode = "steps"  # 兼容旧格式：只有 steps 数组也认
         if not isinstance(mode, str) or mode not in _MODES:
-            return None, [
-                f"mode 必须是 {'/'.join(sorted(_MODES))} 之一，实际 {mode!r}"
-            ]
+            return None, [f"mode 必须是 {'/'.join(sorted(_MODES))} 之一，实际 {mode!r}"]
 
         payload = data.get(_MODES[mode])
         if mode == "steps":
@@ -523,7 +530,7 @@ class LLMPlanner:
         problems: list[str] = []
         if len(steps) > self._max_steps:
             problems.append(f"步数 {len(steps)} 超过上限 {self._max_steps}")
-        single = bool(getattr(decision, "single_step", False))
+        single = decision.single_step
         if single and len(steps) != 1:
             problems.append(f"这是单步意图，只能输出 1 步，实际 {len(steps)} 步")
 
@@ -561,9 +568,7 @@ class LLMPlanner:
             raw_slot = item.get("slot")
             slot = raw_slot.strip() if isinstance(raw_slot, str) else ""
             if not slot or not _SLOT_NAME.match(slot):
-                problems.append(
-                    f"questions[{index}].slot 必须匹配 [A-Za-z_][A-Za-z0-9_]{{0,63}}，实际 {raw_slot!r}"
-                )
+                problems.append(f"questions[{index}].slot 必须匹配 [A-Za-z_][A-Za-z0-9_]{{0,63}}，实际 {raw_slot!r}")
                 continue
             if slot in seen:
                 problems.append(f"questions[{index}].slot 重复：{slot!r}")
@@ -616,9 +621,7 @@ class LLMPlanner:
             category = str(item.get("category") or "").strip()
             content = str(item.get("content") or "").strip()
             if category not in _MEMORY_CATEGORIES:
-                problems.append(
-                    f"category 必须是 {'/'.join(sorted(_MEMORY_CATEGORIES))} 之一，实际 {category!r}"
-                )
+                problems.append(f"category 必须是 {'/'.join(sorted(_MEMORY_CATEGORIES))} 之一，实际 {category!r}")
                 continue
             if not content:
                 problems.append("content 不能为空")
@@ -639,9 +642,7 @@ class LLMPlanner:
             raw = payload.get(key, [])
             if not isinstance(raw, list):
                 return None
-            return tuple(
-                str(item).strip() for item in raw if isinstance(item, str) and item.strip()
-            )
+            return tuple(str(item).strip() for item in raw if isinstance(item, str) and item.strip())
 
         raw_body = payload.get("body")
         body = raw_body.strip() if isinstance(raw_body, str) else ""
@@ -654,9 +655,7 @@ class LLMPlanner:
         risks = _strs("risks")
         framework = _strs("framework")
         sources = _strs("sources")
-        for name, value in (
-            ("info", info), ("risks", risks), ("framework", framework), ("sources", sources)
-        ):
+        for name, value in (("info", info), ("risks", risks), ("framework", framework), ("sources", sources)):
             if value is None:
                 problems.append(f"advice.{name} 必须是字符串数组")
 
@@ -679,7 +678,7 @@ class LLMPlanner:
             [],
         )
 
-    def _step(
+    def _step(  # noqa: C901 - 预存复杂度热点（架构审计 §3 P1-1 God Object），待专项重构；门禁仍拦截新增热点
         self,
         index: int,
         item: Any,
@@ -733,9 +732,7 @@ class LLMPlanner:
 
         on_fail = item.get("on_fail", OnFail.REPAIR.value)
         if not isinstance(on_fail, str) or on_fail not in _ON_FAIL:
-            problems.append(
-                f"{name}.on_fail 必须是 {'/'.join(sorted(_ON_FAIL))} 之一，实际 {on_fail!r}"
-            )
+            problems.append(f"{name}.on_fail 必须是 {'/'.join(sorted(_ON_FAIL))} 之一，实际 {on_fail!r}")
             on_fail = OnFail.REPAIR.value
 
         gated = item.get("gated", False)
@@ -766,10 +763,7 @@ class LLMPlanner:
         descriptor: dict[str, Any] | None,
     ) -> tuple[str, list[str], list[str]]:
         if not isinstance(raw, dict):
-            return "", [], [
-                f"{name} 缺少 verify：每一步都必须有 "
-                '{"expr": "...", "needs": ["..."]}'
-            ]
+            return "", [], [f'{name} 缺少 verify：每一步都必须有 {{"expr": "...", "needs": ["..."]}}']
 
         problems: list[str] = []
         expr = raw.get("expr")
@@ -819,9 +813,7 @@ class LLMPlanner:
                     problems.append(f"step {record['id']!r}.depends_on 不能依赖自己")
                     broken = True
                 elif dep not in by_id:
-                    problems.append(
-                        f"step {record['id']!r}.depends_on 指向不存在的 step {dep!r}"
-                    )
+                    problems.append(f"step {record['id']!r}.depends_on 指向不存在的 step {dep!r}")
                     broken = True
         if broken:
             return problems
@@ -834,10 +826,7 @@ class LLMPlanner:
         for record in records:
             for dep in record["depends_on"]:
                 if position[dep] >= position[record["id"]]:
-                    problems.append(
-                        f"step {record['id']!r}.depends_on 引用了 {dep!r}，"
-                        "但依赖只能指向前面已声明的 step"
-                    )
+                    problems.append(f"step {record['id']!r}.depends_on 引用了 {dep!r}，但依赖只能指向前面已声明的 step")
         return problems
 
     @staticmethod
@@ -930,27 +919,17 @@ class LLMPlanner:
     # prompt
     # ------------------------------------------------------------------ #
 
-    def _prompt(
-        self,
-        *,
-        decision: IntentDecision,
-        slots: dict[str, Slot],
-        tools: list[dict[str, Any]],
-        text: str,
-        replan_of: Plan | None,
-        failure: dict[str, Any] | None,
-        problems: list[str],
-        attempt: int,
-        evidence: dict[str, Any] | None = None,
-        turns: Sequence[str] = (),
-        memory: Sequence[str] = (),
-    ) -> str:
-        single = bool(getattr(decision, "single_step", False))
-        kind = getattr(decision, "type", "")
-        kind_value = getattr(kind, "value", kind)
-        confidence = _as_float(getattr(decision, "confidence", 0.0))
-        target = getattr(decision, "target_tool", None)
-        reason = getattr(decision, "reason", "") or ""
+    def _prompt(self, *, ctx: PromptContext) -> str:
+        # 拆回局部变量：下面的渲染逻辑保持不变，prompt 内容一字不改。
+        decision, slots, tools, text = ctx.decision, ctx.slots, ctx.tools, ctx.text
+        replan_of, failure, problems = ctx.replan_of, ctx.failure, ctx.problems
+        attempt, evidence, turns, memory = ctx.attempt, ctx.evidence, ctx.turns, ctx.memory
+
+        single = decision.single_step
+        kind_value = decision.type.value
+        confidence = _as_float(decision.confidence)
+        target = decision.target_tool
+        reason = decision.reason or ""
         slot_map = {
             name: {
                 "value": getattr(slot, "value", slot),
@@ -973,10 +952,7 @@ class LLMPlanner:
             f"- 路由理由：{reason or '（无）'}",
             "",
             "## 近期对话（按时间序；只用于理解上下文，缺失判断由本地完成）",
-            *(
-                [f"- {turn}" for turn in list(turns)[-6:]]
-                or ["-（无，这是第一轮）"]
-            ),
+            *([f"- {turn}" for turn in list(turns)[-6:]] or ["-（无，这是第一轮）"]),
             "",
             *(
                 [
@@ -1002,7 +978,7 @@ class LLMPlanner:
             "（needs ⊆ observations）。不要写函数名，也不要自造观测名；"
             "工具没声明的名字会被本地校验直接拒绝。",
             "2b. 观测的类型（写断言必须类型正确，否则断言会假失败）："
-            "`ok` 是布尔（写 `ok` 或 `ok == true`，**不要写 `ok == \"ok\"`**）；"
+            '`ok` 是布尔（写 `ok` 或 `ok == true`，**不要写 `ok == "ok"`**）；'
             "`content` / `stdout` / `stderr` 是字符串（写 `len(content) > 0` 这类）；"
             "`entries` 是数组（写 `len(entries) > 0`）；"
             "`exit_code` 是整数或 null（写 `exit_code == 0`）；"
@@ -1017,7 +993,7 @@ class LLMPlanner:
             "8. side_effect=irreversible 的工具必须 gated=true；这条由本地强制，写 false 也会被改成 true。",
             "9. args 必须是 JSON 对象（dict），按工具 args 的 schema 填。",
             '10. 用户最终要建议时，steps 顶层加 "then":"advice"；系统会基于取数结果再给建议。',
-            '11. 引用前一步的结果用 `{{step_id.路径}}`，例如 `{{step_1.data.item.0.thscode}}`；'
+            "11. 引用前一步的结果用 `{{step_id.路径}}`，例如 `{{step_1.data.item.0.thscode}}`；"
             "执行器会替换成真实值，取不到就判这一步失败。MCP 工具的载荷在 `data` 下，"
             "不要引用没出现过的字段。",
         ]
@@ -1031,8 +1007,7 @@ class LLMPlanner:
                     "",
                     "已有证据时**只输出 advice 或 reply 模式**，不要再输出 steps、也不要再要求取数：",
                     "- 用户要的是判断/建议 → advice（必须基于证据里的事实，证据里没有的数字不要写）；",
-                    "- 用户只是要查询/操作的结果 → reply：用几段话总结执行结果，"
-                    "引用证据里的关键数字和状态，不要编造。",
+                    "- 用户只是要查询/操作的结果 → reply：用几段话总结执行结果，引用证据里的关键数字和状态，不要编造。",
                 ]
             )
 

@@ -20,7 +20,7 @@ import uuid
 from dataclasses import dataclass, replace
 from datetime import date
 from pathlib import Path
-from typing import Any, Sequence
+from typing import Any, Sequence, cast
 
 from .. import logsupport
 from ..agent.delivery import DEFAULT_DISCLAIMER, fallback, render
@@ -45,29 +45,31 @@ from ..contracts import (
     Regime,
     ReplyDraft,
     Result,
+    RunStateError,
+    RunStatus,
+    StepStatus,
     digest_of,
     plan_to_dict,
 )
 from ..evidence import missing
-from ..gate.rules import AdviceGate, scan_reply
+from ..gate.rules import scan_reply
 from ..grounding import CHECK_CITATIONS, CHECK_DIRECTIVES
-from ..harness.fold import World
+from ..harness.fold import RunState, SessionState, World
 from ..harness.human import HumanCenter
 from ..harness.plancheck import PlanIssue, first_message
 from ..harness.writer import Writer
+from ..ports import AdviceGatePort
 from .report_delivery import build_run_delivery, delivery_dict
 from .runner import Runner
 
 PATH_SLOT = "__path__"
 
 _NO_MODEL_PLAN_TEXT = (
-    "这台服务现在没接模型，我拆不了可执行的计划。"
-    "配置 LLM_BASE_URL / LLM_API_KEY / LLM_MODEL_NAME 之后我再试。"
+    "这台服务现在没接模型，我拆不了可执行的计划。配置 LLM_BASE_URL / LLM_API_KEY / LLM_MODEL_NAME 之后我再试。"
 )
 
 _NO_MODEL_ADVICE_TEXT = (
-    "判断类的建议需要接模型才能给，这台服务现在没接模型。"
-    "配置 LLM_BASE_URL / LLM_API_KEY / LLM_MODEL_NAME 之后我再试。"
+    "判断类的建议需要接模型才能给，这台服务现在没接模型。配置 LLM_BASE_URL / LLM_API_KEY / LLM_MODEL_NAME 之后我再试。"
 )
 
 #: 模型层故障（配额耗尽 / 网络 / 鉴权）：不是计划质量问题，要说清是环境问题。
@@ -85,7 +87,7 @@ _UNSEMANTIC_MARK = "（未经语义评审）"
 
 @dataclass
 class TurnOutcome:
-    status: str                       # answered | needs_input | waiting_human
+    status: str  # answered | needs_input | waiting_human
     text: str = ""
     question: Question | None = None
     run_id: str | None = None
@@ -96,57 +98,70 @@ class TurnOutcome:
     delivery: Delivery | None = None
 
 
+@dataclass(frozen=True)
+class SessionDeps:
+    """Session 的依赖集合（整洁度 Finding 5）。
+
+    原来是 ``Session.__init__`` 的 15 个关键字参数；这里只把它们分组，
+    字段赋值与对象图不变。装配处组装一次，Session 本身不再记参数顺序。
+    """
+
+    writer: Writer
+    router: Any
+    gate: AdviceGatePort
+    planner: Any
+    runner: Runner
+    human: HumanCenter
+    budget: Budget
+    propose: Any | None = None
+    artifacts: Any | None = None
+    registry: Any | None = None
+    summarizer: Any | None = None
+
+
+@dataclass(frozen=True)
+class SessionIdentity:
+    """Session 的身份与路径（与依赖分开，便于复用同一组 deps 起多个对话）。"""
+
+    workspace: Path
+    session_id: str | None = None
+    root: Path | None = None
+
+
 class Session:
-    def __init__(
-        self,
-        *,
-        writer: Writer,
-        router: Any,
-        gate: AdviceGate,
-        planner: Any,
-        runner: Runner,
-        human: HumanCenter,
-        budget: Budget,
-        workspace: Path,
-        registry: Any = None,
-        fallback_router: Any = None,
-        session_id: str | None = None,
-        artifacts: Any = None,
-        propose: Any = None,
-        root: Path | None = None,
-        summarizer: Any = None,
-    ) -> None:
-        self.writer = writer
-        self.router = router
-        self.gate = gate
-        self.planner = planner
-        self.propose = propose
-        self.runner = runner
-        self.human = human
-        self.budget = budget
-        self.workspace = workspace
-        self.registry = registry
-        self.artifacts = artifacts
+    def __init__(self, *, deps: SessionDeps, identity: SessionIdentity, fallback_router: Any = None) -> None:
+        self.writer = deps.writer
+        self.router = deps.router
+        self.gate = deps.gate
+        self.planner = deps.planner
+        self.propose = deps.propose
+        self.runner = deps.runner
+        self.human = deps.human
+        self.budget = deps.budget
+        self.workspace = identity.workspace
+        self.registry = deps.registry
+        self.artifacts = deps.artifacts
         #: run 收尾复述（D-042 / I8）：终态之后才调用，模型不进终态事务。
-        self.summarizer = summarizer
+        self.summarizer = deps.summarizer
         #: 应用数据根（D-030 L2）：memory.md 写在 `<root>/memory/`，不是任务
         #: workspace（那会被清空/替换）；None = 记忆落盘不可用（只起草不持久）。
-        self.root = Path(root) if root is not None else None
-        self.session_id = session_id or ("s_" + uuid.uuid4().hex[:8])
+        self.root = Path(identity.root) if identity.root is not None else None
+        self.session_id = identity.session_id or ("s_" + uuid.uuid4().hex[:8])
         self._pending: Question | None = None
         #: 因人工确认挂起的 turn 上下文（run_id -> decision/text）：恢复后还要合成建议。
         self._pending_turns: dict[str, tuple[IntentDecision, str]] = {}
-        #: 上一轮被合规校验拦下的违规码。必须原样回传给 Propose，否则"打回重问"
-        #: 只会得到和上一轮逐字相同的建议，三振后落兜底（红队/审计 G-03）。
-        self._violations: tuple[Any, ...] = ()
-        #: 用户在被拦后选择"只看框架"，本轮强制 framework_only。
-        self._force_framework = False
         #: 模型路由挂了（confidence=0 的 fallback）就退回确定性兜底：不猜意图，
         #: 直接问用户「要建议还是要执行」。降级要在事件的 reason 里留痕。
         self.fallback_router = fallback_router or AskRouter()
         #: planner 问过的动态槽位名。用户的回答只允许写进这些槽
         #: （RT-H2 的防污染性质：白名单由 planner 现场声明，不由静态词表守）。
         self._dynamic_slots: set[str] = set()
+
+    @property
+    def pending_question(self) -> Question | None:
+        """当前挂起的澄清问题（只读投影；消费者不再 getattr 私有属性）。"""
+
+        return self._pending
 
     @property
     def _draft_capable(self) -> bool:
@@ -158,7 +173,7 @@ class Session:
         return self.writer.world
 
     @property
-    def state(self):
+    def state(self) -> SessionState:
         return self.world.session(self.session_id)
 
     # ------------------------------------------------------------------ turn --
@@ -181,11 +196,8 @@ class Session:
                 return self._cancel_memory()
 
         path_answer = answers.pop(PATH_SLOT, None)
-        # 被拦后的回答不是槽位，而是"要不要降级成只看框架"。若把它当未知槽位丢掉，
-        # 打回重问就等于空转（审计 G-03）。
-        violation_answer = answers.pop("__violation__", None)
-        if violation_answer is not None:
-            self._force_framework = "框架" in str(violation_answer)
+        # 被拦后的回答不是槽位；先摘掉它，免得当未知槽位污染账本（审计 G-03）。
+        answers.pop("__violation__", None)
         # 未知槽位名一律忽略，否则可以跨 turn 污染槽位账本（红队 RT-H2）。
         # 白名单 = planner 本会话澄清时问过的动态槽位（域知识不写死在词表里）
         # ∪ 事件日志里持久化的历史白名单（BUG2-04：重启后内存是空的）。
@@ -199,7 +211,10 @@ class Session:
         if path_answer is not None:
             intent = IntentType.ADVISE if "建议" in path_answer else IntentType.EXECUTE
             decision = IntentDecision(
-                type=intent, confidence=0.9, missing_params=(), reason="path_choice",
+                type=intent,
+                confidence=0.9,
+                missing_params=(),
+                reason="path_choice",
             )
             self.writer.emit(EventType.INTENT_CONFIRMED, {"type": intent.value, "via": "path_choice"})
         else:
@@ -218,9 +233,7 @@ class Session:
                     turns=self._history_lines(),
                     memory=self._memory_lines(),
                 )
-                decision = replace(
-                    rule_decision, reason=f"router_degraded_to_rules:{decision.reason}"
-                )
+                decision = replace(rule_decision, reason=f"router_degraded_to_rules:{decision.reason}")
 
         self.writer.emit(
             EventType.INTENT_ROUTED,
@@ -234,20 +247,20 @@ class Session:
             },
         )
         logsupport.event(
-            "route", session=self.session_id, intent=decision.type.value,
-            single_step=decision.single_step, conf=decision.confidence,
-            reason=decision.reason, missing=list(decision.missing_params),
+            "route",
+            session=self.session_id,
+            intent=decision.type.value,
+            single_step=decision.single_step,
+            conf=decision.confidence,
+            reason=decision.reason,
+            missing=list(decision.missing_params),
         )
 
         # 置信度不够：先问「要建议还是要执行」，不猜。
         # 这道闸只服务降级装配（UnavailablePlanner）：draft_capable 的 planner
         # 自己用 mode 决定路径（steps/clarify/advice/reply 本来就是路径），
         # 再问一遍只会白白多一轮。
-        if (
-            path_answer is None
-            and decision.needs_path_choice
-            and not self._draft_capable
-        ):
+        if path_answer is None and decision.needs_path_choice and not self._draft_capable:
             question = self._ask_path_choice()
             return self._needs_input(question, decision)
 
@@ -262,13 +275,17 @@ class Session:
         return self._execute(decision, text)
 
     # -------------------------------------------------------------- 执行路径 --
-    def _execute(self, decision: IntentDecision, text: str) -> TurnOutcome:
+    def _execute(self, decision: IntentDecision, text: str) -> TurnOutcome:  # noqa: C901 - 预存复杂度热点（架构审计 §3 P1-1 God Object），待专项重构；门禁仍拦截新增热点
         tools = self.registry.descriptors() if self.registry is not None else []
         if not self._draft_capable:
             try:
                 draft = self.planner.plan(
-                    decision=decision, slots=self.state.slots, tools=tools, text=text,
-                    turns=self._history_lines(), memory=self._memory_lines(),
+                    decision=decision,
+                    slots=self.state.slots,
+                    tools=tools,
+                    text=text,
+                    turns=self._history_lines(),
+                    memory=self._memory_lines(),
                 )
             except Exception as exc:  # 规划失败要给用户一句人话，不能抛 500
                 return self._planning_failure(exc, decision, attempt=1)
@@ -277,7 +294,7 @@ class Session:
             draft, attempt, failure = self._plan_with_feedback(decision, text, tools)
             if failure is not None:
                 return failure
-            assert draft is not None
+            assert draft is not None  # noqa: S101 - 内部不变量：两条规划分支都返回 draft 或 failure
 
         # planner 的草稿模式：澄清 / 直接回答 / 建议 / 长期记忆起草。计划本身走下面的原流程。
         if isinstance(draft, ClarifyDraft):
@@ -298,35 +315,34 @@ class Session:
         # E19：空计划没有取数路径，直接 Propose（不建 run；mode 由 gate 判 framework）。
         trigger = self._e19_trigger(decision, plan)
         if trigger is not None and not plan.steps:
-            synthesized = self._compose_advice(
-                decision, text, plan, run_id=None, trigger=trigger
-            )
+            synthesized = self._compose_advice(decision, text, plan, run_id=None, trigger=trigger)
             if synthesized is not None:
                 return synthesized
             self.writer.emit(EventType.TURN_ENDED, {"outcome": "answered"})
             return TurnOutcome(status="answered", text=_NO_MODEL_ADVICE_TEXT, decision=decision)
 
         outcome = self.runner.start_and_run(plan)
-        if outcome.status == "waiting_human":
+        if outcome.status == RunStatus.WAITING_HUMAN:
             # 挂起不合成；resume 之后再用同一份请求上下文收尾（E19 / D-002）。
             self._pending_turns[outcome.run_id] = (decision, text)
             self.writer.emit(EventType.TURN_ENDED, {"outcome": "handed_off"})
-            return TurnOutcome(status="waiting_human", run_id=outcome.run_id, decision=decision)
-        if outcome.status == "cancelled":
+            return TurnOutcome(status=RunStatus.WAITING_HUMAN, run_id=outcome.run_id, decision=decision)
+        if outcome.status == RunStatus.CANCELLED:
             # 边界取消消费完毕（D-028）：turn 以 reply 通知收尾（U2）——
             # 不合成、不兜底，Propose 不得因取消被调用。
             self._emit_cancel_notice()
             self.writer.emit(EventType.TURN_ENDED, {"outcome": "answered"})
             return TurnOutcome(
-                status="answered", run_id=outcome.run_id, text=_CANCEL_NOTICE, decision=decision,
+                status="answered",
+                run_id=outcome.run_id,
+                text=_CANCEL_NOTICE,
+                decision=decision,
             )
 
         # E19（D-002 / D-022）：触发以意图为准（GATHER）或显式 `then="advice"`，
         # 且 run 终态 + 所有步 settled -> 证据回 Propose。普通执行仍走"模型总结"。
         if trigger is not None and self._e19_eligible(outcome):
-            synthesized = self._compose_advice(
-                decision, text, plan, run_id=outcome.run_id, trigger=trigger
-            )
+            synthesized = self._compose_advice(decision, text, plan, run_id=outcome.run_id, trigger=trigger)
             if synthesized is not None:
                 # 合成只替"文本"，不替事实：run 的判定/ID 必须留在 TurnOutcome 上，
                 # 否则真实模型下 API 的 body["result"] 会消失（在线链路回归）。
@@ -338,7 +354,7 @@ class Session:
 
         # run 到终态 → 收尾投递（输出分级 R2，D-042）：终态事件已经落完，模型在这里才参与。
         # 复述通过接地检查就带 regime 投递，不合格降级为模板文本（仍 verified）。
-        if outcome.result is not None and outcome.status in ("completed", "failed"):
+        if outcome.result is not None and outcome.status in (RunStatus.COMPLETED, RunStatus.FAILED):
             return self._report_delivery(decision, outcome)
 
         return self._handed_off(decision, outcome)
@@ -370,7 +386,7 @@ class Session:
 
         run = self.world.runs.get(outcome.run_id or "")
         delivery = build_run_delivery(
-            run, outcome.result, summarizer=self.summarizer, budget=self.budget
+            cast(RunState, run), outcome.result, summarizer=self.summarizer, budget=self.budget
         )
         artifact_id = self._store_delivery_text(delivery.text)
         delivery = replace(delivery, artifact_id=artifact_id)
@@ -418,11 +434,15 @@ class Session:
                     # 模型层不可用不是草稿质量问题（D-012）：不重试、不落 plan.rejected、
                     # 不计 plan_rejects；turn 的出口用独立 outcome 说清楚。
                     self.writer.emit(EventType.TURN_ENDED, {"outcome": "model_unavailable"})
-                    return None, attempt, TurnOutcome(
-                        status="answered",
-                        text=_MODEL_OUTAGE_TEXT,
-                        decision=decision,
-                        error_code="model_unavailable",
+                    return (
+                        None,
+                        attempt,
+                        TurnOutcome(
+                            status="answered",
+                            text=_MODEL_OUTAGE_TEXT,
+                            decision=decision,
+                            error_code="model_unavailable",
+                        ),
                     )
                 if not _is_planning_failure(exc):
                     raise
@@ -430,17 +450,19 @@ class Session:
                 self._emit_plan_rejected(exc, issues, attempt)
                 if attempt >= attempts:
                     self.writer.emit(EventType.TURN_ENDED, {"outcome": "plan_rejected"})
-                    return None, attempt, TurnOutcome(
-                        status="answered",
-                        text=self._plan_rejected_text(issues, attempts),
-                        decision=decision,
-                        error_code="plan_rejected",
+                    return (
+                        None,
+                        attempt,
+                        TurnOutcome(
+                            status="answered",
+                            text=self._plan_rejected_text(issues, attempts),
+                            decision=decision,
+                            error_code="plan_rejected",
+                        ),
                     )
         raise AssertionError("unreachable: plan loop must return or raise")
 
-    def _planning_failure(
-        self, exc: Exception, decision: IntentDecision, attempt: int
-    ) -> TurnOutcome:
+    def _planning_failure(self, exc: Exception, decision: IntentDecision, attempt: int) -> TurnOutcome:
         """非 draft-capable 装配（没接模型）的失败路径：不重试，诚实说明边界。"""
         if _is_outage(exc):
             self.writer.emit(EventType.TURN_ENDED, {"outcome": "model_unavailable"})
@@ -452,9 +474,7 @@ class Session:
             )
         if not _is_planning_failure(exc):
             raise exc
-        self._emit_plan_rejected(
-            exc, [PlanIssue("PLANNER_FAILED", "", str(exc)[:300])], attempt
-        )
+        self._emit_plan_rejected(exc, [PlanIssue("PLANNER_FAILED", "", str(exc)[:300])], attempt)
         self.writer.emit(EventType.TURN_ENDED, {"outcome": "answered"})
         return TurnOutcome(status="answered", text=_NO_MODEL_PLAN_TEXT, decision=decision)
 
@@ -462,9 +482,7 @@ class Session:
         issues = list(getattr(exc, "issues", ()) or ())
         return issues or [PlanIssue("PLANNER_FAILED", "", str(exc)[:300])]
 
-    def _emit_plan_rejected(
-        self, exc: Exception, issues: list[PlanIssue], attempt: int
-    ) -> None:
+    def _emit_plan_rejected(self, exc: Exception, issues: list[PlanIssue], attempt: int) -> None:
         raw = str(getattr(exc, "raw", "") or "")
         artifact_id = ""
         if raw and self.artifacts is not None:
@@ -514,15 +532,13 @@ class Session:
         run = self.world.runs.get(getattr(outcome, "run_id", ""))
         if run is None:
             return False
-        if run.status not in ("completed", "failed"):
+        if run.status not in (RunStatus.COMPLETED, RunStatus.FAILED):
             return False
         if run.approval:
             return False
         # 只有 passed / failed 算 settled：failed run 的下游 pending 步意味着
         # 计划并没有走完，此时合成会把"没执行的步"当成"没证据"（C4-01）。
-        return all(
-            state.status in ("passed", "failed") for state in run.steps.values()
-        )
+        return all(state.status in (StepStatus.PASSED, StepStatus.FAILED) for state in run.steps.values())
 
     def _compose_advice(
         self,
@@ -542,11 +558,7 @@ class Session:
         """
         if self.propose is None:
             return None
-        evidence = (
-            self._evidence_bundle(run_id, plan)
-            if run_id
-            else EvidenceBundle(run_id="", items=())
-        )
+        evidence = self._evidence_bundle(run_id, plan) if run_id else EvidenceBundle(run_id="", items=())
         unmet = missing(plan, evidence)
         try:
             advice = self.propose.compose(
@@ -584,9 +596,7 @@ class Session:
                 delivered = _mark_unsemantic(delivered)
         if verdict.partial:
             # #16：这一行由系统生成（不交给模型），写在投递前的系统声明段里。
-            delivered = _append_system_line(
-                delivered, f"{self._failed_step_count(run_id, evidence)} 步未成功"
-            )
+            delivered = _append_system_line(delivered, f"{self._failed_step_count(run_id, evidence)} 步未成功")
 
         self.writer.emit(
             EventType.ADVICE_DELIVERED,
@@ -616,7 +626,7 @@ class Session:
         if run_id:
             run = self.world.runs.get(run_id)
             if run is not None:
-                return sum(1 for state in run.steps.values() if state.status == "failed")
+                return sum(1 for state in run.steps.values() if state.status == StepStatus.FAILED)
         return sum(1 for item in evidence.items if item.status != "ok")
 
     def _evidence_bundle(self, run_id: str, plan: Any) -> EvidenceBundle:
@@ -633,11 +643,7 @@ class Session:
             step_id = event.payload.get("step_id")
             if isinstance(step_id, str):
                 latest[step_id] = event
-        items = [
-            self._evidence_item(latest[step.id])
-            for step in plan.order()
-            if step.id in latest
-        ]
+        items = [self._evidence_item(latest[step.id]) for step in plan.order() if step.id in latest]
         limit = self.budget.evidence_max_steps
         omitted = max(0, len(items) - limit)
         kept = items[-limit:] if limit else []
@@ -649,9 +655,7 @@ class Session:
         truncated: list[str] = []
         for key, value in (event.payload.get("observations") or {}).items():
             name = str(key)
-            text = value if isinstance(value, str) else json.dumps(
-                value, ensure_ascii=False, default=str
-            )
+            text = value if isinstance(value, str) else json.dumps(value, ensure_ascii=False, default=str)
             if len(text) > clip:
                 truncated.append(name)
             observations[name] = text[:clip]
@@ -665,9 +669,7 @@ class Session:
         )
 
     # ------------------------------------------------------- 引用序号回填 --
-    def _seq_index(
-        self, run_id: str
-    ) -> tuple[dict[str, tuple[int, dict[str, Any]]], dict[tuple[str, str], int]]:
+    def _seq_index(self, run_id: str) -> tuple[dict[str, tuple[int, dict[str, Any]]], dict[tuple[str, str], int]]:
         """``(step_id -> (seq, observations))`` 与 ``(step_id, artifact_id) -> seq``。
 
         同一 step 多次执行时取**最后一次** ``step.finished``：引用要指向最终观测，
@@ -720,9 +722,7 @@ class Session:
                 continue
             observations: dict[str, str] = {}
             for key, value in (event.payload.get("observations") or {}).items():
-                text = value if isinstance(value, str) else json.dumps(
-                    value, ensure_ascii=False, default=str
-                )
+                text = value if isinstance(value, str) else json.dumps(value, ensure_ascii=False, default=str)
                 observations[key] = text[:clip]
             steps.append(
                 {
@@ -743,7 +743,7 @@ class Session:
             return TurnOutcome(
                 status="answered",
                 text="这个请求我还需要更多信息才能动手，但我们已经澄清了几轮还没有对齐。"
-                     "换个更具体的说法（要查什么、写到哪、哪一步先做），我再试一次。",
+                "换个更具体的说法（要查什么、写到哪、哪一步先做），我再试一次。",
                 decision=decision,
             )
         questions = list(draft.questions)[:3]
@@ -760,9 +760,7 @@ class Session:
             {
                 "profile": "reply",
                 "pass": passed,
-                "violations": [
-                    {"code": v.code, "rule_id": v.rule_id, "detail": v.detail} for v in violations
-                ],
+                "violations": [{"code": v.code, "rule_id": v.rule_id, "detail": v.detail} for v in violations],
                 "ruleset": "reply.v8.1",
                 "text_hash": digest_of(draft.text),
             },
@@ -787,9 +785,10 @@ class Session:
             )
             self.writer.emit(EventType.TURN_ENDED, {"outcome": "answered"})
             return TurnOutcome(
-                status="answered", text=draft.text, decision=decision,
-                delivery=Delivery(text=draft.text, regime=Regime.UNVERIFIED,
-                                  checks=(CHECK_DIRECTIVES,)),
+                status="answered",
+                text=draft.text,
+                decision=decision,
+                delivery=Delivery(text=draft.text, regime=Regime.UNVERIFIED, checks=(CHECK_DIRECTIVES,)),
             )
         # 命中指令性表述/无来源数字声明：落兜底文本，不让合规风险绕过闸门。
         safe = fallback(violations)
@@ -812,7 +811,7 @@ class Session:
         return TurnOutcome(status="answered", text=text, decision=decision, delivery=delivery)
 
     def _advice_draft(self, draft: AdviceDraft, decision: IntentDecision) -> TurnOutcome:
-        verdict = self.gate.check(draft.advice, framework_only=False)
+        verdict = cast(Any, self.gate).check(draft.advice, framework_only=False)
         unreviewed = _unreviewed(verdict.judge)
         self._log_gate(verdict, session_only=True)
         verdict, advice = self._review_state(verdict, draft.advice)
@@ -885,20 +884,27 @@ class Session:
             return
         for violation in verdict.violations:
             logsupport.warn(
-                "gate violation", session=self.session_id,
-                code=violation.code, rule=violation.rule_id, detail=violation.detail,
+                "gate violation",
+                session=self.session_id,
+                code=violation.code,
+                rule=violation.rule_id,
+                detail=violation.detail,
                 **({"run": run_id} if run_id else {}),
             )
         judge = verdict.judge
         if judge is not None and judge.verdict != "none":
             logsupport.warn(
-                "judge verdict", session=self.session_id,
-                verdict=judge.verdict, reason=judge.reason, model=judge.model,
+                "judge verdict",
+                session=self.session_id,
+                verdict=judge.verdict,
+                reason=judge.reason,
+                model=judge.model,
                 **({"run": run_id} if run_id else {}),
             )
         if session_only:
             logsupport.event(
-                "advice fallback delivered", session=self.session_id,
+                "advice fallback delivered",
+                session=self.session_id,
                 fallback=verdict.fallback.reason if verdict.fallback else "-",
             )
 
@@ -917,10 +923,7 @@ class Session:
         payload: dict[str, Any] = {
             "profile": verdict.profile,
             "pass": verdict.passed,
-            "violations": [
-                {"code": v.code, "rule_id": v.rule_id, "detail": v.detail}
-                for v in verdict.violations
-            ],
+            "violations": [{"code": v.code, "rule_id": v.rule_id, "detail": v.detail} for v in verdict.violations],
             "ruleset": verdict.ruleset,
             "mode": verdict.mode,
             "partial": verdict.partial,
@@ -937,22 +940,22 @@ class Session:
     # ------------------------------------------------------------------ 人工 --
     def resume_run(self, run_id: str, decision: str = "approve", *, comment: str = "") -> TurnOutcome:
         run = self.world.runs[run_id]
-        if run.status in ("completed", "failed", "cancelled"):
+        if run.status in (RunStatus.COMPLETED, RunStatus.FAILED, RunStatus.CANCELLED):
             # 终态 run 不可 resume：取消后旧 token 的 approve 必须被拒（D-028）。
-            raise RuntimeError(f"run {run_id} is already {run.status}")
+            raise RunStateError(f"run {run_id} is already {run.status}")
         if not run.approval:
-            raise RuntimeError(f"run {run_id} has no pending approval")
+            raise RunStateError(f"run {run_id} has no pending approval")
         context = self._pending_turns.pop(run_id, None)
         token = run.approval["token"]
         step_id = run.approval["step_id"]
         ok = self.human.resolve(run_id, token, decision, comment=comment)
         if not ok:
-            return TurnOutcome(status="waiting_human", run_id=run_id)
+            return TurnOutcome(status=RunStatus.WAITING_HUMAN, run_id=run_id)
 
         # 拒绝：这一步不做，整个 run 就此结束。不能让它回到"再问一次确认"的死循环。
         if decision == "reject":
             state = run.steps.get(step_id)
-            if state is not None and state.status == "running":
+            if state is not None and state.status == StepStatus.RUNNING:
                 # in-doubt 的步骤停在 running：先作废（running→stale→pending），再跳过。
                 # 直接 pending→skipped 不是合法转移，硬跳会写一条 illegal 事件然后抛。
                 self.writer.emit(
@@ -961,11 +964,9 @@ class Session:
                     run_id=run_id,
                     step_id=step_id,
                 )
-                self.writer.step_to(run_id, step_id, "pending", "rejected_in_doubt")
-            self.writer.step_to(run_id, step_id, "skipped", "rejected_by_human")
-            self.writer.emit(
-                EventType.RUN_FAILED, {"reason": "rejected_by_human"}, run_id=run_id
-            )
+                self.writer.step_to(run_id, step_id, StepStatus.PENDING, "rejected_in_doubt")
+            self.writer.step_to(run_id, step_id, StepStatus.SKIPPED, "rejected_by_human")
+            self.writer.emit(EventType.RUN_FAILED, {"reason": "rejected_by_human"}, run_id=run_id)
             return TurnOutcome(
                 status="answered",
                 run_id=run_id,
@@ -974,11 +975,11 @@ class Session:
 
         approved = frozenset({step_id})
         outcome = self.runner.resume(run_id, approved_steps=approved)
-        if outcome.status == "waiting_human":
+        if outcome.status == RunStatus.WAITING_HUMAN:
             if context is not None:
                 self._pending_turns[run_id] = context
-            return TurnOutcome(status="waiting_human", run_id=run_id, result=outcome.result)
-        if outcome.status == "cancelled":
+            return TurnOutcome(status=RunStatus.WAITING_HUMAN, run_id=run_id, result=outcome.result)
+        if outcome.status == RunStatus.CANCELLED:
             # 审批/恢复窗口里被取消（D-028）：resume 的一致收尾——通知、不合成。
             self._emit_cancel_notice()
             return TurnOutcome(status="answered", run_id=run_id, text=_CANCEL_NOTICE)
@@ -987,14 +988,10 @@ class Session:
         # decision 也丢了时只剩 `then` 可用（与原文降级的边界一致）。
         plan = self.world.runs[run_id].plan
         if plan is not None and self._e19_eligible(outcome):
-            decision_obj, text = (
-                context if context is not None else (None, self._last_turn_text())
-            )
+            decision_obj, text = context if context is not None else (None, self._last_turn_text())
             trigger = self._e19_trigger(decision_obj, plan)
             if trigger is not None:
-                composed = self._compose_advice(
-                    decision_obj, text, plan, run_id=run_id, trigger=trigger
-                )
+                composed = self._compose_advice(decision_obj, text, plan, run_id=run_id, trigger=trigger)
                 if composed is not None:
                     # 恢复路径同样补回 run 的判定/ID（与首次执行路径同一契约）。
                     return replace(composed, run_id=run_id, result=outcome.result)
@@ -1034,11 +1031,7 @@ class Session:
         path = self._memory_path()
         if path is None or not path.exists():
             return []
-        return [
-            line.strip()
-            for line in path.read_text(encoding="utf-8").splitlines()
-            if line.strip().startswith("- ")
-        ]
+        return [line.strip() for line in path.read_text(encoding="utf-8").splitlines() if line.strip().startswith("- ")]
 
     def _memory_draft(self, draft: MemoryDraft, decision: IntentDecision, text: str) -> TurnOutcome:
         """D-030 L2：起草不是写入——落 memory.proposed，等用户确认（M6-A）。"""
@@ -1049,8 +1042,7 @@ class Session:
         )
         self.writer.emit(EventType.TURN_ENDED, {"outcome": "answered"})
         listing = "\n".join(
-            f"  {index}. [{entry['category']}] {entry['content']}"
-            for index, entry in enumerate(entries, 1)
+            f"  {index}. [{entry['category']}] {entry['content']}" for index, entry in enumerate(entries, 1)
         )
         return TurnOutcome(
             status="answered",
@@ -1106,7 +1098,7 @@ class Session:
         """
         if self.artifacts is None:
             return None
-        return self.artifacts.put_text(text).artifact_id
+        return cast(str, self.artifacts.put_text(text).artifact_id)
 
     # ---------------------------------------------------------------- cancel --
     def _reap_expired_approvals(self) -> None:
@@ -1119,7 +1111,7 @@ class Session:
             pending = [
                 (run_id, run.approval)
                 for run_id, run in self.world.runs.items()
-                if run.status == "waiting_human" and run.approval
+                if run.status == RunStatus.WAITING_HUMAN and run.approval
             ]
         for run_id, approval in pending:
             expires_at = float((approval or {}).get("expires_at") or 0.0)
@@ -1137,11 +1129,11 @@ class Session:
           消费方负责 run.cancelled 与通知（边界取消，S2）。
         """
         run = self.world.runs[run_id]
-        if run.status in ("completed", "failed"):
-            raise RuntimeError(f"run {run_id} is already {run.status}")
-        if run.status == "cancelled":
+        if run.status in (RunStatus.COMPLETED, RunStatus.FAILED):
+            raise RunStateError(f"run {run_id} is already {run.status}")
+        if run.status == RunStatus.CANCELLED:
             return TurnOutcome(status="answered", run_id=run_id, text=_CANCEL_NOTICE)
-        if run.status == "waiting_human":
+        if run.status == RunStatus.WAITING_HUMAN:
             self.writer.emit(EventType.RUN_CANCELLED, {"reason": reason}, run_id=run_id)
             self._emit_cancel_notice()
             self._pending_turns.pop(run_id, None)
@@ -1167,9 +1159,7 @@ class Session:
             {
                 "profile": "reply",
                 "pass": not violations,
-                "violations": [
-                    {"code": v.code, "rule_id": v.rule_id, "detail": v.detail} for v in violations
-                ],
+                "violations": [{"code": v.code, "rule_id": v.rule_id, "detail": v.detail} for v in violations],
                 "ruleset": "reply.v8.1",
                 "text_hash": digest_of(_CANCEL_NOTICE),
             },
@@ -1219,9 +1209,7 @@ class Session:
             {
                 "round": self.state.clarify_round + 1,
                 "kind": kind,
-                "questions": [
-                    {"slot": q.slot, "text": q.text, "options": list(q.options)} for q in questions
-                ],
+                "questions": [{"slot": q.slot, "text": q.text, "options": list(q.options)} for q in questions],
             },
         )
         self._pending = questions[0]
@@ -1299,9 +1287,7 @@ def _advice_delivery(text: str, verdict: Any) -> Delivery:
     """
 
     citations = tuple(getattr(verdict, "citations", ()) or ())
-    grounds = tuple(
-        citation.seq for citation in citations if getattr(citation, "seq", None) is not None
-    )
+    grounds = tuple(citation.seq for citation in citations if getattr(citation, "seq", None) is not None)
     if not getattr(verdict, "passed", False):
         codes = tuple(getattr(v, "code", "") for v in (getattr(verdict, "violations", ()) or ()))
         return Delivery(

@@ -156,7 +156,7 @@ def test_agent_layer_never_writes_events() -> None:
 
 def test_every_spec_event_exists_in_contracts() -> None:
     implementation = {event.value for event in EventType}
-    assert SPEC_VOCAB <= implementation, f"§3.2 的事件没实现：{SPEC_VOCAB - implementation}"
+    assert implementation >= SPEC_VOCAB, f"§3.2 的事件没实现：{SPEC_VOCAB - implementation}"
 
 
 def test_required_fields_cover_every_event_type() -> None:
@@ -235,6 +235,7 @@ LOCAL_ONLY_TOP_DIRS: frozenset[str] = frozenset({"docs", "scripts", "data"})
 #: 新的未登记引用会让这里变红——登记动作本身就是"这个引用是刻意的"这一决定的痕迹。
 LOCAL_ONLY_REFERENCE_ALLOWLIST: frozenset[tuple[str, str]] = frozenset(
     {
+        (".pre-commit-config.yaml", "scripts"),  # 项目 AST 守卫：本地工具脚本（gitignored）
         ("AGENTS.md", "docs"),      # 语义权威指针：规格本地维护（D-034）
         ("AGENTS.md", "scripts"),   # 门禁与仓库地图：本地脚本（CI 不含）
         ("AGENTS.md", "data"),      # 仓库地图：运行时数据

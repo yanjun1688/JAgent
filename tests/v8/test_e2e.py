@@ -10,6 +10,7 @@
 
 from __future__ import annotations
 
+from jagent.wiring import BuildOptions
 from pathlib import Path
 
 import pytest
@@ -52,7 +53,7 @@ def run_turn(app, text: str, *, max_turns: int = 6):
 @pytest.fixture()
 def app(tmp_path: Path):
     # shell.exec 是不可逆工具：产品里默认要人工确认，测试里显式放行，避免每个用例都点一次。
-    application = build_app(tmp_path, budget=Budget(auto_approve_tools=("shell.exec",)))
+    application = build_app(tmp_path, options=BuildOptions(budget=Budget(auto_approve_tools=("shell.exec",))))
     tests = application.root / "ws" / "tests"
     tests.mkdir(parents=True, exist_ok=True)
     (tests / "test_ok.py").write_text("def test_ok():\n    assert 1 + 1 == 2\n", encoding="utf-8")
@@ -78,9 +79,9 @@ def test_two_step_task_completes(tmp_path: Path):
     ))
     app = build_app(
         tmp_path,
-        planner=ScriptedPlanner([plan]),
+        options=BuildOptions(planner=ScriptedPlanner([plan]),
         router=FixedRouter(),
-        budget=Budget(auto_approve_tools=("shell.exec",)),
+        budget=Budget(auto_approve_tools=("shell.exec",))),
     )
     try:
         out = run_turn(app, "找一下 tests 然后跑回归测试")
@@ -109,9 +110,9 @@ def test_assertion_failure_is_failed_not_completed(tmp_path: Path):
     ))
     app = build_app(
         tmp_path,
-        planner=ScriptedPlanner([plan]),
+        options=BuildOptions(planner=ScriptedPlanner([plan]),
         router=FixedRouter(),
-        budget=Budget(auto_approve_tools=("shell.exec",)),
+        budget=Budget(auto_approve_tools=("shell.exec",))),
     )
     try:
         out = run_turn(app, "这个端点返回 code 200 吗 http://127.0.0.1:1/nope")
@@ -140,8 +141,8 @@ def test_repair_reruns_only_affected_branch(tmp_path):
     ))
     repairer = CallableRepairer(lambda **kw: fixed)
     app = build_app(
-        tmp_path, repairer=repairer,
-        budget=Budget(max_repairs=2, auto_approve_tools=("shell.exec",)),
+        tmp_path, options=BuildOptions(repairer=repairer,
+        budget=Budget(max_repairs=2, auto_approve_tools=("shell.exec",))),
     )
     out = app.runner.start_and_run(failing)
     assert out.status == "completed"
@@ -172,9 +173,9 @@ def test_advice_gate_blocks_then_falls_back(tmp_path):
     bad = Advice(body="建议买入，2024年涨幅可达8.5%，全仓进场。")
     app = build_app(
         tmp_path,
-        planner=DraftPlanner([AdviceDraft(advice=bad)]),
+        options=BuildOptions(planner=DraftPlanner([AdviceDraft(advice=bad)]),
         router=FixedRouter(IntentType.ADVISE),
-        gate=AdviceGate(judge=_RejectJudge()),
+        gate=AdviceGate(judge=_RejectJudge())),
     )
     try:
         out = run_turn(app, "这支股票值得买吗", max_turns=8)
@@ -253,7 +254,7 @@ def test_rejected_step_does_not_ask_again(tmp_path):
 # --------------------------------------------------------------------------- #
 
 def test_transient_retry_succeeds_within_budget(tmp_path):
-    app = build_app(tmp_path, budget=Budget(transient_per_step=3))
+    app = build_app(tmp_path, options=BuildOptions(budget=Budget(transient_per_step=3)))
     calls = {"n": 0}
 
     def flaky(args, workspace, timeout):

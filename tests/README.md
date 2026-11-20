@@ -10,6 +10,7 @@
 | `v8_acceptance/` | grounding §6 验收条目（#7…#18）逐条对账 | grounding §6 |
 | `v8_gate/` | T1/T2 闸门单元 | grounding §3 |
 | `v8_redteam/` | 红队攻击性测试（RT-\*；含 `known_bug` strict-xfail——修一条解一条） | redteam 报告 |
+| `v8_review/` | 代码评审缺陷复现（`known_bug` strict-xfail；生产代码不改，修一条删一条标记） | 评审报告 |
 | `v8_hardening/` | G-05 恢复对账独立验收 | hardening 报告 |
 | `v8_config/` | prompt/policy/budget 外置（I6） | brief §5.5 |
 | `v8_eval/` | 评估体系：任务集 schema 校验、checks kind、评分/聚合、对照（D-035） | evaluation 规格 |

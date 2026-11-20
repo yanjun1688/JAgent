@@ -96,6 +96,7 @@ def _guarded(fn: ToolFn) -> ToolFn:
 # ToolRegistry
 # --------------------------------------------------------------------------- #
 
+
 class ToolRegistry:
     """名字 → （声明, 实现）。声明是计划冻结时看到的那个 `ToolSpec`。"""
 
@@ -155,6 +156,7 @@ class ToolRegistry:
 # vendored v6 适配器（可用则复用，不可用则返回 None）
 # --------------------------------------------------------------------------- #
 
+
 @dataclass(frozen=True)
 class _LegacyTools:
     guard: Any
@@ -198,6 +200,7 @@ def _from_envelope(envelope: Any) -> ToolResult:
 # 内联兜底（旧仓库缺席、或旧实现不满足 v8 语义时）
 # --------------------------------------------------------------------------- #
 
+
 def _resolve(workspace: Path, raw: Any, *, default: str | None = None) -> Path:
     """兜底路径的最小 scope 检查，规则与旧 `PathScopeGuardrail` 相同。
 
@@ -227,12 +230,8 @@ def _relative(workspace: Path, path: Path) -> str:
 def _inline_read(args: dict[str, Any], workspace: Path, timeout: float) -> ToolResult:
     path = _resolve(workspace, args.get("path"))
     max_lines = args.get("max_lines")
-    if max_lines is not None and (
-        isinstance(max_lines, bool) or not isinstance(max_lines, int) or max_lines < 1
-    ):
-        raise _ToolError(
-            "invalid_args", f"max_lines must be a positive integer, got {max_lines!r}"
-        )
+    if max_lines is not None and (isinstance(max_lines, bool) or not isinstance(max_lines, int) or max_lines < 1):
+        raise _ToolError("invalid_args", f"max_lines must be a positive integer, got {max_lines!r}")
     if not path.exists():
         raise _ToolError("not_found", f"{str(args.get('path'))!r} does not exist")
     if not path.is_file():
@@ -240,9 +239,7 @@ def _inline_read(args: dict[str, Any], workspace: Path, timeout: float) -> ToolR
     try:
         text = path.read_text(encoding="utf-8")
     except UnicodeDecodeError as exc:
-        raise _ToolError(
-            "invalid_args", f"{str(args.get('path'))!r} is not UTF-8 text: {exc}"
-        ) from exc
+        raise _ToolError("invalid_args", f"{str(args.get('path'))!r} is not UTF-8 text: {exc}") from exc
     content = text if max_lines is None else "".join(text.splitlines(keepends=True)[:max_lines])
     return ToolResult(ok=True, data={"content": content})
 
@@ -274,9 +271,7 @@ def _inline_write(args: dict[str, Any], workspace: Path, timeout: float) -> Tool
         raise _ToolError("invalid_args", "content must be a string")
     # 建目录是另一个副作用，不在 fs.write 的权限里：父目录不在就报 not_found。
     if not path.parent.exists():
-        raise _ToolError(
-            "not_found", f"parent directory of {str(args.get('path'))!r} does not exist"
-        )
+        raise _ToolError("not_found", f"parent directory of {str(args.get('path'))!r} does not exist")
     path.write_text(content, encoding="utf-8")
     return ToolResult(
         ok=True,
@@ -287,6 +282,7 @@ def _inline_write(args: dict[str, Any], workspace: Path, timeout: float) -> Tool
 # --------------------------------------------------------------------------- #
 # 四个工具
 # --------------------------------------------------------------------------- #
+
 
 def _fs_read(legacy: _LegacyTools | None) -> ToolFn:
     def run(args: dict[str, Any], workspace: Path, timeout: float) -> ToolResult:
@@ -331,9 +327,7 @@ def _shell_exec(args: dict[str, Any], workspace: Path, timeout: float) -> ToolRe
     # 命令体沙箱：不过就不启动进程。cwd 传进去是因为相对路径按实际工作目录解析。
     verdict = check_command(cmd, workspace, cwd=cwd)
     if not verdict.ok:
-        return ToolResult(
-            ok=False, error_code="sandbox_denied", error_message=verdict.reason
-        )
+        return ToolResult(ok=False, error_code="sandbox_denied", error_message=verdict.reason)
     # 超时来自 spec（registry.call / executor 传的就是 ToolSpec.timeout_s）；
     # 直接调用本函数且没给 timeout 时回落到同一份 spec，不再硬编码。
     effective_timeout = float(timeout) if timeout and timeout > 0 else _SHELL_EXEC_SPEC.timeout_s
@@ -341,7 +335,7 @@ def _shell_exec(args: dict[str, Any], workspace: Path, timeout: float) -> ToolRe
         # 执行底座统一为 POSIX（D-037）：两平台都是 `bash -c`——Windows 用
         # Git for Windows 自带的 bash（git 本来就是硬依赖），Linux 用系统 bash。
         # 显式定位而不是 shell=True：bash 缺失是可达的 command_not_found。
-        proc = subprocess.run(
+        proc = subprocess.run(  # noqa: S603 - bash 来自固定查找逻辑，cmd 已过白名单与围栏
             [_locate_bash(), "-c", cmd],
             cwd=str(cwd),
             env=scrub_env(workspace=workspace),
@@ -362,9 +356,7 @@ def _shell_exec(args: dict[str, Any], workspace: Path, timeout: float) -> ToolRe
     except (FileNotFoundError, NotADirectoryError) as exc:
         return ToolResult(ok=False, error_code="command_not_found", error_message=str(exc))
     # 非零退出不是错误：exit_code 是观测，交给断言判。
-    return ToolResult(
-        ok=True, exit_code=proc.returncode, stdout=proc.stdout or "", stderr=proc.stderr or ""
-    )
+    return ToolResult(ok=True, exit_code=proc.returncode, stdout=proc.stdout or "", stderr=proc.stderr or "")
 
 
 def _locate_bash() -> str:
@@ -384,8 +376,8 @@ def _locate_bash() -> str:
         if sibling is not None:
             return sibling
         roots = (
-            os.environ.get("ProgramFiles", ""),
-            os.environ.get("ProgramFiles(x86)", ""),
+            os.environ.get("PROGRAMFILES", ""),
+            os.environ.get("PROGRAMFILES(X86)", ""),
             os.environ.get("LOCALAPPDATA", ""),
         )
         for root in roots:

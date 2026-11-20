@@ -19,14 +19,17 @@ Fuyao 的响应形状是 `structuredContent = {request_id, code, message, data}`
 from __future__ import annotations
 
 import json
+import logging
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, cast
 
 import httpx
 
 from ..contracts import Idempotency, SideEffect, ToolResult, ToolSpec
 from ..harness.registry import ToolFn, ToolRegistry
+
+logger = logging.getLogger(__name__)
 
 #: MCP 协议版本（Fuyao 当前接受这个版本）。
 PROTOCOL_VERSION = "2025-06-18"
@@ -74,7 +77,7 @@ class MCPClient:
         self.session: str | None = None
         self._id = 0
 
-    def _post(self, payload: dict[str, Any], *, timeout: float | None = None) -> dict[str, Any]:
+    def _post(self, payload: dict[str, Any], *, timeout: float | None = None) -> dict[str, Any]:  # noqa: C901 - 预存复杂度热点（架构审计 §3 P1-1 God Object），待专项重构；门禁仍拦截新增热点
         headers = {
             "Content-Type": "application/json",
             "Accept": "application/json, text/event-stream",
@@ -84,9 +87,7 @@ class MCPClient:
         if self.session:
             headers["Mcp-Session-Id"] = self.session
         try:
-            response = httpx.post(
-                self.url, json=payload, headers=headers, timeout=timeout or self.timeout
-            )
+            response = httpx.post(self.url, json=payload, headers=headers, timeout=timeout or self.timeout)
         except httpx.TimeoutException as exc:
             raise MCPError(f"timeout: {exc}", error_code="timeout") from exc
         except httpx.TransportError as exc:
@@ -109,9 +110,9 @@ class MCPClient:
         if "text/event-stream" in response.headers.get("content-type", ""):
             for line in response.text.splitlines():
                 if line.startswith("data:"):
-                    return json.loads(line[5:].strip())
+                    return cast(dict[str, Any], json.loads(line[5:].strip()))
             raise MCPError(f"SSE response without data: {response.text[:300]}")
-        return response.json()
+        return cast(dict[str, Any], response.json())
 
     def initialize(self, *, timeout: float | None = None) -> dict[str, Any]:
         self._id += 1
@@ -139,9 +140,7 @@ class MCPClient:
         )
         return list(result.get("result", {}).get("tools", []))
 
-    def call(
-        self, name: str, arguments: Mapping[str, Any], *, timeout: float | None = None
-    ) -> dict[str, Any]:
+    def call(self, name: str, arguments: Mapping[str, Any], *, timeout: float | None = None) -> dict[str, Any]:
         self._id += 1
         result = self._post(
             {
@@ -210,9 +209,7 @@ def _extract(result: Mapping[str, Any]) -> tuple[bool, Any, str | None, str]:
 # --------------------------------------------------------------------------- #
 # 注册
 # --------------------------------------------------------------------------- #
-def _build_tool(
-    client: MCPClient, server_name: str, tool: Mapping[str, Any]
-) -> tuple[ToolSpec, ToolFn]:
+def _build_tool(client: MCPClient, server_name: str, tool: Mapping[str, Any]) -> tuple[ToolSpec, ToolFn]:
     raw_name = str(tool.get("name") or "")
     if not raw_name:
         raise ValueError("MCP tool without a name")
@@ -249,9 +246,7 @@ def _build_tool(
         except MCPError as exc:
             return ToolResult(ok=False, error_code=exc.error_code, error_message=str(exc))
         except Exception as exc:  # noqa: BLE001 - 外部服务，失败就是 ToolResult
-            return ToolResult(
-                ok=False, error_code="tool_exception", error_message=f"{type(exc).__name__}: {exc}"
-            )
+            return ToolResult(ok=False, error_code="tool_exception", error_message=f"{type(exc).__name__}: {exc}")
         ok, data, error_code, error_message = _extract(result)
         if not ok:
             return ToolResult(ok=False, error_code=error_code, error_message=error_message)
@@ -279,7 +274,8 @@ def register_mcp_tools(
             client = MCPClient(server.url, server.api_key)
             client.initialize(timeout=discover_timeout)
             tools = client.list_tools(timeout=discover_timeout)
-        except Exception:  # noqa: BLE001 - 发现失败不阻断启动
+        except Exception as exc:  # noqa: BLE001 - 发现失败不阻断启动
+            logger.warning("MCP server %s discover failed: %r", server.name, exc)
             continue
         for tool in tools:
             raw = str(tool.get("name") or "")
@@ -289,7 +285,8 @@ def register_mcp_tools(
                 continue
             try:
                 spec, fn = _build_tool(client, server.name, tool)
-            except Exception:  # noqa: BLE001
+            except Exception as exc:  # noqa: BLE001
+                logger.warning("MCP tool %s build failed: %r", raw, exc)
                 continue
             registry.add(spec, fn)
             registered.append(spec.name)

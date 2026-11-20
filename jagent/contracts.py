@@ -23,6 +23,7 @@ SCHEMA_VERSION = 1
 # canonical / hashing（vendored from harness/layers/kernel/canonical.py，纯函数）
 # --------------------------------------------------------------------------- #
 
+
 def _normalize(value: Any) -> Any:
     if isinstance(value, bool):  # bool 是 int 的子类，必须先判
         return value
@@ -42,8 +43,11 @@ def _normalize(value: Any) -> Any:
 
 def canonical_json(value: Any) -> str:
     return json.dumps(
-        _normalize(value), sort_keys=True, separators=(",", ":"),
-        ensure_ascii=False, allow_nan=False,
+        _normalize(value),
+        sort_keys=True,
+        separators=(",", ":"),
+        ensure_ascii=False,
+        allow_nan=False,
     )
 
 
@@ -54,6 +58,7 @@ def digest_of(value: Any) -> str:
 # --------------------------------------------------------------------------- #
 # 事件
 # --------------------------------------------------------------------------- #
+
 
 class EventType(StrEnum):
     # turn 层
@@ -191,9 +196,10 @@ def validate_draft(draft: EventDraft) -> None:
 # 意图与槽位
 # --------------------------------------------------------------------------- #
 
+
 class IntentType(StrEnum):
-    ADVISE = "advise"        # 模糊：价值判断，无 ground truth
-    EXECUTE = "execute"      # 确定：有可机器验证的完成态
+    ADVISE = "advise"  # 模糊：价值判断，无 ground truth
+    EXECUTE = "execute"  # 确定：有可机器验证的完成态
     #: 需要外部事实 + 结论是价值判断：先取数（只读计划），再基于证据给建议。
     GATHER = "gather"
 
@@ -216,7 +222,7 @@ class IntentDecision:
 class Slot:
     name: str
     value: Any
-    source: str = "user"          # user | inferred
+    source: str = "user"  # user | inferred
     asked_round: int = 0
 
 
@@ -231,10 +237,12 @@ class Question:
 # 计划与断言
 # --------------------------------------------------------------------------- #
 
+
 class OnFail(StrEnum):
-    RETRY = "retry"          # 瞬时：执行器内重试
-    REPAIR = "repair"        # 断言：改参数/改计划
-    ASK_USER = "ask_user"    # 确定性：升级人工
+    RETRY = "retry"  # 瞬时：执行器内重试
+    REPAIR = "repair"  # 断言：改参数/改计划
+    ASK_USER = "ask_user"  # 确定性：升级人工
+
 
 @dataclass(frozen=True)
 class Verify:
@@ -354,9 +362,7 @@ def step_from_dict(data: dict[str, Any]) -> Step:
         tool=data["tool"],
         args=dict(data.get("args") or {}),
         depends_on=tuple(data.get("depends_on") or ()),
-        verify=None if not verify_raw else Verify(
-            expr=verify_raw["expr"], needs=tuple(verify_raw.get("needs") or ())
-        ),
+        verify=None if not verify_raw else Verify(expr=verify_raw["expr"], needs=tuple(verify_raw.get("needs") or ())),
         on_fail=OnFail(data.get("on_fail", "repair")),
         gated=bool(data.get("gated", False)),
         required=bool(data.get("required", True)),
@@ -379,8 +385,7 @@ def plan_from_dict(data: dict[str, Any]) -> Plan:
         version=int(data.get("version", 1)),
         then=data.get("then"),
         evidence_requires=tuple(
-            EvidenceReq(step_id=r["step_id"], field=r["field"])
-            for r in data.get("evidence_requires") or ()
+            EvidenceReq(step_id=r["step_id"], field=r["field"]) for r in data.get("evidence_requires") or ()
         ),
     )
 
@@ -389,6 +394,7 @@ def plan_from_dict(data: dict[str, Any]) -> Plan:
 # 工具
 # --------------------------------------------------------------------------- #
 
+
 class SideEffect(StrEnum):
     NONE = "none"
     REVERSIBLE = "reversible"
@@ -396,9 +402,9 @@ class SideEffect(StrEnum):
 
 
 class Idempotency(StrEnum):
-    KEYED = "keyed"        # 支持按 key 去重（可对账）
-    NATURAL = "natural"    # 天然幂等（读）
-    NONE = "none"          # 不可幂等，必须 gated
+    KEYED = "keyed"  # 支持按 key 去重（可对账）
+    NATURAL = "natural"  # 天然幂等（读）
+    NONE = "none"  # 不可幂等，必须 gated
 
 
 class FailureClass(StrEnum):
@@ -490,6 +496,7 @@ def classify_error(error_code: str | None) -> FailureClass:
 # 建议 / 合规 / 结果
 # --------------------------------------------------------------------------- #
 
+
 @dataclass(frozen=True)
 class Citation:
     """建议里对某条观测的引用。
@@ -498,9 +505,9 @@ class Citation:
     artifact 查），模型输出的 schema 里不出现此字段——模型看不到事件序号，给了就能伪造。
     """
 
-    step_id: str      # 必须是本次 run 的已通过步骤
-    field: str        # 观测名，例如 "data.pe" / "stdout"
-    label: str = ""   # 给人看的来源名
+    step_id: str  # 必须是本次 run 的已通过步骤
+    field: str  # 观测名，例如 "data.pe" / "stdout"
+    label: str = ""  # 给人看的来源名
     seq: int | None = None
 
 
@@ -540,6 +547,7 @@ class EvidenceBundle:
 # --------------------------------------------------------------------------- #
 # Planner 草稿（planner 除计划外的三种输出模式）
 # --------------------------------------------------------------------------- #
+
 
 @dataclass(frozen=True)
 class ClarifyDraft:
@@ -619,18 +627,55 @@ class JudgeRecord:
     model: str = ""
 
 
+class GateMode(StrEnum):
+    """建议的接地档位（由 gate 从 evidence_requires 推导，不由模型决定）。"""
+
+    GROUNDED = "grounded"
+    INSUFFICIENT = "insufficient_evidence"
+    FRAMEWORK = "framework"
+
+
 @dataclass(frozen=True)
 class GateVerdict:
-    profile: str               # advice（v8 只有建议侧）
+    profile: str  # advice（v8 只有建议侧）
     passed: bool
     violations: tuple[Violation, ...] = ()
     ruleset: str = "advice.v8.1"
     #: 只描述证据状况，由 gate 从 evidence_requires 推导；与是否兜底正交。
-    mode: str = "framework"    # grounded | insufficient_evidence | framework
+    mode: GateMode = GateMode.FRAMEWORK
     partial: bool = False
     fallback: Fallback | None = None
     citations: tuple[Citation, ...] = ()
     judge: JudgeRecord | None = None
+
+
+class RunStateError(RuntimeError):
+    """run 状态/序号冲突的信号；API 只把这一类映射成 409。
+
+    真正的存储/状态故障不该被误报成「已经处理过了」，所以不要直接抛 RuntimeError。
+    """
+
+
+class RunStatus(StrEnum):
+    """run 的状态机取值（值与事件 payload 中的字符串逐字相同）。"""
+
+    PLANNING = "planning"
+    RUNNING = "running"
+    WAITING_HUMAN = "waiting_human"
+    COMPLETED = "completed"
+    FAILED = "failed"
+    CANCELLED = "cancelled"
+
+
+class StepStatus(StrEnum):
+    """step 的状态机取值（值与事件 payload 中的字符串逐字相同）。"""
+
+    PENDING = "pending"
+    RUNNING = "running"
+    PASSED = "passed"
+    FAILED = "failed"
+    STALE = "stale"
+    SKIPPED = "skipped"
 
 
 class RunVerdict(StrEnum):
@@ -657,6 +702,30 @@ class Result:
     remaining_plan: tuple[str, ...] = ()
     budget_used: dict[str, float] = field(default_factory=dict)
     generated_by: str = "template"
+
+
+def result_from_dict(data: dict[str, Any]) -> Result:
+    """事件 payload（JSON dict）→ 内存强类型 ``Result``；未知字段忽略。"""
+
+    steps = tuple(
+        StepReport(
+            id=str(step.get("id") or ""),
+            status=str(step.get("status") or ""),
+            artifact_refs=tuple(step.get("artifact_refs") or ()),
+            checks=tuple(step.get("checks") or ()),
+            evidence_seqs=tuple(step.get("evidence_seqs") or ()),
+        )
+        for step in (data.get("steps") or ())
+    )
+    return Result(
+        run_id=str(data.get("run_id") or ""),
+        verdict=RunVerdict(data.get("verdict") or RunVerdict.COMPLETED.value),
+        steps=steps,
+        summary=str(data.get("summary") or ""),
+        remaining_plan=tuple(data.get("remaining_plan") or ()),
+        budget_used=dict(data.get("budget_used") or {}),
+        generated_by=str(data.get("generated_by") or ""),
+    )
 
 
 class Regime(StrEnum):
@@ -697,6 +766,7 @@ class Delivery:
 # --------------------------------------------------------------------------- #
 # 预算 / 配置
 # --------------------------------------------------------------------------- #
+
 
 @dataclass(frozen=True)
 class Budget:
@@ -740,9 +810,7 @@ class Budget:
 
         values = dict(data)
         raw_tools = values["auto_approve_tools"]
-        if not isinstance(raw_tools, (list, tuple)) or not all(
-            isinstance(item, str) for item in raw_tools
-        ):
+        if not isinstance(raw_tools, (list, tuple)) or not all(isinstance(item, str) for item in raw_tools):
             raise ValueError("auto_approve_tools 必须是字符串数组")
         values["auto_approve_tools"] = tuple(raw_tools)
 

@@ -15,6 +15,7 @@ run 终态、模型调用、异常堆栈），**不是事件**：零写事件库
 
 from __future__ import annotations
 
+from jagent.wiring import BuildOptions
 import json
 import logging
 import threading
@@ -182,7 +183,7 @@ def test_chat_turn_lifecycle_is_logged(tmp_path: Path) -> None:
             ),
         )
     )
-    app_obj = build_app(tmp_path, planner=ScriptedPlanner([plan]), router=FixedRouter())
+    app_obj = build_app(tmp_path, options=BuildOptions(planner=ScriptedPlanner([plan]), router=FixedRouter()))
     api = create_app(root=tmp_path, app=app_obj)
     sink = LogSink()
     detach = attach(sink)
@@ -281,7 +282,7 @@ def test_decision_and_cancel_are_logged(tmp_path: Path) -> None:
             ),
         )
     )
-    app_obj = build_app(tmp_path, planner=ScriptedPlanner([plan]), router=FixedRouter())
+    app_obj = build_app(tmp_path, options=BuildOptions(planner=ScriptedPlanner([plan]), router=FixedRouter()))
     api = create_app(root=tmp_path, app=app_obj)
     sink = LogSink()
     detach = attach(sink)
@@ -344,7 +345,7 @@ def test_failed_run_produces_call_chain_logs(tmp_path: Path) -> None:
             ),
         )
     )
-    app_obj = build_app(tmp_path, planner=DraftPlanner([plan]), router=FixedRouter())
+    app_obj = build_app(tmp_path, options=BuildOptions(planner=DraftPlanner([plan]), router=FixedRouter()))
     api = create_app(root=tmp_path, app=app_obj)
     sink = LogSink()
     detach = attach(sink)

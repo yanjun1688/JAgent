@@ -136,11 +136,7 @@ def is_absolute_spelling(text: str) -> bool:
     """
     pure_posix = PurePosixPath(text)
     pure_windows = PureWindowsPath(text)
-    return (
-        pure_posix.is_absolute()
-        or pure_windows.is_absolute()
-        or bool(pure_windows.drive)
-    )
+    return pure_posix.is_absolute() or pure_windows.is_absolute() or bool(pure_windows.drive)
 
 
 @dataclass(frozen=True)
@@ -180,7 +176,7 @@ def _absolute_kind(token: str) -> str:
         return "drive"
     if _DRIVE_RELATIVE_RE.match(token):
         return "drive_relative"
-    if token == "/" or _POSIX_ABSOLUTE_RE.match(token):
+    if token == "/" or _POSIX_ABSOLUTE_RE.match(token):  # noqa: S105 - token 是命令 token，不是口令
         return "posix"
     first = token[1:].split("/", 1)[0].split("\\", 1)[0].lower() if token.startswith("/") else ""
     if first in _POSIX_ROOTS:
@@ -197,9 +193,7 @@ def _looks_like_path(token: str) -> bool:
     """
     if not token or token.startswith("-"):
         return False
-    if any(ch in _NON_PATH_CHARS for ch in token):
-        return False
-    return True
+    return not any(ch in _NON_PATH_CHARS for ch in token)
 
 
 def _path_parts(token: str) -> list[str]:
@@ -234,9 +228,7 @@ def _check_env(token: str) -> SandboxVerdict | None:
     return None
 
 
-def _check_path_token(
-    token: str, base: Path, root: Path, *, redirect: bool = False
-) -> SandboxVerdict | None:
+def _check_path_token(token: str, base: Path, root: Path, *, redirect: bool = False) -> SandboxVerdict | None:
     """检查单个路径 token 是否仍落在 workspace 内（规则 1–3、5）。"""
     kind = _absolute_kind(token)
     if kind == "unc":
@@ -250,10 +242,7 @@ def _check_path_token(
             f"drive-relative token={token!r}",
         )
     try:
-        if kind in ("drive", "posix"):
-            target = Path(token).resolve()
-        else:
-            target = (base / token).resolve()
+        target = Path(token).resolve() if kind in ("drive", "posix") else (base / token).resolve()
     except (OSError, ValueError) as exc:
         return _deny(
             f"命令里的路径 {token!r} 无法解析，已拒绝执行",
@@ -324,7 +313,7 @@ class _BackslashOutsideQuotesError(ValueError):
     """引号外出现反斜杠：POSIX bash 里它是转义符，静态检查不可靠解析（D-037）。"""
 
 
-def _tokenize(cmd: str) -> list[str]:
+def _tokenize(cmd: str) -> list[str]:  # noqa: C901 - 预存复杂度热点（架构审计 §3 P1-1 God Object），待专项重构；门禁仍拦截新增热点
     """把命令行切成 token，保留重定向操作符，丢弃引号。
 
     POSIX bash 的最小够用切分：空白、换行、``;``、``|``、``&``、``<``、``>``
@@ -348,9 +337,7 @@ def _tokenize(cmd: str) -> list[str]:
             i += 1
             continue
         if ch == "\\":
-            raise _BackslashOutsideQuotesError(
-                f"backslash outside quotes at {i}: {cmd[max(0, i - 12): i + 12]!r}"
-            )
+            raise _BackslashOutsideQuotesError(f"backslash outside quotes at {i}: {cmd[max(0, i - 12) : i + 12]!r}")
         if ch in "\"'":
             quote = ch
             i += 1
@@ -398,7 +385,7 @@ def _tokenize(cmd: str) -> list[str]:
     return tokens
 
 
-def check_command(cmd: str, workspace: Path, *, cwd: Path | None = None) -> SandboxVerdict:
+def check_command(cmd: str, workspace: Path, *, cwd: Path | None = None) -> SandboxVerdict:  # noqa: C901 - 预存复杂度热点（架构审计 §3 P1-1 God Object），待专项重构；门禁仍拦截新增热点
     """检查一条准备交给 ``shell.exec`` 的命令体。
 
     :param cmd: 用户/计划给出的命令行文本。
@@ -442,7 +429,7 @@ def check_command(cmd: str, workspace: Path, *, cwd: Path | None = None) -> Sand
             # `2>&1` 里的 fd 号，不是命令、也不是路径
             fd_dup = False
             continue
-        if token == "&" and redirect_target:
+        if token == "&" and redirect_target:  # noqa: S105 - token 是命令 token，不是口令
             # 重定向目标写成 `&1` / `&2`：文件描述符复制，不是路径
             fd_dup = True
             redirect_target = False
@@ -483,7 +470,7 @@ def check_command(cmd: str, workspace: Path, *, cwd: Path | None = None) -> Sand
     return _OK
 
 
-def _path_key(env: dict) -> str:
+def _path_key(env: dict[str, str]) -> str:
     """`PATH` 在 Windows 上可能叫 `Path`：环境变量名大小写不敏感，键名却不是。"""
     for key in env:
         if key.upper() == "PATH":
@@ -491,7 +478,7 @@ def _path_key(env: dict) -> str:
     return "PATH"
 
 
-def _prepend_service_interpreter(env: dict) -> None:
+def _prepend_service_interpreter(env: dict[str, str]) -> None:
     """把「跑服务的这个解释器」放到子进程 PATH 的最前面。
 
     没有这一步，`python -m pytest` 用的是 PATH 上碰巧排第一的那个 python——
@@ -506,14 +493,14 @@ def _prepend_service_interpreter(env: dict) -> None:
     失效，`python -m pytest` 落到系统解释器（No module named pytest）。按
     未解析的字符串去重即可，两平台语义一致。
     """
-    exe_dir = str(Path(sys.executable).parent)
+    exe_dir = Path(sys.executable).parent
     key = _path_key(env)
     parts = [part for part in env.get(key, "").split(os.pathsep) if part]
-    rest = [part for part in parts if part != exe_dir]
-    env[key] = os.pathsep.join([exe_dir, *rest])
+    rest = [part for part in parts if Path(part) != exe_dir]
+    env[key] = os.pathsep.join([str(exe_dir), *rest])
 
 
-def scrub_env(base: dict | None = None, workspace: Path | None = None) -> dict:
+def scrub_env(base: dict[str, str] | None = None, workspace: Path | None = None) -> dict[str, str]:
     """给子进程一份把 home/tmp 关进 workspace 的环境变量。
 
     ``HOME`` / ``USERPROFILE`` 指向 ``workspace/.sandbox/home``，

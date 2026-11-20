@@ -7,6 +7,7 @@ executor / runner），"执行了几次" 这类事实一律用工具调用计数
 
 from __future__ import annotations
 
+from jagent.app.runner import RunnerDeps
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -148,7 +149,7 @@ def make_runner(
     verifier: Any = None,
 ) -> Runner:
     return Runner(
-        writer=bench.writer,
+        deps=RunnerDeps(writer=bench.writer,
         executor=bench.executor,
         verifier=verifier or Verifier(),
         repairer=repairer or NoopRepairer(),
@@ -156,7 +157,7 @@ def make_runner(
         human=bench.human,
         budget=budget or Budget(),
         registry=bench.registry,
-        auto_approve=frozenset(auto_approve),
+        auto_approve=frozenset(auto_approve)),
     )
 
 

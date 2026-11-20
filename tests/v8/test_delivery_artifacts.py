@@ -9,6 +9,7 @@ artifact_id 取回「当时到底投了什么」做不到。修复：
 
 from __future__ import annotations
 
+from jagent.wiring import BuildOptions
 from jagent.contracts import (
     Budget,
     EventType,
@@ -40,9 +41,9 @@ def test_advice_and_report_text_land_in_artifacts(tmp_path) -> None:
     )
     app = build_app(
         tmp_path,
-        planner=DraftPlanner([plan]),
+        options=BuildOptions(planner=DraftPlanner([plan]),
         router=FixedRouter(IntentType.EXECUTE),
-        budget=Budget(auto_approve_tools=("fs.write",)),
+        budget=Budget(auto_approve_tools=("fs.write",))),
     )
     try:
         out = app.session.handle_turn("写 done.txt")

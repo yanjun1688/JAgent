@@ -25,7 +25,7 @@ import uuid
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 from ..config import load_config, runtime_env
 from ..contracts import (
@@ -35,13 +35,15 @@ from ..contracts import (
     OnFail,
     Plan,
     Result,
+    RunStatus,
     Step,
     StepOutcome,
+    StepStatus,
     VerifyOutcome,
-    classify_error,
     digest_of,
     plan_to_dict,
 )
+from ..harness.classify import classify
 from ..harness.contract_snapshot import snapshot
 from ..harness.fingerprint import Snapshot, probe_fingerprints, snapshot_workspace
 from ..harness.plancheck import check_plan
@@ -59,6 +61,7 @@ from ..harness.reconcile import (
 from ..harness.repair import reuse_key
 from ..harness.statemachine import RUN_TERMINAL
 from ..harness.writer import Writer
+from ..llm_text import clip, dump
 from ..logsupport import event, fail, warn
 
 #: `_settle` 的控制令牌：继续跑下一步。
@@ -88,6 +91,7 @@ def _plan_detail(plan: Plan) -> str:
             lines.append("      verify: (none)")
     return "\n".join(lines)
 
+
 #: 修复调用只喂失败事实：实际观测摘要与 stderr 的字符上限（runner 侧先截断一次，
 #: 修复 prompt 侧还有第二道同类上限）。这两个值就是"失败事实"的输入边界：
 #: 观测最多 8 个字段、每个值 120 字符、JSON 摘要合计 ≤ 1000 字符；stderr ≤ 1000 字符。
@@ -96,42 +100,57 @@ REPAIR_OBSERVATION_FIELDS = 8
 REPAIR_OBSERVATION_VALUE_CHARS = 120
 REPAIR_ERROR_MESSAGE_CHARS = 1000
 
-_REPAIR_TRUNCATED = "…（已截断）"
-
 
 @dataclass
 class RunOutcome:
     run_id: str
-    status: str                 # completed | failed | cancelled | waiting_human
+    status: str  # completed | failed | cancelled | waiting_human
     result: Result | None = None
     reason: str = ""
 
 
+@dataclass(frozen=True)
+class RunnerDeps:
+    """Runner 的依赖集合（整洁度 Finding 5）。
+
+    原来是 ``Runner.__init__`` 的 12 个关键字参数；分组后字段赋值与
+    运行时对象图不变，调用方组装本对象一次即可。
+    """
+
+    writer: Writer
+    executor: Any
+    verifier: Any
+    repairer: Any
+    reporter: Any
+    human: Any
+    budget: Budget
+    registry: Any | None = None
+    artifacts: Any | None = None
+    auto_approve: frozenset[str] = frozenset()
+    workspace: str | Path | None = None
+    env: Mapping[str, str] | None = None
+
+
 class Runner:
-    def __init__(self, *, writer: Writer, executor: Any, verifier: Any, repairer: Any,
-                 reporter: Any, human: Any, budget: Budget,
-                 registry: Any = None, auto_approve: frozenset[str] = frozenset(),
-                 workspace: str | Path | None = None,
-                 env: Mapping[str, str] | None = None,
-                 artifacts: Any = None) -> None:
-        self.writer = writer
-        self.executor = executor
-        self.verifier = verifier
-        self.repairer = repairer
-        self.reporter = reporter
-        self.human = human
-        self.budget = budget
-        self.registry = registry
+    def __init__(self, *, deps: RunnerDeps) -> None:
+        self.writer = deps.writer
+        self.executor = deps.executor
+        self.verifier = deps.verifier
+        self.repairer = deps.repairer
+        self.reporter = deps.reporter
+        self.human = deps.human
+        self.budget = deps.budget
+        self.registry = deps.registry
         #: 缺口 5：报告全文落产物库；未注入（直接构造的测试）则跳过。
-        self.artifacts = artifacts
+        self.artifacts = deps.artifacts
         #: 本次启动的代码/配置指纹（I6）。装配处算一次传进来；直接构造 Runner 的
         #: 测试/工具没有注入时，按包内配置算一次，保证 run.started 永远带 env。
-        self.env: dict[str, str] = dict(env) if env is not None else runtime_env(load_config())
+        self.env: dict[str, str] = dict(deps.env) if deps.env is not None else runtime_env(load_config())
         #: 不询问就能执行的不可逆工具。默认空 => 每个不可逆步骤都要人点头。
-        self.auto_approve = auto_approve
+        self.auto_approve = deps.auto_approve
         #: 环境指纹的作用域。缺省从 executor 上取（装配处不必多传一个参数，
         #: 红队/测试的 `make_runner` 也不会因为新参数而装配失败）。
-        self.workspace = Path(workspace) if workspace is not None else _executor_workspace(executor)
+        self.workspace = Path(deps.workspace) if deps.workspace is not None else _executor_workspace(deps.executor)
         #: 已经因为"确定性错误"求过助的步骤（每步最多一次，避免死循环）。
         self._diagnosed: set[str] = set()
         #: 请求取消的 run（run_id → reason，D-028 边界取消）。只设标记不写事件：
@@ -162,26 +181,28 @@ class Runner:
         self.writer.emit(
             EventType.PLAN_FROZEN,
             {
-                "plan": plan_to_dict(plan), "plan_hash": plan.hash(), "version": plan.version,
+                "plan": plan_to_dict(plan),
+                "plan_hash": plan.hash(),
+                "version": plan.version,
                 # 冻结时把环境钉住：隔天回来时，只有它变了才谈得上「失效」。
                 "env_fp": "" if snap is None else snap.fp_hash,
                 # 每步一份 probe 指纹：恢复时逐项比，才谈得上「失效是局部的」。
                 "probe_fps": self._probe_baseline(plan),
                 # 缺口 4：契约快照——冻结的是「工具还是不是刚才那组」，不只参数。
-                "tool_snapshot": (
-                    snapshot(self.registry.specs()) if self.registry is not None else ""
-                ),
+                "tool_snapshot": (snapshot(self.registry.specs()) if self.registry is not None else ""),
             },
             run_id=run_id,
         )
         event(
-            "plan frozen", run=run_id, kind=kind,
+            "plan frozen",
+            run=run_id,
+            kind=kind,
             steps=[f"{s.id}:{s.tool}" for s in plan.steps],
             detail=_plan_detail(plan),
         )
         return self.drive(run_id)
 
-    def drive(self, run_id: str, *, approved: frozenset[str] = frozenset()) -> RunOutcome:
+    def drive(self, run_id: str, *, approved: frozenset[str] = frozenset()) -> RunOutcome:  # noqa: C901 - 预存复杂度热点（架构审计 §3 P1-1 God Object），待专项重构；门禁仍拦截新增热点
         run = self.writer.world.runs[run_id]
         # 边界取消（D-028）：用户意图优先于一切防线，含下面的 plan-None 检查。
         if run_id in self._cancel_requested:
@@ -232,18 +253,18 @@ class Runner:
                         # 必需步骤 → run 失败；非必需步骤 → 剪枝跳过。
                         if step.required:
                             return self._fail(run_id, f"rejected_by_human:{step.id}")
-                        self.writer.step_to(run_id, step.id, "skipped", "rejected_by_human")
+                        self.writer.step_to(run_id, step.id, StepStatus.SKIPPED, "rejected_by_human")
                         continue
                     # 已经在等同一个 step 的决定就复用旧 token：resume 重复调用不该刷 token。
                     token = self._pending_token_for(run, step.id) or self._request_approval(run_id, step)
-                    return RunOutcome(run_id=run_id, status="waiting_human", reason=f"token={token}")
+                    return RunOutcome(run_id=run_id, status=RunStatus.WAITING_HUMAN, reason=f"token={token}")
                 # §4.7：执行前重校验「人批准的那一次 payload」和「现在要执行的 payload」。
                 # 不一致就不执行——否则批准的是 A、执行的是 B，人签的字白签。
                 refusal = self._stale_approval(run, step)
                 if refusal is not None:
                     self.writer.emit(EventType.APPROVAL_RESOLVED, refusal, run_id=run_id)
                     token = self._request_approval(run_id, step, note=refusal["reason"])
-                    return RunOutcome(run_id=run_id, status="waiting_human", reason=f"token={token}")
+                    return RunOutcome(run_id=run_id, status=RunStatus.WAITING_HUMAN, reason=f"token={token}")
 
             attempts[step.id] = attempts.get(step.id, 0) + 1
             outcome: StepOutcome = self.executor.run_step(run_id, step, attempt=attempts[step.id])
@@ -276,7 +297,7 @@ class Runner:
             payload["at_step"] = next_step.id
         self.writer.emit(EventType.RUN_CANCELLED, payload, run_id=run_id)
         event("run CANCELLED", run=run_id, reason=reason)
-        return RunOutcome(run_id=run_id, status="cancelled", reason=reason)
+        return RunOutcome(run_id=run_id, status=RunStatus.CANCELLED, reason=reason)
 
     def _settle(
         self,
@@ -293,47 +314,79 @@ class Runner:
         崩溃在 `step.finished` 之后的步骤只需要重放判定，不该重跑工具，
         但通过/失败之后的行为必须和执行路径一模一样。
         """
-        run = self.writer.world.runs[run_id]
-        if verdict is None:
-            verdict = self.verifier.verify(step, outcome)
-            passed_all = outcome.ok and verdict.passed
-            self.writer.emit(
-                EventType.STEP_VERIFIED,
-                {
-                    "step_id": step.id,
-                    "result": "pass" if passed_all else "fail",
-                    "checks": list(verdict.checks),
-                    "reason": verdict.reason,
-                },
-                run_id=run_id, step_id=step.id,
-            )
-            if passed_all:
-                event("verify pass", run=run_id, step=step.id, checks=len(verdict.checks))
-            else:
-                failed = [
-                    str(check.get("detail") or check.get("expr") or "?")
-                    for check in verdict.checks if not check.get("passed")
-                ]
-                warn(
-                    "verify FAIL", run=run_id, step=step.id,
-                    checks=failed or verdict.reason, reason=verdict.reason,
-                )
-
+        verdict = self._verify_and_log(run_id, step, outcome, verdict)
         if outcome.ok and verdict.passed:
-            self.writer.step_to(run_id, step.id, "passed", "assertions_passed")
-            self.writer.budget(run_id, "steps")
-            # 缺口 3：步骤通过时的整树指纹——恢复对账时「世界在它结束之后没变」
-            # 就不算受害者，写文件的步骤不再被自己的写多失效一次（D-029）。
-            snap = self._snapshot()
-            if snap is not None:
-                self.writer.emit(
-                    EventType.STEP_FINGERPRINTED,
-                    {"step_id": step.id, "fp_hash": snap.fp_hash},
-                    run_id=run_id, step_id=step.id,
-                )
+            return self._on_passed(run_id, step)
+        cls = classify(outcome, verdict)
+        if cls is None:
             return CONTINUE
+        self._log_failure(run_id, step, outcome, verdict, cls)
+        if cls is FailureClass.TRANSIENT:
+            return self._handle_transient(run_id, step, attempts)
+        if cls is FailureClass.ASSERTION:
+            return self._handle_assertion(run_id, step, outcome, verdict, attempts, cls)
+        return self._handle_deterministic(run_id, step, outcome, cls)
 
-        cls = self._classify(outcome, verdict)
+    def _verify_and_log(
+        self, run_id: str, step: Step, outcome: StepOutcome, verdict: VerifyOutcome | None
+    ) -> VerifyOutcome:
+        """重放路径带来 verdict 时直接用它；否则现算一次并落验证事件。"""
+
+        if verdict is not None:
+            return verdict
+        verdict = self.verifier.verify(step, outcome)
+        passed_all = outcome.ok and verdict.passed
+        self.writer.emit(
+            EventType.STEP_VERIFIED,
+            {
+                "step_id": step.id,
+                "result": "pass" if passed_all else "fail",
+                "checks": list(verdict.checks),
+                "reason": verdict.reason,
+            },
+            run_id=run_id,
+            step_id=step.id,
+        )
+        if passed_all:
+            event("verify pass", run=run_id, step=step.id, checks=len(verdict.checks))
+        else:
+            failed = [
+                str(check.get("detail") or check.get("expr") or "?")
+                for check in verdict.checks
+                if not check.get("passed")
+            ]
+            warn(
+                "verify FAIL",
+                run=run_id,
+                step=step.id,
+                checks=failed or verdict.reason,
+                reason=verdict.reason,
+            )
+        return verdict
+
+    def _on_passed(self, run_id: str, step: Step) -> str:
+        self.writer.step_to(run_id, step.id, StepStatus.PASSED, "assertions_passed")
+        self.writer.budget(run_id, "steps")
+        # 缺口 3：步骤通过时的整树指纹——恢复对账时「世界在它结束之后没变」
+        # 就不算受害者，写文件的步骤不再被自己的写多失效一次（D-029）。
+        snap = self._snapshot()
+        if snap is not None:
+            self.writer.emit(
+                EventType.STEP_FINGERPRINTED,
+                {"step_id": step.id, "fp_hash": snap.fp_hash},
+                run_id=run_id,
+                step_id=step.id,
+            )
+        return CONTINUE
+
+    def _log_failure(
+        self,
+        run_id: str,
+        step: Step,
+        outcome: StepOutcome,
+        verdict: VerifyOutcome,
+        cls: FailureClass,
+    ) -> None:
         error_code = outcome.error_code or ("assertion_failed" if outcome.ok else None)
         self.writer.emit(
             EventType.FAILURE_CLASSIFIED,
@@ -343,75 +396,99 @@ class Runner:
                 "error_code": error_code,
                 "reason": verdict.reason,
             },
-            run_id=run_id, step_id=step.id,
+            run_id=run_id,
+            step_id=step.id,
         )
         warn(
-            "failure classified", run=run_id, step=step.id,
-            cls=cls.value, error=error_code, reason=verdict.reason,
+            "failure classified",
+            run=run_id,
+            step=step.id,
+            cls=cls.value,
+            error=error_code,
+            reason=verdict.reason,
         )
-        self.writer.step_to(run_id, step.id, "failed", cls.value)
+        self.writer.step_to(run_id, step.id, StepStatus.FAILED, cls.value)
 
-        # ① 瞬时：执行器内重试，不进 repair
-        if cls is FailureClass.TRANSIENT and attempts.get(step.id, 0) < self.budget.transient_per_step:
+    def _handle_transient(self, run_id: str, step: Step, attempts: dict[str, int]) -> str:
+        """① 瞬时：执行器内重试，不进 repair。"""
+
+        if attempts.get(step.id, 0) < self.budget.transient_per_step:
             self.writer.budget(run_id, "transient")
-            self.writer.step_to(run_id, step.id, "pending", "transient_retry")
+            self.writer.step_to(run_id, step.id, StepStatus.PENDING, "transient_retry")
             event("transient retry", run=run_id, step=step.id, attempt=attempts.get(step.id, 1))
             time.sleep(min(0.05 * attempts.get(step.id, 1), 0.2))
             return CONTINUE
+        return f"fail:{FailureClass.TRANSIENT.value}:{step.id}"
 
-        # ② 断言：改计划，只重跑本步 + 下游
-        if cls is FailureClass.ASSERTION:
-            if run.budget["repairs"] >= self.budget.max_repairs:
-                # 预算已耗尽：不再调修复器（哪怕它这次能给出计划），也不发审批事件。
-                # run 马上落 failed；"转人工"只是 `_fail` 写进报告给人看的一句话。
-                return f"fail:{REPAIR_BUDGET_EXHAUSTED}:{step.id}"
-            new_plan = self.repairer.repair(
-                plan=run.plan, step_id=step.id,
-                failure={
-                    "class": cls.value, "reason": verdict.reason,
-                    "error_code": outcome.error_code, "checks": list(verdict.checks),
-                    # 修复只喂失败事实：实际观测（含 stdout/stderr）与 stderr 都先截断。
-                    "observations": _bounded_observations(outcome.observations),
-                    "error_message": _clip_text(
-                        outcome.error_message
-                        or str((outcome.observations or {}).get("stderr") or ""),
-                        REPAIR_ERROR_MESSAGE_CHARS,
-                    ),
-                },
-                attempt=attempts.get(step.id, 1),
-            )
-            warn(
-                "repair attempted", run=run_id, step=step.id,
-                new_plan="yes" if new_plan is not None else "no",
-            )
-            # `_apply_repair` 负责应用前的 check_plan 复核：复核不过就不应用、
-            # 不记修复次数，落回下面的既有失败路径（不重试）。
-            if new_plan is not None and self._apply_repair(run_id, step.id, new_plan):
-                self.writer.budget(run_id, "repairs")
-                return CONTINUE
+    def _handle_assertion(
+        self,
+        run_id: str,
+        step: Step,
+        outcome: StepOutcome,
+        verdict: VerifyOutcome,
+        attempts: dict[str, int],
+        cls: FailureClass,
+    ) -> str:
+        """② 断言：改计划，只重跑本步 + 下游。"""
 
-        # ③ 确定性（404/权限/命令不存在）：不可自愈，升级人工（图的 E14）。
-        #    但只对"人能修的环境问题"升级；策略类错误（越权/参数非法）直接失败。
-        if (
-            cls is FailureClass.DETERMINISTIC
-            and step.id not in self._diagnosed
-            and self._wants_human(step, outcome.error_code)
-        ):
+        run = self.writer.world.runs[run_id]
+        if run.budget["repairs"] >= self.budget.max_repairs:
+            # 预算已耗尽：不再调修复器（哪怕它这次能给出计划），也不发审批事件。
+            # run 马上落 failed；"转人工"只是 `_fail` 写进报告给人看的一句话。
+            return f"fail:{REPAIR_BUDGET_EXHAUSTED}:{step.id}"
+        new_plan = self.repairer.repair(
+            plan=run.plan,
+            step_id=step.id,
+            failure={
+                "class": cls.value,
+                "reason": verdict.reason,
+                "error_code": outcome.error_code,
+                "checks": list(verdict.checks),
+                # 修复只喂失败事实：实际观测（含 stdout/stderr）与 stderr 都先截断。
+                "observations": _bounded_observations(outcome.observations),
+                "error_message": clip(
+                    outcome.error_message or str((outcome.observations or {}).get("stderr") or ""),
+                    REPAIR_ERROR_MESSAGE_CHARS,
+                ),
+            },
+            attempt=attempts.get(step.id, 1),
+        )
+        warn(
+            "repair attempted",
+            run=run_id,
+            step=step.id,
+            new_plan="yes" if new_plan is not None else "no",
+        )
+        # `_apply_repair` 负责应用前的 check_plan 复核：复核不过就不应用、
+        # 不记修复次数，落回下面的既有失败路径（不重试）。
+        if new_plan is not None and self._apply_repair(run_id, step.id, new_plan):
+            self.writer.budget(run_id, "repairs")
+            return CONTINUE
+        return f"fail:{cls.value}:{step.id}"
+
+    def _handle_deterministic(self, run_id: str, step: Step, outcome: StepOutcome, cls: FailureClass) -> str:
+        """③ 确定性（404/权限/命令不存在）：不可自愈，升级人工（图的 E14）。
+
+        只对"人能修的环境问题"升级；策略类错误（越权/参数非法）直接失败。
+        """
+
+        if step.id not in self._diagnosed and self._wants_human(step, outcome.error_code):
             self._diagnosed.add(step.id)
             problem = outcome.error_code or "未知错误"
             token = self.human.request(
-                run_id, step.id, payload_hash=_payload_hash(step),
+                run_id,
+                step.id,
+                payload_hash=_payload_hash(step),
                 context=f"{step.tool} {_brief(step.args)} → {problem}（这一步需要你处理）",
             )
             return f"waiting:{token}"
-
         return f"fail:{cls.value}:{step.id}"
 
     def _decision_outcome(self, run_id: str, decision: str) -> RunOutcome:
         """把 `_settle` 的控制令牌翻成对外结果。"""
         kind, _, value = decision.partition(":")
         if kind == "waiting":
-            return RunOutcome(run_id=run_id, status="waiting_human", reason=f"token={value}")
+            return RunOutcome(run_id=run_id, status=RunStatus.WAITING_HUMAN, reason=f"token={value}")
         return self._fail(run_id, value if kind == "fail" else decision)
 
     def _resume_settled(self, run_id: str, attempts: dict[str, int]) -> str:
@@ -436,14 +513,12 @@ class Runner:
     def resume(self, run_id: str, *, approved_steps: frozenset[str] = frozenset()) -> RunOutcome:
         run = self.writer.world.runs[run_id]
         # 终态不可重开，但 resume 应当是幂等的：再调一次只是拿回结果，不再执行任何步骤。
-        if run.status in ("completed", "failed", "cancelled"):
+        if run.status in (RunStatus.COMPLETED, RunStatus.FAILED, RunStatus.CANCELLED):
             return RunOutcome(run_id=run_id, status=run.status, reason="already_terminal")
 
         # ① 对账（一）：日志说不清做没做的步骤。必须先于 drive，
         #    否则 drive 会把停在 running 的步骤当成"永远不 ready"，最后给个 run.failed。
-        uncertain = reconcile_in_doubt(
-            run, self.registry, writer=self.writer, approved=approved_steps
-        )
+        uncertain = reconcile_in_doubt(run, self.registry, writer=self.writer, approved=approved_steps)
         if uncertain:
             return self._escalate_in_doubt(run_id, run, uncertain)
 
@@ -455,8 +530,8 @@ class Runner:
         #    否则它会永远停在 failed / stale。
         for step_id in approved_steps:
             state = run.steps.get(step_id)
-            if state is not None and state.status in ("failed", "stale"):
-                self.writer.step_to(run_id, step_id, "pending", "operator_retry")
+            if state is not None and state.status in (StepStatus.FAILED, StepStatus.STALE):
+                self.writer.step_to(run_id, step_id, StepStatus.PENDING, "operator_retry")
 
         self.writer.emit(EventType.RUN_RESUMED, {"from_seq": self.writer.world.seq}, run_id=run_id)
         return self.drive(run_id, approved=approved_steps)
@@ -474,22 +549,14 @@ class Runner:
         workspace = self.workspace
         if workspace is None:
             return {}
-        return {
-            step.id: probe_fingerprints(workspace, step.env_probes)
-            for step in plan.steps
-            if step.env_probes
-        }
+        return {step.id: probe_fingerprints(workspace, step.env_probes) for step in plan.steps if step.env_probes}
 
     def _probe_now(self, run: Any) -> dict[str, dict[str, str]]:
         """恢复时现算一遍 probe 指纹（只 stat/hash 计划声明的那几个文件）。"""
         workspace = self.workspace
         if workspace is None or run.plan is None:
             return {}
-        return {
-            step.id: probe_fingerprints(workspace, step.env_probes)
-            for step in run.plan.steps
-            if step.env_probes
-        }
+        return {step.id: probe_fingerprints(workspace, step.env_probes) for step in run.plan.steps if step.env_probes}
 
     def _adopt_epoch(self, run_id: str, run: Any) -> list[str]:
         """恢复前采指纹：记 `env.fingerprinted`，只失效真正受影响的已通过步骤。
@@ -508,8 +575,10 @@ class Runner:
         changed = workspace_changed or bool(changed_probes)
         victims = (
             drift_victims(
-                run, self.registry,
-                workspace_changed=workspace_changed, changed_probes=changed_probes,
+                run,
+                self.registry,
+                workspace_changed=workspace_changed,
+                changed_probes=changed_probes,
                 current_tree_fp=snap.fp_hash,
                 step_end_fps={sid: s.end_fp for sid, s in run.steps.items() if s.end_fp},
             )
@@ -519,9 +588,14 @@ class Runner:
         self.writer.emit(
             EventType.ENV_FINGERPRINTED,
             {
-                "fp_hash": snap.fp_hash, "changed": changed, "epoch": run.epoch + 1,
-                "previous": previous, "mode": snap.mode, "files": snap.files,
-                "truncated": snap.truncated, "invalidated": victims,
+                "fp_hash": snap.fp_hash,
+                "changed": changed,
+                "epoch": run.epoch + 1,
+                "previous": previous,
+                "mode": snap.mode,
+                "files": snap.files,
+                "truncated": snap.truncated,
+                "invalidated": victims,
                 "probe_drift": changed_probes,
             },
             run_id=run_id,
@@ -546,7 +620,7 @@ class Runner:
         elif note == "payload_unverifiable":
             context += "（批准时没留下可核对的摘要，重新确认一次）"
         event("approval requested", run=run_id, step=step.id, tool=step.tool)
-        return self.human.request(run_id, step.id, payload_hash=_payload_hash(step), context=context)
+        return cast(str, self.human.request(run_id, step.id, payload_hash=_payload_hash(step), context=context))
 
     def _stale_approval(self, run: Any, step: Step) -> dict[str, Any] | None:
         """批准时的摘要 vs 现在的 payload。返回 None 表示"就是批准的那一次"。
@@ -580,7 +654,7 @@ class Runner:
         for step_id in step_ids:
             token = self._pending_token_for(run, step_id)
             if token is not None:
-                return RunOutcome(run_id=run_id, status="waiting_human", reason=f"token={token}")
+                return RunOutcome(run_id=run_id, status=RunStatus.WAITING_HUMAN, reason=f"token={token}")
 
         step_id = step_ids[0]
         step = run.plan.by_id().get(step_id) if run.plan is not None else None
@@ -589,14 +663,9 @@ class Runner:
         if step is not None:
             context = f"{step.tool} {_brief(step.args)}：" + context
         if attempt is not None:
-            context += (
-                f"（上次尝试 #{attempt['attempt']}，"
-                f"幂等键 {str(attempt['idempotency_key'])[:12]}）"
-            )
-        token = self.human.request(
-            run_id, step_id, _payload_hash(step) if step is not None else "", context=context
-        )
-        return RunOutcome(run_id=run_id, status="waiting_human", reason=f"token={token}")
+            context += f"（上次尝试 #{attempt['attempt']}，幂等键 {str(attempt['idempotency_key'])[:12]}）"
+        token = self.human.request(run_id, step_id, _payload_hash(step) if step is not None else "", context=context)
+        return RunOutcome(run_id=run_id, status=RunStatus.WAITING_HUMAN, reason=f"token={token}")
 
     def _wants_human(self, step: Step, error_code: str | None) -> bool:
         """哪些确定性错误值得打扰人：计划自己声明要问的，以及"环境坏了人能修"的。
@@ -613,18 +682,11 @@ class Runner:
             return None
         for step in run.plan.order():
             state = run.steps[step.id]
-            if state.status != "pending":
+            if state.status != StepStatus.PENDING:
                 continue
-            if all(run.steps[d].status == "passed" for d in step.depends_on):
+            if all(run.steps[d].status == StepStatus.PASSED for d in step.depends_on):
                 return step
         return None
-
-    def _classify(self, outcome: StepOutcome, verdict: VerifyOutcome) -> FailureClass:
-        if not outcome.ok:
-            return classify_error(outcome.error_code)
-        if not verdict.passed:
-            return FailureClass.ASSERTION
-        return FailureClass.ASSERTION
 
     def _apply_repair(self, run_id: str, step_id: str, new_plan: Plan) -> bool:
         """复核并应用修复计划；不合法就**不应用、不记修复次数**，返回 ``False``。
@@ -670,21 +732,22 @@ class Runner:
             run_id=run_id,
         )
         event(
-            "plan amended", run=run_id, step=step_id, version=amended.version,
+            "plan amended",
+            run=run_id,
+            step=step_id,
+            version=amended.version,
             invalidated=invalidated or "-",
         )
         for sid in invalidated:
             status = run.steps[sid].status
-            if status == "passed":
-                self.writer.step_to(run_id, sid, "stale", "upstream_changed")
-                self.writer.step_to(run_id, sid, "pending", "invalidated")
-            elif status == "failed":
-                self.writer.step_to(run_id, sid, "pending", "repaired")
+            if status == StepStatus.PASSED:
+                self.writer.step_to(run_id, sid, StepStatus.STALE, "upstream_changed")
+                self.writer.step_to(run_id, sid, StepStatus.PENDING, "invalidated")
+            elif status == StepStatus.FAILED:
+                self.writer.step_to(run_id, sid, StepStatus.PENDING, "repaired")
         return True
 
-    def _invalidated_steps(
-        self, run: Any, old_plan: Plan, new_plan: Plan, failed_step_id: str
-    ) -> list[str]:
+    def _invalidated_steps(self, run: Any, old_plan: Plan, new_plan: Plan, failed_step_id: str) -> list[str]:
         """修订计划后**必须重跑**的步骤：键变了 / 新加的步骤 + 它们的传递下游。
 
         复用键由 `harness.repair.reuse_key` 计算（D-027）：
@@ -701,14 +764,8 @@ class Runner:
         """
 
         states = run.steps
-        old_keys = {
-            sid: reuse_key(step, _upstream_refs(step, states))
-            for sid, step in old_plan.by_id().items()
-        }
-        new_keys = {
-            sid: reuse_key(step, _upstream_refs(step, states))
-            for sid, step in new_plan.by_id().items()
-        }
+        old_keys = {sid: reuse_key(step, _upstream_refs(step, states)) for sid, step in old_plan.by_id().items()}
+        new_keys = {sid: reuse_key(step, _upstream_refs(step, states)) for sid, step in new_plan.by_id().items()}
         roots = {sid for sid, key in new_keys.items() if old_keys.get(sid) != key}
         if failed_step_id in new_keys:
             roots.add(failed_step_id)
@@ -732,14 +789,14 @@ class Runner:
         """缺口 5：报告全文落产物库，事件里留 artifact_id；未注入则跳过。"""
         if self.artifacts is None:
             return None
-        return self.artifacts.put_text(result.summary).artifact_id
+        return cast(str, self.artifacts.put_text(result.summary).artifact_id)
 
     def _finish(self, run_id: str) -> RunOutcome:
         run = self.writer.world.runs[run_id]
-        remaining = [s.id for s in run.steps.values() if s.status != "passed"]
+        remaining = [s.id for s in run.steps.values() if s.status != StepStatus.PASSED]
         if remaining:
             return self._fail(run_id, f"unfinished:{','.join(remaining)}")
-        result = self.reporter.render(run, status_override="completed")
+        result = self.reporter.render(run, status_override=RunStatus.COMPLETED)
         self.writer.emit(
             EventType.REPORT_RENDERED,
             {"result": _result_dict(result), "artifact_id": self._report_artifact_id(result)},
@@ -747,7 +804,7 @@ class Runner:
         )
         self.writer.emit(EventType.RUN_COMPLETED, {"result": _result_dict(result)}, run_id=run_id)
         event("run COMPLETED", run=run_id, summary=result.summary)
-        return RunOutcome(run_id=run_id, status="completed", result=result)
+        return RunOutcome(run_id=run_id, status=RunStatus.COMPLETED, result=result)
 
     def _fail(self, run_id: str, reason: str) -> RunOutcome:
         run = self.writer.world.runs[run_id]
@@ -756,11 +813,9 @@ class Runner:
         note = ""
         exhausted_step = _repair_budget_step(reason)
         if exhausted_step is not None:
-            reason, note = _repair_budget_failure(
-                run, exhausted_step, self.budget.max_repairs
-            )
+            reason, note = _repair_budget_failure(run, exhausted_step, self.budget.max_repairs)
         run.fail_reason = reason
-        result = self.reporter.render(run, status_override="failed")
+        result = self.reporter.render(run, status_override=RunStatus.FAILED)
         if note:
             result = dataclasses.replace(result, summary=f"{result.summary}；{note}")
         self.writer.emit(
@@ -770,7 +825,7 @@ class Runner:
         )
         self.writer.emit(EventType.RUN_FAILED, {"reason": reason, "result": _result_dict(result)}, run_id=run_id)
         fail("run FAILED", run=run_id, reason=reason, summary=result.summary)
-        return RunOutcome(run_id=run_id, status="failed", result=result, reason=reason)
+        return RunOutcome(run_id=run_id, status=RunStatus.FAILED, result=result, reason=reason)
 
 
 def _upstream_refs(step: Step, states: Mapping[str, Any]) -> tuple[str, ...]:
@@ -790,7 +845,7 @@ def _repair_budget_step(reason: str) -> str | None:
     prefix = f"{REPAIR_BUDGET_EXHAUSTED}:"
     if not reason.startswith(prefix):
         return None
-    step_id = reason[len(prefix):].strip()
+    step_id = reason[len(prefix) :].strip()
     return step_id or None
 
 
@@ -799,20 +854,12 @@ def _repair_budget_failure(run: Any, step_id: str, max_repairs: int) -> tuple[st
 
     state = run.steps.get(step_id)
     attempts = int(getattr(state, "attempts", 0) or 0)
-    last = str(
-        getattr(state, "verified_reason", "")
-        or getattr(state, "error_code", "")
-        or ""
-    ).strip()
+    last = str(getattr(state, "verified_reason", "") or getattr(state, "error_code", "") or "").strip()
     used = int(run.budget.get("repairs", 0) or 0)
-    last_text = _clip_text(last, 300) if last else "（无记录）"
-    reason = (
-        f"{REPAIR_BUDGET_EXHAUSTED}:{step_id}:attempts={attempts}:"
-        f"repairs={used}/{max_repairs}:last={last_text}"
-    )
+    last_text = clip(last, 300) if last else "（无记录）"
+    reason = f"{REPAIR_BUDGET_EXHAUSTED}:{step_id}:attempts={attempts}:repairs={used}/{max_repairs}:last={last_text}"
     summary = (
-        f"修复预算已用尽（{used}/{max_repairs} 次），转人工；"
-        f"{step_id} 共尝试 {attempts} 次；最后一次失败：{last_text}"
+        f"修复预算已用尽（{used}/{max_repairs} 次），转人工；{step_id} 共尝试 {attempts} 次；最后一次失败：{last_text}"
     )
     return reason, summary
 
@@ -849,28 +896,6 @@ def _brief(args: dict[str, Any], limit: int = 200) -> str:
     return text if len(text) <= limit else text[: limit - 3] + "..."
 
 
-def _clip_text(text: str, limit: int) -> str:
-    """把文本压到 ``limit`` 个字符以内（含固定截断标注）。"""
-
-    body = str(text)
-    if len(body) <= limit:
-        return body
-    if limit <= len(_REPAIR_TRUNCATED):
-        return _REPAIR_TRUNCATED[:limit]
-    return body[: limit - len(_REPAIR_TRUNCATED)] + _REPAIR_TRUNCATED
-
-
-def _value_text(value: Any) -> str:
-    """观测值 → 短文本；容器先 JSON 化，序列化不了就 ``repr``。"""
-
-    if isinstance(value, str):
-        return value
-    try:
-        return json.dumps(value, ensure_ascii=False, separators=(",", ":"), default=repr)
-    except (TypeError, ValueError):  # pragma: no cover - default=repr 已兜住绝大多数
-        return repr(value)
-
-
 def _bounded_observations(
     observations: dict[str, Any],
     *,
@@ -887,7 +912,8 @@ def _bounded_observations(
 
     bounded: dict[str, str] = {}
     for key, value in list((observations or {}).items())[:fields]:
-        bounded[_clip_text(str(key), 40)] = _clip_text(_value_text(value), value_chars)
+        text = value if isinstance(value, str) else dump(value)
+        bounded[clip(str(key), 40)] = clip(text, value_chars)
         try:
             size = len(json.dumps(bounded, ensure_ascii=False, separators=(",", ":")))
         except (TypeError, ValueError):  # pragma: no cover - 值已经全是字符串
@@ -904,8 +930,11 @@ def _result_dict(result: Result) -> dict[str, Any]:
         "verdict": result.verdict.value,
         "steps": [
             {
-                "id": s.id, "status": s.status, "artifact_refs": list(s.artifact_refs),
-                "checks": list(s.checks), "evidence_seqs": list(s.evidence_seqs),
+                "id": s.id,
+                "status": s.status,
+                "artifact_refs": list(s.artifact_refs),
+                "checks": list(s.checks),
+                "evidence_seqs": list(s.evidence_seqs),
             }
             for s in result.steps
         ],

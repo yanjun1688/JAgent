@@ -9,6 +9,7 @@ Planner 一次调用只产一稿：成功返回 Plan，失败抛 `PlanDraftError
 
 from __future__ import annotations
 
+from jagent.wiring import BuildOptions
 import inspect
 from pathlib import Path
 
@@ -42,7 +43,7 @@ def test_llm_planner_has_no_max_attempts_parameter() -> None:
 
 
 def test_wiring_builds_llm_planner_without_max_attempts(tmp_path: Path) -> None:
-    app = build_app(tmp_path, model=_Model(), judge=_Judge())
+    app = build_app(tmp_path, options=BuildOptions(model=_Model(), judge=_Judge()))
     try:
         assert isinstance(app.session.planner, LLMPlanner)
     finally:

@@ -6,7 +6,8 @@
 
 from __future__ import annotations
 
-import inspect
+from jagent.wiring import BuildOptions
+from jagent.app.runner import RunnerDeps
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable
@@ -175,12 +176,9 @@ def make_runner(
         "human": human if human is not None else HumanCenter(harness.writer),
         "budget": budget or Budget(),
     }
-    params = inspect.signature(Runner.__init__).parameters
-    if "registry" in params:
-        kwargs["registry"] = registry
-    if "auto_approve" in params:
-        kwargs["auto_approve"] = auto_approve
-    return Runner(**kwargs)
+    kwargs["registry"] = registry
+    kwargs["auto_approve"] = auto_approve
+    return Runner(deps=RunnerDeps(**kwargs))
 
 
 @pytest.fixture(name="make_runner")
@@ -201,7 +199,7 @@ def app_factory(tmp_path: Path):
     def make(name: str = "app", **kwargs: Any):
         root = tmp_path / name
         root.mkdir(parents=True, exist_ok=True)
-        app = build_app(root, **kwargs)
+        app = build_app(root, options=BuildOptions(**kwargs))
         created.append(app)
         return app
 

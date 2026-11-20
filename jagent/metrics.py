@@ -19,14 +19,14 @@ from __future__ import annotations
 from collections.abc import Iterable
 from typing import Any
 
-from .contracts import Event, EventType
+from .contracts import Event, EventType, RunStatus
 
 
-def session_metrics(events: Iterable[Event]) -> dict[str, Any]:
+def session_metrics(events: Iterable[Event]) -> dict[str, Any]:  # noqa: C901 - 预存复杂度热点（架构审计 §3 P1-1 God Object），待专项重构；门禁仍拦截新增热点
     """会话级聚合：成本 / 效率 / 质量 / 异常四个面，全部由事件派生。"""
     events = list(events)
     runs_started = 0
-    verdicts: dict[str, int] = {"completed": 0, "failed": 0, "cancelled": 0}
+    verdicts: dict[RunStatus, int] = {RunStatus.COMPLETED: 0, RunStatus.FAILED: 0, RunStatus.CANCELLED: 0}
     approvals = 0
     model_calls = 0
     tokens_in = 0
@@ -47,11 +47,11 @@ def session_metrics(events: Iterable[Event]) -> dict[str, Any]:
         elif kind is EventType.RUN_STARTED:
             runs_started += 1
         elif kind is EventType.RUN_COMPLETED:
-            verdicts["completed"] += 1
+            verdicts[RunStatus.COMPLETED] += 1
         elif kind is EventType.RUN_FAILED:
-            verdicts["failed"] += 1
+            verdicts[RunStatus.FAILED] += 1
         elif kind is EventType.RUN_CANCELLED:
-            verdicts["cancelled"] += 1
+            verdicts[RunStatus.CANCELLED] += 1
         elif kind is EventType.APPROVAL_REQUESTED:
             approvals += 1
         elif kind is EventType.MODEL_CALLED:
@@ -59,9 +59,7 @@ def session_metrics(events: Iterable[Event]) -> dict[str, Any]:
             tokens_in += int(event.payload.get("tokens_in") or 0)
             tokens_out += int(event.payload.get("tokens_out") or 0)
             purpose = str(event.payload.get("purpose") or "unknown")
-            bucket = model_tokens_by_purpose.setdefault(
-                purpose, {"calls": 0, "tokens_in": 0, "tokens_out": 0}
-            )
+            bucket = model_tokens_by_purpose.setdefault(purpose, {"calls": 0, "tokens_in": 0, "tokens_out": 0})
             bucket["calls"] += 1
             bucket["tokens_in"] += int(event.payload.get("tokens_in") or 0)
             bucket["tokens_out"] += int(event.payload.get("tokens_out") or 0)
@@ -81,12 +79,12 @@ def session_metrics(events: Iterable[Event]) -> dict[str, Any]:
             if regime in delivery_regimes:
                 delivery_regimes[regime] += 1
 
-    finished = verdicts["completed"] + verdicts["failed"]
+    finished = verdicts[RunStatus.COMPLETED] + verdicts[RunStatus.FAILED]
     return {
         "turns": turns,
         "runs": runs_started,
         "verdicts": verdicts,
-        "completion_rate": (verdicts["completed"] / finished) if finished else None,
+        "completion_rate": (verdicts[RunStatus.COMPLETED] / finished) if finished else None,
         "human_interventions": approvals,
         "human_intervention_rate": (approvals / runs_started) if runs_started else None,
         "model_calls": model_calls,
@@ -146,12 +144,12 @@ def run_metrics(events: Iterable[Event], run_id: str) -> dict[str, Any]:
     for event in in_run:
         kind = event.type
         if kind is EventType.RUN_COMPLETED:
-            verdict = "completed"
+            verdict = RunStatus.COMPLETED
         elif kind is EventType.RUN_FAILED:
-            verdict = "failed"
+            verdict = RunStatus.FAILED
             fail_reason = str(event.payload.get("reason") or "")
         elif kind is EventType.RUN_CANCELLED:
-            verdict = "cancelled"
+            verdict = RunStatus.CANCELLED
         elif kind is EventType.STEP_STATE_CHANGED:
             to = str(event.payload.get("to") or "")
             steps[to] = steps.get(to, 0) + 1

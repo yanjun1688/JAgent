@@ -12,8 +12,7 @@ from typing import Sequence
 from ..contracts import Advice, Citation, Violation
 
 DEFAULT_DISCLAIMER = (
-    "以上内容仅为信息整理与通用决策框架，不构成任何具体行动指令。"
-    "请基于你自己的事实与风险承受能力做判断。"
+    "以上内容仅为信息整理与通用决策框架，不构成任何具体行动指令。请基于你自己的事实与风险承受能力做判断。"
 )
 
 #: 模型正文与末尾系统声明段之间的固定分隔符（T3 / C3-01）。

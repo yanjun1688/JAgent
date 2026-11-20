@@ -22,13 +22,13 @@ from __future__ import annotations
 
 import json
 import os
-import re
 from collections.abc import Mapping, Sequence
 from typing import Any
 
 import httpx
 
 from ..contracts import digest_of
+from ..llm_text import parse_model_json_object
 from ..ports import ModelPort, ModelReply, ModelUnavailable
 
 #: 一次 HTTP 调用的默认超时。planner 的提示词带着全部工具描述，长请求在慢模型上
@@ -84,6 +84,7 @@ def call_digest(system: str, prompt: str) -> str:
 # --------------------------------------------------------------------------- #
 # 真实适配器：OpenAI 兼容接口
 # --------------------------------------------------------------------------- #
+
 
 def _normalize_base_url(base_url: str) -> str:
     return (base_url or "").strip().rstrip("/")
@@ -210,8 +211,7 @@ class OpenAICompatibleModel:
         # 这种响应不能当「模型给了空计划」处理，要当调用失败，让上层说人话。
         if content is None or (not content.strip() and completion > 0):
             raise ModelCallFailed(
-                "model returned empty content"
-                + (" (max_tokens exhausted by reasoning)" if completion > 0 else ""),
+                "model returned empty content" + (" (max_tokens exhausted by reasoning)" if completion > 0 else ""),
                 status_code=response.status_code,
                 body=response.text,
             )
@@ -270,6 +270,7 @@ def from_env(env: dict[str, str] | None = None) -> OpenAICompatibleModel | None:
 # 测试替身
 # --------------------------------------------------------------------------- #
 
+
 class ScriptedModel:
     """按脚本顺序回复，并记录每次调用收到的 `(system, prompt)`。"""
 
@@ -288,8 +289,7 @@ class ScriptedModel:
         self.calls.append((system, prompt))
         if index >= len(self._replies):
             raise ModelCallFailed(
-                f"scripted model exhausted: call #{index + 1} has no reply "
-                f"(scripted {len(self._replies)})"
+                f"scripted model exhausted: call #{index + 1} has no reply (scripted {len(self._replies)})"
             )
         reply = self._replies[index]
         if isinstance(reply, ModelReply):
@@ -298,17 +298,13 @@ class ScriptedModel:
             return ModelReply(text=reply)
         if isinstance(reply, dict):
             return ModelReply(text=json.dumps(reply, ensure_ascii=False), raw=reply)
-        raise ModelCallFailed(
-            f"scripted reply #{index + 1} has unsupported type {type(reply).__name__}"
-        )
+        raise ModelCallFailed(f"scripted reply #{index + 1} has unsupported type {type(reply).__name__}")
 
 
 class ReplayModel:
     """重放模式：证明零模型调用。任何 complete 都抛 `ModelUnavailable`。"""
 
-    def complete(
-        self, *, system: str = "", prompt: str = "", temperature: float = 0.0
-    ) -> ModelReply:
+    def complete(self, *, system: str = "", prompt: str = "", temperature: float = 0.0) -> ModelReply:
         raise ModelUnavailable("replay mode: model calls are disabled")
 
 
@@ -324,9 +320,7 @@ class CountingModel:
     def complete(self, *, system: str, prompt: str, temperature: float = 0.0) -> ModelReply:
         self.calls += 1
         if self.fail_after is not None and self.calls > self.fail_after:
-            raise ModelCallFailed(
-                f"counting model: call {self.calls} exceeds fail_after={self.fail_after}"
-            )
+            raise ModelCallFailed(f"counting model: call {self.calls} exceeds fail_after={self.fail_after}")
         return self.inner.complete(system=system, prompt=prompt, temperature=temperature)
 
 
@@ -334,82 +328,17 @@ class CountingModel:
 # 输出解析
 # --------------------------------------------------------------------------- #
 
-_FENCE_LINE = re.compile(r"^\s*```[^\n]*$", re.MULTILINE)
-_MISSING = object()
-
-
-def _strip_fences(text: str) -> str:
-    """去掉 ```json / ``` 围栏行（整行，任意位置）。"""
-    if "```" not in text:
-        return text
-    return _FENCE_LINE.sub("", text)
-
-
-def _balanced_object_span(text: str) -> tuple[int, int] | None:
-    """第一个平衡的 `{...}` 的 [start, end)；正确处理字符串里的花括号与转义。"""
-    start = text.find("{")
-    if start < 0:
-        return None
-    depth = 0
-    in_string = False
-    escaped = False
-    for index in range(start, len(text)):
-        char = text[index]
-        if in_string:
-            if escaped:
-                escaped = False
-            elif char == "\\":
-                escaped = True
-            elif char == '"':
-                in_string = False
-            continue
-        if char == '"':
-            in_string = True
-        elif char == "{":
-            depth += 1
-        elif char == "}":
-            depth -= 1
-            if depth == 0:
-                return start, index + 1
-    return None
-
 
 def parse_json_object(text: str) -> dict[str, Any]:
     """把模型输出解析成一个 JSON object。
 
     容忍 ```json 围栏与前后散文；取第一个平衡的 `{...}`。任何失败都抛
     `ModelCallFailed`，message 里带原始输出前 300 字，便于定位坏输出。
+    解析本身复用 `llm_text.parse_model_json_object` 这一份权威实现。
     """
     original = text if isinstance(text, str) else str(text)
     echo = original[:MAX_ECHO_CHARS]
-    body = _strip_fences(original).strip()
-    if not body:
-        raise ModelCallFailed(f"model output is empty, expected a JSON object: {echo!r}")
-
-    parsed: object = _MISSING
     try:
-        parsed = json.loads(body)
-    except json.JSONDecodeError:
-        parsed = _MISSING
-    else:
-        if isinstance(parsed, dict):
-            return parsed
-        if isinstance(parsed, list):
-            raise ModelCallFailed(
-                f"model output is a JSON array, expected a JSON object: {echo!r}"
-            )
-
-    span = _balanced_object_span(body)
-    if span is None:
-        raise ModelCallFailed(f"model output has no balanced JSON object: {echo!r}")
-
-    candidate = body[span[0]:span[1]]
-    try:
-        outer = json.loads(candidate)
-    except json.JSONDecodeError as exc:
-        raise ModelCallFailed(
-            f"model output is not valid JSON ({exc.msg}): {echo!r}"
-        ) from exc
-    if not isinstance(outer, dict):
-        raise ModelCallFailed(f"model output is not a JSON object: {echo!r}")
-    return outer
+        return parse_model_json_object(original)
+    except ValueError as exc:
+        raise ModelCallFailed(f"{exc}: {echo!r}") from exc

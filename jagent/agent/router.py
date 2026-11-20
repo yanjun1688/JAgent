@@ -10,7 +10,7 @@
 
 from __future__ import annotations
 
-from typing import Sequence
+from typing import Any, Sequence
 
 from ..contracts import IntentDecision, IntentType
 
@@ -22,7 +22,7 @@ class AskRouter:
         self,
         *,
         text: str,
-        slots: dict | None = None,
+        slots: dict[str, Any] | None = None,
         turns: Sequence[str] = (),
         memory: Sequence[str] = (),
     ) -> IntentDecision:

@@ -118,23 +118,41 @@ def _emit(
     )
 
 
-def event(name: str, *, session: str | None = None, run: str | None = None,
-          step: str | None = None, detail: str | None = None, **fields: Any) -> None:
+def event(
+    name: str,
+    *,
+    session: str | None = None,
+    run: str | None = None,
+    step: str | None = None,
+    detail: str | None = None,
+    **fields: Any,
+) -> None:
     """正常流转：意图、计划、步骤起止、通过、取消、模型调用。"""
-    _emit("info", name, session=session, run=run, step=step, exc=False,
-          detail=detail, fields=fields)
+    _emit("info", name, session=session, run=run, step=step, exc=False, detail=detail, fields=fields)
 
 
-def warn(name: str, *, session: str | None = None, run: str | None = None,
-         step: str | None = None, detail: str | None = None, **fields: Any) -> None:
+def warn(
+    name: str,
+    *,
+    session: str | None = None,
+    run: str | None = None,
+    step: str | None = None,
+    detail: str | None = None,
+    **fields: Any,
+) -> None:
     """可自愈的异常：断言失败、分类、修复、重试、模型降级。"""
-    _emit("warning", name, session=session, run=run, step=step, exc=False,
-          detail=detail, fields=fields)
+    _emit("warning", name, session=session, run=run, step=step, exc=False, detail=detail, fields=fields)
 
 
-def fail(name: str, *, session: str | None = None, run: str | None = None,
-         step: str | None = None, exc: bool = False, detail: str | None = None,
-         **fields: Any) -> None:
+def fail(
+    name: str,
+    *,
+    session: str | None = None,
+    run: str | None = None,
+    step: str | None = None,
+    exc: bool = False,
+    detail: str | None = None,
+    **fields: Any,
+) -> None:
     """终态失败与第一现场：run failed、工具异常（``exc=True`` 带堆栈）。"""
-    _emit("error", name, session=session, run=run, step=step, exc=exc,
-          detail=detail, fields=fields)
+    _emit("error", name, session=session, run=run, step=step, exc=exc, detail=detail, fields=fields)

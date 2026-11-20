@@ -10,6 +10,7 @@
 
 from __future__ import annotations
 
+from jagent.wiring import BuildOptions
 from pathlib import Path
 
 import pytest
@@ -75,10 +76,10 @@ def _app(tmp_path: Path, plan: Plan, advice: Advice, *, judge: FakeJudge | None 
     propose = FakePropose(advice)
     app = build_app(
         tmp_path,
-        planner=DraftPlanner([plan]),
+        options=BuildOptions(planner=DraftPlanner([plan]),
         router=FixedRouter(IntentType.GATHER),
         propose=propose,
-        judge=judge or FakeJudge(),
+        judge=judge or FakeJudge()),
     )
     (app.root / "ws" / "doc.md").write_text("hello\n", encoding="utf-8")
     return app, propose

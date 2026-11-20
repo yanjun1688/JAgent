@@ -98,14 +98,14 @@ def test_tampering_is_detected_on_every_read_path(harness: Harness, two_runs) ->
     tampered_seq = harness.of_type(EventType.PLAN_FROZEN)[1].seq  # OTHER_RUN 的 frozen
     _tamper_one_payload(harness.db_path, tampered_seq)
 
-    with pytest.raises(Exception):
+    with pytest.raises(Exception):  # noqa: B017 - 任何异常都算检测到篡改，异常类型不是契约
         harness.store.read(run_id=OTHER_RUN)
     # 篡改在别的 run 里：这一条 run 的过滤读也必须验链，不能绕过。
-    with pytest.raises(Exception):
+    with pytest.raises(Exception):  # noqa: B017 - 任何异常都算检测到篡改，异常类型不是契约
         harness.store.read(run_id=RUN_ID)
-    with pytest.raises(Exception):
+    with pytest.raises(Exception):  # noqa: B017 - 任何异常都算检测到篡改，异常类型不是契约
         harness.store.read()
-    with pytest.raises(Exception):
+    with pytest.raises(Exception):  # noqa: B017 - 任何异常都算检测到篡改，异常类型不是契约
         harness.store.read(since_seq=tampered_seq - 1)
 
 

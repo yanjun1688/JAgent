@@ -13,6 +13,7 @@
 
 from __future__ import annotations
 
+from jagent.wiring import BuildOptions
 from fastapi.testclient import TestClient
 
 from jagent.api import create_app
@@ -48,10 +49,10 @@ def test_two_sessions_have_isolated_histories_and_correct_stamps(tmp_path) -> No
     Then 事件按所属会话打戳、history/slots 互不可见——A 的名字不进 B 的历史。"""
     app = build_app(
         tmp_path,
-        planner=DraftPlanner(
+        options=BuildOptions(planner=DraftPlanner(
             [ReplyDraft(text="好的。"), ReplyDraft(text="好的。"), ReplyDraft(text="好的。")]
         ),
-        router=FixedRouter(IntentType.EXECUTE),
+        router=FixedRouter(IntentType.EXECUTE)),
     )
     try:
         sid_a = app.create_session()
@@ -85,7 +86,7 @@ def test_runs_are_stamped_with_their_session(tmp_path) -> None:
     run 永远归属触发它的对话。"""
     app = build_app(
         tmp_path,
-        planner=DraftPlanner(
+        options=BuildOptions(planner=DraftPlanner(
             [
                 Plan(
                     steps=(
@@ -100,7 +101,7 @@ def test_runs_are_stamped_with_their_session(tmp_path) -> None:
             ]
         ),
         router=FixedRouter(IntentType.EXECUTE),
-        budget=Budget(auto_approve_tools=("fs.read",)),
+        budget=Budget(auto_approve_tools=("fs.read",))),
     )
     (tmp_path / "ws" / "note.md").write_text("x\n", encoding="utf-8")
     sid_b = app.create_session()
@@ -164,13 +165,13 @@ def test_memory_pending_is_per_session(tmp_path) -> None:
     长期记忆文件 memory.md 是全局共享的，但**待确认队列**是每会话的。"""
     app = build_app(
         tmp_path,
-        planner=DraftPlanner(
+        options=BuildOptions(planner=DraftPlanner(
             [
                 MemoryDraft(entries=(MemoryEntry(category="user", content="偏好保守"),)),
                 ReplyDraft(text="B 正常回答。"),
             ]
         ),
-        router=FixedRouter(IntentType.EXECUTE),
+        router=FixedRouter(IntentType.EXECUTE)),
     )
     try:
         sid_a = app.create_session()

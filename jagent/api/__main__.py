@@ -17,6 +17,7 @@ from __future__ import annotations
 import logging
 import os
 from pathlib import Path
+from typing import Any
 
 
 def _load_dotenv() -> tuple[dict[str, str], str]:
@@ -32,7 +33,7 @@ def _load_dotenv() -> tuple[dict[str, str], str]:
         ("cwd", Path.cwd() / ".env"),
         ("repo", Path(__file__).resolve().parents[2] / ".env"),
     )
-    for source, candidate in candidates:
+    for _source, candidate in candidates:
         if not candidate.is_file():
             continue
         # utf-8-sig：`.env` 常带 BOM，用 utf-8 读会把首行键名读成 `\ufeffLLM_API_KEY`，
@@ -48,7 +49,7 @@ def _load_dotenv() -> tuple[dict[str, str], str]:
     return merged, "<unset：没有找到 .env，全部依赖真实环境变量>"
 
 
-def _probe(model) -> bool:
+def _probe(model: Any) -> bool:
     """起服务前试一次模型。配额耗尽/网络不通时宁可先说清楚，也不要让用户踩坑。"""
     try:
         model.complete(system="只回答一个词。", prompt="ok", temperature=0.0)
@@ -77,9 +78,7 @@ def main() -> None:
         if candidate is not None and _probe(candidate):
             model = candidate
         elif candidate is not None:
-            logging.getLogger(__name__).warning(
-                "模型不可用（配额/网络/鉴权），本次以模板模式启动。"
-            )
+            logging.getLogger(__name__).warning("模型不可用（配额/网络/鉴权），本次以模板模式启动。")
     except Exception:  # 模型层没装好也要能起服务，降级为模板
         model = None
 
@@ -92,10 +91,7 @@ def main() -> None:
     # 访问线/错误线沿 propagate 流进 sink，控制台仍走 stderr。
     detach_logs = attach(application.state.log_sink)
     log = logging.getLogger(__name__)
-    if mcp_servers:
-        mcp_note = f"{len(app_obj.mcp_tools)} tools / {len(mcp_servers)} servers"
-    else:
-        mcp_note = "off"
+    mcp_note = f"{len(app_obj.mcp_tools)} tools / {len(mcp_servers)} servers" if mcp_servers else "off"
     ui_mode = "ui/dist" if (UI_DIST / "index.html").is_file() else f"fallback（{STATIC_FILE.name}）"
     # 启动面（部署三件套的可见性）：绑的地址、.env 从哪读的、数据根绝对路径、
     # 面板模式——任何一项不符合预期，启动日志第一行就能看见。

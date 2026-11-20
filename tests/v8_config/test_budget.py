@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+from jagent.wiring import BuildOptions
 import dataclasses
 from pathlib import Path
 
@@ -104,7 +105,7 @@ def test_wiring_injects_the_config_budget(tmp_path: Path) -> None:
 
 def test_explicit_budget_still_wins_over_config(tmp_path: Path) -> None:
     override = Budget(max_steps=1)
-    app = build_app(tmp_path / "app", budget=override)
+    app = build_app(tmp_path / "app", options=BuildOptions(budget=override))
     try:
         assert app.runner.budget is override
     finally:
@@ -157,7 +158,7 @@ def test_toml_evidence_limits_drive_truncation_and_omission(
         ),
         then="advice",
     )
-    app = build_app(tmp_path / "app", config=config)
+    app = build_app(tmp_path / "app", options=BuildOptions(config=config))
     run_id = "run_budget_evidence"
     try:
         for i in range(3):

@@ -36,6 +36,7 @@ class _JsonLiterals(ast.NodeTransformer):
             return ast.copy_location(ast.Constant(_JSON_LITERALS[node.id]), node)
         return node
 
+
 #: 允许调用的函数。多一个都不行：`open` / `eval` / `getattr` 不在名单里。
 _ALLOWED_FUNCS: dict[str, Callable[..., Any]] = {
     "len": len,
@@ -112,14 +113,10 @@ def _unsupported(tree: ast.AST) -> list[str]:
     return list(dict.fromkeys(bad))
 
 
-def _missing_names(
-    tree: ast.AST, observations: dict[str, Any], needs: tuple[str, ...]
-) -> list[str]:
+def _missing_names(tree: ast.AST, observations: dict[str, Any], needs: tuple[str, ...]) -> list[str]:
     """观测里取不到的名字。被当作被调函数用的白名单函数不算观测。"""
     callees = {
-        id(node.func)
-        for node in ast.walk(tree)
-        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
+        id(node.func) for node in ast.walk(tree) if isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
     }
     missing: list[str] = []
 

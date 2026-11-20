@@ -16,6 +16,7 @@
 
 from __future__ import annotations
 
+from jagent.wiring import BuildOptions
 import json
 
 from jagent.api.app import _message
@@ -74,7 +75,7 @@ def _plan_app(tmp_path, model: _Model):
     (tmp_path / "ws").mkdir(parents=True, exist_ok=True)
     (tmp_path / "ws" / "quote.txt").write_text(f"last_price={PRICE}\n", encoding="utf-8")
     return build_app(
-        tmp_path, model=model, judge=_Judge(), budget=Budget(auto_approve_tools=("shell.exec",))
+        tmp_path, options=BuildOptions(model=model, judge=_Judge(), budget=Budget(auto_approve_tools=("shell.exec",)))
     )
 
 

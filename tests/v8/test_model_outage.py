@@ -10,6 +10,7 @@
 
 from __future__ import annotations
 
+from jagent.wiring import BuildOptions
 from pathlib import Path
 
 from jagent.agent.llm_planner import PlanDraftError
@@ -69,8 +70,8 @@ def test_outage_costs_exactly_one_planner_call_and_no_plan_rejected(tmp_path: Pa
     planner = OutagePlanner()
     app = build_app(
         tmp_path,
-        planner=planner,
-        router=FixedRouter(IntentType.EXECUTE),
+        options=BuildOptions(planner=planner,
+        router=FixedRouter(IntentType.EXECUTE)),
     )
     try:
         out = app.session.handle_turn("读一下 doc.md")
@@ -93,8 +94,8 @@ def test_outage_is_the_flag_not_the_message(tmp_path: Path) -> None:
     planner = MessageOnlyPlanner()
     app = build_app(
         tmp_path,
-        planner=planner,
-        router=FixedRouter(IntentType.EXECUTE),
+        options=BuildOptions(planner=planner,
+        router=FixedRouter(IntentType.EXECUTE)),
     )
     try:
         out = app.session.handle_turn("读一下 doc.md")
@@ -113,8 +114,8 @@ def test_first_round_issues_appear_in_the_next_planner_feedback(tmp_path: Path) 
     planner = MessageOnlyPlanner()
     app = build_app(
         tmp_path,
-        planner=planner,
-        router=FixedRouter(IntentType.EXECUTE),
+        options=BuildOptions(planner=planner,
+        router=FixedRouter(IntentType.EXECUTE)),
     )
     try:
         app.session.handle_turn("读一下 doc.md")

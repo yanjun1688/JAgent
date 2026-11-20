@@ -12,6 +12,7 @@ Plan，总结调用返回 Plan 而非 ReplyDraft），e2e_live 长期 deselected
 
 from __future__ import annotations
 
+from jagent.wiring import BuildOptions
 from jagent.contracts import (
     Advice,
     Citation,
@@ -45,9 +46,9 @@ def test_reply_summary_keeps_run_verdict(tmp_path) -> None:
     planner = DraftPlanner([plan, ReplyDraft(text="文件读取完成，内容已确认存在。")])
     app = build_app(
         tmp_path,
-        planner=planner,
+        options=BuildOptions(planner=planner,
         router=FixedRouter(IntentType.EXECUTE),
-        judge=FakeJudge(),
+        judge=FakeJudge()),
     )
     write_doc(app)
     try:
@@ -72,10 +73,10 @@ def test_e19_compose_keeps_run_verdict(tmp_path) -> None:
     advice = Advice(body="文件存在，内容非空。", refs=(Citation("read", "content"),))
     app = build_app(
         tmp_path,
-        planner=DraftPlanner([plan]),
+        options=BuildOptions(planner=DraftPlanner([plan]),
         router=FixedRouter(IntentType.GATHER),
         propose=FakePropose(advice),
-        judge=FakeJudge(),
+        judge=FakeJudge()),
     )
     write_doc(app)
     try:

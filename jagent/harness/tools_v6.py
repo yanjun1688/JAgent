@@ -179,11 +179,7 @@ def _is_absolute(text: str) -> bool:
     escapes a workspace rooted on another drive, so the drive alone is enough to
     refuse it.
     """
-    return (
-        PurePosixPath(text).is_absolute()
-        or PureWindowsPath(text).is_absolute()
-        or bool(PureWindowsPath(text).drive)
-    )
+    return PurePosixPath(text).is_absolute() or PureWindowsPath(text).is_absolute() or bool(PureWindowsPath(text).drive)
 
 
 class PathScopeGuardrail:
@@ -300,15 +296,10 @@ class ReadFileTool:
             return ToolEnvelope(
                 status=EnvelopeStatus.PERMANENT_ERROR,
                 error_code="file_too_large",
-                error_message=(
-                    f"{payload.get('path')!r} is {size} bytes; "
-                    f"the read limit is {MAX_FILE_BYTES}"
-                ),
+                error_message=(f"{payload.get('path')!r} is {size} bytes; the read limit is {MAX_FILE_BYTES}"),
             )
         max_lines = payload.get("max_lines")
-        if max_lines is not None and (
-            isinstance(max_lines, bool) or not isinstance(max_lines, int) or max_lines < 1
-        ):
+        if max_lines is not None and (isinstance(max_lines, bool) or not isinstance(max_lines, int) or max_lines < 1):
             return ToolEnvelope(
                 status=EnvelopeStatus.PERMANENT_ERROR,
                 error_code="invalid_input",
@@ -563,9 +554,7 @@ class WriteFileTool:
 
 
 def _permanent(code: str, message: str) -> ToolEnvelope:
-    return ToolEnvelope(
-        status=EnvelopeStatus.PERMANENT_ERROR, error_code=code, error_message=message
-    )
+    return ToolEnvelope(status=EnvelopeStatus.PERMANENT_ERROR, error_code=code, error_message=message)
 
 
 def _unpack(call: ToolCall | Mapping[str, Any]) -> tuple[Mapping[str, Any], str | None]:

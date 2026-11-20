@@ -406,7 +406,7 @@ def test_human_bad_decision_raises_and_writes_nothing(writer):
     for bad in ("yes", "APPROVE", "", "ok"):
         with pytest.raises(ValueError):
             center.resolve(run.run_id, token, bad)
-    assert DECISIONS == {"approve", "amend", "reject"}
+    assert {"approve", "amend", "reject"} == DECISIONS
     assert len(writer.store.read(run_id=run.run_id)) == before
     assert center.pending(run.run_id)["token"] == token
 

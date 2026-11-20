@@ -103,8 +103,8 @@ def test_repaired_run_replays_twice_with_zero_model_calls(tmp_path, monkeypatch)
         assert replayed.steps["s1"].status == "passed"
         assert replayed.steps["s1"].attempts == 2
         assert replayed.result is not None
-        assert replayed.result["summary"] == first_result.summary
-        assert replayed.result["verdict"] == "completed"
+        assert replayed.result.summary == first_result.summary
+        assert replayed.result.verdict.value == "completed"
 
         # 换一个 store 句柄（等价于进程重启）再重放，投影仍然一致。
         other = EventStore(app.store.path)

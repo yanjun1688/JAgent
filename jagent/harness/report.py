@@ -28,8 +28,7 @@ def _failure_tag(step: StepState) -> str:
 class Reporter:
     """把 RunState 投影成可投递的 Result。纯函数式：不写事件、不改状态。"""
 
-    def render(self, run: RunState, *, generated_by: str = "template",
-               status_override: str | None = None) -> Result:
+    def render(self, run: RunState, *, generated_by: str = "template", status_override: str | None = None) -> Result:
         """`status_override` 用于「先出报告、后写终态事件」的顺序：
         报告里的 verdict 必须反映这次运行将要落定的结论，而不是此刻还没翻的状态。"""
         status = status_override or run.status
@@ -51,9 +50,7 @@ class Reporter:
 
         summary = f"{len(passed)}/{len(states)} 步通过"
         if failed:
-            detail = "、".join(
-                f"{s.id}（{_failure_tag(s)}）" if _failure_tag(s) else s.id for s in failed
-            )
+            detail = "、".join(f"{s.id}（{_failure_tag(s)}）" if _failure_tag(s) else s.id for s in failed)
             summary += f"；失败：{detail}"
         elif run.fail_reason and status == "failed":
             summary += f"；失败：{run.fail_reason}"

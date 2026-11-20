@@ -84,6 +84,7 @@ SYSTEM_BLOCK = re.compile(r"【(?:免责声明|信息来源)】.*?(?=\n【|\Z)",
 # 数字等价写法
 # --------------------------------------------------------------------------- #
 
+
 def canon(value: Decimal) -> str:
     """把数值写成唯一字符串：去掉千分位与无意义的尾零，避免科学计数法。"""
 
@@ -131,10 +132,10 @@ def variants(text: str, match: re.Match[str]) -> set[str]:
 
 
 def looks_like_structure_count(text: str, match: re.Match[str]) -> bool:
-    before = text[max(0, match.start() - 8):match.start()]
+    before = text[max(0, match.start() - 8) : match.start()]
     if any(word in before for word in STRUCTURE_PREFIX):
         return True
-    after = text[match.end():match.end() + 8].lstrip()
+    after = text[match.end() : match.end() + 8].lstrip()
     return any(after.startswith(word) for word in STRUCTURE_SUFFIX)
 
 
@@ -188,6 +189,7 @@ def number_claims(text: str) -> tuple[str, ...]:
 # --------------------------------------------------------------------------- #
 # 对账（R2 / T1 共用）
 # --------------------------------------------------------------------------- #
+
 
 def _haystack(values: Iterable[Any]) -> str:
     """事实/证据 → 可比较的文本（JSON 紧凑化，逗号去掉以便千分位归一）。"""

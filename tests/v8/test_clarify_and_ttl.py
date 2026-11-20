@@ -12,6 +12,7 @@ BUG2-08 余项：TTL 过期只让 resolve 返回 False，run 永久停在 waitin
 
 from __future__ import annotations
 
+from jagent.wiring import BuildOptions
 import time
 
 from jagent.contracts import (
@@ -45,13 +46,13 @@ def test_clarify_answer_survives_process_restart(tmp_path) -> None:
     )
     app = build_app(
         tmp_path,
-        planner=DraftPlanner(
+        options=BuildOptions(planner=DraftPlanner(
             [
                 ClarifyDraft(questions=(Question(slot="file_name", text="读哪个文件？"),)),
                 plan,
             ]
         ),
-        router=FixedRouter(IntentType.EXECUTE),
+        router=FixedRouter(IntentType.EXECUTE)),
     )
     (app.root / "ws" / "note.md").write_text("hello\n", encoding="utf-8")
 
@@ -62,8 +63,8 @@ def test_clarify_answer_survives_process_restart(tmp_path) -> None:
     # 进程重启：同一 events.db 重新装配，全新 Session（内存白名单为空）。
     restarted = build_app(
         tmp_path,
-        planner=DraftPlanner([plan]),
-        router=FixedRouter(IntentType.EXECUTE),
+        options=BuildOptions(planner=DraftPlanner([plan]),
+        router=FixedRouter(IntentType.EXECUTE)),
     )
     try:
         second = restarted.session.handle_turn("帮我读一下文件", {"file_name": "note.md"})

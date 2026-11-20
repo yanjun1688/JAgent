@@ -13,12 +13,12 @@ from __future__ import annotations
 from collections.abc import Iterable
 from typing import Any
 
-from .contracts import Event, EventType, plan_from_dict
+from .contracts import Event, EventType, RunStatus, StepStatus, plan_from_dict
 
-_REQUIRED_STATUSES = ("passed", "skipped")
+_REQUIRED_STATUSES = (StepStatus.PASSED, StepStatus.SKIPPED)
 
 
-def run_verification(events: Iterable[Event], run_id: str) -> dict[str, Any]:
+def run_verification(events: Iterable[Event], run_id: str) -> dict[str, Any]:  # noqa: C901 - 预存复杂度热点（架构审计 §3 P1-1 God Object），待专项重构；门禁仍拦截新增热点
     """把一次 run 的「声称」与「证据」并列成可核对视图。
 
     - ``claimed``：run 级事件的结论（completed / failed / cancelled + 原因）；
@@ -37,12 +37,12 @@ def run_verification(events: Iterable[Event], run_id: str) -> dict[str, Any]:
     fail_reason = ""
     for event in in_run:
         if event.type is EventType.RUN_COMPLETED:
-            claimed_verdict = "completed"
+            claimed_verdict = RunStatus.COMPLETED
         elif event.type is EventType.RUN_FAILED:
-            claimed_verdict = "failed"
+            claimed_verdict = RunStatus.FAILED
             fail_reason = str(event.payload.get("reason") or "")
         elif event.type is EventType.RUN_CANCELLED:
-            claimed_verdict = "cancelled"
+            claimed_verdict = RunStatus.CANCELLED
 
     plan = None
     for event in in_run:
@@ -81,26 +81,20 @@ def run_verification(events: Iterable[Event], run_id: str) -> dict[str, Any]:
                 "reason": payload.get("reason"),
             }
         elif kind is EventType.STEP_INVALIDATED and event.run_id == run_id:
-            invalidated.append(
-                {"step_id": payload.get("step_id"), "reason": payload.get("reason")}
-            )
+            invalidated.append({"step_id": payload.get("step_id"), "reason": payload.get("reason")})
         elif kind is EventType.MODEL_CALLED:
             model_calls.append(dict(payload))
 
     plan_steps = {
-        step.id: {"tool": step.tool, "args": dict(step.args or {})}
-        for step in (plan.steps if plan is not None else ())
+        step.id: {"tool": step.tool, "args": dict(step.args or {})} for step in (plan.steps if plan is not None else ())
     }
 
     steps: list[dict[str, Any]] = []
     problems: list[str] = []
     for step_id, meta in plan_steps.items():
-        status = "pending"
+        status: str = StepStatus.PENDING
         for event in in_run:
-            if (
-                event.type is EventType.STEP_STATE_CHANGED
-                and event.payload.get("step_id") == step_id
-            ):
+            if event.type is EventType.STEP_STATE_CHANGED and event.payload.get("step_id") == step_id:
                 status = str(event.payload.get("to") or status)
         entry = {
             "step_id": step_id,
@@ -116,19 +110,14 @@ def run_verification(events: Iterable[Event], run_id: str) -> dict[str, Any]:
             "invalidated": any(i.get("step_id") == step_id for i in invalidated),
         }
         steps.append(entry)
-        if (
-            claimed_verdict == "completed"
-            and status not in _REQUIRED_STATUSES
-        ):
-            problems.append(
-                f"声称 completed 但步骤 {step_id} 终态是 {status!r}"
-            )
+        if claimed_verdict == RunStatus.COMPLETED and status not in _REQUIRED_STATUSES:
+            problems.append(f"声称 completed 但步骤 {step_id} 终态是 {status!r}")
         if claimed_verdict == "completed" and entry["verified"] != "pass":
             problems.append(f"声称 completed 但步骤 {step_id} 断言结果缺失或未通过")
 
     steps.sort(key=lambda item: item["step_id"])
 
-    if claimed_verdict == "failed" and not fail_reason:
+    if claimed_verdict == RunStatus.FAILED and not fail_reason:
         problems.append("声称 failed 但没有可追溯的失败原因")
     if claimed_verdict == "none":
         problems.append("没有终态事件：run 未到 completed/failed/cancelled")

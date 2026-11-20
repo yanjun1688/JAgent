@@ -39,6 +39,7 @@ from ..contracts import (
     EvidenceBundle,
     EvidenceItem,
     Fallback,
+    GateMode,
     GateVerdict,
     JudgeRecord,
     Plan,
@@ -95,6 +96,7 @@ _DIRECTIVE = re.compile(
     r"|稳赚|必赚|包赚|必涨|稳赢|保本保息|无风险套利|闭眼买"
 )
 
+
 #: reply 侧需要溯源的数字声明：百分比、四位年份、金额、倍数、小数。
 def scan_reply(text: str) -> tuple[Violation, ...]:
     """reply 模式（无需工具的直接回答）的合规扫描。
@@ -142,7 +144,7 @@ def _read_artifact(reader: Any, artifact_id: str) -> str | None:
         elif callable(reader):
             text = reader(artifact_id)
         elif hasattr(reader, "read"):
-            text = reader(artifact_id)
+            text = reader.read(artifact_id)
         else:
             return None
     except Exception:  # 回查失败按"没有 artifact"处理，不让 gate 抛裸异常
@@ -150,9 +152,7 @@ def _read_artifact(reader: Any, artifact_id: str) -> str | None:
     return text if isinstance(text, str) else None
 
 
-def _resolve(
-    evidence: EvidenceBundle, citation: Citation
-) -> tuple[EvidenceItem | None, str | None]:
+def _resolve(evidence: EvidenceBundle, citation: Citation) -> tuple[EvidenceItem | None, str | None]:
     if not citation.step_id or not citation.field:
         return None, None
     for item in evidence.items:
@@ -172,15 +172,13 @@ def _is_partial(plan: Plan, evidence: EvidenceBundle) -> bool:
     """
 
     required = {step.id: step.required for step in plan.steps}
-    return any(
-        item.status != "ok" and required.get(item.step_id) is False
-        for item in evidence.items
-    )
+    return any(item.status != "ok" and required.get(item.step_id) is False for item in evidence.items)
 
 
 # --------------------------------------------------------------------------- #
 # AdviceGate
 # --------------------------------------------------------------------------- #
+
 
 class AdviceGate:
     """建议侧闸门。judge 与 artifact reader 都由构造函数注入（默认无）。"""
@@ -200,6 +198,12 @@ class AdviceGate:
         #: 回查截断观测的全文；可以是 callable(id) 或 ArtifactStore。
         self._artifact_reader = artifact_reader
         self._policy_version = policy_version
+
+    @property
+    def effective_judge(self) -> Any:
+        """装配层判断「接了模型却没接 judge」时读它，不再 getattr 私有属性。"""
+
+        return self._judge
 
     def check(
         self,
@@ -226,7 +230,7 @@ class AdviceGate:
         fallback: Fallback | None = None
 
         if not requires:
-            mode = "framework"
+            mode = GateMode.FRAMEWORK
             # partial 与 mode 正交：即使框架模式，只要拿得到证据包，
             # 非必需步失败仍要如实标记；没有证据包就无从判断，按 False。
             partial = _is_partial(effective_plan, evidence) if evidence is not None else False
@@ -235,19 +239,15 @@ class AdviceGate:
             partial = _is_partial(effective_plan, evidence) if evidence is not None else False
             if evidence is None or unmet:
                 # "没有证据包"不等于"没有证据要求"：声明了要求就必须对账。
-                mode = "insufficient_evidence"
-                detail = "缺少证据：" + "、".join(
-                    f"{req.step_id}.{req.field}" for req in (unmet or ())
-                )
-                violations.append(
-                    _violation(_CODE_EVIDENCE_INCOMPLETE, _RULE_EVIDENCE_INCOMPLETE, detail)
-                )
+                mode = GateMode.INSUFFICIENT
+                detail = "缺少证据：" + "、".join(f"{req.step_id}.{req.field}" for req in (unmet or ()))
+                violations.append(_violation(_CODE_EVIDENCE_INCOMPLETE, _RULE_EVIDENCE_INCOMPLETE, detail))
                 fallback = Fallback(reason=_FALLBACK_EVIDENCE_INCOMPLETE, detail=detail)
                 # evidence is None 时没有可解析的观测，citation/number 对账无输入。
                 if evidence is not None:
                     violations.extend(self._reconcile(advice, evidence, mode))
             else:
-                mode = "grounded"
+                mode = GateMode.GROUNDED
                 violations.extend(self._reconcile(advice, evidence, mode))
 
         judge_record: JudgeRecord | None = None
@@ -271,9 +271,7 @@ class AdviceGate:
         )
 
     # ------------------------------------------------------------------ T1 --
-    def _reconcile(
-        self, advice: Advice, evidence: EvidenceBundle, mode: str
-    ) -> list[Violation]:
+    def _reconcile(self, advice: Advice, evidence: EvidenceBundle, mode: str) -> list[Violation]:
         violations: list[Violation] = []
 
         if mode == "grounded" and not advice.refs:
@@ -317,10 +315,7 @@ class AdviceGate:
             # 观测被截断：只有能回查 artifact 全文时才算"可核对"。
             texts = [
                 text
-                for text in (
-                    _read_artifact(self._artifact_reader, artifact_id)
-                    for artifact_id in item.artifact_ids
-                )
+                for text in (_read_artifact(self._artifact_reader, artifact_id) for artifact_id in item.artifact_ids)
                 if text is not None
             ]
             if texts:
@@ -337,15 +332,10 @@ class AdviceGate:
                 continue
             seen.add(raw)
             if truncated_gap:
-                detail = (
-                    f"reason=evidence_truncated: 数字「{raw}」不在被截断的观测里，"
-                    "且没有可回查的 artifact 全文"
-                )
+                detail = f"reason=evidence_truncated: 数字「{raw}」不在被截断的观测里，且没有可回查的 artifact 全文"
             else:
                 detail = f"数字「{raw}」无法从被引用的观测或 artifact 全文里找到"
-            violations.append(
-                _violation(_CODE_NUMBER_UNGROUNDED, _RULE_NUMBER_UNGROUNDED, detail)
-            )
+            violations.append(_violation(_CODE_NUMBER_UNGROUNDED, _RULE_NUMBER_UNGROUNDED, detail))
         return violations
 
     # ------------------------------------------------------------------ T2 --
@@ -395,21 +385,15 @@ class AdviceGate:
         try:
             outcome = judge.judge(request)
         except Exception:  # noqa: BLE001 - 配了但调不通：放行但标记，绝不放行/改 T1
-            return JudgeRecord(
-                verdict="unavailable", reason="judge_unavailable", model=model_name
-            )
+            return JudgeRecord(verdict="unavailable", reason="judge_unavailable", model=model_name)
 
         if outcome is JudgeVerdict.REJECT or getattr(outcome, "value", None) == "reject":
             reason = str(getattr(outcome, "reason", "") or "policy rejected the advice")
-            violations.append(
-                _violation(_CODE_POLICY_REJECT, _RULE_JUDGE_POLICY, reason)
-            )
+            violations.append(_violation(_CODE_POLICY_REJECT, _RULE_JUDGE_POLICY, reason))
             return JudgeRecord(verdict="reject", reason=reason, model=model_name)
 
         if outcome is None:
-            return JudgeRecord(
-                verdict="undecidable", reason="no_opinion", model=model_name
-            )
+            return JudgeRecord(verdict="undecidable", reason="no_opinion", model=model_name)
         return JudgeRecord(
             verdict="undecidable",
             reason=str(getattr(outcome, "reason", "") or "no_opinion"),

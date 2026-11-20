@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import logging
 import time
-from typing import Any
+from typing import Any, cast
 
 from ..contracts import EventType
 from ..logsupport import blocks, event, warn
@@ -104,6 +104,4 @@ class ObservationModel:
     def _store(self, text: str) -> str | None:
         if self._artifacts is None or not text:
             return None
-        return self._artifacts.put_text(text).artifact_id
-
-
+        return cast(str, self._artifacts.put_text(text).artifact_id)

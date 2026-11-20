@@ -86,7 +86,7 @@ def test_fallback_cites_violation_codes_and_stays_compliant() -> None:
     assert "【风险提示】" in text
     assert "【声明】" in text
     assert advice.sources == ()
-    assert DEFAULT_DISCLAIMER == advice.disclaimer
+    assert advice.disclaimer == DEFAULT_DISCLAIMER
     # 兜底文本构造上必须能过闸门（它是"零模型、肯定合规"的最后一条路径）
     assert AdviceGate().check(advice).passed
 

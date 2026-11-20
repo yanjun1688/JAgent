@@ -24,9 +24,9 @@ from pydantic import BaseModel
 from ..adapters.mcp import McpServer
 from ..app.session import TurnOutcome
 from ..audit import run_verification
-from ..contracts import Result
+from ..contracts import Result, RunStateError, RunStatus
 from ..metrics import run_metrics, session_metrics, session_summaries
-from ..wiring import App, build_app
+from ..wiring import App, BuildOptions, build_app
 from .logsink import LogEntry, LogSink
 
 logger = logging.getLogger(__name__)
@@ -114,7 +114,7 @@ class CancelRequest(BaseModel):
     reason: str = ""
 
 
-def create_app(
+def create_app(  # noqa: C901 - 预存复杂度热点（架构审计 §3 P1-1 God Object），待专项重构；门禁仍拦截新增热点
     *,
     root: str | Path,
     app: App | None = None,
@@ -137,7 +137,8 @@ def create_app(
         app
         if app is not None
         else build_app(
-            Path(root), model=model, judge=judge, mcp_servers=mcp_servers
+            Path(root),
+            options=BuildOptions(model=model, judge=judge, mcp_servers=mcp_servers),
         )
     )
 
@@ -174,9 +175,7 @@ def create_app(
         if not text:
             return _error(400, "请先输入你想让我做的事。")
         session = app_obj.stack_for(payload.session_id or None).session
-        logger.info(
-            "chat turn start session=%s chars=%d", session.session_id, len(text)
-        )
+        logger.info("chat turn start session=%s chars=%d", session.session_id, len(text))
         outcome = session.handle_turn(text, payload.answers)
         logger.info(
             "chat turn done session=%s status=%s run=%s",
@@ -185,7 +184,7 @@ def create_app(
             outcome.run_id or "-",
         )
         approval = None
-        if outcome.status == "waiting_human" and outcome.run_id:
+        if outcome.status == RunStatus.WAITING_HUMAN and outcome.run_id:
             run = app_obj.world.runs.get(outcome.run_id)
             approval = run.approval if run is not None else None
         body = _turn_payload(outcome, approval)
@@ -221,7 +220,7 @@ def create_app(
             outcome = app_obj.session.resume_run(run_id, decision, comment=payload.comment or "")
         except KeyError:
             return _error(404, "没有找到这次任务。")
-        except RuntimeError:
+        except RunStateError:
             # 并发下可能被另一个请求抢先处理：对用户仍然是「已经处理过了」。
             return _error(409, "这一步已经处理过了，不需要再确认。")
         return JSONResponse(_turn_payload(outcome))
@@ -234,7 +233,7 @@ def create_app(
         logger.info("run cancel requested run=%s reason=%s", run_id, payload.reason or "")
         try:
             outcome = app_obj.session.cancel_run(run_id, reason=payload.reason or "用户取消")
-        except RuntimeError:
+        except RunStateError:
             # 终态（completed/failed）不可取消；对用户说清楚而不是 500。
             return _error(409, "这次任务已经结束，不能取消。")
         return JSONResponse(_turn_payload(outcome))
@@ -244,15 +243,15 @@ def create_app(
         run = app_obj.world.runs.get(run_id)
         if run is None:
             return _error(404, "没有找到这次任务。")
-        result = run.result if isinstance(run.result, dict) else {}
-        needs_human = run.status == "waiting_human" or bool(run.approval)
+        result = run.result
+        needs_human = run.status == RunStatus.WAITING_HUMAN or bool(run.approval)
         question = _pending_question(app_obj) if needs_human and not run.approval else None
         # 批准的对象必须可见：用户批的是"要执行什么"，不是一个 hash（红队 RT-H3）。
         approval = run.approval or {}
         return JSONResponse(
             {
                 "status": run.status,
-                "summary": str(result.get("summary") or ""),
+                "summary": result.summary if result is not None else "",
                 "steps": [{"id": step.id, "status": step.status} for step in run.steps.values()],
                 "needs_human": needs_human,
                 "question": question,
@@ -273,17 +272,14 @@ def create_app(
     @api.get("/api/runs")
     def list_runs(limit: int = Query(50, ge=1, le=200)) -> JSONResponse:
         # 投影在另一线程被 Writer 改写：先持世界锁拍快照，再拼载荷（D-045）。
-        snapshot = [
-            (run.run_id, run.status, run.result) for run in app_obj.world.snapshot_runs()
-        ]
+        snapshot = [(run.run_id, run.status, run.result) for run in app_obj.world.snapshot_runs()]
         rows: list[dict[str, Any]] = []
         for run_id, status, result in snapshot:
-            result = result if isinstance(result, dict) else {}
             rows.append(
                 {
                     "run_id": run_id,
                     "status": status,
-                    "summary": str(result.get("summary") or ""),
+                    "summary": result.summary if result is not None else "",
                     "updated_seq": _run_updated_seq(app_obj, run_id),
                 }
             )
@@ -405,7 +401,7 @@ def _turn_payload(outcome: TurnOutcome, approval: dict[str, Any] | None = None) 
         body["run_id"] = outcome.run_id
 
     # 让用户看见自己正在批什么（红队 RT-H3）：只给行为摘要，不给 token。
-    if outcome.status == "waiting_human" and approval:
+    if outcome.status == RunStatus.WAITING_HUMAN and approval:
         body["approval"] = {
             "step_id": approval.get("step_id", ""),
             "what": approval.get("context") or approval.get("step_id", ""),
@@ -435,7 +431,7 @@ def _message(outcome: TurnOutcome) -> str:
 
     if outcome.status == "needs_input":
         return outcome.question.text if outcome.question is not None else "还需要你补充一点信息。"
-    if outcome.status == "waiting_human":
+    if outcome.status == RunStatus.WAITING_HUMAN:
         return WAITING_HUMAN_TEXT
     if outcome.status == "answered":
         if outcome.text:
@@ -456,7 +452,7 @@ def _result_payload(result: Result) -> dict[str, Any]:
 
 def _pending_question(app_obj: App) -> dict[str, Any] | None:
     """当前挂起的问题（如果有）。审批闸口本身不是一个「问题」，所以为 None。"""
-    question = getattr(app_obj.session, "_pending", None)
+    question = app_obj.session.pending_question
     if question is None:
         return None
     return {
@@ -479,9 +475,7 @@ def _run_updated_seq(app_obj: App, run_id: str) -> int:
 def _public_payload(payload: dict[str, Any]) -> dict[str, Any]:
     """事件 payload 给前端的投影：递归去掉审批 token，其余原样。"""
     return {
-        key: _public_value(value)
-        for key, value in payload.items()
-        if key.lower() not in {"token", "approval_token"}
+        key: _public_value(value) for key, value in payload.items() if key.lower() not in {"token", "approval_token"}
     }
 
 

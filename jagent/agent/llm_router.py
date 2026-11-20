@@ -20,13 +20,13 @@
 
 from __future__ import annotations
 
-import json
 import math
 import re
 from typing import Any, Sequence
 
 from ..config import Config, load_config
 from ..contracts import IntentDecision, IntentType, Slot
+from ..llm_text import parse_model_json_object
 from ..ports import ModelPort, ModelReply, ModelUnavailable
 
 #: type 枚举之外的值一律降级。
@@ -55,22 +55,9 @@ def _clip(value: Any, limit: int) -> str:
 
 
 def _extract_object(raw_text: str) -> dict[str, Any]:
-    """从模型输出里取出一个 JSON 对象；容忍 ```json 围栏与前后噪音。"""
+    """从模型输出里取出一个 JSON 对象；围栏、散文、字符串里的 `}` 都由共享解析器处理。"""
 
-    raw = (raw_text or "").strip()
-    if raw.startswith("```"):
-        raw = re.sub(r"^```[a-zA-Z]*\s*", "", raw)
-        raw = re.sub(r"\s*```$", "", raw).strip()
-    try:
-        data = json.loads(raw)
-    except json.JSONDecodeError:
-        start, end = raw.find("{"), raw.rfind("}")
-        if start < 0 or end <= start:
-            raise
-        data = json.loads(raw[start : end + 1])
-    if not isinstance(data, dict):
-        raise ValueError("model reply is not a JSON object")
-    return data
+    return parse_model_json_object(raw_text or "")
 
 
 def _slot_lines(slots: dict[str, Slot]) -> list[str]:

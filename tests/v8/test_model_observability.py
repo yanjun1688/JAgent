@@ -11,6 +11,7 @@ wiring 组合方式：基础模型只有一个，每个组件拿到带 purpose �
 
 from __future__ import annotations
 
+from jagent.wiring import BuildOptions
 import json
 
 from jagent.agent.llm_judge import LLMJudge
@@ -98,9 +99,9 @@ def test_wiring_observes_router_calls(tmp_path) -> None:
     )
     app = build_app(
         tmp_path,
-        model=model,
+        options=BuildOptions(model=model,
         judge=LLMJudge(model),
-        planner=DraftPlanner([ReplyDraft(text="好的。")]),
+        planner=DraftPlanner([ReplyDraft(text="好的。")])),
     )
     try:
         out = app.session.handle_turn("给我个分析框架")

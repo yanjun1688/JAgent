@@ -21,7 +21,7 @@ import math
 import re
 import time
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 from .. import logsupport
 from ..contracts import (
@@ -103,9 +103,7 @@ def _contains_binding(value: Any) -> bool:
     return False
 
 
-def _resolve_path(
-    observations: dict[str, dict[str, Any]], step_id: str, path: str
-) -> Any:
+def _resolve_path(observations: dict[str, dict[str, Any]], step_id: str, path: str) -> Any:
     """按 `step_id.a.b.0.c` 从观测里取值；取不到就抛 BindingError。"""
     if step_id not in observations:
         raise BindingError(f"unknown or unfinished step {step_id!r}")
@@ -118,9 +116,7 @@ def _resolve_path(
                 # 唯一容器自动下钻：MCP 常见 `{"item": [...]}` 包裹，
                 # 模型写 `data.0` 时按 `data.item.0` 解析。只有唯一候选才下钻，
                 # 多个容器时保持 fail-closed（不猜）。
-                containers = [
-                    key for key, value in current.items() if isinstance(value, (list, tuple))
-                ]
+                containers = [key for key, value in current.items() if isinstance(value, (list, tuple))]
                 if len(containers) == 1 and part.isdigit():
                     current = current[containers[0]]
                     try:
@@ -135,7 +131,7 @@ def _resolve_path(
             try:
                 current = current[int(part)]
             except (ValueError, IndexError):
-                raise BindingError(f"{walked} is not a valid list index")
+                raise BindingError(f"{walked} is not a valid list index") from None
         else:
             raise BindingError(f"{walked} is not reachable ({type(current).__name__})")
     return current
@@ -185,8 +181,12 @@ class Executor:
             step_id=step.id,
         )
         logsupport.event(
-            "step started", run=run_id, step=step.id, attempt=attempt,
-            tool=step.tool, args=logsupport.short(raw_args),
+            "step started",
+            run=run_id,
+            step=step.id,
+            attempt=attempt,
+            tool=step.tool,
+            args=logsupport.short(raw_args),
             detail=logsupport.blocks(("args", raw_args)),
         )
         step_started = time.perf_counter()
@@ -200,9 +200,7 @@ class Executor:
                 args = self._bind_args(run_id, raw_args)
                 result = self._invoke(run_id, step, args)
             except BindingError as exc:
-                result = ToolResult(
-                    ok=False, error_code="invalid_args", error_message=f"binding failed: {exc}"
-                )
+                result = ToolResult(ok=False, error_code="invalid_args", error_message=f"binding failed: {exc}")
         data = _jsonable(result.data or {})
         artifact_refs = self._write_artifacts(run_id, step.id, result, data)
         observations = _observations(result, data)
@@ -230,14 +228,20 @@ class Executor:
         )
         if result.ok:
             logsupport.event(
-                "step finished", run=run_id, step=step.id,
-                ms=duration_ms, exit_code=result.exit_code,
+                "step finished",
+                run=run_id,
+                step=step.id,
+                ms=duration_ms,
+                exit_code=result.exit_code,
                 detail=outputs,
             )
         else:
             logsupport.warn(
-                "step FAILED", run=run_id, step=step.id,
-                ms=duration_ms, error_code=result.error_code,
+                "step FAILED",
+                run=run_id,
+                step=step.id,
+                ms=duration_ms,
+                error_code=result.error_code,
                 error=result.error_message or observations,
                 detail=outputs,
             )
@@ -261,7 +265,7 @@ class Executor:
         if not _contains_binding(args):
             return args
         observations = self._observations_by_step(run_id)
-        return _bind_value(args, observations)
+        return cast(dict[str, Any], _bind_value(args, observations))
 
     def _observations_by_step(self, run_id: str) -> dict[str, dict[str, Any]]:
         by_step: dict[str, dict[str, Any]] = {}
@@ -276,15 +280,17 @@ class Executor:
     def _invoke(self, run_id: str, step: Step, args: dict[str, Any]) -> ToolResult:
         try:
             spec = self.registry.get(step.tool)
-            return self.registry.call(
-                step.tool, args, workspace=self.workspace, timeout=spec.timeout_s
-            )
+            return self.registry.call(step.tool, args, workspace=self.workspace, timeout=spec.timeout_s)
         except Exception as exc:  # 工具抛异常 = 一次可记录的工具失败，不是进程失败
             # 日志带完整堆栈：异常文本往往不进 observations（如 MCP 工具把
             # stderr 吞掉），这里是"为什么失败"的第一现场（D-039）。
             logsupport.fail(
-                "tool exception", run=run_id, step=step.id,
-                tool=step.tool, error=f"{type(exc).__name__}: {exc}", exc=True,
+                "tool exception",
+                run=run_id,
+                step=step.id,
+                tool=step.tool,
+                error=f"{type(exc).__name__}: {exc}",
+                exc=True,
             )
             return ToolResult(
                 ok=False,
@@ -292,9 +298,7 @@ class Executor:
                 error_message=f"{type(exc).__name__}: {exc}",
             )
 
-    def _write_artifacts(
-        self, run_id: str, step_id: str, result: ToolResult, data: dict[str, Any]
-    ) -> tuple[str, ...]:
+    def _write_artifacts(self, run_id: str, step_id: str, result: ToolResult, data: dict[str, Any]) -> tuple[str, ...]:
         payloads: list[tuple[str, str]] = []
         if result.stdout:
             payloads.append((result.stdout, "text/plain; charset=utf-8"))

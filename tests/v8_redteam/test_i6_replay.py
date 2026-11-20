@@ -9,6 +9,7 @@
 
 from __future__ import annotations
 
+from jagent.wiring import BuildOptions
 import json
 import sqlite3
 
@@ -132,7 +133,7 @@ def test_replay_uses_no_model(tmp_path) -> None:
             return None
 
     model = CountingModel(ScriptedModel([]))
-    app = build_app(tmp_path / "replay", model=model, judge=_Judge())
+    app = build_app(tmp_path / "replay", options=BuildOptions(model=model, judge=_Judge()))
     try:
         assert model.calls == 0
         app.reload()

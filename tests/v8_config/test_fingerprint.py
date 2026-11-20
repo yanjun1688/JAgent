@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+from jagent.wiring import BuildOptions
 import re
 from pathlib import Path
 
@@ -54,7 +55,7 @@ def test_injected_config_hash_is_recorded(tmp_path: Path, config_copy: Path) -> 
         encoding="utf-8",
     )
     config = load_config(config_copy)
-    app = build_app(tmp_path / "app", config=config)
+    app = build_app(tmp_path / "app", options=BuildOptions(config=config))
     try:
         app.runner.start_and_run(Plan(steps=()))
         env = _started_events(app)[0].payload["env"]
@@ -119,7 +120,7 @@ def test_replay_reads_the_fingerprint_from_the_event(
 ) -> None:
     """跑完再改配置、断掉加载器，重放仍然拿到事件里那份指纹，且零配置读取。"""
     config = load_config(config_copy)
-    app = build_app(tmp_path / "app", config=config)
+    app = build_app(tmp_path / "app", options=BuildOptions(config=config))
     try:
         app.runner.start_and_run(Plan(steps=()))
         started = _started_events(app)[0]

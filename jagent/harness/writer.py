@@ -12,7 +12,6 @@ run 侧的拒绝走 `run.transition_rejected`（RT-04b）：不新增“假状�
 
 from __future__ import annotations
 
-import time
 from typing import Any, Sequence
 
 from ..contracts import Event, EventDraft, EventType
@@ -37,15 +36,15 @@ _RUN_STATE_TARGETS: dict[EventType, str] = {
 
 
 class Writer:
-    def __init__(self, store: EventStore, world: World, session_id: str, *, clock=time.time) -> None:
+    def __init__(self, store: EventStore, world: World, session_id: str) -> None:
         self.store = store
         self.world = world
         self.session_id = session_id
-        self._clock = clock
 
     # ---------------------------------------------------------------- basics --
-    def emit(self, type_: EventType, payload: dict[str, Any], *, run_id: str | None = None,
-             step_id: str | None = None) -> Event:
+    def emit(
+        self, type_: EventType, payload: dict[str, Any], *, run_id: str | None = None, step_id: str | None = None
+    ) -> Event:
         # 终态保护统一在 emit_many 里做：拒绝时写一条 run.transition_rejected 代替原事件，
         # 所以这里拿到的是“实际写下的事实”（拒绝本身也是事实），不是被拒的草稿。
         return self.emit_many([EventDraft(type_, payload, self.session_id, run_id, step_id)])[0]
@@ -68,9 +67,7 @@ class Writer:
 
     def _apply_terminal_guard(self, drafts: Sequence[EventDraft]) -> list[EventDraft]:
         """终态吸收 + 非终态合法性校验：两种拒绝都写成 `run.transition_rejected`。"""
-        projected: dict[str, str] = {
-            run_id: run.status for run_id, run in self.world.runs.items()
-        }
+        projected: dict[str, str] = {run_id: run.status for run_id, run in self.world.runs.items()}
         accepted: list[EventDraft] = []
         for draft in drafts:
             target = _RUN_STATE_TARGETS.get(draft.type)
@@ -78,9 +75,7 @@ class Writer:
             if draft.type is not EventType.RUN_TRANSITION_REJECTED and current is not None:
                 if current in RUN_TERMINAL:
                     # 吸收态：终态 run 上的任何事件（含无 target 的 step 级事件）都拒绝。
-                    accepted.append(
-                        self._rejected_draft(draft, current, target or current, absorbing=True)
-                    )
+                    accepted.append(self._rejected_draft(draft, current, target or current, absorbing=True))
                     continue
                 if target is not None:
                     # BUG2-02：非终态的 run 状态事件同样过合法性校验——
@@ -88,9 +83,7 @@ class Writer:
                     try:
                         ensure_run(current, target)
                     except IllegalTransitionError:
-                        accepted.append(
-                            self._rejected_draft(draft, current, target, absorbing=False)
-                        )
+                        accepted.append(self._rejected_draft(draft, current, target, absorbing=False))
                         continue
             accepted.append(draft)
             if target is not None and draft.run_id is not None:
@@ -98,20 +91,14 @@ class Writer:
         return accepted
 
     @staticmethod
-    def _rejected_draft(
-        draft: EventDraft, current: str, to: str, *, absorbing: bool
-    ) -> EventDraft:
+    def _rejected_draft(draft: EventDraft, current: str, to: str, *, absorbing: bool) -> EventDraft:
         """把被拒的草稿替换成一条 `run.transition_rejected`（拒绝本身也是事实）。"""
         return EventDraft(
             EventType.RUN_TRANSITION_REJECTED,
             {
                 "from": current,
                 "to": to,
-                "reason": (
-                    f"run is already {current}"
-                    if absorbing
-                    else f"illegal run transition {current} -> {to}"
-                ),
+                "reason": (f"run is already {current}" if absorbing else f"illegal run transition {current} -> {to}"),
                 "illegal": True,
                 # 被拒的原事件类型：拒绝事件必须能独立回答“谁想改什么”。
                 "rejected_type": draft.type.value,
@@ -134,13 +121,15 @@ class Writer:
             self.emit(
                 EventType.STEP_STATE_CHANGED,
                 {"step_id": step_id, "from": current, "to": to, "reason": reason, "illegal": True},
-                run_id=run_id, step_id=step_id,
+                run_id=run_id,
+                step_id=step_id,
             )
             raise
         return self.emit(
             EventType.STEP_STATE_CHANGED,
             {"step_id": step_id, "from": current, "to": to, "reason": reason},
-            run_id=run_id, step_id=step_id,
+            run_id=run_id,
+            step_id=step_id,
         )
 
     def run_to(self, run_id: str, to: str, reason: str = "illegal_run_transition") -> None:

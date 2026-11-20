@@ -15,6 +15,7 @@
 
 from __future__ import annotations
 
+from jagent.wiring import BuildOptions
 from pathlib import Path
 
 import pytest
@@ -61,8 +62,8 @@ def _gated_write_plan() -> Plan:
 def _waiting_human_app(tmp_path: Path):
     app = build_app(
         tmp_path,
-        planner=DraftPlanner([_gated_write_plan()]),
-        router=FixedRouter(IntentType.EXECUTE),
+        options=BuildOptions(planner=DraftPlanner([_gated_write_plan()]),
+        router=FixedRouter(IntentType.EXECUTE)),
     )
     outcome = app.session.handle_turn("写一个 x.txt")
     assert outcome.status == "waiting_human", f"前置失败：{outcome.status}"
@@ -148,9 +149,9 @@ def test_cancel_completed_run_raises(tmp_path) -> None:
     )
     app = build_app(
         tmp_path,
-        planner=DraftPlanner([plan]),
+        options=BuildOptions(planner=DraftPlanner([plan]),
         router=FixedRouter(IntentType.EXECUTE),
-        budget=Budget(auto_approve_tools=("fs.write",)),
+        budget=Budget(auto_approve_tools=("fs.write",))),
     )
     outcome = app.session.handle_turn("写 done.txt")
     assert outcome.status == "answered" and outcome.result is not None
@@ -189,9 +190,9 @@ def test_cancelled_gather_run_never_composes(tmp_path) -> None:
     advice = Advice(body="文件存在。", refs=(Citation("read", "content"),))
     app = build_app(
         tmp_path,
-        planner=DraftPlanner([plan]),
+        options=BuildOptions(planner=DraftPlanner([plan]),
         router=FixedRouter(IntentType.GATHER),
-        propose=FakePropose(advice),
+        propose=FakePropose(advice)),
     )
     write_doc(app)
     outcome = app.session.handle_turn("先看文件再判断")
@@ -225,9 +226,9 @@ def test_cancel_mid_turn_answers_with_notice_and_skips_compose(tmp_path) -> None
     advice = Advice(body="不应被合成。")
     app = build_app(
         tmp_path,
-        planner=DraftPlanner([plan]),
+        options=BuildOptions(planner=DraftPlanner([plan]),
         router=FixedRouter(IntentType.EXECUTE),
-        propose=FakePropose(advice),
+        propose=FakePropose(advice)),
     )
 
     def cancelling_fn(args, workspace, timeout):

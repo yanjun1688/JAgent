@@ -84,9 +84,7 @@ class HumanCenter:
     ) -> bool:
         """解析一次审批。返回 True 表示这次调用真正让 run 前进了。"""
         if decision not in DECISIONS:
-            raise ValueError(
-                f"unknown decision {decision!r}; expected one of {sorted(DECISIONS)}"
-            )
+            raise ValueError(f"unknown decision {decision!r}; expected one of {sorted(DECISIONS)}")
 
         approval = self._approval_of(run_id)
         if approval is None or approval.get("token") != token:
@@ -135,7 +133,7 @@ class HumanCenter:
         return True
 
     # ----------------------------------------------------------------- read --
-    def pending(self, run_id: str) -> dict | None:
+    def pending(self, run_id: str) -> dict[str, Any] | None:
         """当前挂起的审批（副本），没有则 None。
 
         过期与否由调用方按 `expires_at` 判断：本方法只回放事实，不做策略。

@@ -6,6 +6,7 @@ runner_cancel / runner_gaps 用这个共享版。
 
 from __future__ import annotations
 
+from jagent.app.runner import RunnerDeps
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -48,14 +49,14 @@ class Rig:
 
     def runner(self, *, budget: Budget | None = None) -> Runner:
         return Runner(
-            writer=self.writer,
+            deps=RunnerDeps(writer=self.writer,
             executor=self.executor,
             verifier=Verifier(),
             repairer=HeuristicRepairer(),
             reporter=Reporter(),
             human=self.human,
             budget=budget or Budget(),
-            registry=self.registry,
+            registry=self.registry),
         )
 
     def events(self) -> list:

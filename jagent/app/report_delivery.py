@@ -16,10 +16,12 @@ from __future__ import annotations
 import dataclasses
 from typing import Any
 
-from ..contracts import Delivery, Regime, Result
+from ..contracts import Budget, Delivery, Regime, Result, StepStatus
 from ..grounding import CHECK_DIRECTIVES, CHECK_NUMBERS, check_numbers
+from ..harness.fold import RunState
+from ..llm_text import clip
 from ..logsupport import event, warn
-from .runner import _bounded_observations, _clip_text
+from .runner import _bounded_observations
 
 #: 事实包里最多带几步的兜底（未注入 Budget 时）：预算里是 ``delivery_max_steps``。
 SUMMARY_MAX_STEPS = 12
@@ -27,7 +29,7 @@ SUMMARY_MAX_STEPS = 12
 SUMMARY_TEXT_CHARS = 600
 
 
-def summary_facts(run: Any, result: Result, *, budget: Any = None) -> dict[str, Any]:
+def summary_facts(run: RunState, result: Result, *, budget: Budget | None = None) -> dict[str, Any]:
     """收尾复述的事实包：只装受信组件已有的事实，不装推断。
 
     - ``verdict`` / ``remaining_plan`` / ``budget_used`` 来自 ``Result``（代码判定）；
@@ -54,7 +56,7 @@ def summary_facts(run: Any, result: Result, *, budget: Any = None) -> dict[str, 
                 "attempts": state.attempts,
                 "failure_class": state.failure_class or "",
                 "error_code": state.error_code or "",
-                "reason": _clip_text(state.verified_reason or "", SUMMARY_TEXT_CHARS),
+                "reason": clip(state.verified_reason or "", SUMMARY_TEXT_CHARS),
                 "observations": _bounded_observations(
                     state.observations,
                     fields=16,
@@ -63,7 +65,7 @@ def summary_facts(run: Any, result: Result, *, budget: Any = None) -> dict[str, 
                 ),
             }
         )
-    passed = sum(1 for state in states if state.status == "passed")
+    passed = sum(1 for state in states if state.status == StepStatus.PASSED)
     return {
         "run_id": run.run_id,
         "verdict": result.verdict.value,
@@ -72,8 +74,8 @@ def summary_facts(run: Any, result: Result, *, budget: Any = None) -> dict[str, 
         "steps_passed": passed,
         "steps": steps[:max_steps],
         "steps_omitted": max(0, len(steps) - max_steps),
-        "fail_reason": _clip_text(run.fail_reason or "", SUMMARY_TEXT_CHARS),
-        "template_summary": _clip_text(result.summary, SUMMARY_TEXT_CHARS * 2),
+        "fail_reason": clip(run.fail_reason or "", SUMMARY_TEXT_CHARS),
+        "template_summary": clip(result.summary, SUMMARY_TEXT_CHARS * 2),
         "remaining_plan": list(result.remaining_plan),
         "budget_used": dict(result.budget_used),
     }
@@ -94,16 +96,14 @@ def _directive_codes(text: str) -> tuple[str, ...]:
     )
 
 
-def _grounds(run: Any) -> tuple[int, ...]:
+def _grounds(run: RunState) -> tuple[int, ...]:
     """这段复述能指回的事件 seq：本次 run 已通过步骤的证据序号。"""
 
-    return tuple(
-        seq for state in run.step_list() for seq in (state.evidence_seqs or ())
-    )
+    return tuple(seq for state in run.step_list() for seq in (state.evidence_seqs or ()))
 
 
 def build_run_delivery(
-    run: Any, result: Result, *, summarizer: Any = None, budget: Any = None
+    run: RunState, result: Result, *, summarizer: Any = None, budget: Budget | None = None
 ) -> Delivery:
     """终态 Result → 对外文本。没有总结器/草稿不合格时返回模板文本（verified）。"""
 
@@ -120,7 +120,9 @@ def build_run_delivery(
         draft = summarizer.summarize(facts)
     except Exception as exc:  # noqa: BLE001 - 复述失败不能拖垮终态
         warn(
-            "delivery downgraded", run=run.run_id, reason="model_unavailable",
+            "delivery downgraded",
+            run=run.run_id,
+            reason="model_unavailable",
             error=f"{type(exc).__name__}: {exc}",
         )
         return dataclasses.replace(template, fallback={"bool": True, "reason": "model_unavailable"})
@@ -138,15 +140,14 @@ def build_run_delivery(
     grounded, missing = check_numbers(text, facts)
     if not grounded:
         warn(
-            "delivery downgraded", run=run.run_id,
-            reason="number_ungrounded", numbers=list(missing[:8]),
+            "delivery downgraded",
+            run=run.run_id,
+            reason="number_ungrounded",
+            numbers=list(missing[:8]),
         )
-        return dataclasses.replace(
-            template, fallback={"bool": True, "reason": "number_ungrounded"}
-        )
+        return dataclasses.replace(template, fallback={"bool": True, "reason": "number_ungrounded"})
 
-    event("delivery grounded", run=run.run_id, chars=len(text),
-          grounds=len(_grounds(run)))
+    event("delivery grounded", run=run.run_id, chars=len(text), grounds=len(_grounds(run)))
     return Delivery(
         text=text,
         regime=Regime.GROUNDED,

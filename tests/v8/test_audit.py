@@ -7,6 +7,7 @@
 
 from __future__ import annotations
 
+from jagent.wiring import BuildOptions
 from jagent.audit import run_verification
 from jagent.contracts import Budget, EventType, IntentType, Plan, ReplyDraft, Step, Verify, plan_to_dict
 from jagent.harness.fold import World
@@ -35,9 +36,9 @@ def test_completed_run_claims_match_evidence(tmp_path) -> None:
     每步的工具/参数/观测都在视图里可查。"""
     app = build_app(
         tmp_path,
-        planner=DraftPlanner([_write_plan(), ReplyDraft(text="写好了。")]),
+        options=BuildOptions(planner=DraftPlanner([_write_plan(), ReplyDraft(text="写好了。")]),
         router=FixedRouter(IntentType.EXECUTE),
-        budget=Budget(auto_approve_tools=("fs.write",)),
+        budget=Budget(auto_approve_tools=("fs.write",))),
     )
     try:
         out = app.session.handle_turn("写 done.txt")
@@ -76,8 +77,8 @@ def test_failed_run_exposes_the_failure_evidence(tmp_path) -> None:
     )
     app = build_app(
         tmp_path,
-        planner=DraftPlanner([plan]),
-        router=FixedRouter(IntentType.EXECUTE),
+        options=BuildOptions(planner=DraftPlanner([plan]),
+        router=FixedRouter(IntentType.EXECUTE)),
     )
     (app.root / "ws" / "doc.md").write_text("短内容", encoding="utf-8")
     try:

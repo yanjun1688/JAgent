@@ -22,13 +22,6 @@ def missing(plan: Plan, evidence: EvidenceBundle | None) -> tuple[EvidenceReq, .
         return plan.evidence_requires
 
     present = {
-        (item.step_id, field)
-        for item in evidence.items
-        for field, value in item.observations.items()
-        if value != ""
+        (item.step_id, field) for item in evidence.items for field, value in item.observations.items() if value != ""
     }
-    return tuple(
-        req
-        for req in plan.evidence_requires
-        if (req.step_id, req.field) not in present
-    )
+    return tuple(req for req in plan.evidence_requires if (req.step_id, req.field) not in present)

@@ -40,7 +40,7 @@ def test_writer_rejects_a_delivery_without_regime(tmp_path) -> None:
     store = EventStore(tmp_path / "events.db")
     writer = Writer(store, World(), "s_conf")
     try:
-        with pytest.raises(Exception):
+        with pytest.raises(Exception):  # noqa: B017 - 守卫生效即可，异常类型不是本契约的一部分
             writer.emit(
                 EventType.ADVICE_DELIVERED,
                 {"advice": {"body": "x"}, "mode": "report"},  # 没有 delivery

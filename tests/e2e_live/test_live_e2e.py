@@ -41,6 +41,7 @@ tests/v8_acceptance/test_judge_states.py 用确定性替身覆盖。
 
 from __future__ import annotations
 
+from jagent.wiring import BuildOptions
 import os
 import shutil
 import sys
@@ -648,10 +649,10 @@ def _run_one(
         judge = override(model) if override is not None else LLMJudge(model)
         app = build_app(
             root,
-            model=model,
+            options=BuildOptions(model=model,
             judge=judge,
             mcp_servers=_servers(),
-            budget=Budget(auto_approve_tools=auto),
+            budget=Budget(auto_approve_tools=auto)),
         )
         problems = scenario(app, root / "ws", cfg)
         _print_trace(app)
@@ -736,11 +737,11 @@ def test_repair_live_smoke() -> None:
     )
     app = build_app(
         root,
-        model=model,
+        options=BuildOptions(model=model,
         judge=LLMJudge(model),
         planner=DraftPlanner([plan]),
         router=FixedRouter(IntentType.EXECUTE),
-        budget=Budget(auto_approve_tools=("shell.exec",)),
+        budget=Budget(auto_approve_tools=("shell.exec",))),
     )
     try:
         _log("=" * 72)

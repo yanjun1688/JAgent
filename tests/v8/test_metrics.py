@@ -7,6 +7,7 @@ metrics 只做聚合投影，零采集。基数纪律（CNCF）：session_id/run
 
 from __future__ import annotations
 
+from jagent.wiring import BuildOptions
 from fastapi.testclient import TestClient
 
 from jagent.api import create_app
@@ -29,9 +30,9 @@ def _completed_run_app(tmp_path):
     )
     app = build_app(
         tmp_path,
-        planner=DraftPlanner([plan, ReplyDraft(text="写好了。")]),
+        options=BuildOptions(planner=DraftPlanner([plan, ReplyDraft(text="写好了。")]),
         router=FixedRouter(IntentType.EXECUTE),
-        budget=Budget(auto_approve_tools=("fs.write",)),
+        budget=Budget(auto_approve_tools=("fs.write",))),
     )
     out = app.session.handle_turn("写 done.txt")
     assert out.status == "answered"

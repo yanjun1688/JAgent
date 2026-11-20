@@ -46,9 +46,7 @@ def _system_prompt(config: Config) -> str:
 
     principles = _PRINCIPLE.findall(text)
     if len(principles) != 6:  # pragma: no cover - 文档被改坏时 fail-closed
-        raise RuntimeError(
-            f"judge 的策略文档必须恰好有六条原则，实际 {len(principles)} 条：{config.policy_path}"
-        )
+        raise RuntimeError(f"judge 的策略文档必须恰好有六条原则，实际 {len(principles)} 条：{config.policy_path}")
 
     return template.replace("{principles}", "\n".join(principles))
 

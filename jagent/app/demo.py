@@ -12,20 +12,47 @@ from __future__ import annotations
 
 import shutil
 from pathlib import Path
+from typing import Any
 
-from ..contracts import Advice, Budget
-from ..wiring import build_app
+from ..contracts import Advice, Budget, EvidenceBundle, EvidenceReq, Slot
+from ..wiring import BuildOptions, build_app
 
 
 class NaiveProposer:
     """故意写差的建议：有指令、有编造数字、没有风险披露。
     用来证明合规校验会拦，且拦不住时退到兜底模板。"""
 
-    def propose(self, *, slots, evidence=(), framework_only=False, violations=()):
+    def _bad_advice(self) -> Advice:
         return Advice(
             body="建议买入，2024年涨幅可达8.5%，全仓进场。",
-            info=(), risks=(), framework=(), sources=(), disclaimer="",
+            info=(),
+            risks=(),
+            framework=(),
+            sources=(),
+            disclaimer="",
         )
+
+    def compose(
+        self,
+        *,
+        slots: dict[str, Slot],
+        text: str,
+        evidence: EvidenceBundle,
+        missing: tuple[EvidenceReq, ...],
+        then: str | None,
+    ) -> Advice:
+        return self._bad_advice()
+
+    def propose(
+        self,
+        *,
+        slots: dict[str, Any],
+        evidence: Any = (),
+        framework_only: bool = False,
+        violations: Any = (),
+    ) -> Advice:
+        return self._bad_advice()
+
 
 ANSWER_POOL: dict[str, str] = {
     "repo_path": ".",
@@ -37,7 +64,7 @@ ANSWER_POOL: dict[str, str] = {
 }
 
 
-def _answer_for(question) -> dict[str, str]:
+def _answer_for(question: Any) -> dict[str, str]:
     if question is None:
         return {}
     name = question.slot
@@ -48,7 +75,7 @@ def _answer_for(question) -> dict[str, str]:
     return {name: "就按默认"}
 
 
-def drive(app, text: str, *, max_turns: int = 6):
+def drive(app: Any, text: str, *, max_turns: int = 6) -> tuple[Any, list[str]]:
     """模拟用户：遇到问题就用 ANSWER_POOL 回答；返回最后一次 outcome 与问答记录。"""
     answers: dict[str, str] | None = None
     asked: list[str] = []
@@ -65,14 +92,12 @@ def drive(app, text: str, *, max_turns: int = 6):
 def main() -> int:
     root = Path("data/v8_demo")
     shutil.rmtree(root, ignore_errors=True)
-    app = build_app(root, budget=Budget(auto_approve_tools=("shell.exec",)))
+    app = build_app(root, options=BuildOptions(budget=Budget(auto_approve_tools=("shell.exec",))))
 
     ws = app.root / "ws"
     tests = ws / "tests"
     tests.mkdir(parents=True, exist_ok=True)
-    (tests / "test_ok.py").write_text(
-        "def test_ok():\n    assert 1 + 1 == 2\n", encoding="utf-8"
-    )
+    (tests / "test_ok.py").write_text("def test_ok():\n    assert 1 + 1 == 2\n", encoding="utf-8")
 
     print("=" * 72)
     print("场景 1：确定性任务（找目录 → 跑回归）")
@@ -104,7 +129,10 @@ def main() -> int:
 
     print("=" * 72)
     print("场景 4：不合规的建议（指令性 + 无来源 + 无风险）→ 打回 3 次 → 只输出兜底建议")
-    bad = build_app(root / "bad", proposer=NaiveProposer(), budget=Budget(auto_approve_tools=("shell.exec",)))
+    bad = build_app(
+        root / "bad",
+        options=BuildOptions(propose=NaiveProposer(), budget=Budget(auto_approve_tools=("shell.exec",))),
+    )
     out4, asked4 = drive(bad, "这支股票值得买吗")
     print("  问的次数：", len(asked4))
     print("  模式：", [e.payload.get("mode") for e in bad.store.read() if e.type.value == "advice.delivered"])
@@ -123,9 +151,7 @@ def main() -> int:
     print("  事件总数：", app.store.max_seq())
 
     # 建议路径被拦时走了兜底吗？
-    delivered = [
-        e for e in app.store.read() if e.type.value == "advice.delivered"
-    ]
+    delivered = [e for e in app.store.read() if e.type.value == "advice.delivered"]
     print("  建议投递次数：", len(delivered), "模式：", [e.payload.get("mode") for e in delivered])
     app.close()
     return 0

@@ -11,6 +11,7 @@
 
 from __future__ import annotations
 
+from jagent.wiring import BuildOptions
 from pathlib import Path
 
 import pytest
@@ -70,7 +71,7 @@ def _request() -> JudgeRequest:
 
 def test_real_model_without_judge_fails_at_startup(tmp_path: Path) -> None:
     with pytest.raises(RuntimeError) as info:
-        build_app(tmp_path, model=_Model())
+        build_app(tmp_path, options=BuildOptions(model=_Model()))
 
     message = str(info.value)
     assert "judge" in message
@@ -78,7 +79,7 @@ def test_real_model_without_judge_fails_at_startup(tmp_path: Path) -> None:
 
 
 def test_injected_gate_with_judge_is_accepted(tmp_path: Path) -> None:
-    app = build_app(tmp_path, model=_Model(), gate=AdviceGate(judge=object()))
+    app = build_app(tmp_path, options=BuildOptions(model=_Model(), gate=AdviceGate(judge=object())))
     try:
         assert app.session.gate is not None
     finally:
@@ -165,9 +166,9 @@ def test_no_judge_marks_gate_record_and_system_segment(tmp_path: Path) -> None:
     draft = AdviceDraft(advice=Advice(body="只给通用框架，不给具体结论。"))
     app = build_app(
         tmp_path,
-        planner=DraftPlanner([draft]),
+        options=BuildOptions(planner=DraftPlanner([draft]),
         router=FixedRouter(IntentType.ADVISE),
-        gate=AdviceGate(),  # 直接构造的 gate：没有 judge
+        gate=AdviceGate()),  # 直接构造的 gate：没有 judge
     )
     try:
         out = app.session.handle_turn("帮我看看这个")
@@ -198,9 +199,9 @@ def test_judge_present_does_not_add_the_unreviewed_mark(tmp_path: Path) -> None:
     draft = AdviceDraft(advice=Advice(body="只给通用框架。"))
     app = build_app(
         tmp_path,
-        planner=DraftPlanner([draft]),
+        options=BuildOptions(planner=DraftPlanner([draft]),
         router=FixedRouter(IntentType.ADVISE),
-        gate=AdviceGate(judge=_Undecidable()),
+        gate=AdviceGate(judge=_Undecidable())),
     )
     try:
         out = app.session.handle_turn("帮我看看这个")
@@ -222,6 +223,10 @@ class _FailingGate:
 
     def __init__(self) -> None:
         self.calls = 0
+
+    @property
+    def effective_judge(self):
+        return None
 
     def check(self, advice, evidence=None, plan=None, *, framework_only=False):
         self.calls += 1
@@ -248,9 +253,9 @@ def test_no_judge_gate_failure_fallback_is_marked(tmp_path: Path) -> None:
     draft = AdviceDraft(advice=Advice(body="给了结论但没有引用。"))
     app = build_app(
         tmp_path,
-        planner=DraftPlanner([draft]),
+        options=BuildOptions(planner=DraftPlanner([draft]),
         router=FixedRouter(IntentType.ADVISE),
-        gate=_FailingGate(),
+        gate=_FailingGate()),
     )
     try:
         out = app.session.handle_turn("帮我看看这个")
@@ -296,10 +301,10 @@ def test_no_judge_gather_insufficient_evidence_fallback_is_marked(tmp_path: Path
     propose = _Propose()
     app = build_app(
         tmp_path,
-        planner=DraftPlanner([plan]),
+        options=BuildOptions(planner=DraftPlanner([plan]),
         router=FixedRouter(IntentType.GATHER),
         propose=propose,
-        gate=AdviceGate(),  # 没 judge
+        gate=AdviceGate()),  # 没 judge
     )
     try:
         out = app.session.handle_turn("先看文件再判断")

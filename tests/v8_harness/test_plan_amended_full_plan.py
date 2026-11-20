@@ -14,6 +14,7 @@
 
 from __future__ import annotations
 
+from jagent.wiring import BuildOptions
 import dataclasses
 from pathlib import Path
 
@@ -168,8 +169,8 @@ def test_runner_repair_bumps_version_and_replays_identically(tmp_path: Path) -> 
     fixed = dataclasses.replace(failing, steps=(fixed_step,))
     app = build_app(
         tmp_path,
-        repairer=CallableRepairer(lambda **_: fixed),
-        budget=Budget(max_repairs=1, auto_approve_tools=("shell.exec",)),
+        options=BuildOptions(repairer=CallableRepairer(lambda **_: fixed),
+        budget=Budget(max_repairs=1, auto_approve_tools=("shell.exec",))),
     )
     try:
         outcome = app.runner.start_and_run(failing)

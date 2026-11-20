@@ -15,13 +15,14 @@ import threading
 import time
 import uuid
 from pathlib import Path
-from typing import Iterable, Sequence
+from typing import Any, Iterable, Sequence
 
 from ..contracts import (
     SCHEMA_VERSION,
     Event,
     EventDraft,
     EventType,
+    RunStateError,
     validate_draft,
 )
 
@@ -43,7 +44,7 @@ CREATE INDEX IF NOT EXISTS idx_events_run ON events(run_id, seq);
 """
 
 
-class SeqConflictError(RuntimeError):
+class SeqConflictError(RunStateError):
     pass
 
 
@@ -75,8 +76,7 @@ class EventStore:
         # BUG2-10：严格 JSON 预序列化——NaN/inf 在拿锁开事务之前就被拒，
         # 日志里永远不会出现非标准 JSON 字面量（"写得进、投不出"比失败更糟）。
         payload_jsons = [
-            json.dumps(draft.payload, ensure_ascii=False, sort_keys=True, allow_nan=False)
-            for draft in drafts
+            json.dumps(draft.payload, ensure_ascii=False, sort_keys=True, allow_nan=False) for draft in drafts
         ]
 
         with self._lock:
@@ -101,16 +101,31 @@ class EventStore:
                         "INSERT INTO events (seq, event_id, type, payload, session_id, run_id, step_id, at,"
                         " schema_version, digest) VALUES (?,?,?,?,?,?,?,?,?,?)",
                         (
-                            seq, event_id, draft.type.value, payload_json, draft.session_id,
-                            draft.run_id, draft.step_id, now, SCHEMA_VERSION, digest,
+                            seq,
+                            event_id,
+                            draft.type.value,
+                            payload_json,
+                            draft.session_id,
+                            draft.run_id,
+                            draft.step_id,
+                            now,
+                            SCHEMA_VERSION,
+                            digest,
                         ),
                     )
                     prev_digest = digest
                     out.append(
                         Event(
-                            event_id=event_id, seq=seq, type=draft.type, payload=draft.payload,
-                            session_id=draft.session_id, run_id=draft.run_id, step_id=draft.step_id,
-                            at=now, schema_version=SCHEMA_VERSION, digest=digest,
+                            event_id=event_id,
+                            seq=seq,
+                            type=draft.type,
+                            payload=draft.payload,
+                            session_id=draft.session_id,
+                            run_id=draft.run_id,
+                            step_id=draft.step_id,
+                            at=now,
+                            schema_version=SCHEMA_VERSION,
+                            digest=digest,
                         )
                     )
                 cur.execute("COMMIT")
@@ -135,9 +150,16 @@ class EventStore:
         ).fetchall()
         events = [
             Event(
-                event_id=r[1], seq=r[0], type=EventType(r[2]), payload=json.loads(r[3]),
-                session_id=r[4], run_id=r[5], step_id=r[6], at=r[7],
-                schema_version=r[8], digest=r[9],
+                event_id=r[1],
+                seq=r[0],
+                type=EventType(r[2]),
+                payload=json.loads(r[3]),
+                session_id=r[4],
+                run_id=r[5],
+                step_id=r[6],
+                at=r[7],
+                schema_version=r[8],
+                digest=r[9],
             )
             for r in rows
         ]
@@ -183,11 +205,13 @@ def replay_digest(events: Iterable[Event]) -> str:
     return acc
 
 
-def _digest(prev: str, seq: int, type_name: str, payload: dict) -> str:
+def _digest(prev: str, seq: int, type_name: str, payload: dict[str, Any]) -> str:
     import hashlib
 
     body = json.dumps(
         {"prev": prev, "seq": seq, "type": type_name, "payload": payload},
-        ensure_ascii=False, sort_keys=True, separators=(",", ":"),
+        ensure_ascii=False,
+        sort_keys=True,
+        separators=(",", ":"),
     )
     return hashlib.sha256(body.encode("utf-8")).hexdigest()

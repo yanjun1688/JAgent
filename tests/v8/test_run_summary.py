@@ -10,6 +10,7 @@
 
 from __future__ import annotations
 
+from jagent.wiring import BuildOptions
 from jagent.contracts import Budget, EventType, IntentType, Plan, Step, Verify
 from jagent.wiring import build_app
 from tests.support import DraftPlanner, FixedRouter
@@ -53,10 +54,10 @@ def _app(tmp_path, summarizer, *, plan: Plan | None = None, budget: Budget | Non
     (tmp_path / "ws" / "a.txt").write_text("hello", encoding="utf-8")
     return build_app(
         tmp_path,
-        planner=DraftPlanner([plan or _plan()]),
+        options=BuildOptions(planner=DraftPlanner([plan or _plan()]),
         router=FixedRouter(IntentType.EXECUTE),
         budget=budget,
-        summarizer=summarizer,
+        summarizer=summarizer),
     )
 
 
@@ -150,9 +151,9 @@ def test_delivery_facts_carry_large_observations(tmp_path) -> None:
 
     app = build_app(
         tmp_path,
-        planner=DraftPlanner([_plan()]),
+        options=BuildOptions(planner=DraftPlanner([_plan()]),
         router=FixedRouter(IntentType.EXECUTE),
-        summarizer=summarizer,
+        summarizer=summarizer),
     )
     try:
         out = app.session.handle_turn("读一下 a.txt")

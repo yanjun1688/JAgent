@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+from jagent.wiring import BuildOptions
 from pathlib import Path
 
 import pytest
@@ -135,9 +136,9 @@ def test_chat_regression_asks_then_runs(tmp_path: Path) -> None:
     )
     app_obj = build_app(
         tmp_path,
-        planner=DraftPlanner([clarify, plan]),
+        options=BuildOptions(planner=DraftPlanner([clarify, plan]),
         router=FixedRouter(),
-        budget=Budget(auto_approve_tools=("shell.exec",)),
+        budget=Budget(auto_approve_tools=("shell.exec",))),
     )
     api = create_app(root=tmp_path, app=app_obj)
     try:
@@ -179,7 +180,7 @@ def test_chat_stock_question_asks_with_choices(tmp_path: Path) -> None:
             ),
         )
     )
-    app_obj = build_app(tmp_path, planner=DraftPlanner([clarify]), router=FixedRouter())
+    app_obj = build_app(tmp_path, options=BuildOptions(planner=DraftPlanner([clarify]), router=FixedRouter()))
     api = create_app(root=tmp_path, app=app_obj)
     try:
         with TestClient(api) as test_client:
@@ -296,7 +297,7 @@ def test_chat_waiting_human_uses_plain_message(tmp_path: Path) -> None:
             ),
         )
     )
-    app_obj = build_app(tmp_path, planner=ScriptedPlanner([plan]), router=FixedRouter())
+    app_obj = build_app(tmp_path, options=BuildOptions(planner=ScriptedPlanner([plan]), router=FixedRouter()))
     api = create_app(root=tmp_path, app=app_obj)
     try:
         with TestClient(api) as test_client:

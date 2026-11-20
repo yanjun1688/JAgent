@@ -17,7 +17,7 @@ import copy
 
 import pytest
 
-from jagent.contracts import EventDraft, EventType, Plan, Step, Verify, plan_to_dict
+from jagent.contracts import EventDraft, EventType, Plan, Step, Verify, plan_to_dict, result_from_dict
 from jagent.harness.fold import fold
 from jagent.harness.statemachine import IllegalTransitionError
 from jagent.harness.store import EventStore
@@ -262,7 +262,7 @@ def test_report_rendered_before_run_completed_is_still_accepted(harness) -> None
     rendered = harness.of_type(EventType.REPORT_RENDERED)
     assert len(rendered) == 1, "report.rendered 必须能写在 run.completed 之前"
     assert rendered[0].seq == 9
-    assert harness.world.runs[RUN_ID].result == result
+    assert harness.world.runs[RUN_ID].result == result_from_dict(result)
 
     completed = harness.writer.emit(EventType.RUN_COMPLETED, {"result": result}, run_id=RUN_ID)
     assert completed.type is EventType.RUN_COMPLETED

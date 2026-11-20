@@ -16,6 +16,7 @@
 
 from __future__ import annotations
 
+from jagent.wiring import BuildOptions
 import shutil
 import sys
 import tempfile
@@ -57,10 +58,10 @@ def test_compound_request_one_shot() -> None:
     # 接真实模型必须带 T2 judge（C1 / D-018 fail-closed），与 create_app 同一装配模式。
     app = build_app(
         root,
-        model=model,
+        options=BuildOptions(model=model,
         judge=LLMJudge(model),
         mcp_servers=servers,
-        budget=Budget(auto_approve_tools=("shell.exec",)),
+        budget=Budget(auto_approve_tools=("shell.exec",))),
     )
     started = time.perf_counter()
     try:

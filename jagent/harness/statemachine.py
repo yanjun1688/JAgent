@@ -10,34 +10,52 @@
 
 from __future__ import annotations
 
-from ..contracts import EventType
+from typing import cast
 
-RUN_TRANSITIONS: dict[str, frozenset[str]] = {
-    "planning": frozenset({"running", "failed", "cancelled"}),
+from ..contracts import RunStateError, RunStatus, StepStatus
+
+#: 两张转移表用现成的 StrEnum 做键；枚举值与事件 payload 里的字符串逐字相同。
+RUN_TRANSITIONS: dict[RunStatus, frozenset[RunStatus]] = {
+    RunStatus.PLANNING: frozenset({RunStatus.RUNNING, RunStatus.FAILED, RunStatus.CANCELLED}),
     # running / waiting_human 允许自环：审批链（APPROVAL_RECEIVED 把投影置为
     # running，随后的 RUN_RESUMED 是对当前状态的再声明）与挂起中的重复请求
     # （supersede 旧 token，HumanCenter 既有设计）都不是"转移"，是确认。
     # planning 没有自环：重复 run.started 是 bug，要拒（BUG2-02 守卫）。
-    "running": frozenset({"waiting_human", "completed", "failed", "cancelled", "running"}),
-    "waiting_human": frozenset({"running", "failed", "cancelled", "waiting_human"}),
-    "completed": frozenset(),
-    "failed": frozenset(),
-    "cancelled": frozenset(),
+    RunStatus.RUNNING: frozenset(
+        {
+            RunStatus.WAITING_HUMAN,
+            RunStatus.COMPLETED,
+            RunStatus.FAILED,
+            RunStatus.CANCELLED,
+            RunStatus.RUNNING,
+        }
+    ),
+    RunStatus.WAITING_HUMAN: frozenset(
+        {
+            RunStatus.RUNNING,
+            RunStatus.FAILED,
+            RunStatus.CANCELLED,
+            RunStatus.WAITING_HUMAN,
+        }
+    ),
+    RunStatus.COMPLETED: frozenset(),
+    RunStatus.FAILED: frozenset(),
+    RunStatus.CANCELLED: frozenset(),
 }
 
-STEP_TRANSITIONS: dict[str, frozenset[str]] = {
-    "pending": frozenset({"running", "skipped"}),
-    "running": frozenset({"passed", "failed"}),
-    "failed": frozenset({"pending", "skipped"}),
-    "passed": frozenset({"stale"}),
-    "stale": frozenset({"pending", "running"}),
-    "skipped": frozenset(),
+STEP_TRANSITIONS: dict[StepStatus, frozenset[StepStatus]] = {
+    StepStatus.PENDING: frozenset({StepStatus.RUNNING, StepStatus.SKIPPED}),
+    StepStatus.RUNNING: frozenset({StepStatus.PASSED, StepStatus.FAILED}),
+    StepStatus.FAILED: frozenset({StepStatus.PENDING, StepStatus.SKIPPED}),
+    StepStatus.PASSED: frozenset({StepStatus.STALE}),
+    StepStatus.STALE: frozenset({StepStatus.PENDING, StepStatus.RUNNING}),
+    StepStatus.SKIPPED: frozenset(),
 }
 
-RUN_TERMINAL = frozenset({"completed", "failed", "cancelled"})
+RUN_TERMINAL = frozenset({RunStatus.COMPLETED, RunStatus.FAILED, RunStatus.CANCELLED})
 
 
-class IllegalTransitionError(RuntimeError):
+class IllegalTransitionError(RunStateError):
     def __init__(self, layer: str, from_: str, to: str) -> None:
         self.layer = layer
         self.from_ = from_
@@ -46,11 +64,11 @@ class IllegalTransitionError(RuntimeError):
 
 
 def run_can(from_: str, to: str) -> bool:
-    return to in RUN_TRANSITIONS.get(from_, frozenset())
+    return cast(RunStatus, to) in RUN_TRANSITIONS.get(cast(RunStatus, from_), frozenset())
 
 
 def step_can(from_: str, to: str) -> bool:
-    return to in STEP_TRANSITIONS.get(from_, frozenset())
+    return cast(StepStatus, to) in STEP_TRANSITIONS.get(cast(StepStatus, from_), frozenset())
 
 
 def ensure_run(from_: str, to: str) -> None:
@@ -61,7 +79,3 @@ def ensure_run(from_: str, to: str) -> None:
 def ensure_step(from_: str, to: str) -> None:
     if not step_can(from_, to):
         raise IllegalTransitionError("step", from_, to)
-
-
-def step_event(step_id: str, from_: str, to: str, reason: str, *, illegal: bool = False) -> EventType:
-    return EventType.STEP_STATE_CHANGED

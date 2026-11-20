@@ -77,6 +77,7 @@ def changed(before: str, after: str) -> bool:
 # workspace 快照（G-05：恢复对账）
 # --------------------------------------------------------------------------- #
 
+
 @dataclass(frozen=True)
 class Snapshot:
     """一次 workspace 指纹的结果。`fp_hash` 之外的信息只为**可审计**（事件里看得见）。"""
@@ -173,4 +174,3 @@ def probe_fingerprints(workspace: str | Path, probes: Sequence[str]) -> dict[str
         target = Path(text) if is_absolute_spelling(text) else root / text
         out[text] = file_digest(target)
     return out
-

@@ -1,4 +1,4 @@
-"""JAgent v8 · Judge 端口（扩展点，未接线）。
+"""JAgent v8 · Judge 端口（已接线：由 gate 在建议侧做语义评审）。
 
 为什么留这个扩展点，以及为什么接口里没有 PASS
 --------------------------------------------
@@ -16,21 +16,15 @@ judge 的唯一位置是「代码已经判不了」时求助：它可以指出�
 undecidable），但 v6 的端口仍允许 judge 给出通过；v8 把这条权力从类型上
 拿掉了，而不是写在注释里靠自觉。
 
-Not wired yet:
-* 构造：`jagent/wiring.py:85` 的 `verifier = Verifier()` 可以加一个可选
-  `judge=`（默认 `NoJudge()`），不要让 judge 成为必填依赖。
-* 调用点：`jagent/harness/verify.py:152-159` 的 `evidence_missing` 分支——
-  先确认 `passed=False`，再问 judge；`REJECT` 只把原因写进 `checks`，返回的
-  `VerifyOutcome.passed` 仍然是 False。`eval_error` 分支同理。
-* 落账：`jagent/app/runner.py:108` 拿到的 `verdict` 照旧写 `STEP_VERIFIED`；
-  judge 的意见属于 reason/checks，不能新增一个「judge_passed」的结果态。
-
-接线后的调用形状::
-
-    if not verdict.passed and verdict.reason.startswith("evidence_missing"):
-        opinion = judge.judge(JudgeRequest(claim=expr, evidence=observations,
-                                          reason=verdict.reason))
-        # opinion 只能补充 reason/checks；verdict.passed 保持 False
+数据流（都已接线；judge 只影响建议档位，不改任何工具判定）
+----------------------------------------------------------
+* 构造：`gate/rules.py` 的 `AdviceGate` 接收注入的 judge；`wiring.py` 把
+  `BuildOptions.judge` 传进 gate。judge 缺省为 None = 不调用模型。
+* 调用点：`gate/rules.py` 的 `_judge_advice` 在 T1 规则检查之后调用
+  `judge.judge(JudgeRequest(...))`；`REJECT` / `UNDECIDABLE` 只影响建议
+  是否降级，不改写 `VerifyOutcome.passed`，也不新增「judge_passed」结果态。
+* 落账：judge 的 model / verdict / reason 记进 `GateVerdict.judge` 与
+  `gate.checked` 事件，供事后对账。
 
 不做的事：不解析工具输出、不重跑工具、不写事件、不决定重试。judge 看到的
 evidence 是已经落盘的观测或摘要；它没有副作用能力，也就不该有「顺手修一下」
@@ -55,7 +49,6 @@ from enum import StrEnum
 from typing import Any, Protocol
 
 __all__ = ["JudgePort", "JudgeRequest", "JudgeVerdict", "NoJudge"]
-
 
 
 class JudgeVerdict(StrEnum):

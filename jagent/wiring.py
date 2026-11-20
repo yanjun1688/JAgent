@@ -23,8 +23,8 @@ from typing import Any
 from .adapters.mcp import McpServer, register_mcp_tools
 from .agent.planner import UnavailablePlanner
 from .agent.router import AskRouter
-from .app.runner import Runner
-from .app.session import Session
+from .app.runner import Runner, RunnerDeps
+from .app.session import Session, SessionDeps, SessionIdentity
 from .config import Config, load_config, runtime_env
 from .contracts import Budget
 from .gate.rules import AdviceGate
@@ -32,12 +32,14 @@ from .harness.artifacts import ArtifactStore
 from .harness.executor import Executor
 from .harness.fold import World, fold
 from .harness.human import HumanCenter
-from .harness.registry import build_default_registry
+from .harness.judge import JudgePort
+from .harness.registry import ToolRegistry, build_default_registry
 from .harness.repair import HeuristicRepairer
 from .harness.report import Reporter
 from .harness.store import EventStore
 from .harness.verify import Verifier
 from .harness.writer import Writer
+from .ports import AdviceGatePort, ModelPort, PlannerPort, ProposePort, RepairerPort, RouterPort
 
 SESSION_ID = "s_main"
 
@@ -53,24 +55,24 @@ class SharedComponents:
 
     store: EventStore
     artifacts: ArtifactStore
-    registry: Any
+    registry: ToolRegistry
     workspace: Path
     root: Path
     verifier: Verifier
     reporter: Reporter
-    gate: Any
-    judge: Any
-    model: Any
+    gate: AdviceGatePort
+    judge: JudgePort | None
+    model: ModelPort | None
     config: Config
     budget: Budget
     env: dict[str, str]
     #: 显式注入的 router/planner/propose（测试/特殊装配）：全部栈共享，
     # 优先于按栈的 LLM 装配；None = 有模型用 LLM、无模型用诚实降级。
-    router_param: Any = None
-    planner_param: Any = None
-    propose_param: Any = None
+    router_param: RouterPort | None = None
+    planner_param: PlannerPort | None = None
+    propose_param: ProposePort | None = None
     #: 显式注入的 repairer（测试/特殊装配）：全部栈共享它，不再按栈观测。
-    repairer_override: Any = None
+    repairer_override: RepairerPort | None = None
     #: 显式注入的收尾总结器（D-042）：None = 有模型就按栈装配、没模型就没有总结。
     summarizer: Any = None
 
@@ -125,7 +127,7 @@ class App:
         self.stack_for(session_id)
         return session_id
 
-    def _build_stack(self, session_id: str) -> SessionStack:
+    def _build_stack(self, session_id: str) -> SessionStack:  # noqa: C901 - 预存复杂度热点（架构审计 §3 P1-1 God Object），待专项重构；门禁仍拦截新增热点
         shared = self.shared
         writer = Writer(shared.store, self.world, session_id)
         executor = Executor(shared.registry, shared.artifacts, writer, workspace=shared.workspace)
@@ -135,9 +137,7 @@ class App:
         def observed(purpose: str) -> Any:
             from .harness.observability import ObservationModel
 
-            return ObservationModel(
-                shared.model, purpose=purpose, writer=writer, artifacts=shared.artifacts
-            )
+            return ObservationModel(shared.model, purpose=purpose, writer=writer, artifacts=shared.artifacts)
 
         # LLM 组件按栈装配（无跨会话状态）；显式注入的实例优先（测试/特殊装配）。
         repairer = shared.repairer_override
@@ -186,32 +186,48 @@ class App:
             summarizer = LLMSummarizer(observed("reporter"), config=shared.config)
 
         runner = Runner(
-            writer=writer, executor=executor, verifier=shared.verifier,
-            repairer=repairer, reporter=shared.reporter,
-            human=human, budget=shared.budget, registry=shared.registry,
-            auto_approve=frozenset(shared.budget.auto_approve_tools),
-            env=shared.env, artifacts=shared.artifacts,
+            deps=RunnerDeps(
+                writer=writer,
+                executor=executor,
+                verifier=shared.verifier,
+                repairer=repairer,
+                reporter=shared.reporter,
+                human=human,
+                budget=shared.budget,
+                registry=shared.registry,
+                auto_approve=frozenset(shared.budget.auto_approve_tools),
+                env=shared.env,
+                artifacts=shared.artifacts,
+            )
         )
         session = Session(
-            writer=writer,
-            router=router,
-            gate=shared.gate,
-            planner=planner,
-            propose=propose,
-            runner=runner,
-            human=human,
-            budget=shared.budget,
-            workspace=shared.workspace,
-            registry=shared.registry,
+            deps=SessionDeps(
+                writer=writer,
+                router=router,
+                gate=shared.gate,
+                planner=planner,
+                propose=propose,
+                runner=runner,
+                human=human,
+                budget=shared.budget,
+                registry=shared.registry,
+                artifacts=shared.artifacts,
+                summarizer=summarizer,
+            ),
+            identity=SessionIdentity(
+                workspace=shared.workspace,
+                session_id=session_id,
+                root=shared.root,
+            ),
             fallback_router=AskRouter(),
-            session_id=session_id,
-            artifacts=shared.artifacts,
-            root=shared.root,
-            summarizer=summarizer,
         )
         return SessionStack(
-            session_id=session_id, writer=writer, executor=executor,
-            human=human, runner=runner, session=session,
+            session_id=session_id,
+            writer=writer,
+            executor=executor,
+            human=human,
+            runner=runner,
+            session=session,
         )
 
     # ---------------------------------------------------------- 兼容属性 --
@@ -251,21 +267,28 @@ class App:
         self.store.close()
 
 
-def build_app(
-    root: str | Path,
-    *,
-    budget: Budget | None = None,
-    repairer: Any = None,
-    router: Any = None,
-    planner: Any = None,
-    gate: Any = None,
-    judge: Any = None,
-    model: Any = None,
-    propose: Any = None,
-    mcp_servers: Sequence[McpServer] | None = None,
-    config: Config | None = None,
-    summarizer: Any = None,
-) -> App:
+@dataclass(frozen=True)
+class BuildOptions:
+    """装配选项（整洁度 Finding 5）。
+
+    原来是 ``build_app`` 的 11 个关键字参数；这里只把它们收进一个 frozen
+    dataclass，装配逻辑与运行时对象图保持不变。
+    """
+
+    budget: Budget | None = None
+    repairer: RepairerPort | None = None
+    router: RouterPort | None = None
+    planner: PlannerPort | None = None
+    gate: AdviceGatePort | None = None
+    judge: JudgePort | None = None
+    model: ModelPort | None = None
+    propose: ProposePort | None = None
+    mcp_servers: Sequence[McpServer] | None = None
+    config: Config | None = None
+    summarizer: Any = None
+
+
+def build_app(root: str | Path, *, options: BuildOptions | None = None) -> App:
     """装配根。
 
     `model` 为空 => 诚实降级装配：不猜意图（AskRouter），不拆计划（UnavailablePlanner）。
@@ -285,6 +308,20 @@ def build_app(
     （观测视图带本栈 writer）；每会话组件栈由 ``App.stack_for(sid)`` 惰性装配，
     缺省 ``s_main``。
     """
+    options = options if options is not None else BuildOptions()
+    # 拆回局部变量：下面的装配逻辑一行不改，行为与分组前完全一致。
+    config = options.config
+    budget = options.budget
+    repairer = options.repairer
+    router = options.router
+    planner = options.planner
+    gate = options.gate
+    judge = options.judge
+    model = options.model
+    propose = options.propose
+    mcp_servers = options.mcp_servers
+    summarizer = options.summarizer
+
     root = Path(root)
     config = config if config is not None else load_config()
     workspace = root / "ws"
@@ -324,7 +361,7 @@ def build_app(
     # （不猜意图、不拆计划），而不是回到模板场景层。
     #: 真实模型 + 没有 judge：建议的语义评审会永久缺席，违规内容被静默投递。
     #: 这不是可降级的配置，启动时直接失败（C1 / D-018）。
-    effective_judge = judge if gate is None else getattr(gate, "_judge", None)
+    effective_judge = judge if gate is None else gate.effective_judge
     if model is not None and effective_judge is None:
         raise RuntimeError(
             "接入了真实模型但没有注入 judge：advice 的语义评审缺失，"
@@ -333,18 +370,35 @@ def build_app(
         )
 
     shared = SharedComponents(
-        store=store, artifacts=artifacts, registry=registry, workspace=workspace,
-        root=root, verifier=verifier, reporter=reporter,
+        store=store,
+        artifacts=artifacts,
+        registry=registry,
+        workspace=workspace,
+        root=root,
+        verifier=verifier,
+        reporter=reporter,
         gate=gate or AdviceGate(judge=judge, artifact_reader=artifacts),
-        judge=judge, model=model,
-        router_param=router, planner_param=planner, propose_param=propose,
-        config=config, budget=budget, env=env,
-        repairer_override=repairer_override, summarizer=summarizer,
+        judge=judge,
+        model=model,
+        router_param=router,
+        planner_param=planner,
+        propose_param=propose,
+        config=config,
+        budget=budget,
+        env=env,
+        repairer_override=repairer_override,
+        summarizer=summarizer,
     )
     app = App(
-        store=store, world=world, shared=shared, registry=registry,
-        verifier=verifier, reporter=reporter, root=root,
-        artifacts=artifacts, mcp_tools=mcp_tools,
+        store=store,
+        world=world,
+        shared=shared,
+        registry=registry,
+        verifier=verifier,
+        reporter=reporter,
+        root=root,
+        artifacts=artifacts,
+        mcp_tools=mcp_tools,
     )
     app.stack_for(SESSION_ID)  # 缺省会话装配（s_main，向后兼容）
     return app

@@ -60,6 +60,7 @@ WORKSPACE_TOOLS: frozenset[str] = frozenset({"fs.read", "fs.list", "fs.write", "
 # in-doubt
 # --------------------------------------------------------------------------- #
 
+
 def is_in_doubt(state: StepState) -> bool:
     """这一步「开始了但没结束」：日志说不清它到底做没做。
 
@@ -172,6 +173,7 @@ def reconcile_in_doubt(
 # 环境漂移
 # --------------------------------------------------------------------------- #
 
+
 def workspace_dependent(step: Step, spec: ToolSpec | None) -> bool:
     """这一步的产物是否来自 workspace 文件。
 
@@ -190,9 +192,7 @@ def workspace_dependent(step: Step, spec: ToolSpec | None) -> bool:
     return (not spec.readonly) or spec.side_effect is not SideEffect.NONE
 
 
-def probe_drift(
-    run: RunState, current: dict[str, dict[str, str]]
-) -> dict[str, list[str]]:
+def probe_drift(run: RunState, current: dict[str, dict[str, str]]) -> dict[str, list[str]]:
     """逐 probe 比对冻结时的记录与现在的摘要，返回 `{step_id: [变了的路径]}`。
 
     声明了 `env_probes` 的步骤只吃这一条判据：换了别的文件不算它变了。
@@ -273,12 +273,11 @@ def invalidate(
 # 崩溃窗口：跑完但没判定 / 判定完但没改状态
 # --------------------------------------------------------------------------- #
 
+
 def awaiting_verification(state: StepState) -> bool:
     """`running` + 有 `step.finished` + 没有 `step.verified`：只差判定，**不要重跑工具**。"""
     return (
-        state.status == "running"
-        and state.finished_seq > state.started_seq
-        and state.verified_seq < state.finished_seq
+        state.status == "running" and state.finished_seq > state.started_seq and state.verified_seq < state.finished_seq
     )
 
 
@@ -343,4 +342,3 @@ __all__ = [
     "verdict_from_log",
     "workspace_dependent",
 ]
-

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from jagent.wiring import BuildOptions
 from jagent.agent.llm_repair import LLMRepairer
 from jagent.agent.model import ScriptedModel
 from jagent.harness.repair import HeuristicRepairer
@@ -20,7 +21,7 @@ class _Judge:
 
 def test_real_model_wires_the_llm_repairer(tmp_path) -> None:
     model = ScriptedModel([])  # 构造期不调用模型，空脚本足够
-    app = build_app(tmp_path / "app", model=model, judge=_Judge())
+    app = build_app(tmp_path / "app", options=BuildOptions(model=model, judge=_Judge()))
     try:
         assert isinstance(app.repairer, LLMRepairer)
         assert app.runner.repairer is app.repairer
@@ -38,7 +39,7 @@ def test_no_model_keeps_the_heuristic_repairer(tmp_path) -> None:
 
 
 def test_nomodel_sentinel_is_not_a_model(tmp_path) -> None:
-    app = build_app(tmp_path / "app", model=NoModel())
+    app = build_app(tmp_path / "app", options=BuildOptions(model=NoModel()))
     try:
         assert isinstance(app.repairer, HeuristicRepairer)
     finally:
@@ -48,7 +49,7 @@ def test_nomodel_sentinel_is_not_a_model(tmp_path) -> None:
 def test_explicit_repairer_wins_over_the_model(tmp_path) -> None:
     explicit = HeuristicRepairer()
     app = build_app(
-        tmp_path / "app", model=ScriptedModel([]), judge=_Judge(), repairer=explicit
+        tmp_path / "app", options=BuildOptions(model=ScriptedModel([]), judge=_Judge(), repairer=explicit)
     )
     try:
         assert app.repairer is explicit

@@ -1,4 +1,4 @@
-"""JAgent v8 · 工具契约快照（扩展点，未接线）。
+"""JAgent v8 · 工具契约快照（已接线：冻结写入 → fold 投影 → 派发前复核）。
 
 为什么留这个扩展点
 ------------------
@@ -15,20 +15,15 @@ v6 的 `kernel/bundle.py` 已经走过这条思路：把「这个计划被哪些
 `observations` 必须参与：planner 的 `needs ⊆ provides` 依赖它，观测面变了，
 旧断言会悄悄退化成 evidence_missing。
 
-Not wired yet:
-* 冻结：`jagent/app/runner.py:73-77` 写 `PLAN_FROZEN` 时，payload 里加
-  `"tool_snapshot": snapshot(runner.registry.specs())`（registry 需要补一个
-  返回 `ToolSpec` 迭代器的方法）。
-* 派发：`jagent/harness/executor.py:138-141` 在 `registry.call(...)` 之前用
-  `verify(frozen_snapshot, current_specs)` 复核；False 时返回
-  `ToolResult(ok=False, error_code="tool_contract_changed")`，不要继续执行。
-  冻结值随 run 的事件流保存，重放/恢复时从 `PLAN_FROZEN` 读，别读进程内缓存。
-
-接线后的形态大致是::
-
-    frozen = snapshot(registry.specs())          # 与 PLAN_FROZEN 一起落盘
-    if not verify(frozen, registry.specs()):     # 每次派发前
-        return ToolResult(ok=False, error_code="tool_contract_changed")
+数据流（三段都已接线，维护时别当成未实现的扩展点删掉）
+------------------------------------------------------
+* 冻结：`app/runner.py` 写 `PLAN_FROZEN` 时把 `snapshot(registry.specs())`
+  写进 payload 的 `"tool_snapshot"`。
+* 投影：`harness/fold.py` 把它投影到 `RunState.tool_snapshot`；冻结值随 run
+  的事件流保存，重放/恢复时从 `PLAN_FROZEN` 读，不读进程内缓存。
+* 派发：`harness/executor.py` 在 `registry.call(...)` 之前用
+  `verify_contract(frozen, registry.specs())` 复核；不一致就返回
+  `ToolResult(ok=False, error_code="tool_contract_changed")`，工具不执行。
 
 不做的事：不负责跨 bundle 的版本协商（v6 的 `check_compat`）、不落盘、不比较
 执行环境或模型版本。它只回答一个问题：这组声明还是不是刚才那组。

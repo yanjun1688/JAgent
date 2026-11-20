@@ -8,6 +8,7 @@
 
 from __future__ import annotations
 
+from jagent.wiring import BuildOptions
 from jagent.agent.delivery import SYSTEM_SEPARATOR
 from jagent.contracts import Advice, AdviceDraft, IntentType
 from jagent.gate.rules import AdviceGate
@@ -38,9 +39,9 @@ def _run(tmp_path, gate):
     draft = AdviceDraft(advice=Advice(body="只给通用框架，不给具体结论。"))
     app = build_app(
         tmp_path,
-        planner=DraftPlanner([draft]),
+        options=BuildOptions(planner=DraftPlanner([draft]),
         router=FixedRouter(IntentType.ADVISE),
-        gate=gate,
+        gate=gate),
     )
     try:
         out = app.session.handle_turn("帮我看看这个")

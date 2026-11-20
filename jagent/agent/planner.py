@@ -11,10 +11,10 @@ from __future__ import annotations
 
 from typing import Any, Sequence
 
-from ..contracts import Plan
+from ..contracts import Plan, RunStateError
 
 
-class PlanningError(RuntimeError):
+class PlanningError(RunStateError):
     """认不出这个请求该用哪套动作。
 
     宁可说「我拆不出来」，也不要用一个 noop 假装完成——那会让用户以为事办了。

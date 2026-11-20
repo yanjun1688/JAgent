@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+from jagent.wiring import BuildOptions
 from typing import Any
 
 from jagent.contracts import (
@@ -79,6 +80,6 @@ def add_probe(app: Any, *, stderr: str = "") -> list[dict[str, Any]]:
 def build_probe_app(root: Any, *, repairer: Any, budget: Budget | None = None, stderr: str = ""):
     """build_app 的最低装配：显式 repairer + probe 工具。"""
 
-    app = build_app(root, repairer=repairer, budget=budget or Budget(max_repairs=2))
+    app = build_app(root, options=BuildOptions(repairer=repairer, budget=budget or Budget(max_repairs=2)))
     calls = add_probe(app, stderr=stderr)
     return app, calls

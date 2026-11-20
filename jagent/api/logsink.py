@@ -16,6 +16,7 @@ uvicorn 的访问线（``uvicorn.access``）不进窗口：那是面板自己刷
 
 from __future__ import annotations
 
+import contextlib
 import logging
 import queue
 import sys
@@ -64,10 +65,8 @@ class LogSink:
             self._next_id += 1
             subscribers = list(self._subscribers)
         for q in subscribers:
-            try:
+            with contextlib.suppress(queue.Full):  # pragma: no cover - 无界队列在异常碰撞才触底
                 q.put_nowait(entry)
-            except queue.Full:  # pragma: no cover - 无界队列不会满；兜底不抛
-                pass
         return entry.id
 
     def since(self, after: int) -> tuple[list[LogEntry], int]:
@@ -109,12 +108,8 @@ class LogSinkHandler(logging.Handler):
         try:
             message = record.getMessage()
             if record.exc_info:
-                message = f"{message}\n" + "".join(
-                    traceback.format_exception(*record.exc_info)
-                )
-            self.sink.append(
-                level=record.levelname, logger=record.name, message=message
-            )
+                message = f"{message}\n" + "".join(traceback.format_exception(*record.exc_info))
+            self.sink.append(level=record.levelname, logger=record.name, message=message)
         except Exception:  # noqa: BLE001 - 日志桥失败时按 logging 约定兜底
             self.handleError(record)
 
@@ -132,20 +127,14 @@ def attach(sink: LogSink, *, level: int = logging.INFO) -> Callable[[], None]:
     root = logging.getLogger()
 
     existing = next(
-        (
-            existing
-            for existing in root.handlers
-            if isinstance(existing, LogSinkHandler) and existing.sink is sink
-        ),
+        (existing for existing in root.handlers if isinstance(existing, LogSinkHandler) and existing.sink is sink),
         None,
     )
     if existing is not None:
         return lambda: None
 
     console = logging.StreamHandler(sys.stderr)
-    console.setFormatter(
-        logging.Formatter("%(asctime)s | %(levelname)-8s | %(name)s | %(message)s")
-    )
+    console.setFormatter(logging.Formatter("%(asctime)s | %(levelname)-8s | %(name)s | %(message)s"))
 
     previous_level = root.level
     root.addHandler(handler)

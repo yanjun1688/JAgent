@@ -19,6 +19,7 @@
 
 from __future__ import annotations
 
+from jagent.app.runner import RunnerDeps
 import dataclasses
 from dataclasses import dataclass
 from pathlib import Path
@@ -95,7 +96,7 @@ class Rig:
     def runner(self, *, auto_approve: frozenset[str] = frozenset()) -> Runner:
         """新 Runner（同一个 writer，除非调用方先 reload）。"""
         return Runner(
-            writer=self.writer,
+            deps=RunnerDeps(writer=self.writer,
             executor=self.executor,
             verifier=Verifier(),
             repairer=HeuristicRepairer(),
@@ -103,7 +104,7 @@ class Rig:
             human=self.human,
             budget=Budget(),
             registry=self.registry,
-            auto_approve=frozenset(auto_approve),
+            auto_approve=frozenset(auto_approve)),
         )
 
     def events(self, run_id: str | None = None) -> list:
@@ -840,4 +841,3 @@ def test_rejecting_an_in_doubt_step_stops_the_run_legally(tmp_path):
         ] == ["rejected_in_doubt"]
     finally:
         app.close()
-

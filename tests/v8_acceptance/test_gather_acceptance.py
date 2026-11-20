@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+from jagent.wiring import BuildOptions
 from jagent.agent.delivery import SYSTEM_SEPARATOR, render
 from jagent.agent.propose import ProposeError
 from jagent.contracts import (
@@ -44,11 +45,11 @@ def _app(
     propose = FakePropose(advice)
     app = build_app(
         tmp_path,
-        planner=DraftPlanner([plan]),
+        options=BuildOptions(planner=DraftPlanner([plan]),
         router=FixedRouter(intent),
         propose=propose,
         judge=judge or FakeJudge(),
-        model=model,
+        model=model),
     )
     write_doc(app)
     return app, propose
@@ -361,10 +362,10 @@ def test_e19_compose_failure_does_not_fall_back_to_planner(tmp_path) -> None:
     propose = _FailingPropose()
     app = build_app(
         tmp_path,
-        planner=planner,
+        options=BuildOptions(planner=planner,
         router=FixedRouter(IntentType.GATHER),
         propose=propose,
-        judge=FakeJudge(),
+        judge=FakeJudge()),
     )
     write_doc(app)
     try:

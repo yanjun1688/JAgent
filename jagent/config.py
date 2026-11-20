@@ -95,10 +95,7 @@ def _load_prompts(root: Path) -> dict[str, str]:
     if not directory.is_dir():
         return {}
     try:
-        return {
-            path.stem: path.read_text(encoding="utf-8")
-            for path in sorted(directory.glob("*.md"))
-        }
+        return {path.stem: path.read_text(encoding="utf-8") for path in sorted(directory.glob("*.md"))}
     except OSError as exc:
         raise ConfigError(f"无法读取 prompt 目录 {directory}：{exc}") from exc
 
@@ -118,11 +115,7 @@ def _hash(root: Path, policy_path: Path) -> str:
     仍得到同一个 hash；绝对路径不参与。
     """
     package = root.parent
-    entries = [
-        (path.relative_to(package).as_posix(), path)
-        for path in sorted(root.rglob("*"))
-        if path.is_file()
-    ]
+    entries = [(path.relative_to(package).as_posix(), path) for path in sorted(root.rglob("*")) if path.is_file()]
     entries.append((policy_path.relative_to(package).as_posix(), policy_path))
     digest = hashlib.sha256()
     for relative, path in sorted(entries):
@@ -143,16 +136,9 @@ def config_manifest(root: Path | None = None) -> dict[str, str]:
     root = CONFIG_ROOT if root is None else Path(root).resolve()
     package = root.parent
     policy_path = root.parent / "gate" / "policy.md"
-    entries = [
-        (path.relative_to(package).as_posix(), path)
-        for path in sorted(root.rglob("*"))
-        if path.is_file()
-    ]
+    entries = [(path.relative_to(package).as_posix(), path) for path in sorted(root.rglob("*")) if path.is_file()]
     entries.append((policy_path.relative_to(package).as_posix(), policy_path))
-    return {
-        relative: hashlib.sha256(path.read_bytes()).hexdigest()
-        for relative, path in sorted(entries)
-    }
+    return {relative: hashlib.sha256(path.read_bytes()).hexdigest() for relative, path in sorted(entries)}
 
 
 @lru_cache(maxsize=1)
@@ -181,8 +167,8 @@ def _probe_git_commit() -> str:
 def _git(repo: Path, *args: str) -> str | None:
     """在包目录跑一条只读 git 命令；失败返回 ``None``（调用方决定怎么降级）。"""
     try:
-        completed = subprocess.run(
-            ["git", *args],
+        completed = subprocess.run(  # noqa: S603 - 固定 git 可执行文件，args 由本模块构造
+            ["git", *args],  # noqa: S607 - git 是约定的硬依赖，非用户输入
             cwd=repo,
             capture_output=True,
             text=True,

@@ -96,9 +96,7 @@ class ArtifactStore:
         data = path.read_bytes()
         # 内容完整性（BUG2-06）：文件可被原地替换，读时重算 sha256 对账 artifact_id。
         if hashlib.sha256(data).hexdigest() != artifact_id:
-            raise ArtifactIntegrityError(
-                f"artifact {artifact_id} 内容校验失败：sha256 不匹配（被替换或损坏）"
-            )
+            raise ArtifactIntegrityError(f"artifact {artifact_id} 内容校验失败：sha256 不匹配（被替换或损坏）")
         return data
 
     def get_text(self, artifact_id: str) -> str:

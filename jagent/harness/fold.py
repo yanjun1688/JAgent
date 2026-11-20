@@ -10,17 +10,27 @@
 from __future__ import annotations
 
 import threading
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from typing import Any, Iterable
 
-from ..contracts import Event, EventType, Plan, Slot, plan_from_dict
+from ..contracts import (
+    Event,
+    EventType,
+    Plan,
+    Result,
+    RunStatus,
+    Slot,
+    StepStatus,
+    plan_from_dict,
+    result_from_dict,
+)
 from .statemachine import RUN_TERMINAL
 
 
 @dataclass
 class StepState:
     id: str
-    status: str = "pending"
+    status: StepStatus = StepStatus.PENDING
     attempts: int = 0
     idempotency_key: str = ""
     artifact_refs: list[str] = field(default_factory=list)
@@ -49,7 +59,7 @@ class StepState:
     verified_result: str = ""
     verified_reason: str = ""
     #: 步骤**通过时**的整树指纹（缺口 3，`step.fingerprinted`）：恢复对账时
-    #「世界在它结束之后没变」就不算受害者——写文件的步骤不再被自己的写多失效。
+    # 「世界在它结束之后没变」就不算受害者——写文件的步骤不再被自己的写多失效。
     end_fp: str = ""
 
 
@@ -57,16 +67,21 @@ class StepState:
 class RunState:
     run_id: str
     kind: str
-    status: str = "planning"
+    status: RunStatus = RunStatus.PLANNING
     plan: Plan | None = None
     plan_hash: str = ""
     version: int = 1
     steps: dict[str, StepState] = field(default_factory=dict)
-    budget: dict[str, float] = field(default_factory=lambda: {
-        "steps": 0.0, "transient": 0.0, "repairs": 0.0, "wall_s": 0.0,
-    })
+    budget: dict[str, float] = field(
+        default_factory=lambda: {
+            "steps": 0.0,
+            "transient": 0.0,
+            "repairs": 0.0,
+            "wall_s": 0.0,
+        }
+    )
     approval: dict[str, Any] | None = None
-    result: dict[str, Any] | None = None
+    result: Result | None = None
     fail_reason: str = ""
     #: 取消原因（run.cancelled.reason）。取消的 run 没有结论可给：result 恒为空，
     #: 用户在会话流里收到的只是 reply 通知（D-028）。
@@ -153,10 +168,12 @@ class World:
         body = {
             "runs": {
                 rid: {
-                    "status": r.status, "kind": r.kind, "plan_hash": r.plan_hash,
+                    "status": r.status,
+                    "kind": r.kind,
+                    "plan_hash": r.plan_hash,
                     "budget": r.budget,
                     "steps": {sid: step_fp(s) for sid, s in sorted(r.steps.items())},
-                    "result": r.result,
+                    "result": asdict(r.result) if r.result is not None else None,
                 }
                 for rid, r in sorted(self.runs.items())
             },
@@ -211,6 +228,7 @@ def _after_terminal(world: World, event: Event) -> bool:
 # --------------------------------------------------------------------------- #
 # handlers
 # --------------------------------------------------------------------------- #
+
 
 def _session(world: World, event: Event) -> SessionState:
     return world.session(event.session_id)
@@ -300,7 +318,7 @@ def _plan_frozen(world: World, event: Event) -> None:
     }
     # 缺口 4：工具契约快照随事件流持久；派发前 executor 对当前 registry 复核。
     run.tool_snapshot = str(event.payload.get("tool_snapshot") or "")
-    run.status = "running"
+    run.status = RunStatus.RUNNING
     for step in plan.steps:
         run.steps.setdefault(step.id, StepState(id=step.id))
 
@@ -369,15 +387,13 @@ def _plan_amended(world: World, event: Event) -> None:
     for step_id in event.payload.get("invalidated") or []:
         st = run.steps.get(step_id)
         if st is not None:
-            st.status = "pending"
+            st.status = StepStatus.PENDING
             st.invalidated_by = event.payload.get("reason", "amended")
 
 
 def _plan_rejected(world: World, event: Event) -> None:
     # 拒绝也是事实：计划没进 Executor，但它被拒过这件事必须可查。
-    world.diagnostics.append(
-        f"plan rejected: {[i.get('code') for i in event.payload.get('issues', [])]}"
-    )
+    world.diagnostics.append(f"plan rejected: {[i.get('code') for i in event.payload.get('issues', [])]}")
 
 
 def _step_state_changed(world: World, event: Event) -> None:
@@ -403,7 +419,7 @@ def _step_started(world: World, event: Event) -> None:
     step.attempts = int(event.payload["attempt"])
     step.idempotency_key = event.payload["idempotency_key"]
     step.started_seq = event.seq
-    step.status = "running"
+    step.status = StepStatus.RUNNING
 
 
 def _step_finished(world: World, event: Event) -> None:
@@ -478,7 +494,7 @@ def _approval_requested(world: World, event: Event) -> None:
     if run is None:
         return
     run.approval = dict(event.payload)
-    run.status = "waiting_human"
+    run.status = RunStatus.WAITING_HUMAN
     # 人批准的是「这一次的 payload」。摘要落在 step 上，执行前才有东西可比（§4.7）。
     step_id = event.payload.get("step_id")
     if step_id:
@@ -500,7 +516,7 @@ def _approval_received(world: World, event: Event) -> None:
             state = run.steps.setdefault(step_id, StepState(id=step_id))
             state.rejected_by_human = True
         return
-    run.status = "running"
+    run.status = RunStatus.RUNNING
 
 
 def _approval_resolved(world: World, event: Event) -> None:
@@ -512,13 +528,13 @@ def _approval_resolved(world: World, event: Event) -> None:
 def _run_suspended(world: World, event: Event) -> None:
     run = _run(world, event)
     if run is not None:
-        run.status = "waiting_human"
+        run.status = RunStatus.WAITING_HUMAN
 
 
 def _run_resumed(world: World, event: Event) -> None:
     run = _run(world, event)
     if run is not None:
-        run.status = "running"
+        run.status = RunStatus.RUNNING
 
 
 def _step_invalidated(world: World, event: Event) -> None:
@@ -526,21 +542,21 @@ def _step_invalidated(world: World, event: Event) -> None:
     if run is None:
         return
     step = run.steps.setdefault(event.payload["step_id"], StepState(id=event.payload["step_id"]))
-    step.status = "stale"
+    step.status = StepStatus.STALE
     step.invalidated_by = event.payload["reason"]
 
 
 def _run_completed(world: World, event: Event) -> None:
     run = _run(world, event)
     if run is not None:
-        run.status = "completed"
-        run.result = dict(event.payload["result"])
+        run.status = RunStatus.COMPLETED
+        run.result = result_from_dict(event.payload["result"])
 
 
 def _run_failed(world: World, event: Event) -> None:
     run = _run(world, event)
     if run is not None:
-        run.status = "failed"
+        run.status = RunStatus.FAILED
         run.fail_reason = event.payload.get("reason", "")
 
 
@@ -552,7 +568,7 @@ def _run_cancelled(world: World, event: Event) -> None:
     """
     run = _run(world, event)
     if run is not None:
-        run.status = "cancelled"
+        run.status = RunStatus.CANCELLED
         run.cancel_reason = str(event.payload.get("reason", ""))
         # token 作废：取消后旧审批不可用（fold 清投影；resume 侧另有终态防线）。
         run.approval = None
@@ -561,7 +577,7 @@ def _run_cancelled(world: World, event: Event) -> None:
 def _report_rendered(world: World, event: Event) -> None:
     run = _run(world, event)
     if run is not None:
-        run.result = dict(event.payload["result"])
+        run.result = result_from_dict(event.payload["result"])
     # D-030 L1：assistant 收尾进历史（run 侧的总结也是模型说出的话）。
     summary = str(((event.payload.get("result") or {}).get("summary")) or "")
     if summary:

@@ -118,6 +118,6 @@ def test_replay_of_an_exhausted_repair_keeps_the_report_facts(tmp_path) -> None:
 
         assert first == second
         assert first_result == app.world.runs[outcome.run_id].result
-        assert first_result["summary"] == outcome.result.summary
+        assert first_result.summary == outcome.result.summary
     finally:
         app.close()

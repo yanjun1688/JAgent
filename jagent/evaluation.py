@@ -22,7 +22,7 @@ from pathlib import Path, PurePosixPath
 from typing import Any
 
 from .audit import run_verification
-from .contracts import Event, EventType
+from .contracts import Event, EventType, RunStatus
 from .grounding import CHECK_NUMBERS, number_claims
 from .harness.fold import fold
 from .metrics import run_metrics, session_metrics
@@ -30,7 +30,7 @@ from .metrics import run_metrics, session_metrics
 #: 任务集 schema 版本；不匹配即拒跑。
 EVAL_SCHEMA = "eval.tasks.v1"
 
-_RUN_EXPECT = ("completed", "failed", "cancelled")
+_RUN_EXPECT = (RunStatus.COMPLETED, RunStatus.FAILED, RunStatus.CANCELLED)
 _AT_CHOICES = ("all", "last")
 _TURN_ACTIONS = ("approve", "reject", "cancel")
 #: judge 四态（D-021）。judge 没有 PASS（I3）——这个列表里故意没有它。
@@ -48,9 +48,7 @@ FOUR_DIM_KEYS = (
     "approvals",
 )
 
-_TERMINAL = frozenset(
-    {EventType.RUN_COMPLETED, EventType.RUN_FAILED, EventType.RUN_CANCELLED}
-)
+_TERMINAL = frozenset({EventType.RUN_COMPLETED, EventType.RUN_FAILED, EventType.RUN_CANCELLED})
 
 
 class EvalError(ValueError):
@@ -121,9 +119,7 @@ class TaskScore:
 # 任务集解析（fail-closed）
 # --------------------------------------------------------------------------- #
 
-_TASK_KEYS = frozenset(
-    {"description", "model", "k", "tags", "workspace", "turns", "checks"}
-)
+_TASK_KEYS = frozenset({"description", "model", "k", "tags", "workspace", "turns", "checks"})
 
 
 def _require(condition: Any, message: str) -> None:
@@ -186,8 +182,7 @@ def _parse_task(task_id: str, raw: Any) -> TaskDef:
     _require(_is_int(k) and k >= 1, f"[task.{task_id}] k 必须是 ≥1 的整数")
     tags_raw = raw.get("tags", [])
     _require(
-        isinstance(tags_raw, (list, tuple))
-        and all(isinstance(t, str) and t for t in tags_raw),
+        isinstance(tags_raw, (list, tuple)) and all(isinstance(t, str) and t for t in tags_raw),
         f"[task.{task_id}] tags 必须是非空字符串列表",
     )
     workspace_raw = raw.get("workspace", {})
@@ -220,9 +215,7 @@ def _parse_task(task_id: str, raw: Any) -> TaskDef:
 
 
 def _parse_turns(task_id: str, turns_raw: Any) -> tuple[dict[str, Any], ...]:
-    _require(
-        isinstance(turns_raw, (list, tuple)) and turns_raw, f"[task.{task_id}] 缺 turns"
-    )
+    _require(isinstance(turns_raw, (list, tuple)) and turns_raw, f"[task.{task_id}] 缺 turns")
     turns: list[dict[str, Any]] = []
     for index, turn in enumerate(turns_raw):
         label = f"[task.{task_id}] turns[{index}]"
@@ -267,6 +260,7 @@ def _parse_checks(task_id: str, checks_raw: Any) -> tuple[CheckDef, ...]:
         spec = _KIND_SPECS.get(kind)
         _require(spec is not None, f"{label} 未知 kind：{kind!r}")
         params = {key: value for key, value in raw.items() if key != "kind"}
+        assert spec is not None  # noqa: S101 - _require 上方已保证非空
         unknown = sorted(set(params) - spec.required - spec.optional)
         _require(not unknown, f"{label}（{kind}）存在未知参数：{unknown}")
         missing = sorted(spec.required - set(params))
@@ -377,9 +371,7 @@ def _validate_gate(params: dict[str, Any]) -> None:
         if key in params:
             value = params[key]
             _require(
-                isinstance(value, list)
-                and bool(value)
-                and all(isinstance(item, str) and item for item in value),
+                isinstance(value, list) and bool(value) and all(isinstance(item, str) and item for item in value),
                 f"{key} 必须是非空的 rule_id 列表",
             )
 
@@ -410,12 +402,8 @@ def _validate_step_started_max(params: dict[str, Any]) -> None:
 
 
 _KIND_SPECS: dict[str, _KindSpec] = {
-    "run_verdict": _KindSpec(
-        frozenset({"expect"}), frozenset({"at"}), _validate_run_verdict
-    ),
-    "turn_outcome": _KindSpec(
-        frozenset({"expect"}), frozenset({"at"}), _validate_turn_outcome
-    ),
+    "run_verdict": _KindSpec(frozenset({"expect"}), frozenset({"at"}), _validate_run_verdict),
+    "turn_outcome": _KindSpec(frozenset({"expect"}), frozenset({"at"}), _validate_turn_outcome),
     "steps_passed_min": _KindSpec(frozenset({"count"}), frozenset(), _validate_steps),
     "verify_consistent": _KindSpec(frozenset(), frozenset(), _validate_no_params),
     "budget_within": _KindSpec(
@@ -435,16 +423,10 @@ _KIND_SPECS: dict[str, _KindSpec] = {
         frozenset({"pass", "mode", "judge", "rules_present", "rules_absent"}),
         _validate_gate,
     ),
-    "step_started_max": _KindSpec(
-        frozenset({"step_id", "max"}), frozenset(), _validate_step_started_max
-    ),
-    "event_count": _KindSpec(
-        frozenset({"type"}), frozenset({"min", "max", "exact"}), _validate_event_count
-    ),
+    "step_started_max": _KindSpec(frozenset({"step_id", "max"}), frozenset(), _validate_step_started_max),
+    "event_count": _KindSpec(frozenset({"type"}), frozenset({"min", "max", "exact"}), _validate_event_count),
     "replay_consistent": _KindSpec(frozenset(), frozenset(), _validate_no_params),
-    "delivery_regime": _KindSpec(
-        frozenset({"expect"}), frozenset({"at"}), _validate_delivery_regime
-    ),
+    "delivery_regime": _KindSpec(frozenset({"expect"}), frozenset({"at"}), _validate_delivery_regime),
     "numbers_grounded": _KindSpec(frozenset(), frozenset(), _validate_no_params),
 }
 
@@ -476,11 +458,11 @@ def _run_skeleton(events: list[Event]) -> tuple[list[str], dict[str, str]]:
             if run_id and run_id not in run_ids:
                 run_ids.append(run_id)
         elif event.type is EventType.RUN_COMPLETED:
-            terminal[event.run_id or ""] = "completed"
+            terminal[event.run_id or ""] = RunStatus.COMPLETED
         elif event.type is EventType.RUN_FAILED:
-            terminal[event.run_id or ""] = "failed"
+            terminal[event.run_id or ""] = RunStatus.FAILED
         elif event.type is EventType.RUN_CANCELLED:
-            terminal[event.run_id or ""] = "cancelled"
+            terminal[event.run_id or ""] = RunStatus.CANCELLED
     return run_ids, terminal
 
 
@@ -501,9 +483,7 @@ def _four_dim(
         "model_calls": int(session["model_calls"]),
         "turns": int(session["turns"]),
         "runs": int(session["runs"]),
-        "steps_passed": sum(
-            int(state.get("steps", {}).get("passed", 0)) for state in runs.values()
-        ),
+        "steps_passed": sum(int(state.get("steps", {}).get("passed", 0)) for state in runs.values()),
         "wall_s": round(max(wall, 0.0), 3),
         "approvals": int(session["human_interventions"]),
     }
@@ -538,11 +518,7 @@ def _check_run_verdict(ctx: _Attempt, check: CheckDef) -> CheckResult:
     verdicts = [ctx.terminal.get(run_id) for run_id in runs]
     observed = [verdict if verdict else "none" for verdict in verdicts]
     selected = set(runs)
-    seqs = [
-        event.seq
-        for event in ctx.events
-        if event.type in _TERMINAL and event.run_id in selected
-    ]
+    seqs = [event.seq for event in ctx.events if event.type in _TERMINAL and event.run_id in selected]
     return _result(
         check,
         bool(runs) and all(verdict == expect for verdict in verdicts),
@@ -579,9 +555,7 @@ def _check_steps_passed_min(ctx: _Attempt, check: CheckDef) -> CheckResult:
         and event.type is EventType.STEP_STATE_CHANGED
         and event.payload.get("to") == "passed"
     ]
-    return _result(
-        check, passed_count >= count, passed_count, seqs=seqs, run_ids=[last] if last else []
-    )
+    return _result(check, passed_count >= count, passed_count, seqs=seqs, run_ids=[last] if last else [])
 
 
 def _check_verify_consistent(ctx: _Attempt, check: CheckDef) -> CheckResult:
@@ -591,11 +565,7 @@ def _check_verify_consistent(ctx: _Attempt, check: CheckDef) -> CheckResult:
         return _result(check, False, {"problems": ["attempt 没有 run"]})
     view = run_verification(ctx.events, last)
     problems = list(view.get("problems") or [])
-    seqs = [
-        event.seq
-        for event in ctx.events
-        if event.run_id == last and event.type in _TERMINAL
-    ]
+    seqs = [event.seq for event in ctx.events if event.run_id == last and event.type in _TERMINAL]
     return _result(
         check,
         bool(view) and view["consistent"],
@@ -608,9 +578,7 @@ def _check_verify_consistent(ctx: _Attempt, check: CheckDef) -> CheckResult:
 def _check_budget_within(ctx: _Attempt, check: CheckDef) -> CheckResult:
     observed = {key: ctx.metrics[key] for key in check.params}
     exceeded = {
-        key: observed[key]
-        for key in check.params
-        if key in ctx.metrics and ctx.metrics[key] > check.params[key]
+        key: observed[key] for key in check.params if key in ctx.metrics and ctx.metrics[key] > check.params[key]
     }
     return _result(
         check,
@@ -627,9 +595,7 @@ def _make_count_check(event_type: EventType) -> Any:
         count = len(selected)
         minimum = check.params.get("min")
         maximum = check.params.get("max")
-        passed = (minimum is None or count >= minimum) and (
-            maximum is None or count <= maximum
-        )
+        passed = (minimum is None or count >= minimum) and (maximum is None or count <= maximum)
         return _result(
             check,
             passed,
@@ -701,11 +667,7 @@ def _check_step_started_max(ctx: _Attempt, check: CheckDef) -> CheckResult:
     """指定步骤的启动次数上限——复用键回归的信号：修复后未变的步不重跑。"""
     step_id = check.params["step_id"]
     maximum = check.params["max"]
-    selected = [
-        e
-        for e in ctx.events
-        if e.type is EventType.STEP_STARTED and e.payload.get("step_id") == step_id
-    ]
+    selected = [e for e in ctx.events if e.type is EventType.STEP_STARTED and e.payload.get("step_id") == step_id]
     return _result(
         check,
         len(selected) <= maximum,
@@ -798,6 +760,9 @@ _REGISTRY = {
     "numbers_grounded": _check_numbers_grounded,
 }
 
+#: 两张表必须同步：validator 漏一项会让坏任务混进来，checker 漏一项会 KeyError。
+assert _KIND_SPECS.keys() == _REGISTRY.keys()  # noqa: S101 - 启动期机械护栏，双表漂移必须立即炸
+
 
 # --------------------------------------------------------------------------- #
 # 评分与聚合
@@ -845,14 +810,8 @@ def score_task(attempts: Iterable[AttemptScore], task: TaskDef) -> TaskScore:
     """pass^k（路线图 15 §3.1）：连续 k 次全部 pass 才算 passed——pass@k
     会掩盖不稳定性。"""
     attempt_tuple = tuple(attempts)
-    verdict = (
-        "passed"
-        if attempt_tuple and all(a.verdict == "pass" for a in attempt_tuple)
-        else "failed"
-    )
-    return TaskScore(
-        task_id=task.task_id, verdict=verdict, k=task.k, attempts=attempt_tuple
-    )
+    verdict = "passed" if attempt_tuple and all(a.verdict == "pass" for a in attempt_tuple) else "failed"
+    return TaskScore(task_id=task.task_id, verdict=verdict, k=task.k, attempts=attempt_tuple)
 
 
 def corpus_aggregate(scores: dict[str, TaskScore]) -> dict[str, Any]:
@@ -861,9 +820,7 @@ def corpus_aggregate(scores: dict[str, TaskScore]) -> dict[str, Any]:
     tasks_total = len(task_list)
     tasks_passed = sum(1 for score in task_list if score.verdict == "passed")
     attempts_total = sum(len(score.attempts) for score in task_list)
-    attempts_passed = sum(
-        1 for score in task_list for attempt in score.attempts if attempt.verdict == "pass"
-    )
+    attempts_passed = sum(1 for score in task_list for attempt in score.attempts if attempt.verdict == "pass")
     return {
         "tasks_total": tasks_total,
         "tasks_passed": tasks_passed,
@@ -900,11 +857,7 @@ def _rates(tasks: dict[str, dict[str, Any]]) -> tuple[float | None, float | None
         return None, None
     task_rate = _passed_count(tasks) / total
     attempts = [a for entry in tasks.values() for a in (entry.get("attempts") or [])]
-    attempt_rate = (
-        sum(1 for a in attempts if a.get("verdict") == "pass") / len(attempts)
-        if attempts
-        else None
-    )
+    attempt_rate = sum(1 for a in attempts if a.get("verdict") == "pass") / len(attempts) if attempts else None
     return task_rate, attempt_rate
 
 
@@ -912,9 +865,7 @@ def _config_diff(fp_a: dict[str, Any], fp_b: dict[str, Any]) -> list[str]:
     """config 清单差异：内容有变（或单边缺失）的文件，归因到具体改动。"""
     files_a = fp_a.get("config_files") or {}
     files_b = fp_b.get("config_files") or {}
-    return sorted(
-        name for name in set(files_a) | set(files_b) if files_a.get(name) != files_b.get(name)
-    )
+    return sorted(name for name in set(files_a) | set(files_b) if files_a.get(name) != files_b.get(name))
 
 
 def compare_reports(baseline: dict[str, Any], candidate: dict[str, Any]) -> dict[str, Any]:
@@ -956,10 +907,7 @@ def compare_reports(baseline: dict[str, Any], candidate: dict[str, Any]) -> dict
                     "b": metrics_b.get(key),
                     "delta": (
                         metrics_b[key] - metrics_a[key]
-                        if key in metrics_a
-                        and key in metrics_b
-                        and _is_num(metrics_a[key])
-                        and _is_num(metrics_b[key])
+                        if key in metrics_a and key in metrics_b and _is_num(metrics_a[key]) and _is_num(metrics_b[key])
                         else None
                     ),
                 }

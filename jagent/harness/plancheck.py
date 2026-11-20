@@ -46,7 +46,7 @@ def _names_anything(expr: str) -> bool:
     return any(isinstance(node, ast.Name) for node in ast.walk(tree))
 
 
-def check_plan(
+def check_plan(  # noqa: C901 - 预存复杂度热点（架构审计 §3 P1-1 God Object），待专项重构；门禁仍拦截新增热点
     plan: Plan,
     specs: dict[str, ToolSpec],
     *,
@@ -100,14 +100,10 @@ def check_plan(
                     )
                 )
 
-        if spec.side_effect.value == "irreversible" and not step.gated:
-            # 不是错误：计划门不管"要不要人确认"，那是 Runner 的执行策略（见 runner._needs_approval）。
-            pass
-
     by_id = plan.by_id()
     for req in plan.evidence_requires:
-        step = by_id.get(req.step_id)
-        if step is None:
+        ev_step = by_id.get(req.step_id)
+        if ev_step is None:
             issues.append(
                 PlanIssue(
                     "EVIDENCE_STEP_UNKNOWN",
@@ -116,7 +112,7 @@ def check_plan(
                 )
             )
             continue
-        spec = specs.get(step.tool)
+        spec = specs.get(ev_step.tool)
         if spec is None:
             # 未知工具已由上面的 UNKNOWN_TOOL 报过，不在这里重复。
             continue
@@ -124,9 +120,8 @@ def check_plan(
             issues.append(
                 PlanIssue(
                     "EVIDENCE_FIELD_UNDECLARED",
-                    step.id,
-                    f"evidence_requires 引用 {req.field!r}，"
-                    f"但 {spec.name} 只产出 {list(spec.observations)}",
+                    ev_step.id,
+                    f"evidence_requires 引用 {req.field!r}，但 {spec.name} 只产出 {list(spec.observations)}",
                 )
             )
 

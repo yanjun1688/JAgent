@@ -12,6 +12,7 @@
 
 from __future__ import annotations
 
+from jagent.wiring import BuildOptions
 import json
 
 from jagent.contracts import (
@@ -39,7 +40,7 @@ def _decision() -> IntentDecision:
 def _memory_app(tmp_path):
     """带 RecordingRouter 的装配：planner 首个 draft 由测试覆盖。"""
     router = RecordingRouter(_decision())
-    app = build_app(tmp_path, router=router)
+    app = build_app(tmp_path, options=BuildOptions(router=router))
     return app, router
 
 
@@ -109,17 +110,17 @@ def test_pending_memory_survives_restart(tmp_path) -> None:
     Then 确认流仍然成立——待确认状态随事件持久，不靠内存。"""
     app = build_app(
         tmp_path,
-        planner=DraftPlanner(
+        options=BuildOptions(planner=DraftPlanner(
             [MemoryDraft(entries=(MemoryEntry(category="project", content="代号 v8"),))]
         ),
-        router=FixedRouter(IntentType.EXECUTE),
+        router=FixedRouter(IntentType.EXECUTE)),
     )
     app.session.handle_turn("记住：代号 v8")
     app.close()
 
     restarted = build_app(
         tmp_path,
-        planner=DraftPlanner(
+        options=BuildOptions(planner=DraftPlanner(
             [
                 Plan(
                     steps=(
@@ -134,7 +135,7 @@ def test_pending_memory_survives_restart(tmp_path) -> None:
             ]
         ),
         router=FixedRouter(IntentType.EXECUTE),
-        budget=Budget(auto_approve_tools=("fs.read",)),
+        budget=Budget(auto_approve_tools=("fs.read",))),
     )
     try:
         (tmp_path / "ws" / "note.md").write_text("x\n", encoding="utf-8")
