@@ -7,8 +7,13 @@
 - ``report.rendered.result.summary`` 变成不可重算的文本（纯函数渲染与事件各说各话）。
 
 分工：Runner 只写模板事实（verified）；Session 在终态之后调本模块拿草稿，过确定性检查，
-再以 ``advice.delivered{mode:"report", delivery:{...}}`` 投递。检查不过/模型不可用 →
-降级为模板文本（仍是 verified），**不阻断事实**。
+再以 ``advice.delivered{mode:"report", delivery:{...}}`` 投递。失败语义分场景（D-055）：
+
+- **数字对账未过**（``number_ungrounded``）：草稿**照常投递**，降级 ``unverified`` +
+  系统免责注（含未过账数字清单）+ 日志留痕——检查器从"行刑者"变成"贴标签的"
+  （用户裁决 2026-11-21：诚实软失败；舍入规则明确不做，语法保持严格）；
+- **指令句 / 结语说反成败 / 模型不可用 / 空草稿**：退模板文本（仍是 verified），
+  **不阻断事实**——前两者是安全与误导边界，不是准确性问题。
 """
 
 from __future__ import annotations
@@ -199,13 +204,19 @@ def build_run_delivery(
 
     grounded, missing = check_numbers(text, facts)
     if not grounded:
-        warn(
-            "delivery downgraded",
-            run=run.run_id,
-            reason="number_ungrounded",
-            numbers=list(missing[:8]),
+        # 诚实软失败（D-055）：草稿照投，降级 unverified。检查器贴标签，不当行刑者——
+        # 错误方向安全：真数字被标"未核验"，而不是假数字被标"已核对"（I3：unverified
+        # 永远不算通过）。未过账数字清单进免责注与日志，用户可循迹到证据链/日志核对。
+        listed = list(missing[:8])
+        note = f"（注：以上数字未通过核对——{'、'.join(listed)} 与证据对不上；以工具原始数据为准，详情见后端日志。）"
+        warn("delivery unverified", run=run.run_id, reason="number_ungrounded", numbers=listed)
+        return Delivery(
+            text=f"{text}\n\n{note}",
+            regime=Regime.UNVERIFIED,
+            checks=(CHECK_DIRECTIVES, CHECK_NUMBERS),
+            grounds=(),
+            fallback={"bool": False, "reason": f"number_ungrounded:{','.join(listed)}"},
         )
-        return dataclasses.replace(template, fallback={"bool": True, "reason": "number_ungrounded"})
 
     claims = _claims(text, run, result)
     if any(not claim.verdict_consistent for claim in claims):

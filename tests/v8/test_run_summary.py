@@ -210,7 +210,13 @@ def test_directive_draft_falls_back_to_template(tmp_path) -> None:
     assert delivered["delivery"]["fallback"]["reason"] == "directive"
 
 
-def test_fabricated_number_falls_back_to_template(tmp_path) -> None:
+def test_ungrounded_number_delivered_as_unverified(tmp_path) -> None:
+    """诚实软失败（D-055）：数字对不上账时草稿照投，降级 unverified + 免责注。
+
+    检查照跑、语法不动；失败的后果从"没收全文退模板"改成"照常投递 + 诚实徽标
+    + 指向日志"。编造的 99.9% 也会被投递——风险方向是"真数字被标未核验"，
+    不是"假数字被标已核对"（I3：unverified 永远不算通过）。
+    """
     app = _app(tmp_path, RecordingSummarizer("读取完成，准确率 99.9%。"))
     try:
         out = app.session.handle_turn("读一下 a.txt")
@@ -218,8 +224,20 @@ def test_fabricated_number_falls_back_to_template(tmp_path) -> None:
     finally:
         app.close()
 
-    assert out.text == "1/1 步通过"
-    assert delivered["delivery"]["fallback"]["reason"] == "number_ungrounded"
+    # 草稿不再被没收：模型原文 + 系统免责注一起可见（免责注由系统追加，模型不写）
+    assert "读取完成，准确率 99.9%。" in out.text
+    assert "99.9" in out.text and "未通过核对" in out.text
+    assert "99.9" in delivered["advice"]["body"]
+
+    delivery = delivered["delivery"]
+    assert delivery["regime"] == "unverified"
+    assert "numbers.grounded" in delivery["checks"]
+    # 未退模板（bool=False），但降级原因含数字清单，留痕到事件
+    assert delivery["fallback"]["bool"] is False
+    assert delivery["fallback"]["reason"].startswith("number_ungrounded:")
+    assert "99.9" in delivery["fallback"]["reason"]
+    # 未过账不带 grounds：诚实，不假装可溯源
+    assert delivery["grounds"] == []
 
 
 def test_no_drafter_keeps_the_template_text(tmp_path) -> None:

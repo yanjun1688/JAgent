@@ -11,7 +11,8 @@
 "元/%/年"都算无来源）；用它去判一段"复述本次观测"的文本，必然把 17.19 元判成捏造。
 
 这组测试只钉**用户可见行为**（不预设实现）：观测里的真实数字必须能出现在回答里；
-事实包里没有的数字必须进不来。
+事实包里没有的数字进来时必须挂着"未核验"徽标与免责注（D-055 诚实软失败：
+检查器贴标签、不当行刑者——2026-11-21 用户裁决，取代"编造数字一律没收"的旧契约）。
 """
 
 from __future__ import annotations
@@ -89,8 +90,8 @@ def test_grounded_price_in_summary_reaches_the_user(tmp_path) -> None:
     assert _message(outcome) == summary, "API 给面板的 message 也必须是这句（不是模板摘要）"
 
 
-def test_summary_with_a_fabricated_number_is_dropped(tmp_path) -> None:
-    """事实包里没有 99.9%，模型编的 → 不许投递（降级回可核文本）。"""
+def test_summary_with_a_fabricated_number_is_labeled_unverified(tmp_path) -> None:
+    """事实包里没有 99.9%，模型编的 → 照常投递但必须挂"未核验"徽标 + 免责注（D-055）。"""
 
     model = _Model(f"读取完成：文件里的最新价是 {PRICE} 元，准确率 99.9%。")
     app = _plan_app(tmp_path, model)
@@ -99,4 +100,13 @@ def test_summary_with_a_fabricated_number_is_dropped(tmp_path) -> None:
     finally:
         app.close()
 
-    assert "99.9" not in outcome.text, f"编造的数字漏进了回答：{outcome.text!r}"
+    # 真实数字与编造数字都可见，但整段降级：未核验徽标 + 系统免责注（含未过账清单）
+    assert PRICE in outcome.text, f"观测里的真实价格丢了：{outcome.text!r}"
+    assert "99.9" in outcome.text
+    assert "未通过核对" in outcome.text and "99.9" in outcome.text.split("未通过核对", 1)[1]
+    assert outcome.delivery is not None
+    assert outcome.delivery.regime.value == "unverified"
+    assert outcome.delivery.fallback["bool"] is False
+    assert outcome.delivery.fallback["reason"].startswith("number_ungrounded:")
+    # API 给面板的 message 同样带着免责注（不是模板摘要）
+    assert "未通过核对" in _message(outcome)
