@@ -10,7 +10,7 @@
     <script>
       // Paint the stored theme before first frame so the swap never flashes.
       try {
-        if (localStorage.getItem('jagent.ui.theme') === 'light') {
+        if (localStorage.getItem('jagent-theme') === 'light') {
           document.documentElement.dataset.theme = 'light'
         }
       } catch (error) {

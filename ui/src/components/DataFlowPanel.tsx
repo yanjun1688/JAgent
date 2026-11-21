@@ -1,7 +1,7 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { Crosshair } from '@phosphor-icons/react'
 import { api, ApiError, type RunRow, type RunView, type ServerEvent, type StepView } from '../lib/api'
-import { eventDetail, eventLabel, eventTone, LANES, laneOf, runStatusLabel, runStatusTone, type Lane, type Tone } from '../lib/kernel'
+import { eventDetail, eventLabel, eventRowTone, eventTone, LANES, laneOf, runStatusLabel, runStatusTone, type Lane, type Tone } from '../lib/kernel'
 import { cx } from '../lib/cx'
 import { Led } from './Led'
 import { Section } from './Section'
@@ -19,7 +19,8 @@ interface DataFlowPanelProps {
 }
 
 const POLL_MS = 1000
-const KEEP = 80
+/** 链路视图要「从头到尾」：合法 run 的事件数受预算上限约束，1000 条即全量。 */
+const KEEP = 1000
 
 const LANE_TONE: Record<string, Tone> = {
   turn: 'flow',
@@ -142,7 +143,53 @@ function LaneRow({ lane, state }: { lane: Lane; state: LaneState }) {
  */
 export function DataFlowPanel({ runId, live, run, runs, busy, onSelectRun, onVerify }: DataFlowPanelProps) {
   const { events, lanes, error } = useEventStream(runId, live)
-  const recent = [...events].reverse().slice(0, 8)
+
+  // 链路视图：展开哪一行（单行，payload 技术细节默认收起）。
+  const [openSeq, setOpenSeq] = useState<number | null>(null)
+  useEffect(() => setOpenSeq(null), [runId])
+
+  const scrollRef = useRef<HTMLDivElement | null>(null)
+  /** 用户停在底部时才跟随新事件；往上翻了就不抢滚动条（右栏日志同款纪律）。 */
+  const pinnedRef = useRef(true)
+  /** 「选中 run + run 状态」组合只做一次首屏定位，后续增量交给吸附。 */
+  const locatedRef = useRef('')
+
+  // 最后一条失败事件：失败的 run 打开链路时，视野直接带到「哪里出了问题」。
+  const lastBadSeq = useMemo(() => {
+    for (let index = events.length - 1; index >= 0; index -= 1) {
+      const event = events[index]
+      if (eventRowTone(event.type, event.payload) === 'bad') return event.seq
+    }
+    return null
+  }, [events])
+
+  // 首屏定位：失败 run 定到失败点并停住（不吸附）；其余定到末尾等待跟随。
+  useEffect(() => {
+    const key = `${runId ?? ''}|${run?.status ?? ''}`
+    if (events.length === 0 || locatedRef.current === key) return
+    locatedRef.current = key
+    const container = scrollRef.current
+    if (!container) return
+    const row =
+      run?.status === 'failed' && lastBadSeq !== null
+        ? container.querySelector(`[data-seq="${lastBadSeq}"]`)
+        : null
+    if (row) {
+      row.scrollIntoView({ block: 'center' })
+      pinnedRef.current = false
+    } else {
+      container.scrollTop = container.scrollHeight
+      pinnedRef.current = true
+    }
+  }, [events.length, runId, run?.status, lastBadSeq])
+
+  // 实时跟随：仅当用户本来就停在底部。
+  useEffect(() => {
+    if (!live || !runId || events.length === 0) return
+    if (locatedRef.current !== `${runId}|${run?.status ?? ''}`) return
+    const container = scrollRef.current
+    if (container && pinnedRef.current) container.scrollTop = container.scrollHeight
+  }, [events.length, live, runId, run?.status])
 
   return (
     <aside
@@ -172,46 +219,88 @@ export function DataFlowPanel({ runId, live, run, runs, busy, onSelectRun, onVer
         <div className="mt-3 border border-night-600 bg-night-900/70">
           <div className="flex items-center justify-between border-b border-night-600 px-2 py-1.5">
             <span className="font-mono text-[10px] uppercase tracking-[0.16em] text-text-tertiary">
-              tape
+              完整链路
             </span>
             <span className="font-mono text-[10px] text-text-tertiary">
-              {runId ? '1s 增量' : '待机'}
+              {runId ? (live ? '实时' : '已结束') : '待机'}
             </span>
           </div>
           {!runId ? (
             <p className="px-3 py-5 text-center text-xs leading-relaxed text-text-tertiary">
               说一句话开始任务，
               <br />
-              事件会在这里流过。
+              完整过程会在这里展示。
             </p>
-          ) : recent.length === 0 ? (
+          ) : events.length === 0 ? (
             <p className="px-3 py-5 text-center text-xs text-text-tertiary">
               {error ?? '任务刚开始，还没有事件'}
             </p>
           ) : (
-            <ul className="flex flex-col">
-              {recent.map((event) => (
-                <li
-                  key={event.seq}
-                  className="animate-neon-in flex items-start gap-2 border-b border-night-600/60 px-2 py-1.5 last:border-0"
-                >
-                  <span className="mt-1.5 shrink-0">
-                    <Led tone={eventTone(event.type)} size="xs" flash={event.seq} />
-                  </span>
-                  <div className="flex min-w-0 flex-1 flex-col">
-                    <span className="text-xs text-text-primary">{eventLabel(event.type)}</span>
-                    {eventDetail(event.type, event.payload) ? (
-                      <span className="min-w-0 break-words font-mono text-[10px] leading-relaxed text-text-tertiary [overflow-wrap:anywhere]">
-                        {eventDetail(event.type, event.payload)}
-                      </span>
-                    ) : null}
-                  </div>
-                  <span className="shrink-0 font-mono text-[9px] tabular-nums text-text-tertiary">
-                    {timeOf(event.at)}
-                  </span>
-                </li>
-              ))}
-            </ul>
+            <div
+              ref={scrollRef}
+              onScroll={(e) => {
+                const el = e.currentTarget
+                pinnedRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 24
+              }}
+              className="max-h-[440px] overflow-y-auto scroll-thin"
+            >
+              <ul className="flex flex-col">
+                {events.map((event) => {
+                  const tone = eventRowTone(event.type, event.payload)
+                  const bad = tone === 'bad'
+                  const open = openSeq === event.seq
+                  const detail = eventDetail(event.type, event.payload)
+                  return (
+                    <li
+                      key={event.seq}
+                      data-seq={event.seq}
+                      className={cx(
+                        'animate-neon-in border-b border-night-600/60 last:border-0',
+                        bad && 'border-l-2 border-led-bad bg-led-bad/5',
+                      )}
+                    >
+                      <button
+                        type="button"
+                        onClick={() => setOpenSeq(open ? null : event.seq)}
+                        aria-expanded={open}
+                        title="点开查看这一步的原始数据"
+                        className={cx(
+                          'flex w-full items-start gap-2 px-2 py-1.5 text-left transition-colors duration-300 ease-base hover:bg-night-600/40',
+                          bad && 'px-2.5',
+                        )}
+                      >
+                        <span className="mt-1.5 shrink-0">
+                          <Led tone={tone} size="xs" flash={event.seq} />
+                        </span>
+                        <div className="flex min-w-0 flex-1 flex-col">
+                          <span className={cx('text-xs', bad ? 'font-medium text-led-bad' : 'text-text-primary')}>
+                            {eventLabel(event.type)}
+                          </span>
+                          {detail ? (
+                            <span
+                              className={cx(
+                                'min-w-0 break-words font-mono text-[10px] leading-relaxed [overflow-wrap:anywhere]',
+                                bad ? 'text-led-bad/80' : 'text-text-tertiary',
+                              )}
+                            >
+                              {detail}
+                            </span>
+                          ) : null}
+                        </div>
+                        <span className="shrink-0 font-mono text-[9px] tabular-nums text-text-tertiary">
+                          {timeOf(event.at)}
+                        </span>
+                      </button>
+                      {open ? (
+                        <pre className="mx-2 mb-2 max-h-48 overflow-auto whitespace-pre-wrap break-words border border-night-600 bg-night-900/80 px-2 py-1.5 font-mono text-[10px] leading-relaxed text-text-tertiary scroll-thin">
+                          {JSON.stringify(event.payload, null, 2)}
+                        </pre>
+                      ) : null}
+                    </li>
+                  )
+                })}
+              </ul>
+            </div>
           )}
         </div>
       </Section>

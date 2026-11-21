@@ -130,6 +130,16 @@ export function eventTone(type: string): Tone {
   return EVENT_TONE[type] ?? 'off'
 }
 
+/**
+ * 行级灯色（payload 感知）：`step.verified` / `step.finished` 按类型是绿的，
+ * 但校验没过 / 步骤执行失败时必须红——链路视图的「哪里出了问题」靠它点亮。
+ */
+export function eventRowTone(type: string, payload: Record<string, unknown>): Tone {
+  if (type === 'step.verified' && payload.result === 'fail') return 'bad'
+  if (type === 'step.finished' && payload.status === 'failed') return 'bad'
+  return eventTone(type)
+}
+
 // --------------------------------------------------------------------------- //
 // 数据流 lane（F1）：事件按管线分组，新事件到达时对应 lane 闪烁
 // --------------------------------------------------------------------------- //
