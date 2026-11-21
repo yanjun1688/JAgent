@@ -1,0 +1,19 @@
+schema = "fs.protect.v1"
+
+# fs.delete 的高危目标保护清单（D-054）。
+# pattern 是 workspace 相对 POSIX 路径；目录规则 = 子树全保。
+# 命中即 protected_target：确定性策略拒绝，人工审批不能覆盖。
+# Windows 上大小写折叠后比对（.GIT 这类拼写绕不过）。
+# workspace 根目录本身永远受保护（代码级，不在此列）。
+
+[[target]]
+pattern = ".git"
+reason = "版本库元数据，删除会破坏仓库完整性"
+
+[[target]]
+pattern = ".env"
+reason = "密钥与环境配置"
+
+[[target]]
+pattern = ".sandbox/home"
+reason = "沙箱自身基建（子进程 HOME 收口目录）"

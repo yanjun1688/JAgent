@@ -17,7 +17,7 @@ from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
 
-from .contracts import Budget
+from .contracts import Budget, ProtectRule
 
 #: 包内配置目录（``jagent/config``）。按 ``__file__`` 解析，**不按 CWD**。
 CONFIG_ROOT = Path(__file__).resolve().parent / "config"
@@ -39,7 +39,7 @@ class ConfigError(RuntimeError):
 
 
 #: 非 prompt 的必需配置文件；缺失即拒绝启动（I6）。
-REQUIRED_FILES: tuple[str, ...] = ("eval/tasks.toml",)
+REQUIRED_FILES: tuple[str, ...] = ("eval/tasks.toml", "protect.toml")
 
 
 @dataclass(frozen=True)
@@ -52,6 +52,8 @@ class Config:
     root: Path
     prompts: dict[str, str]
     budget: Budget
+    #: fs.delete 的高危目标保护清单（D-054）：命中即 protected_target，审批不能覆盖。
+    protect: tuple[ProtectRule, ...]
     policy_path: Path
     hash: str
 
@@ -74,11 +76,13 @@ def load_config(root: Path | None = None) -> Config:
     missing_files = [name for name in REQUIRED_FILES if not (root / name).is_file()]
     if missing_files:
         raise ConfigError(f"缺少必需配置：{', '.join(missing_files)}（目录 {root}）")
+    protect = _load_protect(root / "protect.toml")
     policy_path = _policy_path(root)
     return Config(
         root=root,
         prompts=prompts,
         budget=budget,
+        protect=protect,
         policy_path=policy_path,
         hash=_hash(root, policy_path),
     )
@@ -94,6 +98,36 @@ def _load_budget(path: Path) -> Budget:
         return Budget.from_mapping(data)
     except (TypeError, ValueError) as exc:
         raise ConfigError(f"预算配置 {path} 非法：{exc}") from exc
+
+
+def _load_protect(path: Path) -> tuple[ProtectRule, ...]:
+    """``protect.toml`` → 高危目标保护规则（D-054）。fail-closed：schema 不对、
+    缺字段、未知字段、空清单都拒绝启动——漏写一条保护规则不该静默缩边界。"""
+    try:
+        with path.open("rb") as handle:
+            data = tomllib.load(handle)
+    except (OSError, tomllib.TOMLDecodeError) as exc:
+        raise ConfigError(f"无法读取高危清单 {path}：{exc}") from exc
+    if data.get("schema") != "fs.protect.v1":
+        raise ConfigError(f'高危清单 {path} 的 schema 非法：期望 "fs.protect.v1"，实际 {data.get("schema")!r}')
+    targets = data.get("target")
+    if not isinstance(targets, list) or not targets:
+        raise ConfigError(f"高危清单 {path} 缺 [[target]] 规则（至少一条）")
+    rules: list[ProtectRule] = []
+    for index, item in enumerate(targets):
+        if not isinstance(item, dict):
+            raise ConfigError(f"高危清单 {path} 第 {index} 条规则必须是表")
+        unknown = sorted(set(item) - {"pattern", "reason"})
+        if unknown:
+            raise ConfigError(f"高危清单 {path} 第 {index} 条规则有未知字段：{unknown}")
+        pattern = item.get("pattern")
+        reason = item.get("reason")
+        if not isinstance(pattern, str) or not pattern.strip():
+            raise ConfigError(f"高危清单 {path} 第 {index} 条规则缺非空 pattern")
+        if not isinstance(reason, str) or not reason.strip():
+            raise ConfigError(f"高危清单 {path} 第 {index} 条规则缺非空 reason")
+        rules.append(ProtectRule(pattern=pattern.strip().strip("/"), reason=reason.strip()))
+    return tuple(rules)
 
 
 def _load_prompts(root: Path) -> dict[str, str]:

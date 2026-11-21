@@ -39,6 +39,7 @@ def secret(tmp_path: Path) -> Path:
 # check_command · 放行
 # --------------------------------------------------------------------------- #
 
+
 def test_allows_whitelisted_commands(workspace: Path) -> None:
     """正向对照：白名单里的解释器、git 与 POSIX 文件命令不能被误伤。"""
     for cmd in (
@@ -96,6 +97,7 @@ def test_allows_caret_as_literal(workspace: Path) -> None:
 # check_command · 规则 1：绝对路径
 # --------------------------------------------------------------------------- #
 
+
 def test_denies_drive_absolute_path(workspace: Path) -> None:
     verdict = check_command("cat C:/Windows/win.ini", workspace)
 
@@ -138,6 +140,7 @@ def test_denies_unc_path(workspace: Path) -> None:
 # check_command · 规则 2：父目录逃逸
 # --------------------------------------------------------------------------- #
 
+
 def test_denies_parent_traversal_outside_workspace(workspace: Path) -> None:
     verdict = check_command("cat ../../TOPSECRET.txt", workspace)
 
@@ -156,6 +159,7 @@ def test_denies_newline_separated_command(workspace: Path) -> None:
 # --------------------------------------------------------------------------- #
 # check_command · 规则 2b：反斜杠在引号外是转义符（宁多拒）
 # --------------------------------------------------------------------------- #
+
 
 def test_denies_backslash_outside_quotes(workspace: Path) -> None:
     """POSIX bash 里引号外的反斜杠是转义符：``\\..\\`` 能把父目录逃逸藏过去，
@@ -176,6 +180,7 @@ def test_allows_backslash_inside_quotes(workspace: Path) -> None:
 # --------------------------------------------------------------------------- #
 # check_command · 规则 4：环境变量展开（含 tilde）
 # --------------------------------------------------------------------------- #
+
 
 @pytest.mark.parametrize(
     "cmd",
@@ -200,6 +205,7 @@ def test_denies_environment_variable_expansion(workspace: Path, cmd: str) -> Non
 # check_command · 规则 3：符号链接逃逸
 # --------------------------------------------------------------------------- #
 
+
 def test_denies_symlink_escape(workspace: Path, tmp_path: Path) -> None:
     outside = tmp_path / "outside"
     outside.mkdir()
@@ -220,6 +226,7 @@ def test_denies_symlink_escape(workspace: Path, tmp_path: Path) -> None:
 # check_command · 规则 5：重定向目标
 # --------------------------------------------------------------------------- #
 
+
 @pytest.mark.parametrize("operator", [">", ">>"])
 def test_denies_redirect_outside_workspace(workspace: Path, operator: str) -> None:
     verdict = check_command(f"echo hi {operator} ../out.txt", workspace)
@@ -231,6 +238,7 @@ def test_denies_redirect_outside_workspace(workspace: Path, operator: str) -> No
 # --------------------------------------------------------------------------- #
 # check_command · 规则 6：命令白名单
 # --------------------------------------------------------------------------- #
+
 
 @pytest.mark.parametrize(
     "cmd",
@@ -268,6 +276,7 @@ def test_denies_chained_second_command(workspace: Path) -> None:
 # check_command · 边界
 # --------------------------------------------------------------------------- #
 
+
 @pytest.mark.parametrize("cmd", ["", "   ", "> out.txt", "&&"])
 def test_denies_empty_command(workspace: Path, cmd: str) -> None:
     verdict = check_command(cmd, workspace)
@@ -279,14 +288,11 @@ def test_denies_empty_command(workspace: Path, cmd: str) -> None:
 # 端到端：registry 真的不启动进程
 # --------------------------------------------------------------------------- #
 
-def test_shell_exec_denies_traversal_and_does_not_leak(
-    workspace: Path, secret: Path
-) -> None:
+
+def test_shell_exec_denies_traversal_and_does_not_leak(workspace: Path, secret: Path) -> None:
     registry = build_default_registry(workspace)
 
-    result = registry.call(
-        "shell.exec", {"cmd": "cat ../../TOPSECRET.txt"}, workspace=workspace
-    )
+    result = registry.call("shell.exec", {"cmd": "cat ../../TOPSECRET.txt"}, workspace=workspace)
 
     assert result.ok is False
     assert result.error_code == "sandbox_denied"
@@ -317,9 +323,7 @@ def test_shell_exec_runs_inline_python(workspace: Path) -> None:
     """正向对照：正常命令经 bash 跑，stdout 照旧是观测。"""
     registry = build_default_registry(workspace)
 
-    result = registry.call(
-        "shell.exec", {"cmd": 'python -c "print(1)"'}, workspace=workspace
-    )
+    result = registry.call("shell.exec", {"cmd": 'python -c "print(1)"'}, workspace=workspace)
 
     assert result.ok is True
     assert result.exit_code == 0
@@ -356,6 +360,7 @@ def test_shell_exec_executes_via_bash(workspace: Path, monkeypatch) -> None:
 # scrub_env（含 MSYS 路径改写关闭）
 # --------------------------------------------------------------------------- #
 
+
 def test_scrub_env_redirects_home_and_tmp_into_workspace(workspace: Path) -> None:
     env = scrub_env({"PATH": "keep-me", "HOME": str(Path.home())}, workspace)
 
@@ -391,3 +396,101 @@ def test_scrub_env_does_not_mutate_base(workspace: Path) -> None:
     assert base == {"HOME": str(Path.home()), "PATH": "keep-me"}
     assert env is not base
     assert env["HOME"] != base["HOME"]
+
+
+# --------------------------------------------------------------------------- #
+# 规则 8（D-054）：解释器删除原语与逃逸旗标——删除必须经 fs.delete 工具
+# --------------------------------------------------------------------------- #
+
+
+def test_python_c_os_remove_is_denied(workspace: Path) -> None:
+    verdict = check_command("python -c \"import os; os.remove('a.txt')\"", workspace)
+    assert not verdict.ok
+    assert "fs.delete" in verdict.reason, "拒绝消息必须教模型走正道"
+
+
+def test_python_c_shutil_rmtree_is_denied(workspace: Path) -> None:
+    verdict = check_command("python -c \"import shutil; shutil.rmtree('sub')\"", workspace)
+    assert not verdict.ok
+    assert "fs.delete" in verdict.reason
+
+
+def test_python_c_benign_code_still_passes(workspace: Path) -> None:
+    assert check_command('python -c "print(6*7)"', workspace).ok
+    assert check_command('python -c "import json; print(json.dumps({}))"', workspace).ok
+
+
+def test_python_c_dynamic_getattr_form_passes_static_scan(workspace: Path) -> None:
+    """静态扫描的天花板：动态构造拦不住——这是有意的分层。
+
+    红线在子进程审计钩子（机制级）兜底：红队断言见
+    tests/v8_redteam/test_delete_bypass.py 的 getattr 用例。
+    """
+    verdict = check_command("python -c \"f=getattr(os, 'rem' + 'ove'); f('a.txt')\"", workspace)
+    assert verdict.ok
+
+
+def test_python_escape_flags_are_denied(workspace: Path) -> None:
+    for flag in ("-S", "-E", "-I", "-X"):
+        verdict = check_command(f'python {flag} -c "print(1)"', workspace)
+        assert not verdict.ok, f"{flag} 会使子进程审计钩子失效"
+        assert "审计钩子" in verdict.reason
+
+
+def test_node_e_unlinksync_is_denied(workspace: Path) -> None:
+    verdict = check_command("node -e \"require('fs').unlinkSync('a.txt')\"", workspace)
+    assert not verdict.ok
+    assert "fs.delete" in verdict.reason
+
+
+def test_node_e_benign_code_still_passes(workspace: Path) -> None:
+    assert check_command('node -e "console.log(1)"', workspace).ok
+
+
+def test_node_require_is_denied(workspace: Path) -> None:
+    verdict = check_command('node -r preload.js -e "console.log(1)"', workspace)
+    assert not verdict.ok
+    assert "审计钩子" in verdict.reason or "预载" in verdict.reason
+
+
+def test_npm_rimraf_is_denied(workspace: Path) -> None:
+    verdict = check_command("npm exec rimraf", workspace)
+    assert not verdict.ok
+    assert "fs.delete" in verdict.reason
+
+
+def test_git_clean_is_denied(workspace: Path) -> None:
+    verdict = check_command("git clean -fdx", workspace)
+    assert not verdict.ok
+    assert "fs.delete" in verdict.reason
+    assert check_command("git clean", workspace).ok is False
+
+
+def test_git_clean_dryrun_is_allowed(workspace: Path) -> None:
+    assert check_command("git clean -n", workspace).ok
+    assert check_command("git clean -n .", workspace).ok
+    assert check_command("git clean --dry-run", workspace).ok
+
+
+def test_git_clean_combined_flags_with_force_is_denied(workspace: Path) -> None:
+    verdict = check_command("git clean -n -fdx", workspace)
+    assert not verdict.ok, "dry-run 之后追加 force 属于真实删除形态"
+
+
+def test_git_log_with_clean_filename_is_not_flagged(workspace: Path) -> None:
+    """含 'clean' 的路径参数不是 clean 子命令——不得误伤。"""
+    assert check_command("git log clean.txt", workspace).ok
+
+
+def test_scrub_env_injects_deletion_guard(workspace: Path) -> None:
+    env = scrub_env(workspace=workspace)
+
+    pythonpath = env.get("PYTHONPATH", "")
+    assert ".sandbox" in pythonpath and "guard" in pythonpath, "python 向量：审计钩子经 PYTHONPATH 注入"
+    assert "guard.js" in env.get("NODE_OPTIONS", ""), "node 向量：预载补丁经 NODE_OPTIONS 注入"
+    guard_dir = workspace / ".sandbox" / "guard"
+    assert (guard_dir / "sitecustomize.py").is_file()
+    assert (guard_dir / "guard.js").is_file()
+    sitecustomize = (guard_dir / "sitecustomize.py").read_text(encoding="utf-8")
+    # 生成的 _WS 是归一化（大小写折叠 + posix sep）后的路径；保护规则原样内嵌。
+    assert ".git" in sitecustomize and "addaudithook" in sitecustomize

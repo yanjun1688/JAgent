@@ -26,10 +26,19 @@ import shutil
 import subprocess
 import sys
 from dataclasses import dataclass
+from functools import partial
 from pathlib import Path
 from typing import Any, Callable
 
-from ..contracts import ERROR_CLASS, Idempotency, SideEffect, ToolResult, ToolSpec
+from ..contracts import (
+    DEFAULT_PROTECT_RULES,
+    ERROR_CLASS,
+    Idempotency,
+    ProtectRule,
+    SideEffect,
+    ToolResult,
+    ToolSpec,
+)
 from .sandbox import check_command, is_absolute_spelling, scrub_env
 
 #: 工具实现：`(args, workspace, timeout) -> ToolResult`。永远不抛异常是约定，
@@ -280,6 +289,74 @@ def _inline_write(args: dict[str, Any], workspace: Path, timeout: float) -> Tool
     )
 
 
+def _protected_reason(relative: str, protect: tuple[ProtectRule, ...]) -> str | None:
+    """相对路径（posix）是否命中高危保护规则；命中返回规则理由。
+
+    Windows 上大小写折叠后比对（NTFS 大小写不敏感，``.GIT`` 必须与 ``.git``
+    等价，否则保护清单可以被拼写绕过）；POSIX 保持大小写敏感。
+    """
+    rel = relative.casefold() if sys.platform == "win32" else relative
+    for rule in protect:
+        pattern = rule.pattern.strip().strip("/")
+        pattern = pattern.casefold() if sys.platform == "win32" else pattern
+        if rel == pattern or rel.startswith(pattern + "/"):
+            return rule.reason
+    return None
+
+
+def _fs_delete(
+    args: dict[str, Any],
+    workspace: Path,
+    timeout: float,
+    *,
+    protect: tuple[ProtectRule, ...] = DEFAULT_PROTECT_RULES,
+) -> ToolResult:
+    """受控删除（D-054）：workspace 内基础文件/目录可删，高危目标硬拒。
+
+    边界与语义：
+
+    * 路径绑定 workspace（复用 ``_resolve`` 的规则）；workspace 根目录本身
+      **代码级恒保护**（``_resolve(".")`` 对 root 等值放行的坑在这里显式拦住）；
+    * 命中保护清单 → ``protected_target``：确定性策略拒绝，**人工审批不能覆盖**
+      （审批解决"意图"，这里守的是"能力"）；
+    * 目标按解析后的真实路径处理（符号链接跟随，宁多拒）；
+    * 非空目录必须显式 ``recursive=true``；文件不存在 → ``not_found``；
+    * Windows 文件被锁 → ``permission_denied``（``_wants_human`` 升级人工，人能解）；
+    * 删除是否真发生由 executor 的完成钩子读回对账（I10），工具谎报无效。
+    """
+    path = args.get("path")
+    if not isinstance(path, str) or not path.strip():
+        raise _ToolError("invalid_args", "path must be a non-empty relative string")
+    text = path.strip()
+    recursive = args.get("recursive", False)
+    if not isinstance(recursive, bool):
+        raise _ToolError("invalid_args", f"recursive must be a boolean, got {recursive!r}")
+    if is_absolute_spelling(text):
+        raise _ToolError("sandbox_denied", f"absolute paths are outside the workspace: {text!r}")
+    root = workspace.resolve()
+    target = (root / text).resolve()
+    if target == root:
+        raise _ToolError("protected_target", "workspace 根目录不可删除")
+    if root not in target.parents:
+        raise _ToolError("sandbox_denied", f"path escapes the workspace: {text!r}")
+    relative = _relative(workspace, target)
+    reason = _protected_reason(relative, protect)
+    if reason is not None:
+        raise _ToolError(
+            "protected_target",
+            f"{relative!r} 是受保护目标，不可删除（{reason}）；人工审批也不能覆盖",
+        )
+    if not target.exists():
+        raise _ToolError("not_found", f"{text!r} does not exist")
+    if target.is_dir():
+        if any(target.iterdir()) and not recursive:
+            raise _ToolError("invalid_args", f"{text!r} 是非空目录：删除需要 recursive=true")
+        shutil.rmtree(target)
+    else:
+        target.unlink()
+    return ToolResult(ok=True, data={"path": relative})
+
+
 # --------------------------------------------------------------------------- #
 # 四个工具
 # --------------------------------------------------------------------------- #
@@ -317,8 +394,13 @@ def _fs_write(legacy: _LegacyTools | None) -> ToolFn:
     return run
 
 
-@_guarded
-def _shell_exec(args: dict[str, Any], workspace: Path, timeout: float) -> ToolResult:
+def _shell_exec(
+    args: dict[str, Any],
+    workspace: Path,
+    timeout: float,
+    *,
+    protect: tuple[ProtectRule, ...] = DEFAULT_PROTECT_RULES,
+) -> ToolResult:
     cmd = args.get("cmd", args.get("command"))
     if not isinstance(cmd, str) or not cmd.strip():
         raise _ToolError("invalid_args", "cmd must be a non-empty string")
@@ -339,7 +421,7 @@ def _shell_exec(args: dict[str, Any], workspace: Path, timeout: float) -> ToolRe
         proc = subprocess.run(  # noqa: S603 - bash 来自固定查找逻辑，cmd 已过白名单与围栏
             [_locate_bash(), "-c", cmd],
             cwd=str(cwd),
-            env=scrub_env(workspace=workspace),
+            env=scrub_env(workspace=workspace, protect=protect),
             capture_output=True,
             text=True,
             encoding="utf-8",  # 显式 utf-8：locale 解码（cp936 vs UTF-8）会让观测跨平台不可复现
@@ -508,25 +590,74 @@ _SHELL_EXEC_SPEC = ToolSpec(
         "environment-variable expansion ($HOME, %VAR%, $env:), backslashes outside quotes, and "
         "redirection targets outside the workspace are denied; only these binaries may be "
         "invoked: python, pytest, node, npm, git, echo, cat, ls, which, grep. "
-        "This is a guard against accidental escapes, not a security boundary: code handed to an "
-        "allowed interpreter (e.g. python -c \"open('/etc/x')\") is not inspected."
+        "Deletion primitives inside interpreter code (python -c os.remove, node -e unlinkSync, "
+        "git clean) are denied as well — deletions go through the fs.delete tool (D-054); "
+        "python flags -S/-E/-I/-X are denied (they disable the audit-hook guard). "
+        "This is a guard against accidental escapes, not a security boundary: non-deletion code "
+        "handed to an allowed interpreter (e.g. python -c \"open('/etc/x')\") is not inspected, "
+        "and deliberate multi-step escapes are handled by container isolation (D-047)."
     ),
     observations=("ok", "exit_code", "stdout", "stderr"),
 )
 
+_FS_DELETE_SPEC = ToolSpec(
+    name="fs.delete",
+    version="1",
+    args_schema={
+        "type": "object",
+        "properties": {
+            "path": {"type": "string", "description": "workspace-relative path"},
+            "recursive": {
+                "type": ["boolean", "null"],
+                "description": "non-empty directories require recursive=true",
+            },
+        },
+        "required": ["path"],
+    },
+    side_effect=SideEffect.IRREVERSIBLE,
+    # 删除不承诺幂等：崩溃后的 in-doubt 转人工（shell.exec 范式），不静默重跑。
+    idempotency=Idempotency.NONE,
+    error_codes=(
+        "invalid_args",
+        "sandbox_denied",
+        "not_found",
+        "protected_target",
+        "permission_denied",
+        "tool_exception",
+    ),
+    timeout_s=30.0,
+    readonly=False,
+    description=(
+        "Delete a file or directory inside the workspace. Irreversible: always gated, so a "
+        "human approves the exact target before it is gone. Protected targets (repo metadata, "
+        "secrets, sandbox infra — see config/protect.toml) are hard-denied with "
+        "protected_target and cannot be approved; non-empty directories require recursive=true; "
+        "deletion is verified by a read-back check (the target must be gone)."
+    ),
+    observations=("ok", "path"),
+)
 
-def build_default_registry(workspace: Path) -> ToolRegistry:
-    """四个工具的注册表。旧适配器可用就复用，否则逐工具兜底。
+
+def build_default_registry(workspace: Path, protect: tuple[ProtectRule, ...] | None = None) -> ToolRegistry:
+    """五个工具的注册表。旧适配器可用就复用，否则逐工具兜底。
+
+    ``protect`` 是 fs.delete 的高危目标保护清单（D-054）：``None`` 用
+    ``contracts.DEFAULT_PROTECT_RULES``（与出厂 ``config/protect.toml`` 同源）；
+    wiring 传 ``config.protect``（I6 旋钮，用户可增改）。
 
     S4 占位（D-031 后置，路线图 14 §5「可观测性注入」）：将来的
     ``observability.get_trace`` 只读工具注册在这里——让 Agent 失败时
     自查链路（按 run_id 取事件视图），而不是盲目重试。
     """
     workspace = Path(workspace)
+    rules = DEFAULT_PROTECT_RULES if protect is None else tuple(protect)
     legacy = _legacy_tools(workspace)
     registry = ToolRegistry()
     registry.add(_FS_READ_SPEC, _fs_read(legacy))
     registry.add(_FS_LIST_SPEC, _fs_list(legacy))
     registry.add(_FS_WRITE_SPEC, _fs_write(legacy))
-    registry.add(_SHELL_EXEC_SPEC, _shell_exec)
+    # partial 先绑 protect，_guarded 再把内部异常收成 ToolResult——顺序反了
+    # 会把 protect 关键字漏进装饰器闭包的签名里（TypeError）。
+    registry.add(_FS_DELETE_SPEC, _guarded(partial(_fs_delete, protect=rules)))
+    registry.add(_SHELL_EXEC_SPEC, _guarded(partial(_shell_exec, protect=rules)))
     return registry

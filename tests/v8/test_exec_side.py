@@ -41,6 +41,7 @@ from jagent.harness.writer import Writer
 # 夹具
 # --------------------------------------------------------------------------- #
 
+
 @dataclass
 class Env:
     store: EventStore
@@ -81,12 +82,14 @@ def make_env(tmp_path: Path):
             run_id="run_test",
         )
         artifacts = ArtifactStore(tmp_path / "artifacts")
-        executor = Executor(
-            build_default_registry(workspace), artifacts, writer, workspace=workspace
-        )
+        executor = Executor(build_default_registry(workspace), artifacts, writer, workspace=workspace)
         return Env(
-            store=store, writer=writer, executor=executor, artifacts=artifacts,
-            workspace=workspace, plan=plan,
+            store=store,
+            writer=writer,
+            executor=executor,
+            artifacts=artifacts,
+            workspace=workspace,
+            plan=plan,
         )
 
     yield build
@@ -106,10 +109,11 @@ def _py(code: str) -> str:
 # registry
 # --------------------------------------------------------------------------- #
 
-def test_registry_declares_four_tools(tmp_path: Path) -> None:
+
+def test_registry_declares_five_tools(tmp_path: Path) -> None:
     registry = build_default_registry(tmp_path)
 
-    assert registry.names() == ["fs.read", "fs.list", "fs.write", "shell.exec"]
+    assert registry.names() == ["fs.read", "fs.list", "fs.write", "fs.delete", "shell.exec"]
     for name in registry.names():
         spec = registry.get(name)
         assert spec.name == name
@@ -120,7 +124,13 @@ def test_registry_declares_four_tools(tmp_path: Path) -> None:
     descriptors = registry.descriptors()
     assert [d["name"] for d in descriptors] == registry.names()
     assert set(descriptors[0]) == {
-        "name", "args", "side_effect", "readonly", "error_codes", "observations", "description",
+        "name",
+        "args",
+        "side_effect",
+        "readonly",
+        "error_codes",
+        "observations",
+        "description",
     }
     # Planner 的 needs ⊆ provides 就靠这个字段：每个工具必须声明自己产出哪些观测
     for spec in (registry.get(n) for n in registry.names()):
@@ -140,18 +150,14 @@ def test_inline_fallbacks_when_legacy_is_unavailable(monkeypatch, tmp_path: Path
     registry = build_default_registry(tmp_path)
     (tmp_path / "here.txt").write_text("inline", encoding="utf-8")
 
-    assert registry.call("fs.read", {"path": "here.txt"}, workspace=tmp_path).data == {
-        "content": "inline"
-    }
+    assert registry.call("fs.read", {"path": "here.txt"}, workspace=tmp_path).data == {"content": "inline"}
     escaped = registry.call("fs.read", {"path": "../outside.txt"}, workspace=tmp_path)
     assert escaped.ok is False
     assert escaped.error_code == "sandbox_denied"
     listed = registry.call("fs.list", {}, workspace=tmp_path)
     assert listed.ok is True
     assert [e["name"] for e in listed.data["entries"]] == ["here.txt"]
-    wrote = registry.call(
-        "fs.write", {"path": "new.txt", "content": "abc"}, workspace=tmp_path
-    )
+    wrote = registry.call("fs.write", {"path": "new.txt", "content": "abc"}, workspace=tmp_path)
     assert wrote.ok is True
     assert (tmp_path / "new.txt").read_text(encoding="utf-8") == "abc"
 
@@ -159,6 +165,7 @@ def test_inline_fallbacks_when_legacy_is_unavailable(monkeypatch, tmp_path: Path
 # --------------------------------------------------------------------------- #
 # fs.read
 # --------------------------------------------------------------------------- #
+
 
 def test_fs_read_returns_content_and_artifact(make_env) -> None:
     env = make_env((Step(id="s1", tool="fs.read", args={"path": "notes.txt"}),))
@@ -186,8 +193,11 @@ def test_fs_read_returns_content_and_artifact(make_env) -> None:
     assert started[0].payload["attempt"] == 1
 
     # 顺序：先 started，再 artifact，最后 finished
-    seq = {e.type: e.seq for e in env.store.read(run_id=env.run_id)
-           if e.type in {EventType.STEP_STARTED, EventType.ARTIFACT_WRITTEN, EventType.STEP_FINISHED}}
+    seq = {
+        e.type: e.seq
+        for e in env.store.read(run_id=env.run_id)
+        if e.type in {EventType.STEP_STARTED, EventType.ARTIFACT_WRITTEN, EventType.STEP_FINISHED}
+    }
     assert seq[EventType.STEP_STARTED] < seq[EventType.ARTIFACT_WRITTEN] < seq[EventType.STEP_FINISHED]
 
     written = env.events(EventType.ARTIFACT_WRITTEN)[0].payload
@@ -241,6 +251,7 @@ def test_fs_read_missing_file_is_not_found(make_env) -> None:
 # fs.list / fs.write
 # --------------------------------------------------------------------------- #
 
+
 def test_fs_list_returns_entries(make_env) -> None:
     env = make_env((Step(id="s1", tool="fs.list", args={}),))
     (env.workspace / "a.txt").write_text("x", encoding="utf-8")
@@ -254,9 +265,7 @@ def test_fs_list_returns_entries(make_env) -> None:
 
 
 def test_fs_write_creates_missing_file(make_env) -> None:
-    env = make_env((
-        Step(id="s1", tool="fs.write", args={"path": "made/new.txt", "content": "v8"}),
-    ))
+    env = make_env((Step(id="s1", tool="fs.write", args={"path": "made/new.txt", "content": "v8"}),))
     (env.workspace / "made").mkdir()
 
     outcome = env.executor.run_step(env.run_id, env.step("s1"))
@@ -269,9 +278,7 @@ def test_fs_write_creates_missing_file(make_env) -> None:
 
 
 def test_fs_write_missing_parent_is_not_found(make_env) -> None:
-    env = make_env((
-        Step(id="s1", tool="fs.write", args={"path": "ghost/new.txt", "content": "v8"}),
-    ))
+    env = make_env((Step(id="s1", tool="fs.write", args={"path": "ghost/new.txt", "content": "v8"}),))
 
     outcome = env.executor.run_step(env.run_id, env.step("s1"))
 
@@ -283,6 +290,7 @@ def test_fs_write_missing_parent_is_not_found(make_env) -> None:
 # --------------------------------------------------------------------------- #
 # shell.exec
 # --------------------------------------------------------------------------- #
+
 
 def test_shell_exec_captures_stdout(make_env) -> None:
     env = make_env((Step(id="s1", tool="shell.exec", args={"cmd": _py("print(123)")}),))
@@ -296,14 +304,16 @@ def test_shell_exec_captures_stdout(make_env) -> None:
 
 
 def test_shell_exec_nonzero_exit_is_an_observation(make_env) -> None:
-    env = make_env((
-        Step(
-            id="s1",
-            tool="shell.exec",
-            args={"cmd": _py("import sys; sys.exit(3)")},
-            verify=Verify(expr="exit_code == 3"),
-        ),
-    ))
+    env = make_env(
+        (
+            Step(
+                id="s1",
+                tool="shell.exec",
+                args={"cmd": _py("import sys; sys.exit(3)")},
+                verify=Verify(expr="exit_code == 3"),
+            ),
+        )
+    )
     step = env.step("s1")
 
     outcome = env.executor.run_step(env.run_id, step)
@@ -331,8 +341,10 @@ def test_shell_exec_timeout_is_transient(tmp_path: Path) -> None:
 
     assert result.ok is False
     assert result.error_code == "timeout"
-    assert classify(StepOutcome(ok=False, error_code=result.error_code), VerifyOutcome(passed=False)) is \
-        FailureClass.TRANSIENT
+    assert (
+        classify(StepOutcome(ok=False, error_code=result.error_code), VerifyOutcome(passed=False))
+        is FailureClass.TRANSIENT
+    )
 
 
 def test_long_stdout_is_truncated_in_event_and_full_in_artifact(make_env) -> None:
@@ -353,6 +365,7 @@ def test_long_stdout_is_truncated_in_event_and_full_in_artifact(make_env) -> Non
 # --------------------------------------------------------------------------- #
 # verify
 # --------------------------------------------------------------------------- #
+
 
 def _outcome(**observations) -> StepOutcome:
     return StepOutcome(ok=True, observations=dict(observations))
@@ -386,7 +399,7 @@ def test_verify_supports_len_in_and_or_not() -> None:
         tool="fs.read",
         verify=Verify(
             expr='len(content) > 3 and ("hello" in content or "hi" in content) '
-                 'and not ("fatal" in content) and abs(exit_code - 0) == 0',
+            'and not ("fatal" in content) and abs(exit_code - 0) == 0',
             needs=("content", "exit_code"),
         ),
     )
@@ -407,7 +420,7 @@ def test_verify_accepts_json_style_literals() -> None:
     step = Step(
         id="s1",
         tool="fs.read",
-        verify=Verify(expr='ok == true and len(content) > 0', needs=("ok", "content")),
+        verify=Verify(expr="ok == true and len(content) > 0", needs=("ok", "content")),
     )
     assert verifier.verify(step, _outcome(ok=True, content="hello")).passed is True
 
@@ -459,7 +472,7 @@ def test_verify_declared_needs_are_enforced() -> None:
 def test_verify_rejects_unsafe_or_broken_expressions() -> None:
     verifier = Verifier()
 
-    for expr in ('ok and', "ok.__class__", "open('x')", "content[0] == 'a'", "lambda: 1"):
+    for expr in ("ok and", "ok.__class__", "open('x')", "content[0] == 'a'", "lambda: 1"):
         verdict = verifier.verify(
             Step(id="s1", tool="fs.read", verify=Verify(expr=expr)),
             _outcome(ok=True, content="abc"),
@@ -473,31 +486,39 @@ def test_verify_rejects_unsafe_or_broken_expressions() -> None:
 # classify
 # --------------------------------------------------------------------------- #
 
+
 def test_classify_three_branches() -> None:
     ok = StepOutcome(ok=True, observations={"ok": True})
 
     assert classify(ok, VerifyOutcome(passed=True)) is None
-    assert classify(StepOutcome(ok=False, error_code="timeout"), VerifyOutcome(passed=False)) is \
-        FailureClass.TRANSIENT
-    assert classify(StepOutcome(ok=False, error_code="not_found"), VerifyOutcome(passed=True)) is \
-        FailureClass.DETERMINISTIC
+    assert classify(StepOutcome(ok=False, error_code="timeout"), VerifyOutcome(passed=False)) is FailureClass.TRANSIENT
+    assert (
+        classify(StepOutcome(ok=False, error_code="not_found"), VerifyOutcome(passed=True))
+        is FailureClass.DETERMINISTIC
+    )
     assert classify(ok, VerifyOutcome(passed=False)) is FailureClass.ASSERTION
     # 工具失败优先于断言失败：断言不过是工具失败的后果
-    assert classify(StepOutcome(ok=False, error_code="timeout"), VerifyOutcome(passed=False)) is \
-        FailureClass.TRANSIENT
+    assert classify(StepOutcome(ok=False, error_code="timeout"), VerifyOutcome(passed=False)) is FailureClass.TRANSIENT
 
 
 # --------------------------------------------------------------------------- #
 # 步骤间取值：{{step_id.path}}
 # --------------------------------------------------------------------------- #
 
+
 def test_executor_binds_previous_step_observations(make_env) -> None:
     env = make_env(
         (
-            Step(id="s1", tool="fs.read", args={"path": "a.txt"},
-                 verify=Verify("len(content) > 0", needs=("content",))),
-            Step(id="s2", tool="fs.write", args={"path": "b.txt", "content": "{{s1.content}}"},
-                 depends_on=("s1",), verify=Verify("ok", needs=("ok",))),
+            Step(
+                id="s1", tool="fs.read", args={"path": "a.txt"}, verify=Verify("len(content) > 0", needs=("content",))
+            ),
+            Step(
+                id="s2",
+                tool="fs.write",
+                args={"path": "b.txt", "content": "{{s1.content}}"},
+                depends_on=("s1",),
+                verify=Verify("ok", needs=("ok",)),
+            ),
         )
     )
     (env.workspace / "a.txt").write_text("hello-binding", encoding="utf-8")
@@ -513,8 +534,7 @@ def test_executor_binding_failure_is_invalid_args(make_env) -> None:
     env = make_env(
         (
             Step(id="s1", tool="fs.read", args={"path": "a.txt"}),
-            Step(id="s2", tool="fs.write", args={"path": "b.txt", "content": "{{s1.nope}}"},
-                 depends_on=("s1",)),
+            Step(id="s2", tool="fs.write", args={"path": "b.txt", "content": "{{s1.nope}}"}, depends_on=("s1",)),
         )
     )
     (env.workspace / "a.txt").write_text("x", encoding="utf-8")

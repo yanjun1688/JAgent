@@ -340,7 +340,7 @@ def build_app(root: str | Path, *, options: BuildOptions | None = None) -> App:
     store = EventStore(root / "events.db")
     world = fold(store.read())
     artifacts = ArtifactStore(root / "artifacts")
-    registry = build_default_registry(workspace)
+    registry = build_default_registry(workspace, protect=config.protect)
     # MCP 是工具层的外部工具提供方：注册进同一个 registry，不另开调用通道。
     mcp_tools: tuple[str, ...] = ()
     if mcp_servers:

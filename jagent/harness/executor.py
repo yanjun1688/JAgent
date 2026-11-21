@@ -117,7 +117,27 @@ def _fs_write_matched(workspace: Path, args: dict[str, Any]) -> bool | None:
         return None
 
 
-_COMPLETION_CHECKS: dict[str, _CompletionCheck] = {"fs.write": _fs_write_matched}
+def _fs_delete_matched(workspace: Path, args: dict[str, Any]) -> bool | None:
+    """删后读回：目标是否确实不存在（D-054）。
+    路径按 workspace 做 containment 校验，读失败/不可信路径 → None（无法判定，不伪造结论）。
+    目标本来就不存在时工具会先报 not_found（ok=False），到不了这里。"""
+    path = args.get("path")
+    if not isinstance(path, str):
+        return None
+    root = workspace.resolve()
+    target = (root / path).resolve()
+    if target != root and root not in target.parents:
+        return None
+    try:
+        return not target.exists()
+    except OSError:
+        return None
+
+
+_COMPLETION_CHECKS: dict[str, _CompletionCheck] = {
+    "fs.write": _fs_write_matched,
+    "fs.delete": _fs_delete_matched,
+}
 
 
 def _completion_observation(tool: str, args: dict[str, Any], result: ToolResult, workspace: Path) -> dict[str, Any]:

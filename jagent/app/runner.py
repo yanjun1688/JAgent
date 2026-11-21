@@ -104,6 +104,10 @@ def _plan_detail(plan: Plan) -> str:
 REPAIR_OBSERVATIONS_CHARS = 1000
 REPAIR_ERROR_MESSAGE_CHARS = 1000
 
+#: 策略拒绝类错误码（O-D，2026-11-21）：重跑同一步注定同样被拒——升级人工的
+#: 上下文必须注明"重跑不会生效"，避免人批准一个无效重跑。
+_POLICY_REJECT_CODES = frozenset({"sandbox_denied", "protected_target", "invalid_args"})
+
 
 @dataclass
 class RunOutcome:
@@ -476,16 +480,24 @@ class Runner:
         """③ 确定性（404/权限/命令不存在）：不可自愈，升级人工（图的 E14）。
 
         只对"人能修的环境问题"升级；策略类错误（越权/参数非法）直接失败。
+        升级时的上下文按错误类分层诚实（O-D，2026-11-21）：策略拒绝类
+        （sandbox_denied / protected_target / invalid_args）显式注明"重跑无效"，
+        避免人批准一个注定再被拒的重跑。
         """
 
         if step.id not in self._diagnosed and self._wants_human(step, outcome.error_code):
             self._diagnosed.add(step.id)
             problem = outcome.error_code or "未知错误"
+            hint = (
+                "（重跑不会生效：这是策略拒绝；可选拒绝终止，或修改方案）"
+                if outcome.error_code in _POLICY_REJECT_CODES
+                else ""
+            )
             token = self.human.request(
                 run_id,
                 step.id,
                 payload_hash=_payload_hash(step),
-                context=f"{step.tool} {_brief(step.args)} → {problem}（这一步需要你处理）",
+                context=f"{step.tool} {_brief(step.args)} → {problem}{hint}（这一步需要你处理）",
             )
             return f"waiting:{token}"
         return f"fail:{cls.value}:{step.id}"

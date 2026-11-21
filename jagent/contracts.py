@@ -486,6 +486,7 @@ ERROR_CLASS: dict[str, FailureClass] = {
     "command_not_found": FailureClass.DETERMINISTIC,
     "invalid_args": FailureClass.DETERMINISTIC,
     "sandbox_denied": FailureClass.DETERMINISTIC,
+    "protected_target": FailureClass.DETERMINISTIC,
     "tool_exception": FailureClass.DETERMINISTIC,
 }
 
@@ -845,3 +846,30 @@ class Budget:
             "max_repairs": float(self.max_repairs),
             "max_plan_attempts": float(self.max_plan_attempts),
         }
+
+
+# --------------------------------------------------------------------------- #
+# 高危目标保护（D-054）：fs.delete 的硬保护清单
+# --------------------------------------------------------------------------- #
+
+
+@dataclass(frozen=True)
+class ProtectRule:
+    """一条高危目标保护规则：workspace 相对 POSIX 路径模式（目录 = 子树全保）。
+
+    ``pattern`` 按「解析后的相对路径 == pattern 或在其前缀下」匹配；
+    Windows 上大小写折叠后比对（堵 ``.GIT`` 这类拼写绕过）。
+    命中即 ``protected_target``：确定性策略拒绝，人工审批不能覆盖。
+    """
+
+    pattern: str
+    reason: str
+
+
+#: registry / 审计钩子在调用方没给规则时的缺省保护清单——与出厂的
+#: ``jagent/config/protect.toml`` 同源（那份文件才是 I6 旋钮，可由用户增改）。
+DEFAULT_PROTECT_RULES: tuple[ProtectRule, ...] = (
+    ProtectRule(pattern=".git", reason="版本库元数据，删除会破坏仓库完整性"),
+    ProtectRule(pattern=".env", reason="密钥与环境配置"),
+    ProtectRule(pattern=".sandbox/home", reason="沙箱自身基建（子进程 HOME 收口目录）"),
+)
