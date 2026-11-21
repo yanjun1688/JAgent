@@ -27,7 +27,7 @@ from typing import Any, Mapping
 
 #: 槽位语法：``[[step.field]]`` / ``[[step.field:.Nf]]``（N=0..9）。
 #: 方括号避开 JSON 花括号（建议输出是 JSON 对象，字符串内嵌花括号要转义）。
-SLOT = re.compile(r"\[\[([A-Za-z0-9_]+)\.([A-Za-z0-9_]+)(?::(\.[0-9]f))?\]\]")
+SLOT = re.compile(r"\[\[([A-Za-z0-9_]+)\.([A-Za-z0-9_.]+?)(?::(\.[0-9]f))?\]\]")
 
 #: 解析失败时的占位文本：如实告知缺数据，不冒充真值。
 MISSING = "（数据缺失）"
@@ -68,6 +68,18 @@ def _format(value: str, fmt: str | None, raw_max_chars: int) -> str | None:
     return str(number.quantize(Decimal(1).scaleb(-digits), rounding=ROUND_HALF_UP))
 
 
+def _walk(entry: Mapping[str, Any], parts: list[str]) -> str | None:
+    """按点号路径在事实条目里行走：[[步.observations.data]] / [[步.data]] 都合法。"""
+
+    current: Any = entry
+    for part in parts:
+        if isinstance(current, Mapping) and part in current:
+            current = current[part]
+        else:
+            return None
+    return _observation_text(current)
+
+
 def render_slots(
     text: str,
     resolver: Mapping[str, Mapping[str, Any]],
@@ -87,7 +99,8 @@ def render_slots(
 
     def _replace(match: re.Match[str]) -> str:
         step, field, fmt = match.group(1), match.group(2), match.group(3)
-        raw = resolver.get(step, {}).get(field)
+        entry = resolver.get(step, {})
+        raw = _walk(entry, field.split("."))
         rendered = _format(_observation_text(raw), fmt, raw_max_chars) if raw is not None else None
         if rendered is None:
             unresolved.append(f"{step}.{field}")
@@ -101,7 +114,7 @@ def render_slots(
 
 #: 制品槽位：[[step.artifact:N]]（N = 该步第 N 个制品，序号制——模型给不了
 #: 哈希本体，D-048 教训：只给看得见的句柄，代码解析）。
-ARTIFACT_SLOT = re.compile(r"\[\[([A-Za-z0-9_]+)\.artifact:(\d+)\]\]")
+ARTIFACT_SLOT = re.compile(r"\[\[([A-Za-z0-9_]+)\.artifact(?::(\d+))?\]\]")
 
 
 @dataclass(frozen=True)
@@ -140,7 +153,7 @@ def split_artifact_slots(
 
     def _sub(match: re.Match[str]) -> str:
         step, ordinal_text = match.group(1), match.group(2)
-        ordinal = int(ordinal_text)
+        ordinal = int(ordinal_text) if ordinal_text else 0
         entries = (artifacts or {}).get(step, ())
         if ordinal >= len(entries):
             unresolved.append(f"{step}.artifact:{ordinal}")

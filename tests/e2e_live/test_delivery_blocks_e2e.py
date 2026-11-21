@@ -17,16 +17,16 @@ from __future__ import annotations
 import json
 import shutil
 import sys
-import tempfile
 import time
 from pathlib import Path
+from typing import Any
 
 import pytest
 
 from jagent.agent.model import from_env
 from jagent.api.__main__ import _load_dotenv
-from jagent.contracts import Budget, EventType
-from jagent.wiring import build_app
+from jagent.contracts import Budget
+from jagent.wiring import BuildOptions, build_app
 from tests.e2e_live.support import TracingModel
 
 pytestmark = pytest.mark.llm
@@ -97,7 +97,6 @@ def test_e2e_artifact_delivery_reads_poem_verbatim(tmp_path) -> None:
 
         assert outcome.status == "answered", f"status={outcome.status}: {outcome.text}"
         payload = _last_delivered(app)
-        delivery = payload.get("delivery") or {}
 
         # 结构性契约：交付本体逐字在场（格子1，系统渲染）
         assert "沧海月明珠有泪" in (outcome.text or ""), "诗原文没有逐字出现在交付里"
@@ -126,7 +125,6 @@ def test_e2e_verdict_slot_system_renders_the_verdict(tmp_path) -> None:
         assert outcome.status == "answered", f"status={outcome.status}: {outcome.text}"
 
         payload = _last_delivered(app)
-        delivery = payload.get("delivery") or {}
         verdict_claims = [c for c in _claims_of(payload) if c.get("kind") == "verdict"]
         assert verdict_claims, "判定 claim 没有机读在场（D-058 判定槽位化）"
         # 判定格文字来自系统模板（含步数），模型手写的判定不能冒充它

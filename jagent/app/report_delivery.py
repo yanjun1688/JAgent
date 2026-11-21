@@ -27,6 +27,7 @@
 from __future__ import annotations
 
 import dataclasses
+import re
 from typing import Any
 
 from ..contracts import (
@@ -157,6 +158,9 @@ def _interpretation_and_artifacts(
     residual, artifact_parts, artifact_unresolved = split_artifact_slots(draft, artifacts or {}, excerpt_chars=raw_cap)
     rendered, slots = render_slots(residual, resolver, raw_max_chars=raw_cap)
     prose = number_claims(draft)
+    # 畸形槽位 Sensor（D-059）：残余 [[...]] 是语法不合的槽位——封闭集（模式匹配），
+    # 与"槽位语法"Guide 配对成立；软失败照投 + 降档，不没收。
+    malformed = sorted({m.group(0) for m in re.finditer(r"\[\[[^\]]*\]\]", rendered)})
 
     claims: list[Claim] = []
     grounds_list: list[int] = []
@@ -180,7 +184,8 @@ def _interpretation_and_artifacts(
         claims.append(Claim(kind="prose_number", ref="prose", value=claim_text))
     grounds = tuple(dict.fromkeys(grounds_list))
 
-    interp_regime = Regime.UNVERIFIED if (prose or slots.unresolved or artifact_unresolved) else Regime.GROUNDED
+    unverified_factors = bool(prose or slots.unresolved or artifact_unresolved or malformed)
+    interp_regime = Regime.UNVERIFIED if unverified_factors else Regime.GROUNDED
     interpretation = Block(
         kind="interpretation",
         text=rendered,
@@ -218,6 +223,9 @@ def _interpretation_and_artifacts(
     if artifact_unresolved:
         soft_reasons.append("artifact_unresolved:" + ",".join(artifact_unresolved[:8]))
         note_bits.append("制品缺失：" + "、".join(artifact_unresolved[:8]))
+    if malformed:
+        soft_reasons.append("slots_malformed:" + ",".join(malformed[:4]))
+        note_bits.append("槽位语法未解析：" + "、".join(malformed[:4]))
 
     return interpretation, artifact_blocks, claims, grounds, soft_reasons, note_bits
 
