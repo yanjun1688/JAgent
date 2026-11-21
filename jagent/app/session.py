@@ -360,8 +360,35 @@ class Session:
         """
 
         run = self.world.runs.get(outcome.run_id or "")
+        # 制品映射（D-058 格子·交付本体）：步 → [(sha256, 全文)]——模型给句柄
+        # （步+序号），代码从档案柜逐字取并附哈希引用。
+        step_artifacts: dict[str, list[tuple[str, str]]] = {}
+        sha_by_id: dict[str, str] = {}
+        for event in self.writer.store.read(run_id=outcome.run_id or ""):
+            if event.type is EventType.ARTIFACT_WRITTEN:
+                sha_by_id[str(event.payload.get("artifact_id"))] = str(event.payload.get("sha256") or "")
+        for event in self.writer.store.read(run_id=outcome.run_id or ""):
+            if event.type is not EventType.STEP_FINISHED:
+                continue
+            step_id = str(event.payload.get("step_id") or "")
+            entries = step_artifacts.setdefault(step_id, [])
+            for artifact_id in event.payload.get("artifact_refs") or []:
+                artifact_id = str(artifact_id)
+                text = ""
+                if self.artifacts is not None:
+                    try:
+                        text = self.artifacts.get_text(artifact_id) or ""
+                    except Exception:  # noqa: BLE001 - 取不到内容的制品只渲染引用行
+                        text = ""
+                entry = (sha_by_id.get(artifact_id, ""), text)
+                if entry not in entries:
+                    entries.append(entry)
         delivery = build_run_delivery(
-            cast(RunState, run), outcome.result, summarizer=self.summarizer, budget=self.budget
+            cast(RunState, run),
+            outcome.result,
+            summarizer=self.summarizer,
+            budget=self.budget,
+            artifacts=step_artifacts,
         )
         artifact_id = self._store_delivery_text(delivery.text)
         delivery = replace(delivery, artifact_id=artifact_id)

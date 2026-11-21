@@ -8,6 +8,8 @@
 
 分格（D-058，信任档位由"谁写的"构造决定）：
 
+- **格子·交付本体**（系统·verified+hash）：制品槽位 ``[[步.artifact:N]]`` 逐字
+  摘录 + 全文 sha256 引用（所引必逐字，可回查档案）；
 - **格子·判定**（系统·verified）：Result 模板 = verdict + 步数 + 失败原因，代码写；
   可被模型以 ``[[run.verdict]]`` / ``[[run.steps_passed]]`` / ``[[run.steps_total]]``
   槽位引用——判定是账本枚举事实，系统渲染，模型不复述；
@@ -15,9 +17,11 @@
   手写数字一律降档 unverified 照投 + 免责注（对账语法已随 D-057 退役）；
 - **格子·声明**（系统·verified）：软因素清单，仅降档时出现。
 
-成败词表检查器（``_verdict_consistent``）与"不得改写判定"Guide **成对退役**
-（D-058：词表在开放集上既漏报又误报——读诗场景"全部通过"不在词表、否定语境
-"失败"误命中，run_83d642ca77c2 实证；Guide/Sensor 从未配对）。
+成败词表检查器（``_verdict_consistent``）与"不得改写判定"/"失败不谎报修好"Guide
+**成对退役**（D-058：词表在开放集上既漏报又误报——读诗场景"全部通过"不在词表、
+否定语境"失败"误命中，run_83d642ca77c2 实证；Guide/Sensor 从未配对）。替代保证：
+系统判定块与解读块并排呈现，错误复述不可能冒充系统判定；残余风险（普通用户
+忽视分块标签）有意识接受。
 """
 
 from __future__ import annotations
@@ -40,10 +44,12 @@ from ..grounding import CHECK_DIRECTIVES, CHECK_NUMBERS, number_claims
 from ..harness.fold import RunState
 from ..llm_text import bounded_observations, clip
 from ..logsupport import event, warn
-from ..slot_render import render_slots
+from ..slot_render import render_slots, split_artifact_slots
 
 #: 事实包里最多带几步的兜底（未注入 Budget 时）：预算里是 ``delivery_max_steps``。
 SUMMARY_MAX_STEPS = 12
+#: 事实包里单条文字（失败原因 / note / 模板摘要）的上限。
+SUMMARY_TEXT_CHARS = 600
 
 #: 判定的对外措辞（账本枚举 → 人话；D-058 判定槽位化）。
 _VERDICT_LABELS = {
@@ -51,8 +57,6 @@ _VERDICT_LABELS = {
     RunVerdict.FAILED: "失败",
     RunVerdict.CANCELLED: "已取消",
 }
-#: 事实包里单条文字（失败原因 / note / 模板摘要）的上限。
-SUMMARY_TEXT_CHARS = 600
 
 
 def summary_facts(run: RunState, result: Result, *, budget: Budget | None = None) -> dict[str, Any]:
@@ -108,7 +112,7 @@ def summary_facts(run: RunState, result: Result, *, budget: Budget | None = None
 
 
 def _directive_codes(text: str) -> tuple[str, ...]:
-    """言语行为检查（I4）：只取"指令性表述"，不取数字规则——数字走接地对账。
+    """言语行为检查（I4）：只取"指令性表述"，不取数字规则——数字走槽位构造。
 
     惰性 import：``gate/`` 依赖 ``contracts``，不能反向依赖 ``app/``。
     """
@@ -122,46 +126,113 @@ def _directive_codes(text: str) -> tuple[str, ...]:
     )
 
 
-#: 结语里对成败的断言（用于与 Result.verdict 做代码级对账，不依赖模型自觉遵守）。
-_SUCCESS_CLAIMS = ("成功完成", "全部成功", "顺利完成", "全部完成", "非常理想", "已完成", "顺利结束")
-_FAILURE_CLAIMS = ("失败", "未完成", "没能完成", "未能完成", "出错了")
+def _verdict_block(result: Result) -> Block:
+    """格子·判定（系统·verified）：Result 模板即判定+步数+失败原因（I8 代码写）。"""
 
-
-def _verdict_consistent(text: str, result: Result) -> bool:
-    positive = any(word in text for word in _SUCCESS_CLAIMS)
-    negative = any(word in text for word in _FAILURE_CLAIMS)
-    return not (
-        (result.verdict is RunVerdict.COMPLETED and negative and not positive)
-        or (result.verdict in (RunVerdict.FAILED, RunVerdict.CANCELLED) and positive and not negative)
+    claim = Claim(kind="verdict", ref="run.verdict", value=clip(result.summary, SUMMARY_TEXT_CHARS * 2))
+    return Block(
+        kind="verdict",
+        text=clip(result.summary, SUMMARY_TEXT_CHARS * 2),
+        regime=Regime.VERIFIED,
+        claims=(claim,),
     )
 
 
+def _interpretation_and_artifacts(
+    draft: str,
+    *,
+    resolver: dict[str, dict[str, str]],
+    artifacts: dict[str, list[tuple[str, str]]] | None,
+    raw_cap: int,
+    seqs_by_step: dict[str, tuple[int, ...]],
+) -> tuple[Block, list[Block], list[Claim], tuple[int, ...], list[str], list[str]]:
+    """格子·解读 + 格子·交付本体（D-057/D-058）。
+
+    制品槽位切分（模型给句柄，代码从档案柜逐字取 + 全文 sha256 引用）→
+    残余文本做数字槽位渲染（run.* 判定槽位 + 观测槽位）→ 手写数字登记
+    （封闭集，只登记不判定）。返回（解读格, 制品块列表, claims, grounds,
+    软因素 reasons, 免责注 bits）。
+    """
+
+    residual, artifact_parts, artifact_unresolved = split_artifact_slots(draft, artifacts or {}, excerpt_chars=raw_cap)
+    rendered, slots = render_slots(residual, resolver, raw_max_chars=raw_cap)
+    prose = number_claims(residual)
+
+    claims: list[Claim] = []
+    grounds_list: list[int] = []
+    for part in artifact_parts:
+        step_seqs = seqs_by_step.get(part.step, ())
+        claims.append(
+            Claim(
+                kind="artifact",
+                ref=f"artifact:{part.step}:{part.ordinal}",
+                value=f"{len(part.text)} 字符",
+                seq=step_seqs[0] if step_seqs else None,
+                sha256=part.sha256,
+            )
+        )
+        grounds_list.extend(step_seqs)
+    for step, field in slots.resolved:
+        step_seqs = seqs_by_step.get(step, ())
+        claims.append(Claim(kind="slot", ref=f"{step}.{field}", seq=step_seqs[0] if step_seqs else None))
+        grounds_list.extend(step_seqs)
+    for claim_text in prose:
+        claims.append(Claim(kind="prose_number", ref="prose", value=claim_text))
+    grounds = tuple(dict.fromkeys(grounds_list))
+
+    interp_regime = Regime.UNVERIFIED if (prose or slots.unresolved or artifact_unresolved) else Regime.GROUNDED
+    interpretation = Block(
+        kind="interpretation",
+        text=rendered,
+        regime=interp_regime,
+        claims=tuple(claim for claim in claims if claim.kind != "artifact"),
+    )
+    artifact_claim_by_ref = {claim.ref: claim for claim in claims if claim.kind == "artifact"}
+    artifact_blocks = [
+        Block(
+            kind="artifact",
+            text=(f"【交付｜制品 {part.step}#{part.ordinal} · sha256:{part.sha256[:16]}…】" + "\n" + part.text),
+            regime=Regime.VERIFIED,
+            claims=(artifact_claim_by_ref[f"artifact:{part.step}:{part.ordinal}"],),
+        )
+        for part in artifact_parts
+    ]
+
+    soft_reasons: list[str] = []
+    note_bits: list[str] = []
+    if prose:
+        soft_reasons.append("prose_numbers:" + ",".join(prose[:8]))
+        note_bits.append("手写数字未核对：" + "、".join(prose[:8]))
+    if slots.unresolved:
+        soft_reasons.append("slots_unresolved:" + ",".join(slots.unresolved[:8]))
+        note_bits.append("槽位缺数据：" + "、".join(slots.unresolved[:8]))
+    if artifact_unresolved:
+        soft_reasons.append("artifact_unresolved:" + ",".join(artifact_unresolved[:8]))
+        note_bits.append("制品缺失：" + "、".join(artifact_unresolved[:8]))
+
+    return interpretation, artifact_blocks, claims, grounds, soft_reasons, note_bits
+
+
 def build_run_delivery(
-    run: RunState, result: Result, *, summarizer: Any = None, budget: Budget | None = None
+    run: RunState,
+    result: Result,
+    *,
+    summarizer: Any = None,
+    budget: Budget | None = None,
+    artifacts: dict[str, list[tuple[str, str]]] | None = None,
 ) -> Delivery:
     """终态 Result → 分格交付（D-058）。
 
-    格子·判定恒在（系统渲染，Result 模板即判定+步数+失败原因）；解读格仅在
-    summarizer 可用时；regime 由 compose_delivery 取各格最严格。没有总结器/
-    草稿不合格/硬违规时不含解读格——纯系统交付（verified）。
+    格子·交付本体与格子·判定恒由系统渲染；解读格仅在 summarizer 可用时；
+    regime 由 compose_delivery 取各格最严格。没有总结器/草稿不合格/硬违规时
+    不含解读格——纯系统交付（verified）。
     """
 
     states = run.step_list()
-    passed_n = sum(1 for state in states if state.status == StepStatus.PASSED)
     seqs_by_step = {state.id: tuple(state.evidence_seqs or ()) for state in states}
 
-    def _verdict_block() -> Block:
-        # 格子·判定（系统·verified）：Result 模板即判定+步数+失败原因（I8 代码写）。
-        claim = Claim(kind="verdict", ref="run.verdict", value=clip(result.summary, SUMMARY_TEXT_CHARS * 2))
-        return Block(
-            kind="verdict",
-            text=clip(result.summary, SUMMARY_TEXT_CHARS * 2),
-            regime=Regime.VERIFIED,
-            claims=(claim,),
-        )
-
     if summarizer is None:
-        return compose_delivery([_verdict_block()])
+        return compose_delivery([_verdict_block(result)])
 
     facts = summary_facts(run, result, budget=budget)
     try:
@@ -174,58 +245,39 @@ def build_run_delivery(
             error=f"{type(exc).__name__}: {exc}",
         )
         return dataclasses.replace(
-            compose_delivery([_verdict_block()]), fallback={"bool": True, "reason": "model_unavailable"}
+            compose_delivery([_verdict_block(result)]),
+            fallback={"bool": True, "reason": "model_unavailable"},
         )
 
     text = draft.strip() if isinstance(draft, str) else ""
     if not text:
         warn("delivery downgraded", run=run.run_id, reason="draft_empty")
         return dataclasses.replace(
-            compose_delivery([_verdict_block()]), fallback={"bool": True, "reason": "draft_empty"}
+            compose_delivery([_verdict_block(result)]),
+            fallback={"bool": True, "reason": "draft_empty"},
         )
 
     codes = _directive_codes(text)
     if codes:
         warn("delivery downgraded", run=run.run_id, reason="directive", codes=list(codes))
-        return dataclasses.replace(compose_delivery([_verdict_block()]), fallback={"bool": True, "reason": "directive"})
+        return dataclasses.replace(
+            compose_delivery([_verdict_block(result)]), fallback={"bool": True, "reason": "directive"}
+        )
 
-    # 格子·解读：槽位渲染——run.* 判定槽位（D-058）+ 既有观测槽位（D-057）；
-    # 手写数字（预渲染原文）只登记不判定（封闭集，Guide=数字槽位化，配对成立）。
+    # 格子·解读 + 格子·交付本体：槽位渲染（run.* 判定槽位 + 观测槽位）与制品切分；
+    # 手写数字（残余文本）只登记不判定（封闭集，Guide=数字槽位化，配对成立）。
     resolver = {state.id: dict(state.observations or {}) for state in states}
     resolver["run"] = {
         "verdict": _VERDICT_LABELS.get(result.verdict, result.verdict.value),
-        "steps_passed": str(passed_n),
+        "steps_passed": str(sum(1 for state in states if state.status == StepStatus.PASSED)),
         "steps_total": str(len(states)),
     }
     raw_cap = int(getattr(budget, "delivery_observation_chars", 2000) or 2000)
-    rendered, slots = render_slots(text, resolver, raw_max_chars=raw_cap)
-    prose = number_claims(text)
+    interpretation, artifact_blocks, claims, grounds, soft_reasons, note_bits = _interpretation_and_artifacts(
+        text, resolver=resolver, artifacts=artifacts, raw_cap=raw_cap, seqs_by_step=seqs_by_step
+    )
 
-    interp_claims: list[Claim] = []
-    interp_grounds: list[int] = []
-    for step, field in slots.resolved:
-        seqs = seqs_by_step.get(step, ())
-        interp_claims.append(Claim(kind="slot", ref=f"{step}.{field}", seq=seqs[0] if seqs else None))
-        interp_grounds.extend(seqs)
-    for claim_text in prose:
-        interp_claims.append(Claim(kind="prose_number", ref="prose", value=claim_text))
-    grounds = tuple(dict.fromkeys(interp_grounds))
-
-    interp_regime = Regime.UNVERIFIED if (prose or slots.unresolved) else Regime.GROUNDED
-    blocks: list[Block] = [
-        _verdict_block(),
-        Block(kind="interpretation", text=rendered, regime=interp_regime, claims=tuple(interp_claims)),
-    ]
-    soft_reasons: list[str] = []
-    note_bits: list[str] = []
-    if prose:
-        soft_reasons.append("prose_numbers:" + ",".join(prose[:8]))
-        note_bits.append("手写数字未核对：" + "、".join(prose[:8]))
-    if slots.unresolved:
-        soft_reasons.append("slots_unresolved:" + ",".join(slots.unresolved[:8]))
-        note_bits.append("槽位缺数据：" + "、".join(slots.unresolved[:8]))
-
-    # checks = 实际跑过且**通过**的检查（契约语义）：数字对账在手写数字场景失败，不进清单。
+    blocks = [*artifact_blocks, _verdict_block(result), interpretation]
     checks = (CHECK_DIRECTIVES, CHECK_NUMBERS) if not soft_reasons else (CHECK_DIRECTIVES,)
 
     if soft_reasons:
@@ -237,9 +289,9 @@ def build_run_delivery(
         event(
             "delivery grounded",
             run=run.run_id,
-            chars=len(rendered),
+            chars=len(interpretation.text),
             grounds=len(grounds),
-            slots=len(slots.resolved),
+            slots=len(artifact_blocks),
         )
 
     delivery = compose_delivery(blocks, checks=checks)
@@ -253,6 +305,16 @@ def delivery_dict(delivery: Delivery | None) -> dict[str, Any] | None:
 
     if delivery is None:
         return None
+
+    def _claim_dict(claim: Claim) -> dict[str, Any]:
+        return {
+            "kind": claim.kind,
+            "ref": claim.ref,
+            **({"value": claim.value} if claim.value else {}),
+            **({"seq": claim.seq} if claim.seq is not None else {}),
+            **({"sha256": claim.sha256} if claim.sha256 else {}),
+        }
+
     return {
         "regime": delivery.regime.value,
         "checks": list(delivery.checks),
@@ -264,27 +326,9 @@ def delivery_dict(delivery: Delivery | None) -> dict[str, Any] | None:
                 "kind": block.kind,
                 "regime": block.regime.value,
                 "text": block.text,
-                "claims": [
-                    {
-                        "kind": claim.kind,
-                        "ref": claim.ref,
-                        **({"value": claim.value} if claim.value else {}),
-                        **({"seq": claim.seq} if claim.seq is not None else {}),
-                        **({"sha256": claim.sha256} if claim.sha256 else {}),
-                    }
-                    for claim in block.claims
-                ],
+                "claims": [_claim_dict(claim) for claim in block.claims],
             }
             for block in delivery.blocks
         ],
-        "claims": [
-            {
-                "kind": claim.kind,
-                "ref": claim.ref,
-                **({"value": claim.value} if claim.value else {}),
-                **({"seq": claim.seq} if claim.seq is not None else {}),
-                **({"sha256": claim.sha256} if claim.sha256 else {}),
-            }
-            for claim in delivery.claims
-        ],
+        "claims": [_claim_dict(claim) for claim in delivery.claims],
     }

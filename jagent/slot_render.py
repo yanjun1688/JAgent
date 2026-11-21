@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import json
 import re
+from collections.abc import Sequence
 from dataclasses import dataclass
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from typing import Any, Mapping
@@ -96,3 +97,58 @@ def render_slots(
 
     out = SLOT.sub(_replace, text)
     return out, SlotReport(tuple(resolved), tuple(dict.fromkeys(unresolved)))
+
+
+#: 制品槽位：[[step.artifact:N]]（N = 该步第 N 个制品，序号制——模型给不了
+#: 哈希本体，D-048 教训：只给看得见的句柄，代码解析）。
+ARTIFACT_SLOT = re.compile(r"\[\[([A-Za-z0-9_]+)\.artifact:(\d+)\]\]")
+
+
+@dataclass(frozen=True)
+class ArtifactPart:
+    """一个已解析的制品件：verbatim 摘录 + 全文 sha256 引用（审计可回查）。"""
+
+    step: str
+    ordinal: int
+    sha256: str
+    text: str
+
+
+def split_artifact_slots(
+    text: str,
+    artifacts: Mapping[str, Sequence[tuple[str, str]]] | None,
+    *,
+    excerpt_chars: int = 2000,
+) -> tuple[str, tuple[ArtifactPart, ...], tuple[str, ...]]:
+    """草稿按制品槽位切分：返回（残余文本, 制品件列表, 未解析引用）。
+
+    - 已解析：制品件携带 **verbatim 摘录**（超 ``excerpt_chars`` 截断并声明边界）
+      与**全文 sha256 引用**——承诺是"所引必逐字 + 可回查"，不是全量倾倒；
+    - 未解析（步骤不存在/序号越界）：残余文本中替换为 :data:`MISSING` 并记入
+      未解析列表——软失败照投（梯度统一）；
+    - 制品内容是**系统渲染**（来自档案柜），其中的数字不是模型手写——不计入
+      手写数字登记。
+    """
+
+    resolved: list[ArtifactPart] = []
+    unresolved: list[str] = []
+
+    def _sub(match: re.Match[str]) -> str:
+        step, ordinal_text = match.group(1), match.group(2)
+        ordinal = int(ordinal_text)
+        entries = (artifacts or {}).get(step, ())
+        if ordinal >= len(entries):
+            unresolved.append(f"{step}.artifact:{ordinal}")
+            return MISSING
+        sha256, content = entries[ordinal]
+        shown = content[:excerpt_chars]
+        boundary = (
+            f"（逐字摘录前 {len(shown)} 字符，全文 {len(content)} 字符）"
+            if len(content) > excerpt_chars
+            else "（逐字）"
+        )
+        resolved.append(ArtifactPart(step=step, ordinal=ordinal, sha256=sha256, text=shown))
+        return f"【交付｜制品 {step}#{ordinal} · sha256:{sha256[:16]}…{boundary}】\n{shown}"
+
+    residual = ARTIFACT_SLOT.sub(_sub, text)
+    return residual, tuple(resolved), tuple(dict.fromkeys(unresolved))

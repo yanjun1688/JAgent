@@ -258,6 +258,29 @@ def test_slot_draft_renders_observation_and_stays_grounded(tmp_path) -> None:
     assert delivery["grounds"], "槽位引用的步骤必须能指回事件 seq"
 
 
+def test_artifact_slot_renders_deliverable_verbatim_with_hash(tmp_path) -> None:
+    """制品通道（D-058 格子·交付本体）：文件内容逐字渲染 + sha256 引用。"""
+
+    app = _app(
+        tmp_path,
+        RecordingSummarizer("读取完成，交付如下：[[s1.artifact:0]]"),
+        file_text="《读李义山集》沧海月明珠有泪。",
+    )
+    try:
+        out = app.session.handle_turn("读一下 a.txt")
+        delivered = _delivered(app)[-1]
+    finally:
+        app.close()
+
+    assert "《读李义山集》沧海月明珠有泪。" in out.text, "制品内容必须逐字在场"
+    assert "sha256:" in out.text, "哈希引用必须在场（审计可回查）"
+    delivery = delivered["delivery"]
+    assert delivery["regime"] == "grounded"
+    artifact_claims = [c for c in delivery["claims"] if c["kind"] == "artifact"]
+    assert artifact_claims, "制品主张必须机读在场"
+    assert artifact_claims[0]["sha256"], "制品主张带全文哈希"
+
+
 def test_slot_with_bad_reference_is_unverified_not_template(tmp_path) -> None:
     """槽位引用不存在的字段 →（数据缺失）+ unverified 照投，不退模板（梯度统一）。"""
 

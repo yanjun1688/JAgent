@@ -13,7 +13,7 @@
 
 from __future__ import annotations
 
-from jagent.slot_render import MISSING, render_slots
+from jagent.slot_render import MISSING, render_slots, split_artifact_slots
 
 _RESOLVER = {
     "s1": {"content": "hello"},
@@ -72,3 +72,43 @@ def test_mixed_slots_resolved_and_unresolved() -> None:
     assert out == f"hello 与 {MISSING} 与 {MISSING}。"
     assert report.resolved == (("s1", "content"),)
     assert report.unresolved == ("s9.x",)
+
+
+# --------------------------------------------------------------------------- #
+# 制品引用通道（D-058）：[[step.artifact:N]]——模型给看得见的句柄，代码逐字渲染
+# --------------------------------------------------------------------------- #
+
+
+def test_artifact_slot_resolves_to_verbatim_excerpt_with_hash() -> None:
+    """已解析：逐字摘录 + 全文 sha256 引用（审计可回查）。"""
+
+    artifacts = {"s1": [("abcd1234abcd1234abcd1234abcd1234", "《读李义山集》全文")]}
+    out, parts, unresolved = split_artifact_slots("为您取到：[[s1.artifact:0]] 请查收。", artifacts)
+
+    assert "《读李义山集》全文" in out
+    assert "sha256:abcd1234abcd1234" in out
+    assert "（逐字）" in out
+    assert len(parts) == 1
+    assert parts[0].step == "s1" and parts[0].ordinal == 0
+    assert parts[0].sha256 == "abcd1234abcd1234abcd1234abcd1234"
+    assert unresolved == ()
+
+
+def test_artifact_slot_truncates_with_explicit_boundary() -> None:
+    """超长制品：逐字摘录 + 明确的截断边界声明（承诺是所引必逐字，不是全量）。"""
+
+    artifacts = {"s1": [("a" * 64, "x" * 3000)]}
+    out, parts, unresolved = split_artifact_slots("[[s1.artifact:0]]", artifacts, excerpt_chars=2000)
+
+    assert len(parts[0].text) == 2000
+    assert "逐字摘录前 2000 字符，全文 3000 字符" in out
+    assert unresolved == ()
+
+
+def test_artifact_slot_unresolved_is_soft() -> None:
+    """序号越界/步骤不存在 →（数据缺失）+ unresolved，软失败照投。"""
+
+    out, parts, unresolved = split_artifact_slots("交付：[[s1.artifact:2]]", {"s1": [("h", "x")]})
+    assert MISSING in out
+    assert unresolved == ("s1.artifact:2",)
+    assert parts == ()
