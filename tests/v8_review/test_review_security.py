@@ -81,15 +81,14 @@ def _grounded_advice(**fields) -> tuple[Advice, EvidenceBundle, Plan]:
 
 
 @pytest.mark.parametrize("field", ["info", "risks", "sources"], ids=["info", "risks", "sources"])
-def test_fabricated_number_in_unreviewed_field_passes_the_gate(field) -> None:
+def test_fabricated_number_in_unreviewed_field_is_labeled_not_blocked(field) -> None:
     advice, bundle, plan = _grounded_advice(**{field: ("预计涨幅 87%。",)})
 
     verdict = AdviceGate().check(advice, bundle, plan)
 
     rule_ids = [violation.rule_id for violation in verdict.violations]
-    assert "advice.number_ungrounded" in rule_ids, (
-        f"{field} 里的编造数字绕过了 T1/T2（用户仍会在投递文本里看到）"
-    )
+    assert "advice.number_ungrounded" not in rule_ids, "数字对账已退役（D-057）"
+    assert verdict.passed, "数字违规不再是闸门违规，标注职责在 Session 的 prose 登记"
 
 
 # --------------------------------------------------------------------------- #

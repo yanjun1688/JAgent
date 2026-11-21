@@ -58,14 +58,15 @@ from ..contracts import (
     plan_to_dict,
 )
 from ..evidence import missing
-from ..gate.rules import scan_reply
-from ..grounding import CHECK_CITATIONS, CHECK_DIRECTIVES
+from ..gate.rules import SOFT_VIOLATION_CODES, reviewable_text, scan_reply
+from ..grounding import CHECK_CITATIONS, CHECK_DIRECTIVES, number_claims
 from ..harness.fold import RunState, SessionState, World
 from ..harness.human import HumanCenter
 from ..harness.ownership import owner_session_id
 from ..harness.plancheck import PlanIssue, first_message
 from ..harness.writer import Writer
 from ..ports import AdviceGatePort
+from ..slot_render import SlotReport, render_slots
 from .outcome import TurnOutcome
 from .report_delivery import build_run_delivery, delivery_dict
 from .runner import Runner
@@ -581,6 +582,10 @@ class Session:
                 return None
             raise
 
+        # 手写数字声明（预渲染原文，D-057）：只登记不判定——散文数字不可穷举，
+        # 数字诚实由槽位渲染构造性保证（引用即槽位，槽位由代码填数）。
+        prose_claims = number_claims(reviewable_text(advice))
+        advice, slot_report = _render_advice_slots(advice, evidence)
         advice = self.backfill_citation_seqs(advice, run_id)
         verdict = self.gate.check(advice, evidence, plan)
         self._log_gate(verdict, run_id=run_id)
@@ -593,10 +598,16 @@ class Session:
             ),
         )
 
-        delivered = advice if verdict.passed else fallback(verdict.violations)
+        hard = [v for v in verdict.violations if v.code not in SOFT_VIOLATION_CODES]
+        soft = [v for v in verdict.violations if v.code in SOFT_VIOLATION_CODES]
+        delivered = fallback(hard) if hard else advice
         if verdict.partial:
             # #16：这一行由系统生成（不交给模型），写在投递前的系统声明段里。
             delivered = _append_system_line(delivered, f"{self._failed_step_count(run_id, evidence)} 步未成功")
+        unverified_reason = _unverified_reason(prose_claims, soft, slot_report.unresolved)
+        if unverified_reason:
+            # 诚实软失败（D-055/D-057）：准确性问题只贴标签，不没收内容。
+            delivered = _append_system_line(delivered, _unverified_note(prose_claims, soft, slot_report.unresolved))
 
         self.writer.emit(
             EventType.ADVICE_DELIVERED,
@@ -606,7 +617,9 @@ class Session:
                 "partial": verdict.partial,
                 "fallback": _fallback_dict(verdict.fallback),
                 "artifact_id": self._store_delivery_text(render(delivered)),
-                "delivery": delivery_dict(_advice_delivery(render(delivered), verdict)),
+                "delivery": delivery_dict(
+                    _advice_delivery(render(delivered), verdict, unverified_reason=unverified_reason)
+                ),
                 "evidence": {
                     "run_id": evidence.run_id,
                     "citations": [_citation_dict(c) for c in verdict.citations],
@@ -754,7 +767,9 @@ class Session:
 
     def _reply_draft(self, draft: ReplyDraft, decision: IntentDecision) -> TurnOutcome:
         violations = scan_reply(draft.text)
-        passed = not violations
+        # 分级（D-057）：指令句硬拦；手写数字声明软——R3 本来就是未核验，照投。
+        blocking = tuple(v for v in violations if v.code == "REPLY_DIRECTIVE")
+        passed = not blocking
         self.writer.emit(
             EventType.GATE_CHECKED,
             {
@@ -790,8 +805,8 @@ class Session:
                 decision=decision,
                 delivery=Delivery(text=draft.text, regime=Regime.UNVERIFIED, checks=(CHECK_DIRECTIVES,)),
             )
-        # 命中指令性表述/无来源数字声明：落兜底文本，不让合规风险绕过闸门。
-        safe = fallback(violations)
+        # 命中指令性表述：落兜底文本，不让合规风险绕过闸门（数字声明已软放行）。
+        safe = fallback(blocking)
         text = render(safe)
         delivery = Delivery(
             text=text,
@@ -811,14 +826,18 @@ class Session:
         return TurnOutcome(status="answered", text=text, decision=decision, delivery=delivery)
 
     def _advice_draft(self, draft: AdviceDraft, decision: IntentDecision) -> TurnOutcome:
-        verdict = cast(Any, self.gate).check(draft.advice, framework_only=False)
+        prose_claims = number_claims(reviewable_text(draft.advice))
+        advice, slot_report = _render_advice_slots(draft.advice, None)
+        verdict = cast(Any, self.gate).check(advice, framework_only=False)
         self._log_gate(verdict, session_only=True)
-        advice = draft.advice
         self.writer.emit(
             EventType.GATE_CHECKED,
             self._gate_payload(verdict, advice_hash=digest_of(_advice_dict(advice))),
         )
-        if verdict.passed:
+        hard = [v for v in verdict.violations if v.code not in SOFT_VIOLATION_CODES]
+        soft = [v for v in verdict.violations if v.code in SOFT_VIOLATION_CODES]
+        unverified_reason = _unverified_reason(prose_claims, soft, slot_report.unresolved)
+        if verdict.passed and not unverified_reason:
             text = render(advice)
             delivery = _advice_delivery(text, verdict)
             self.writer.emit(
@@ -834,10 +853,17 @@ class Session:
             )
             self.writer.emit(EventType.TURN_ENDED, {"outcome": "answered"})
             return TurnOutcome(status="answered", text=text, decision=decision, delivery=delivery)
-        # 不过闸：一次裁决，直接落兜底（fail-closed；内容质量的重试预算已由 planner 内部用掉）。
-        safe = fallback(verdict.violations)
-        text = render(safe)
-        delivery = _advice_delivery(text, verdict)
+        if hard:
+            # 硬边界（证据不齐）：一次裁决，直接落兜底（fail-closed）。
+            safe = fallback(hard)
+            text = render(safe)
+            delivery = _advice_delivery(text, verdict)
+        else:
+            # 软违规/手写数字/槽位缺数据：照投建议，降档 unverified（D-057）。
+            if unverified_reason:
+                advice = _append_system_line(advice, _unverified_note(prose_claims, soft, slot_report.unresolved))
+            text = render(advice)
+            delivery = _advice_delivery(text, verdict, unverified_reason=unverified_reason)
         self.writer.emit(
             EventType.ADVICE_DELIVERED,
             {
@@ -1156,30 +1182,110 @@ def _advice_dict(advice: Advice) -> dict[str, Any]:
     }
 
 
-def _advice_delivery(text: str, verdict: Any) -> Delivery:
+def _render_advice_slots(advice: Advice, evidence: EvidenceBundle | None) -> tuple[Advice, SlotReport]:
+    """建议五字段里的槽位 → 证据观测值（D-057）。
+
+    只从 ``status == "ok"`` 的步骤取数（失败步骤的输出不可信，D-056 同款纪律）；
+    解析成功的步骤自动补进 refs（**槽位引用即引用**——no_citation 在槽位场景
+    构造性满足）。没有证据包（advise 模式）时任何槽位都解析失败 →（数据缺失）
+    + unverified 照投。
+    """
+
+    resolver = {
+        item.step_id: dict(item.observations)
+        for item in (evidence.items if evidence is not None else ())
+        if item.status == "ok"
+    }
+    resolved: list[tuple[str, str]] = []
+    unresolved: list[str] = []
+
+    def _render(text: str) -> str:
+        out, report = render_slots(text, resolver)
+        resolved.extend(report.resolved)
+        unresolved.extend(report.unresolved)
+        return out
+
+    rendered = replace(
+        advice,
+        body=_render(advice.body),
+        info=tuple(_render(part) for part in advice.info),
+        risks=tuple(_render(part) for part in advice.risks),
+        framework=tuple(_render(part) for part in advice.framework),
+    )
+    existing = {(citation.step_id, citation.field) for citation in rendered.refs}
+    new_refs = rendered.refs + tuple(
+        Citation(step_id=step, field=field, label="", seq=None)
+        for step, field in dict.fromkeys(resolved)
+        if (step, field) not in existing
+    )
+    report = SlotReport(
+        resolved=tuple(dict.fromkeys(resolved)),
+        unresolved=tuple(dict.fromkeys(unresolved)),
+    )
+    return replace(rendered, refs=new_refs), report
+
+
+def _unverified_reason(
+    prose_claims: Sequence[str],
+    soft_violations: Sequence[Any],
+    unresolved_slots: Sequence[str],
+) -> str:
+    """软违规/手写数字/槽位缺数据 → unverified 的 reason（D-057）；硬边界返回空。"""
+
+    parts: list[str] = []
+    if soft_violations:
+        parts.append("soft:" + ",".join(v.code for v in soft_violations))
+    if prose_claims:
+        parts.append("prose_numbers:" + ",".join(prose_claims[:8]))
+    if unresolved_slots:
+        parts.append("slots_unresolved:" + ",".join(unresolved_slots[:8]))
+    return ";".join(parts)
+
+
+def _unverified_note(
+    prose_claims: Sequence[str],
+    soft_violations: Sequence[Any],
+    unresolved_slots: Sequence[str],
+) -> str:
+    """投递文本尾部系统免责注：如实列出未核对的因素（用户裁决 2026-11-21）。"""
+
+    bits: list[str] = []
+    if soft_violations:
+        bits.append("引用核对未过：" + "；".join(v.code for v in soft_violations))
+    if prose_claims:
+        bits.append("手写数字未核对：" + "、".join(prose_claims[:8]))
+    if unresolved_slots:
+        bits.append("槽位缺数据：" + "、".join(unresolved_slots[:8]))
+    return f"注：以下内容未经核对——{'；'.join(bits)}。以工具原始数据为准，详情见后端日志。"
+
+
+def _advice_delivery(text: str, verdict: Any, *, unverified_reason: str = "") -> Delivery:
     """gate 裁决 + 文本 → Delivery（R2 接地 / R3 未核验 / 兜底 verified）。
 
-    - 过闸且有引用：``grounded``，checks 记 ``citations.grounded``，grounds 是引用 seq；
-    - 过闸但无引用（framework）：``unverified``——没有可核对来源就不是接地文本；
-    - 不过闸：投递的是兜底模板（代码文本），``verified`` + ``fallback{bool,reason}``。
+    - 过闸且有引用、无未核验因素：``grounded``，checks 记 ``citations.grounded``，
+      grounds 是引用 seq；
+    - 过闸无引用（framework）/ 软违规照投 / 手写数字（D-057）：``unverified``
+      ——没有可核对来源或来源未过账；grounds 只带真实解析到的引用 seq；
+    - 硬违规（证据不齐）：投递兜底模板（代码文本），``verified`` + ``fallback``。
     """
 
     citations = tuple(getattr(verdict, "citations", ()) or ())
     grounds = tuple(citation.seq for citation in citations if getattr(citation, "seq", None) is not None)
-    if not getattr(verdict, "passed", False):
+    if not getattr(verdict, "passed", False) and not unverified_reason:
         codes = tuple(getattr(v, "code", "") for v in (getattr(verdict, "violations", ()) or ()))
         return Delivery(
             text=text,
             regime=Regime.VERIFIED,
             fallback={"bool": True, "reason": codes[0] if codes else "gate_blocked"},
         )
-    checks = (CHECK_CITATIONS,) if citations else ()
+    grounded = bool(getattr(verdict, "passed", False)) and bool(citations) and not unverified_reason
+    checks = (CHECK_CITATIONS,) if grounded else ()
     return Delivery(
         text=text,
-        regime=Regime.GROUNDED if checks else Regime.UNVERIFIED,
+        regime=Regime.GROUNDED if grounded else Regime.UNVERIFIED,
         checks=checks,
         grounds=grounds,
-        fallback={"bool": False, "reason": ""},
+        fallback={"bool": False, "reason": unverified_reason},
     )
 
 

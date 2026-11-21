@@ -379,7 +379,7 @@ def build_app(root: str | Path, *, options: BuildOptions | None = None) -> App:
         root=root,
         verifier=verifier,
         reporter=reporter,
-        gate=gate or AdviceGate(artifact_reader=artifacts),
+        gate=gate or AdviceGate(),
         model=model,
         router_param=router,
         planner_param=planner,

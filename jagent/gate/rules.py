@@ -1,11 +1,20 @@
-"""建议侧合规闸门 advice.v8.2（纯确定性对账，不调用模型）。
+"""建议侧合规闸门 advice.v8.3（纯确定性对账，不调用模型）。
 
-本文件只有四条**对账**规则，检查"结论与证据对不对得上"：
+本文件只有三条**对账**规则，检查"引用与证据对不对得上"：
 
-``advice.no_citation`` / ``advice.citation_unresolved`` /
-``advice.number_ungrounded`` / ``advice.evidence_incomplete``。
+``advice.no_citation`` / ``advice.citation_unresolved`` / ``advice.evidence_incomplete``。
+
+**数字对账已退役（D-057）**：数字的诚实由槽位渲染（:mod:`jagent.slot_render`）
+构造性保证——用户可见数字只有代码从观测填入的才 grounded；模型手写数字由
+Session 以 ``grounding.number_claims`` 登记并降档 unverified（照投 + 免责注）。
+散文数字的写法不可穷举，逐字对账是一场打不赢的军备竞赛（Build to Remove）。
 
 "该不该说"的语义判断已随 judge 全局移除（D-053）：LLM 厂商的安全策略是唯一防线。
+
+**违规分级（D-057）**：:data:`SOFT_VIOLATION_CODES`（no_citation /
+citation_unresolved）是**准确性类**——Session 照投建议并降档 unverified +
+免责注；不在此集合的（evidence_incomplete）是**硬边界**——退通用框架，
+不给结论。
 
 ``mode`` / ``partial`` 由本组件推导，调用方（Session / 模型）都不设置：
 
@@ -19,18 +28,13 @@
 为 ``False`` 的步骤时 ``partial=True``，``mode`` 不变。"非必需"只由
 ``Step.required`` 表达，``evidence_requires`` 只服务 ``evidence_incomplete``
 （D-013）。
-
-数字的**语法**（抽取/豁免/等价写法）住在 :mod:`jagent.grounding`（I9：一个检查
-只有一份实现）；本文件只保留**策略**：哪种情形算违规、报什么 rule_id。闸门之间允许
-策略不同（reply 没有证据包，所以任何数字声明都是无来源），不允许语法各写一套。
-``evidence_truncated`` 是 ``advice.number_ungrounded`` 的 ``reason``，不是第五个 rule_id。
 """
 
 from __future__ import annotations
 
 import json
 import re
-from typing import Any, Sequence
+from typing import Any
 
 from ..contracts import (
     Advice,
@@ -44,30 +48,32 @@ from ..contracts import (
     Violation,
 )
 from ..evidence import missing
-from ..grounding import all_number_variants, body_numbers, number_claims
+from ..grounding import number_claims
 
-RULESET = "advice.v8.2"
+RULESET = "advice.v8.3"
 
 #: 随包发布的策略文档版本。改它必须同时在偏差台账登记（check_invariants 第 6 条）。
-POLICY_VERSION = "1"
+POLICY_VERSION = "2"
 
-#: T1 的四个 rule_id。invariant 3 逐字比对这四个字面量，改集合必须同 commit 改脚本。
+#: T1 的三个 rule_id。invariant 3 逐字比对这三个字面量，改集合必须同 commit 改脚本。
 _RULE_NO_CITATION = "advice.no_citation"
 _RULE_CITATION_UNRESOLVED = "advice.citation_unresolved"
-_RULE_NUMBER_UNGROUNDED = "advice.number_ungrounded"
 _RULE_EVIDENCE_INCOMPLETE = "advice.evidence_incomplete"
 
 _CODE_NO_CITATION = "ADVICE_NO_CITATION"
 _CODE_CITATION_UNRESOLVED = "ADVICE_CITATION_UNRESOLVED"
-_CODE_NUMBER_UNGROUNDED = "ADVICE_NUMBER_UNGROUNDED"
 _CODE_EVIDENCE_INCOMPLETE = "ADVICE_EVIDENCE_INCOMPLETE"
+
+#: 准确性类违规（D-057）：Session 照投建议 + 降档 unverified + 免责注；
+#: 不在此集合的违规（evidence_incomplete）是硬边界——退通用框架，不给结论。
+SOFT_VIOLATION_CODES = frozenset({_CODE_NO_CITATION, _CODE_CITATION_UNRESOLVED})
 
 #: ``evidence_incomplete`` 的兜底 reason：reason 是违规语义，不是 rule_id。
 _FALLBACK_EVIDENCE_INCOMPLETE = "evidence_incomplete"
 
 
-def _reviewable_text(advice: Advice) -> str:
-    """T1/T2 共用：所有会渲染给用户的字段都要过审（RVW-02）。"""
+def reviewable_text(advice: Advice) -> str:
+    """会渲染给用户的全部字段（RVW-02）：Session 用它登记手写数字声明（D-057）。"""
 
     return "\n".join(
         part for part in (advice.body, *advice.framework, *advice.info, *advice.risks, *advice.sources) if part
@@ -125,23 +131,6 @@ def scan_reply(text: str) -> tuple[Violation, ...]:
             )
         )
     return tuple(violations)
-
-
-def _read_artifact(reader: Any, artifact_id: str) -> str | None:
-    """artifact reader 可以是 callable(id)，也可以是带 get_text/read 的 store。"""
-
-    try:
-        if hasattr(reader, "get_text"):
-            text = reader.get_text(artifact_id)
-        elif callable(reader):
-            text = reader(artifact_id)
-        elif hasattr(reader, "read"):
-            text = reader.read(artifact_id)
-        else:
-            return None
-    except Exception:  # 回查失败按"没有 artifact"处理，不让 gate 抛裸异常
-        return None
-    return text if isinstance(text, str) else None
 
 
 def _resolve(evidence: EvidenceBundle, citation: Citation) -> tuple[EvidenceItem | None, list[str]]:
@@ -203,14 +192,7 @@ class AdviceGate:
     profile: str = "advice"
     ruleset: str = RULESET
 
-    def __init__(
-        self,
-        artifact_reader: Any = None,
-        *,
-        policy_version: str = POLICY_VERSION,
-    ) -> None:
-        #: 回查截断观测的全文；可以是 callable(id) 或 ArtifactStore。
-        self._artifact_reader = artifact_reader
+    def __init__(self, *, policy_version: str = POLICY_VERSION) -> None:
         self._policy_version = policy_version
 
     def check(
@@ -300,46 +282,4 @@ class AdviceGate:
                 continue
             resolved.append((citation, item, values))
 
-        if resolved:
-            violations.extend(self._ungrounded_numbers(advice, resolved))
-        return violations
-
-    def _ungrounded_numbers(
-        self,
-        advice: Advice,
-        resolved: Sequence[tuple[Citation, EvidenceItem, list[str]]],
-    ) -> list[Violation]:
-        allowed: set[str] = set()
-        truncated_gap = False
-        for _citation, item, values in resolved:
-            # 步骤级引用：该步骤全部观测进入允许数字池（D-056）。
-            for value in values:
-                allowed |= all_number_variants(value)
-            if item.truncated:
-                # 观测被截断：只有能回查 artifact 全文时才算"可核对"。
-                texts = [
-                    text
-                    for text in (
-                        _read_artifact(self._artifact_reader, artifact_id) for artifact_id in item.artifact_ids
-                    )
-                    if text is not None
-                ]
-                if texts:
-                    for text in texts:
-                        allowed |= all_number_variants(text)
-                else:
-                    truncated_gap = True
-
-        body = _reviewable_text(advice)
-        violations: list[Violation] = []
-        seen: set[str] = set()
-        for raw, variants in body_numbers(body):
-            if variants & allowed or raw in seen:
-                continue
-            seen.add(raw)
-            if truncated_gap:
-                detail = f"reason=evidence_truncated: 数字「{raw}」不在被截断的观测里，且没有可回查的 artifact 全文"
-            else:
-                detail = f"数字「{raw}」无法从被引用的观测或 artifact 全文里找到"
-            violations.append(_violation(_CODE_NUMBER_UNGROUNDED, _RULE_NUMBER_UNGROUNDED, detail))
         return violations

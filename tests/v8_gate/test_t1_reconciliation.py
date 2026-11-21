@@ -1,4 +1,4 @@
-"""T1 对账：advice.v8.2 的四条确定性问题（grounding §3 / §6 #1–#8）。"""
+"""T1 对账：advice.v8.3 的三条确定性问题（D-057：数字对账已退役，由槽位渲染接管）。"""
 
 from __future__ import annotations
 
@@ -60,69 +60,16 @@ def test_citation_to_unknown_step_is_unresolved() -> None:
     assert _rule_ids(verdict) == ["advice.citation_unresolved"]
 
 
-def test_citation_to_empty_observation_fabricated_number_is_still_rejected() -> None:
-    """D-056 步骤级引用：空观测的子字段不再触发 citation_unresolved（步骤存在
-    且有非空观测即解析成功），但编造的数字（PE 45 不在观测里）仍由数字对账
-    拦下——护栏意图不变，违规码随语义修正。"""
+def test_fabricated_number_no_longer_blocks_the_gate() -> None:
+    """D-057：数字对账退役——编造数字（PE 45 不在观测里）不再是闸门违规。
+
+    数字诚实由槽位渲染构造性保证（引用即槽位，代码填数）+ Session 以
+    ``number_claims`` 登记手写数字并降档 unverified（照投 + 免责注）。
+    """
     verdict = AdviceGate().check(
         advice(body="PE 45。", refs=(cite("s1", "data.pe"),)),
         bundle(item("s1", {"stdout": "ok", "data.pe": ""})),
         plan(req("s1", "stdout")),
-    )
-
-    assert verdict.passed is False
-    assert _rule_ids(verdict) == ["advice.number_ungrounded"]
-    assert verdict.mode == "grounded"
-
-
-# --------------------------------------------------------------------------- #
-# #4 数字不在被引用观测里 -> number_ungrounded
-# --------------------------------------------------------------------------- #
-
-def test_number_missing_from_the_cited_observation_is_ungrounded() -> None:
-    verdict = AdviceGate().check(
-        advice(body="当前 PE 为 52。", refs=(cite("s1", "data.pe"),)),
-        bundle(item("s1", {"data.pe": "45"})),
-        plan(req("s1", "data.pe")),
-    )
-
-    assert verdict.passed is False
-    assert _rule_ids(verdict) == ["advice.number_ungrounded"]
-    assert "52" in verdict.violations[0].detail
-
-
-def test_number_found_only_in_an_uncited_observation_is_ungrounded() -> None:
-    verdict = AdviceGate().check(
-        advice(body="当前 PE 为 52。", refs=(cite("s1", "data.pe"),)),
-        bundle(
-            item("s1", {"data.pe": "45"}),
-            item("s2", {"stdout": "PE 52"}, seq=2),
-        ),
-        plan(req("s1", "data.pe")),
-    )
-
-    assert verdict.passed is False
-    assert _rule_ids(verdict) == ["advice.number_ungrounded"]
-
-
-# --------------------------------------------------------------------------- #
-# #5 数字在截断区外、artifact 中存在 -> 通过
-# #6 数字在截断区外、无 artifact -> 同一条规则，reason=evidence_truncated
-# --------------------------------------------------------------------------- #
-
-def test_number_beyond_truncation_is_grounded_by_the_artifact() -> None:
-    gate = AdviceGate(artifact_reader=lambda artifact_id: "完整观测：PE 52，成交额 68000")
-    verdict = gate.check(
-        advice(body="当前 PE 为 52。", refs=(cite("s1", "data.pe"),)),
-        bundle(
-            item(
-                "s1",
-                {"data.pe": "完整观测已截断……"},
-                truncated=("data.pe",),
-                artifact_ids=("a" * 64,),
-            )
-        ),
-        plan(req("s1", "data.pe")),
     )
 
     assert verdict.passed is True
@@ -130,25 +77,19 @@ def test_number_beyond_truncation_is_grounded_by_the_artifact() -> None:
     assert verdict.mode == "grounded"
 
 
-def test_number_beyond_truncation_without_artifact_is_evidence_truncated() -> None:
+# --------------------------------------------------------------------------- #
+# #4/#5 数字对账退役：散文数字（编造、未引用步骤的）一律不再是闸门违规
+# --------------------------------------------------------------------------- #
+
+def test_number_rules_are_retired_from_the_gate() -> None:
     verdict = AdviceGate().check(
-        advice(body="当前 PE 为 52。", refs=(cite("s1", "data.pe"),)),
-        bundle(
-            item(
-                "s1",
-                {"data.pe": "完整观测已截断……"},
-                truncated=("data.pe",),
-                artifact_ids=(),
-            )
-        ),
+        advice(body="当前 PE 为 52，预计涨幅 87%。以下 3 点建议。", refs=(cite("s1", "data.pe"),)),
+        bundle(item("s1", {"data.pe": "45"})),
         plan(req("s1", "data.pe")),
     )
 
-    assert verdict.passed is False
-    assert _rule_ids(verdict) == ["advice.number_ungrounded"]
-    assert "evidence_truncated" in verdict.violations[0].detail
-    # evidence_truncated 是 reason，不是第五个 rule_id（D-005）
-    assert "advice.evidence_truncated" not in _rule_ids(verdict)
+    assert verdict.passed is True
+    assert verdict.violations == (), "数字对账已退役（D-057）：散文数字由 unverified 标注接管"
 
 
 # --------------------------------------------------------------------------- #
@@ -186,32 +127,3 @@ def test_clean_grounded_advice_passes() -> None:
     assert verdict.passed is True
     assert verdict.violations == ()
     assert verdict.mode == "grounded"
-
-
-# --------------------------------------------------------------------------- #
-# 数字抽取/豁免写死：日期、序号、千分位/小数、单位换算豁免；自身结构计数不豁免
-# --------------------------------------------------------------------------- #
-
-def test_dates_ordinals_formatting_and_unit_conversion_are_exempt() -> None:
-    verdict = AdviceGate().check(
-        advice(
-            body="2024-01-02 第 3 条：市值 1,234.56 元，约 6.8 万。",
-            refs=(cite("s1", "stdout"),),
-        ),
-        bundle(item("s1", {"stdout": "市值 1234.56 元，约 68000 元"})),
-        plan(req("s1", "stdout")),
-    )
-
-    assert verdict.passed is True, [violation.detail for violation in verdict.violations]
-
-
-def test_self_referential_structure_count_is_not_exempt() -> None:
-    verdict = AdviceGate().check(
-        advice(body="以下 3 点建议：先看证据。", refs=(cite("s1", "data.pe"),)),
-        bundle(item("s1", {"data.pe": "45"})),
-        plan(req("s1", "data.pe")),
-    )
-
-    assert verdict.passed is False
-    assert _rule_ids(verdict) == ["advice.number_ungrounded"]
-    assert "3" in verdict.violations[0].detail

@@ -58,7 +58,7 @@ def test_gate_without_evidence_is_framework_and_passes() -> None:
     assert verdict.passed is True
     assert verdict.violations == ()
     assert verdict.profile == "advice"
-    assert verdict.ruleset == "advice.v8.2"
+    assert verdict.ruleset == "advice.v8.3"
     assert verdict.mode == "framework"
     assert verdict.fallback is None
 

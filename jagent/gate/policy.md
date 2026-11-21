@@ -1,6 +1,6 @@
 # JAgent v8 · 建议合规策略（advice policy）
 
-POLICY_VERSION = 1
+POLICY_VERSION = 2
 
 本文件随包发布并版本化。judge 全局移除后（D-053），本文件不再定义语义评审原则；
 它只保留输出分级登记表——每条写进 prompt 的约束所对应的确定性传感器，

@@ -39,12 +39,13 @@ _DOMAIN_WORDS = (
     "茅台",
 )
 
-def test_policy_declares_version_one() -> None:
+def test_policy_declares_version_two() -> None:
+    """D-057：数字对账退役 + 槽位渲染 → policy v2 / advice.v8.3（台账登记）。"""
     text = POLICY.read_text(encoding="utf-8")
 
-    assert "POLICY_VERSION = 1" in text
-    assert POLICY_VERSION == "1"
-    assert RULESET == "advice.v8.2"
+    assert "POLICY_VERSION = 2" in text
+    assert POLICY_VERSION == "2"
+    assert RULESET == "advice.v8.3"
 
 
 def test_policy_contains_no_domain_words() -> None:
