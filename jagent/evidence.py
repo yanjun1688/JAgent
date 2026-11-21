@@ -16,6 +16,9 @@ def missing(plan: Plan, evidence: EvidenceBundle | None) -> tuple[EvidenceReq, .
     满足 = ``evidence`` 中存在同一个 ``step_id``，且 ``observations`` 里有这个
     ``field``、值非空。空值按缺处理，与 ``citation_unresolved`` 的“解析不到或
     为空”口径一致；``evidence is None`` 表示一条都没拿到，全部算缺。
+    注意（D-056）：引用核对（gate 的 citation）已升到**步骤级**粗粒度，但
+    ``evidence_requires`` 的声明核对保持字段级 fail-closed——取数前声明的
+    口径从严不变。
     """
 
     if evidence is None:

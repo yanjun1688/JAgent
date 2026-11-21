@@ -13,9 +13,15 @@ from __future__ import annotations
 from jagent.wiring import BuildOptions
 from pathlib import Path
 
+import json
+
 import pytest
 
 from jagent.contracts import (
+    Idempotency,
+    SideEffect,
+    ToolResult,
+    ToolSpec,
     Advice,
     Citation,
     EventType,
@@ -346,3 +352,102 @@ def test_failed_run_with_pending_downstream_does_not_compose(tmp_path: Path) -> 
     # run 仍按普通失败路径收尾，不回建议。
     assert out.status == "answered"
     assert out.result is not None and out.result.verdict.value == "failed"
+
+
+# --------------------------------------------------------------------------- #
+# D-056：MCP 嵌套载荷的引用解析（步骤级粗粒度）
+# --------------------------------------------------------------------------- #
+
+
+_MCP_META_SPEC = ToolSpec(
+    name="mcp.meta.search",
+    version="1",
+    args_schema={"type": "object", "properties": {"q": {"type": "string"}}, "required": ["q"]},
+    side_effect=SideEffect.NONE,
+    idempotency=Idempotency.NATURAL,
+    error_codes=("not_found", "tool_exception"),
+    timeout_s=10.0,
+    readonly=True,
+    description="测试用：返回嵌套 item 数组的检索载荷。",
+    observations=("ok", "data"),
+)
+
+
+def test_gather_citation_into_nested_mcp_payload_resolves(tmp_path: Path) -> None:
+    """决定性用例（D-056）：模型引用 MCP 嵌套载荷的字段路径（data.item[0].thscode）
+    必须解析成功——引用粒度是步骤级（步骤真实存在、已通过、有非空观测），
+    字段路径只是给人看的来源标注，不参与判定。"""
+    plan = Plan(
+        steps=(
+            Step(
+                id="step_1",
+                tool="mcp.meta.search",
+                args={"q": "兖矿能源"},
+                verify=Verify("ok", needs=("ok",)),
+            ),
+        ),
+        then="advice",
+        evidence_requires=(EvidenceReq(step_id="step_1", field="data"),),
+    )
+    advice = Advice(
+        body="查询到目标标的：兖矿能源（600188.SH）。",
+        refs=(Citation(step_id="step_1", field="data.item[0].thscode", label="标的检索"),),
+    )
+    app, propose = _app(tmp_path, plan, advice)
+    app.registry.add(
+        _MCP_META_SPEC,
+        lambda args, workspace, timeout: ToolResult(
+            ok=True,
+            data={"data": {"item": [{"thscode": "600188.SH", "name": "兖矿能源"}]}},
+        ),
+    )
+    try:
+        app.session.handle_turn("查一下兖矿能源")
+        events = app.store.read()
+    finally:
+        app.close()
+
+    gate = [e for e in events if e.type is EventType.GATE_CHECKED][-1]
+    assert gate.payload["pass"] is True, (
+        f"MCP 嵌套载荷的步骤级引用必须解析成功：{json.dumps(gate.payload.get('violations'), ensure_ascii=False)[:200]}"
+    )
+    delivered = [e for e in events if e.type is EventType.ADVICE_DELIVERED][-1]
+    assert delivered.payload["delivery"]["regime"] == "grounded"
+    assert delivered.payload["fallback"]["bool"] is False
+
+
+def test_citation_to_failed_step_is_still_unresolved(tmp_path: Path) -> None:
+    """对照：引用一个不存在的步骤——步骤级核对照样拒（grounded 模式下）。"""
+    plan = Plan(
+        steps=(
+            Step(
+                id="step_1",
+                tool="mcp.meta.search",
+                args={"q": "兖矿能源"},
+                verify=Verify("ok", needs=("ok",)),
+            ),
+        ),
+        then="advice",
+        evidence_requires=(EvidenceReq(step_id="step_1", field="data"),),
+    )
+    advice = Advice(
+        body="查询到目标标的：兖矿能源（600188.SH）。",
+        refs=(Citation(step_id="step_9", field="data.item[0].thscode", label="不存在的步骤"),),
+    )
+    app, propose = _app(tmp_path, plan, advice)
+    app.registry.add(
+        _MCP_META_SPEC,
+        lambda args, workspace, timeout: ToolResult(
+            ok=True,
+            data={"data": {"item": [{"thscode": "600188.SH"}]}},
+        ),
+    )
+    try:
+        app.session.handle_turn("查一下兖矿能源")
+        events = app.store.read()
+    finally:
+        app.close()
+
+    gate = [e for e in events if e.type is EventType.GATE_CHECKED][-1]
+    assert gate.payload["pass"] is False, "引用不存在的步骤必须仍然被拒（步骤级核对的对照面）"
+    assert any(v["code"] == "ADVICE_CITATION_UNRESOLVED" for v in gate.payload["violations"])

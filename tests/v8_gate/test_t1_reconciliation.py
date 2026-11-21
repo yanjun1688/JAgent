@@ -60,7 +60,10 @@ def test_citation_to_unknown_step_is_unresolved() -> None:
     assert _rule_ids(verdict) == ["advice.citation_unresolved"]
 
 
-def test_citation_to_empty_observation_is_unresolved() -> None:
+def test_citation_to_empty_observation_fabricated_number_is_still_rejected() -> None:
+    """D-056 步骤级引用：空观测的子字段不再触发 citation_unresolved（步骤存在
+    且有非空观测即解析成功），但编造的数字（PE 45 不在观测里）仍由数字对账
+    拦下——护栏意图不变，违规码随语义修正。"""
     verdict = AdviceGate().check(
         advice(body="PE 45。", refs=(cite("s1", "data.pe"),)),
         bundle(item("s1", {"stdout": "ok", "data.pe": ""})),
@@ -68,7 +71,7 @@ def test_citation_to_empty_observation_is_unresolved() -> None:
     )
 
     assert verdict.passed is False
-    assert _rule_ids(verdict) == ["advice.citation_unresolved"]
+    assert _rule_ids(verdict) == ["advice.number_ungrounded"]
     assert verdict.mode == "grounded"
 
 
