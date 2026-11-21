@@ -508,6 +508,12 @@ class Session:
                 "draft_artifact_id": artifact_id,
             },
         )
+        logsupport.event(
+            "plan rejected",
+            session=self.session_id,
+            attempt=attempt,
+            summary=first_message(issues) if issues else type(exc).__name__,
+        )
 
     def _plan_rejected_text(self, issues: list[PlanIssue], attempts: int) -> str:
         head = first_message(issues) if issues else "草稿不合格"
@@ -571,8 +577,15 @@ class Session:
         evidence = self._evidence_bundle(run_id, plan) if run_id else EvidenceBundle(run_id="", items=())
         unmet = missing(plan, evidence)
         try:
+            active_slots = self._active_slots()
+            logsupport.event(
+                "slots active",
+                session=self.session_id,
+                active=len(active_slots),
+                stale=len(self.state.slots) - len(active_slots),
+            )
             advice = self.propose.compose(
-                slots=self._active_slots(),
+                slots=active_slots,
                 text=text or "",
                 evidence=evidence,
                 missing=unmet,
@@ -606,6 +619,18 @@ class Session:
             # #16：这一行由系统生成（不交给模型），写在投递前的系统声明段里。
             delivered = _append_system_line(delivered, f"{self._failed_step_count(run_id, evidence)} 步未成功")
         unverified_reason = _unverified_reason(prose_claims, soft, slot_report.unresolved)
+        outcome = (
+            "fallback_framework"
+            if hard
+            else ("delivered_unverified" if unverified_reason else "delivered_grounded")
+        )
+        logsupport.event(
+            "advice outcome",
+            session=self.session_id,
+            run=run_id,
+            outcome=outcome,
+            violations=len(verdict.violations),
+        )
         if unverified_reason:
             # 诚实软失败（D-055/D-057）：准确性问题只贴标签，不没收内容。
             delivered = _append_system_line(delivered, _unverified_note(prose_claims, soft, slot_report.unresolved))
@@ -690,6 +715,7 @@ class Session:
         limit = self.budget.evidence_max_steps
         omitted = max(0, len(items) - limit)
         kept = items[-limit:] if limit else []
+        logsupport.event("evidence bundle", run=run_id, items=len(kept), omitted=omitted)
         return EvidenceBundle(run_id=run_id, items=tuple(kept), omitted_steps=omitted)
 
     def _evidence_item(self, event: Any) -> EvidenceItem:
@@ -867,6 +893,12 @@ class Session:
         hard = [v for v in verdict.violations if v.code not in SOFT_VIOLATION_CODES]
         soft = [v for v in verdict.violations if v.code in SOFT_VIOLATION_CODES]
         unverified_reason = _unverified_reason(prose_claims, soft, slot_report.unresolved)
+        outcome = (
+            "fallback_framework"
+            if hard
+            else ("delivered_unverified" if unverified_reason else "delivered_grounded")
+        )
+        logsupport.event("advice outcome", session=self.session_id, outcome=outcome, violations=len(verdict.violations))
         if verdict.passed and not unverified_reason:
             text = render(advice)
             delivery = _advice_delivery(text, verdict)
