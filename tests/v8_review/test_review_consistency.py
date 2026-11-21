@@ -147,11 +147,22 @@ def test_grounds_are_empty_for_a_claim_free_text() -> None:
     )
 
 
-def test_a_failed_run_described_as_success_is_not_grounded() -> None:
+def test_a_failed_run_described_as_success_is_delivered_with_the_system_verdict_adjacent() -> None:
+    """D-058：判定槽位化后成败词表退役——模型复述错判定不再有词表拦截。
+
+    替代保证：系统判定块（verified，claims 记账本判定）与解读块（unverified）
+    并排呈现——错误复述不可能冒充系统判定。残余风险：普通用户忽视分块标签
+    （有意识接受；判定词是开放集，无边界可知的 Sensor，Guide 成对退役）。
+    """
     delivery = _delivery("failed", RunVerdict.FAILED, "任务已全部成功完成，结果非常理想。")
 
-    assert delivery.regime is not Regime.GROUNDED or delivery.fallback.get("bool"), (
-        "failed 的 run 被复述成『全部成功』却通过了接地检查"
+    assert delivery.regime is Regime.GROUNDED, "手写判定词无 Sensor（开放集），regime 只随数字走"
+    assert any(
+        claim.kind == "verdict" and claim.ref == "run.verdict" and claim.value == "模板摘要"
+        for claim in delivery.claims
+    ), "系统判定块必须在场（verified）——错误复述不可能冒充它"
+    assert any(
+        block.kind == "verdict" and block.regime is Regime.VERIFIED for block in delivery.blocks
     )
 
 

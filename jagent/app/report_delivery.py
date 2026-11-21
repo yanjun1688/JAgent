@@ -1,4 +1,4 @@
-"""run 收尾投递（R2 · grounded）：把终态 Result 复述成一段人话，并做确定性接地检查。
+"""run 收尾投递（R2 · 交付组合器）：分格子，信任档位由"谁写的"构造决定（D-058）。
 
 **为什么不在 Runner 里**（宪法 v2 I8）：模型调用不能出现在 run 的终态事务里。否则
 
@@ -6,15 +6,18 @@
 - 终态事件被慢模型拖住（qwen 实测一次 10–14s，超时上限 180s）；
 - ``report.rendered.result.summary`` 变成不可重算的文本（纯函数渲染与事件各说各话）。
 
-分工：Runner 只写模板事实（verified）；Session 在终态之后调本模块拿草稿，过确定性检查，
-再以 ``advice.delivered{mode:"report", delivery:{...}}`` 投递。失败语义（D-055/D-057）：
+分格（D-058，信任档位由"谁写的"构造决定）：
 
-- **数字**：唯一合法通道是槽位渲染（:mod:`jagent.slot_render`，代码从观测填数，
-  舍入由代码做）；手写数字一律降档 ``unverified`` 照投 + 免责注——对账语法退役，
-  "数字已核对"只能由槽位构造达成；
-- **指令句**：硬拦退模板（安全边界，不是准确性问题）；
-- **结语说反成败**：降档 unverified（梯度统一：准确性问题只贴标签）；
-- **模型不可用 / 空草稿**：退模板（没有草稿可标注）。
+- **格子·判定**（系统·verified）：Result 模板 = verdict + 步数 + 失败原因，代码写；
+  可被模型以 ``[[run.verdict]]`` / ``[[run.steps_passed]]`` / ``[[run.steps_total]]``
+  槽位引用——判定是账本枚举事实，系统渲染，模型不复述；
+- **格子·解读**（模型·grounded/unverified）：模型只写解读；数字用槽位（代码填数），
+  手写数字一律降档 unverified 照投 + 免责注（对账语法已随 D-057 退役）；
+- **格子·声明**（系统·verified）：软因素清单，仅降档时出现。
+
+成败词表检查器（``_verdict_consistent``）与"不得改写判定"Guide **成对退役**
+（D-058：词表在开放集上既漏报又误报——读诗场景"全部通过"不在词表、否定语境
+"失败"误命中，run_83d642ca77c2 实证；Guide/Sensor 从未配对）。
 """
 
 from __future__ import annotations
@@ -22,7 +25,17 @@ from __future__ import annotations
 import dataclasses
 from typing import Any
 
-from ..contracts import Budget, Delivery, Regime, Result, RunVerdict, StepStatus
+from ..contracts import (
+    Block,
+    Budget,
+    Claim,
+    Delivery,
+    Regime,
+    Result,
+    RunVerdict,
+    StepStatus,
+    compose_delivery,
+)
 from ..grounding import CHECK_DIRECTIVES, CHECK_NUMBERS, number_claims
 from ..harness.fold import RunState
 from ..llm_text import bounded_observations, clip
@@ -31,6 +44,13 @@ from ..slot_render import render_slots
 
 #: 事实包里最多带几步的兜底（未注入 Budget 时）：预算里是 ``delivery_max_steps``。
 SUMMARY_MAX_STEPS = 12
+
+#: 判定的对外措辞（账本枚举 → 人话；D-058 判定槽位化）。
+_VERDICT_LABELS = {
+    RunVerdict.COMPLETED: "已完成",
+    RunVerdict.FAILED: "失败",
+    RunVerdict.CANCELLED: "已取消",
+}
 #: 事实包里单条文字（失败原因 / note / 模板摘要）的上限。
 SUMMARY_TEXT_CHARS = 600
 
@@ -119,15 +139,29 @@ def _verdict_consistent(text: str, result: Result) -> bool:
 def build_run_delivery(
     run: RunState, result: Result, *, summarizer: Any = None, budget: Budget | None = None
 ) -> Delivery:
-    """终态 Result → 对外文本。没有总结器/草稿不合格时返回模板文本（verified）。"""
+    """终态 Result → 分格交付（D-058）。
 
-    template = Delivery(
-        text=result.summary,
-        regime=Regime.VERIFIED,
-        fallback={"bool": False, "reason": ""},
-    )
+    格子·判定恒在（系统渲染，Result 模板即判定+步数+失败原因）；解读格仅在
+    summarizer 可用时；regime 由 compose_delivery 取各格最严格。没有总结器/
+    草稿不合格/硬违规时不含解读格——纯系统交付（verified）。
+    """
+
+    states = run.step_list()
+    passed_n = sum(1 for state in states if state.status == StepStatus.PASSED)
+    seqs_by_step = {state.id: tuple(state.evidence_seqs or ()) for state in states}
+
+    def _verdict_block() -> Block:
+        # 格子·判定（系统·verified）：Result 模板即判定+步数+失败原因（I8 代码写）。
+        claim = Claim(kind="verdict", ref="run.verdict", value=clip(result.summary, SUMMARY_TEXT_CHARS * 2))
+        return Block(
+            kind="verdict",
+            text=clip(result.summary, SUMMARY_TEXT_CHARS * 2),
+            regime=Regime.VERIFIED,
+            claims=(claim,),
+        )
+
     if summarizer is None:
-        return template
+        return compose_delivery([_verdict_block()])
 
     facts = summary_facts(run, result, budget=budget)
     try:
@@ -139,72 +173,79 @@ def build_run_delivery(
             reason="model_unavailable",
             error=f"{type(exc).__name__}: {exc}",
         )
-        return dataclasses.replace(template, fallback={"bool": True, "reason": "model_unavailable"})
+        return dataclasses.replace(
+            compose_delivery([_verdict_block()]), fallback={"bool": True, "reason": "model_unavailable"}
+        )
 
     text = draft.strip() if isinstance(draft, str) else ""
     if not text:
         warn("delivery downgraded", run=run.run_id, reason="draft_empty")
-        return dataclasses.replace(template, fallback={"bool": True, "reason": "draft_empty"})
+        return dataclasses.replace(
+            compose_delivery([_verdict_block()]), fallback={"bool": True, "reason": "draft_empty"}
+        )
 
     codes = _directive_codes(text)
     if codes:
         warn("delivery downgraded", run=run.run_id, reason="directive", codes=list(codes))
-        return dataclasses.replace(template, fallback={"bool": True, "reason": "directive"})
+        return dataclasses.replace(compose_delivery([_verdict_block()]), fallback={"bool": True, "reason": "directive"})
 
-    # 槽位渲染（D-057）：数字的唯一合法通道——代码从观测填数，舍入由代码做。
-    resolver = {state.id: dict(state.observations or {}) for state in run.step_list()}
+    # 格子·解读：槽位渲染——run.* 判定槽位（D-058）+ 既有观测槽位（D-057）；
+    # 手写数字（预渲染原文）只登记不判定（封闭集，Guide=数字槽位化，配对成立）。
+    resolver = {state.id: dict(state.observations or {}) for state in states}
+    resolver["run"] = {
+        "verdict": _VERDICT_LABELS.get(result.verdict, result.verdict.value),
+        "steps_passed": str(passed_n),
+        "steps_total": str(len(states)),
+    }
     raw_cap = int(getattr(budget, "delivery_observation_chars", 2000) or 2000)
     rendered, slots = render_slots(text, resolver, raw_max_chars=raw_cap)
-    # 手写数字声明（预渲染原文）：一律降档 unverified，不判对错——
-    # 对账语法退役（D-057），"数字已核对"只能由槽位构造达成。
     prose = number_claims(text)
-    consistent = _verdict_consistent(rendered, result)
 
-    soft: list[str] = []
+    interp_claims: list[Claim] = []
+    interp_grounds: list[int] = []
+    for step, field in slots.resolved:
+        seqs = seqs_by_step.get(step, ())
+        interp_claims.append(Claim(kind="slot", ref=f"{step}.{field}", seq=seqs[0] if seqs else None))
+        interp_grounds.extend(seqs)
+    for claim_text in prose:
+        interp_claims.append(Claim(kind="prose_number", ref="prose", value=claim_text))
+    grounds = tuple(dict.fromkeys(interp_grounds))
+
+    interp_regime = Regime.UNVERIFIED if (prose or slots.unresolved) else Regime.GROUNDED
+    blocks: list[Block] = [
+        _verdict_block(),
+        Block(kind="interpretation", text=rendered, regime=interp_regime, claims=tuple(interp_claims)),
+    ]
+    soft_reasons: list[str] = []
+    note_bits: list[str] = []
     if prose:
-        soft.append("prose_numbers:" + ",".join(prose[:8]))
+        soft_reasons.append("prose_numbers:" + ",".join(prose[:8]))
+        note_bits.append("手写数字未核对：" + "、".join(prose[:8]))
     if slots.unresolved:
-        soft.append("slots_unresolved:" + ",".join(slots.unresolved[:8]))
-    if not consistent:
-        soft.append("verdict_inconsistent")
+        soft_reasons.append("slots_unresolved:" + ",".join(slots.unresolved[:8]))
+        note_bits.append("槽位缺数据：" + "、".join(slots.unresolved[:8]))
 
-    seqs_by_step = {state.id: tuple(state.evidence_seqs or ()) for state in run.step_list()}
-    grounds = tuple(dict.fromkeys(seq for step, _field in slots.resolved for seq in seqs_by_step.get(step, ())))
+    # checks = 实际跑过且**通过**的检查（契约语义）：数字对账在手写数字场景失败，不进清单。
+    checks = (CHECK_DIRECTIVES, CHECK_NUMBERS) if not soft_reasons else (CHECK_DIRECTIVES,)
 
-    if soft:
-        # 诚实软失败（D-055/D-057）：草稿照投 + 降档 unverified + 免责注列清单。
-        # 梯度统一：准确性问题只贴标签，不没收内容；槽位溯源（grounds）仍如实保留。
-        detail_bits: list[str] = []
-        if prose:
-            detail_bits.append("手写数字未核对：" + "、".join(prose[:8]))
-        if slots.unresolved:
-            detail_bits.append("槽位缺数据：" + "、".join(slots.unresolved[:8]))
-        if not consistent:
-            detail_bits.append("结语与运行判定不一致")
-        note = f"（注：以下内容未经核对——{'；'.join(detail_bits)}。以工具原始数据为准，详情见后端日志。）"
-        warn("delivery unverified", run=run.run_id, reason=";".join(soft))
-        return Delivery(
-            text=f"{rendered}\n\n{note}",
-            regime=Regime.UNVERIFIED,
-            checks=(CHECK_DIRECTIVES,),
-            grounds=grounds,
-            fallback={"bool": False, "reason": ";".join(soft)},
+    if soft_reasons:
+        # 格子·声明（系统）：软因素如实列清单（诚实软失败，D-055/D-057）。
+        note = f"（注：以下内容未经核对——{'；'.join(note_bits)}。以工具原始数据为准，详情见后端日志。）"
+        blocks.append(Block(kind="declaration", text=note, regime=Regime.VERIFIED))
+        warn("delivery unverified", run=run.run_id, reason=";".join(soft_reasons))
+    else:
+        event(
+            "delivery grounded",
+            run=run.run_id,
+            chars=len(rendered),
+            grounds=len(grounds),
+            slots=len(slots.resolved),
         )
 
-    event(
-        "delivery grounded",
-        run=run.run_id,
-        chars=len(rendered),
-        grounds=len(grounds),
-        slots=len(slots.resolved),
-    )
-    return Delivery(
-        text=rendered,
-        regime=Regime.GROUNDED,
-        checks=(CHECK_DIRECTIVES, CHECK_NUMBERS),
-        grounds=grounds,
-        fallback={"bool": False, "reason": ""},
-    )
+    delivery = compose_delivery(blocks, checks=checks)
+    if soft_reasons:
+        delivery = dataclasses.replace(delivery, fallback={"bool": False, "reason": ";".join(soft_reasons)})
+    return delivery
 
 
 def delivery_dict(delivery: Delivery | None) -> dict[str, Any] | None:

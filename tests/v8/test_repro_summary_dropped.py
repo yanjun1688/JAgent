@@ -86,7 +86,7 @@ def test_grounded_price_in_summary_reaches_the_user(tmp_path) -> None:
 
     assert outcome.status == "answered", outcome.text
     assert PRICE in outcome.text, f"槽位没被观测值替换：{outcome.text!r}"
-    assert outcome.text == summary.replace("[[s1.content]]", PRICE), "槽位应替换为观测原值"
+    assert outcome.text == "1/1 步通过\n\n读取完成：行情文件里的最新价是 17.19 元。", "槽位应替换为观测原值"
     assert outcome.delivery.regime.value == "grounded", "槽位数字是代码填的，必须 grounded"
     assert _message(outcome) == outcome.text, "API 给面板的 message 也必须是这句（不是模板摘要）"
 

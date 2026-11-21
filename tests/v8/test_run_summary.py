@@ -80,7 +80,7 @@ def test_completed_run_text_is_the_draft_and_artifact_is_the_template(tmp_path) 
         app.close()
 
     assert out.status == "answered"
-    assert out.text == "读取了 hello，内容已交给后续步骤。", "气泡是复述（槽位已渲染）"
+    assert out.text == "1/1 步通过\n\n读取了 hello，内容已交给后续步骤。", "气泡 = 判定格 + 解读格"
     assert out.result is not None and out.result.summary == "1/1 步通过", "Result 仍是模板事实"
     assert report["result"]["summary"] == "1/1 步通过", "终态记录里没有模型文本（I8）"
     assert delivered["mode"] == "report"
@@ -251,7 +251,7 @@ def test_slot_draft_renders_observation_and_stays_grounded(tmp_path) -> None:
         app.close()
 
     # 槽位被观测值替换（代码做的舍入），数字与事实逐字一致
-    assert out.text == "读取完成：文件数值 17.19。"
+    assert out.text == "1/1 步通过\n\n读取完成：文件数值 17.19。"
     delivery = delivered["delivery"]
     assert delivery["regime"] == "grounded"
     assert "numbers.grounded" in delivery["checks"]

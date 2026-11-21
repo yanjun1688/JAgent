@@ -179,7 +179,7 @@ def test_api_exposes_the_delivery_regime(tmp_path) -> None:
 
     assert body["status"] == "answered"
     assert body["delivery"]["regime"] == "grounded"
-    assert body["message"] == SUMMARY.replace("[[s1.content:.2f]]", "17.19"), "面板气泡必须是渲染后的复述"
+    assert body["message"] == "1/1 步通过\n\n读取完成：文件里的最新价是 17.19 元。", "面板气泡 = 判定格 + 解读格"
 
 
 # --------------------------------------------------------------------------- #
