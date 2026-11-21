@@ -748,23 +748,61 @@ class Regime(StrEnum):
 
 
 @dataclass(frozen=True)
+class Claim:
+    """一条可溯源的交付主张（D-058）：claim → seq（grounds）→ regime 的机读单元。
+
+    ``kind``：``verdict``（系统渲染判定）/ ``slot``（槽位数字，代码填数）/
+    ``artifact``（制品逐字引用）/ ``prose_number``（模型手写数字声明）。
+    ``seq`` 只在主张能指回事件时非空——prose 声明没有 seq，这正是它 unverified
+    的构造性原因（I3：unverified 永远不算通过）。
+    """
+
+    kind: str
+    ref: str
+    value: str = ""
+    seq: int | None = None
+    sha256: str = ""
+
+
+@dataclass(frozen=True)
+class Block:
+    """交付的一个格子（D-058）：信任档位由"谁写的"构造决定，不由检查推断。
+
+    ``kind``：``artifact``（交付本体，逐字+哈希）/ ``data``（关键数据）/
+    ``verdict``（判定状态）/ ``interpretation``（模型解读，恒 unverified）/
+    ``declaration``（系统声明）。
+    """
+
+    kind: str
+    text: str
+    regime: Regime
+    claims: tuple[Claim, ...] = ()
+
+
+@dataclass(frozen=True)
 class Delivery:
     """对外文本（对话气泡的唯一来源）。
 
     ``regime`` / ``checks`` / ``grounds`` / ``fallback`` **全部由代码写**，模型看不到、
     也改不了；``text`` 才是模型可能参与的那一部分。终态记录（``Result``）不装本对象的
     文本——事实与措辞分家（I8）。
+
+    D-058 分块结构：``blocks`` 是交付的格子（每格自带信任档位），``claims`` 是
+    结构化主张（grounds 的真源——``grounds`` 派生自 claims 里全部 seq 的有序并集）。
+    两者皆为可选字段：旧构造（不传）序列化为空列表，既有消费方不受影响。
     """
 
     text: str
     regime: Regime = Regime.VERIFIED
     #: 本次实际跑过且通过的确定性检查 id（见 `jagent/grounding.py`）。
     checks: tuple[str, ...] = ()
-    #: 这段文本能指回的事件 seq（grounded 文本必有；unverified 恒空）。
+    #: 派生兼容字段：claims 里全部 seq 的有序并集（真源是 ``claims``）。
     grounds: tuple[int, ...] = ()
     #: 降级与原因：``{"bool": bool, "reason": str}``；未降级时为空 dict。
     fallback: dict[str, Any] = field(default_factory=dict)
     artifact_id: str | None = None
+    blocks: tuple[Block, ...] = ()
+    claims: tuple[Claim, ...] = ()
 
 
 # --------------------------------------------------------------------------- #

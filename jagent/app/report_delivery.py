@@ -218,4 +218,32 @@ def delivery_dict(delivery: Delivery | None) -> dict[str, Any] | None:
         "grounds": list(delivery.grounds),
         "fallback": dict(delivery.fallback),
         "artifact_id": delivery.artifact_id,
+        "blocks": [
+            {
+                "kind": block.kind,
+                "regime": block.regime.value,
+                "text": block.text,
+                "claims": [
+                    {
+                        "kind": claim.kind,
+                        "ref": claim.ref,
+                        **({"value": claim.value} if claim.value else {}),
+                        **({"seq": claim.seq} if claim.seq is not None else {}),
+                        **({"sha256": claim.sha256} if claim.sha256 else {}),
+                    }
+                    for claim in block.claims
+                ],
+            }
+            for block in delivery.blocks
+        ],
+        "claims": [
+            {
+                "kind": claim.kind,
+                "ref": claim.ref,
+                **({"value": claim.value} if claim.value else {}),
+                **({"seq": claim.seq} if claim.seq is not None else {}),
+                **({"sha256": claim.sha256} if claim.sha256 else {}),
+            }
+            for claim in delivery.claims
+        ],
     }
