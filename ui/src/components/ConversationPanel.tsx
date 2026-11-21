@@ -2,6 +2,7 @@ import { useEffect, useRef } from 'react'
 import type { ChatReply } from '../lib/api'
 import type { ChatMessage } from '../lib/chat'
 import { cx } from '../lib/cx'
+import { checkLabel } from '../lib/kernel'
 import { Led } from './Led'
 
 interface ConversationPanelProps {
@@ -80,6 +81,14 @@ export function ConversationPanel({ messages, pending, busy, onChoice }: Convers
                     )}
                   >
                     {message.badge}
+                  </span>
+                ) : null}
+                {message.checks?.length ? (
+                  <span
+                    className="font-mono text-[9px] text-text-tertiary"
+                    title="实际跑过且通过的确定性检查"
+                  >
+                    已查：{message.checks.map(checkLabel).join(' · ')}
                   </span>
                 ) : null}
                 {message.meta ? (

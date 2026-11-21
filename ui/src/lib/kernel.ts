@@ -218,7 +218,7 @@ export function logLevelTone(level: string): Tone {
 
 const REGIME_BADGE: Record<string, { label: string; tone: Tone }> = {
   verified: { label: '已核验', tone: 'ok' },
-  grounded: { label: '本次观测 · 已对账', tone: 'flow' },
+  grounded: { label: '数字已核对', tone: 'flow' },
   unverified: { label: '未核验 · 模型观点', tone: 'warn' },
 }
 
@@ -226,6 +226,17 @@ const REGIME_BADGE: Record<string, { label: string; tone: Tone }> = {
 export function regimeBadge(regime: string | null | undefined): { label: string; tone: Tone } | null {
   if (!regime) return null
   return REGIME_BADGE[regime] ?? null
+}
+
+const CHECK_LABEL: Record<string, string> = {
+  'numbers.grounded': '数字对账',
+  'citations.grounded': '引用对账',
+  'directives.absent': '无指令句',
+}
+
+/** 检查项短标签：没登记过的 id 原样显示，不猜含义。 */
+export function checkLabel(id: string): string {
+  return CHECK_LABEL[id] ?? id
 }
 
 const ERROR_LABEL: Record<string, string> = {

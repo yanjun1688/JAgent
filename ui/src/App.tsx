@@ -198,6 +198,7 @@ export default function App() {
       pushMessage('agent', reply.message?.trim() || fallbackMessage(reply), {
         ...(meta ? { meta: meta.text } : {}),
         ...(badge ? { badge: badge.label, badgeTone: badge.tone } : {}),
+        ...(reply.delivery?.checks?.length ? { checks: reply.delivery.checks } : {}),
         tone,
       })
 
