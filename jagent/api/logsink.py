@@ -1,7 +1,8 @@
 """JAgent v8 · 进程内日志环形缓冲（/api/logs 与 /api/logs/stream 的数据源）。
 
-**日志是运维观测，不是事件**（I1：真相只走事件库）——本模块零写事件、
-零落盘：进程重启即清空，只保留一个"当前控制台"窗口。uvicorn 生命周期、
+**日志是运维观测，不是事件**（I1：真相只走事件库）——本模块零写事件；
+LogSink 本体零落盘（内存环形窗口，进程重启即清空）。落盘走独立的
+``attach_daily_file``（用户排障用，按天滚动），面板/HTTP 出口照旧只读窗口。uvicorn 生命周期、
 服务日志、执行链路（route → plan → step → verify → failure → repair →
 run 终态）从 Python logging 流进来，HTTP 只读。
 
@@ -26,6 +27,8 @@ import traceback
 from collections import deque
 from collections.abc import Callable
 from dataclasses import dataclass
+from logging.handlers import TimedRotatingFileHandler
+from pathlib import Path
 
 #: 环形窗口大小：排障足够，内存有界（约 2000 行文本）。
 CAPACITY = 2000
@@ -148,3 +151,32 @@ def attach(sink: LogSink, *, level: int = logging.INFO) -> Callable[[], None]:
         root.setLevel(previous_level)
 
     return detach
+
+
+def attach_daily_file(
+    log_path: Path,
+    *,
+    backup_count: int = 14,
+    level: int = logging.INFO,
+) -> logging.Handler:
+    """把日志按天滚动落到文件（用户排障用；面板窗口照旧在内存）。
+
+    与 ``attach`` 挂在同一处（root logger），沿用同一份排除纪律：访问线是
+    面板自指噪音（D-039），不进文件。午夜滚动，文件名后缀 ``YYYY-MM-DD``，
+    保留 ``backup_count`` 天；``delay=True`` 让文件在第一条日志时才创建，
+    短命进程/测试不留空文件。返回 handler 供关停时 ``close()``（flush 到盘）。
+    """
+    handler = TimedRotatingFileHandler(
+        log_path,
+        when="midnight",
+        backupCount=backup_count,
+        encoding="utf-8",
+        delay=True,
+    )
+    handler.setFormatter(logging.Formatter("%(asctime)s | %(levelname)-8s | %(name)s | %(message)s"))
+    handler.addFilter(_PanelFilter())
+    root = logging.getLogger()
+    root.addHandler(handler)
+    if root.level > level:
+        root.setLevel(level)
+    return handler

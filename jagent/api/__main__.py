@@ -68,7 +68,7 @@ def main() -> None:
 
     from ..adapters.mcp import mcp_servers_from_env
     from .app import STATIC_FILE, UI_DIST, create_app
-    from .logsink import attach
+    from .logsink import attach, attach_daily_file
 
     root = os.environ.get("JAGENT_DATA_DIR", "data/v8_http")
     host = os.environ.get("JAGENT_HOST", "127.0.0.1")
@@ -96,13 +96,18 @@ def main() -> None:
     # 日志出口（/api/logs）：root INFO 起，uvicorn 以 log_config=None 启动，
     # 访问线/错误线沿 propagate 流进 sink，控制台仍走 stderr。
     detach_logs = attach(application.state.log_sink)
+    # 文件落盘（用户排障用，按天滚动）：面板日志仍在内存窗口，重启即丢；
+    # 排查历史问题看 <data>/logs/jagent.log（保留 14 天）。
+    log_dir = Path(root) / "logs"
+    log_dir.mkdir(parents=True, exist_ok=True)
+    file_handler = attach_daily_file(log_dir / "jagent.log")
     log = logging.getLogger(__name__)
     mcp_note = f"{len(app_obj.mcp_tools)} tools / {len(mcp_servers)} servers" if mcp_servers else "off"
     ui_mode = "ui/dist" if (UI_DIST / "index.html").is_file() else f"fallback（{STATIC_FILE.name}）"
     # 启动面（部署三件套的可见性）：绑的地址、.env 从哪读的、数据根绝对路径、
     # 面板模式——任何一项不符合预期，启动日志第一行就能看见。
     log.info(
-        "JAgent 已启动 http://%s:%d (model=%s, mcp=%s, data=%s, env=%s, ui=%s)",
+        "JAgent 已启动 http://%s:%d (model=%s, mcp=%s, data=%s, env=%s, ui=%s, logs=%s)",
         host,
         port,
         "on" if model else "template",
@@ -110,11 +115,13 @@ def main() -> None:
         Path(root).resolve(),
         env_source,
         ui_mode,
+        log_dir / "jagent.log",
     )
     try:
         uvicorn.run(application, host=host, port=port, log_config=None, log_level="info")
     finally:
         detach_logs()
+        file_handler.close()
 
 
 if __name__ == "__main__":
