@@ -152,14 +152,17 @@ def _resolve(evidence: EvidenceBundle, citation: Citation) -> tuple[EvidenceItem
     字段级路径核对等于无限穷举（I4 同族）；内容正确性由数字对账兜底
     （该步骤的全部观测进入允许数字池），字段路径只作为给人看的来源标注。
 
-    解析成功 = 步骤真实存在于证据包中，且至少有一条非空观测；
-    返回该步骤的全部观测文本（供数字对账取数）。
+    解析成功 = 步骤真实存在于证据包中、**已通过**（status == "ok"；失败步骤的
+    stderr/错误文本是不可信输出，不能进数字池——D-056 补口，评审发现），
+    且至少有一条非空观测；返回该步骤的全部观测文本（供数字对账取数）。
     """
     if not citation.step_id or not citation.field:
         return None, []
     for item in evidence.items:
         if item.step_id != citation.step_id:
             continue
+        if item.status != "ok":
+            return None, []
         values = [_observation_text(value) for value in item.observations.values() if value]
         if not values:
             return None, []

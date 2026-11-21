@@ -451,3 +451,49 @@ def test_citation_to_failed_step_is_still_unresolved(tmp_path: Path) -> None:
     gate = [e for e in events if e.type is EventType.GATE_CHECKED][-1]
     assert gate.payload["pass"] is False, "引用不存在的步骤必须仍然被拒（步骤级核对的对照面）"
     assert any(v["code"] == "ADVICE_CITATION_UNRESOLVED" for v in gate.payload["violations"])
+
+
+def test_citation_to_failed_step_is_unresolved(tmp_path: Path) -> None:
+    """引用"存在但失败"的步骤（D-056 补口，评审发现）：证据包按 D-002 带失败步
+    （partial 标记需要），但失败步骤不能作为 grounding 来源——它的 stderr/错误
+    文本进入数字池等于拿不可信输出当证据。引用失败步 → citation_unresolved。"""
+    plan = Plan(
+        steps=(
+            Step(
+                id="good",
+                tool="fs.read",
+                args={"path": "doc.md"},
+                verify=Verify("len(content) > 0", needs=("content",)),
+            ),
+            Step(
+                id="bad",
+                tool="fs.read",
+                args={"path": "nope.md"},
+                verify=Verify("ok", needs=("ok",)),
+                required=False,
+            ),
+        ),
+        then="advice",
+        evidence_requires=(EvidenceReq(step_id="good", field="content"),),
+    )
+    advice = Advice(
+        body="部分来源查询失败，其余见来源标注。",
+        refs=(
+            Citation(step_id="bad", field="stderr", label="失败来源"),
+            Citation(step_id="good", field="content", label="文件内容"),
+        ),
+    )
+    app, propose = _app(tmp_path, plan, advice)
+    (app.root / "ws" / "doc.md").write_text("hello\n", encoding="utf-8")
+    try:
+        app.session.handle_turn("先取数再判断")
+        events = app.store.read()
+    finally:
+        app.close()
+
+    gate = [e for e in events if e.type is EventType.GATE_CHECKED][-1]
+    assert gate.payload["pass"] is False, "引用失败步骤必须被拒（评审发现的 D-056 补口）"
+    unresolved = [
+        v["detail"] for v in gate.payload["violations"] if v["code"] == "ADVICE_CITATION_UNRESOLVED"
+    ]
+    assert any("bad" in detail for detail in unresolved), f"失败步的引用必须被判 unresolved：{unresolved}"
