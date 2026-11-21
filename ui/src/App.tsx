@@ -6,7 +6,6 @@ import { ConversationPanel } from './components/ConversationPanel'
 import { ApprovalGate } from './components/ApprovalGate'
 import { CommandBar } from './components/CommandBar'
 import { LogsPanel } from './components/LogsPanel'
-import { VerifyDrawer } from './components/VerifyDrawer'
 import { Led } from './components/Led'
 import {
   api,
@@ -14,7 +13,6 @@ import {
   type ApprovalView,
   type ChatReply,
   type Decision,
-  type RunRow,
   type RunView,
   type SessionSummary,
 } from './lib/api'
@@ -73,9 +71,7 @@ export default function App() {
   const [lastInput, setLastInput] = useState('')
   const [runId, setRunId] = useState<string | null>(null)
   const [run, setRun] = useState<RunView | null>(null)
-  const [runs, setRuns] = useState<RunRow[]>([])
   const [gate, setGate] = useState<ApprovalView | null>(null)
-  const [verifyOpen, setVerifyOpen] = useState(false)
   const nextId = useRef(2)
 
   const pushMessage = useCallback(
@@ -93,15 +89,6 @@ export default function App() {
   const notify = useCallback((text: string | null, tone: Tone = 'ok') => {
     setNotice(text)
     setNoticeTone(tone)
-  }, [])
-
-  const refreshRuns = useCallback(async () => {
-    try {
-      const page = await api.listRuns(50)
-      setRuns(page.runs)
-    } catch {
-      // The history list is secondary; a miss must not block the conversation.
-    }
   }, [])
 
   const refreshSessions = useCallback(async () => {
@@ -136,15 +123,8 @@ export default function App() {
   }, [])
 
   useEffect(() => {
-    void refreshRuns()
     void refreshSessions()
-  }, [refreshRuns, refreshSessions])
-
-  // The history list keeps moving without user input.
-  useEffect(() => {
-    const timer = window.setInterval(() => void refreshRuns(), 4000)
-    return () => window.clearInterval(timer)
-  }, [refreshRuns])
+  }, [refreshSessions])
 
   // Keep the selected run current while it is alive. Terminal runs get one
   // extra read so a late approval/step change is still reflected.
@@ -218,10 +198,9 @@ export default function App() {
         notify(null, 'warn')
       }
 
-      if (reply.run_id) void refreshRuns()
       void refreshSessions()
     },
-    [notify, pushMessage, refreshRuns, refreshSessions, runId],
+    [notify, pushMessage, refreshSessions, runId],
   )
 
   const send = useCallback(
@@ -318,7 +297,6 @@ export default function App() {
     setGate(null)
     setNotice(null)
     setLastInput('')
-    setVerifyOpen(false)
   }, [])
 
   const selectSession = useCallback(
@@ -327,10 +305,9 @@ export default function App() {
       setSessionId(id)
       resetConversationView()
       notify(`已切换到 ${id}；记忆跨对话共享，对话历史各自独立。`, 'ok')
-      void refreshRuns()
       void refreshSessions()
     },
-    [notify, refreshRuns, refreshSessions, resetConversationView, sessionId],
+    [notify, refreshSessions, resetConversationView, sessionId],
   )
 
   const createSession = useCallback(async () => {
@@ -344,25 +321,6 @@ export default function App() {
       notify(describeError(error), 'bad')
     }
   }, [notify, refreshSessions, resetConversationView])
-
-  const selectRun = useCallback(
-    async (id: string) => {
-      if (id === runId) return
-      setRunId(id)
-      setRun(null)
-      setGate(null)
-      setPending(null)
-      notify('已切换到这条任务；左侧对话不会被清空。', 'ok')
-      try {
-        const view = await api.getRun(id)
-        setRun(view)
-        setGate(view.approval)
-      } catch (error) {
-        notify(describeError(error), 'bad')
-      }
-    },
-    [notify, runId],
-  )
 
   const headerStatus = busy ? 'running' : (run?.status ?? (pending ? 'needs_input' : null))
   const live = Boolean(runId) && (!run || !TERMINAL_STATUSES.has(run.status))
@@ -387,15 +345,7 @@ export default function App() {
       />
 
       <div className="relative z-10 flex min-h-0 flex-1">
-        <DataFlowPanel
-          runId={runId}
-          live={live}
-          run={run}
-          runs={runs}
-          busy={busy}
-          onSelectRun={(id) => void selectRun(id)}
-          onVerify={() => setVerifyOpen(true)}
-        />
+        <DataFlowPanel runId={runId} live={live} run={run} />
 
         <main id="main" className="flex min-h-0 min-w-0 flex-1 flex-col">
           {/* 任务状态条：运行中的任务可以在这里取消（D-028） */}
@@ -458,10 +408,6 @@ export default function App() {
 
         <LogsPanel />
       </div>
-
-      {verifyOpen && runId ? (
-        <VerifyDrawer runId={runId} onClose={() => setVerifyOpen(false)} />
-      ) : null}
     </div>
   )
 }
