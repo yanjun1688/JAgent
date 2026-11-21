@@ -283,7 +283,12 @@ def build_run_delivery(
 
     # 格子·解读 + 格子·交付本体：槽位渲染（run.* 判定槽位 + 观测槽位）与制品切分；
     # 手写数字（残余文本）只登记不判定（封闭集，Guide=数字槽位化，配对成立）。
-    resolver = {state.id: dict(state.observations or {}) for state in states}
+    resolver = {}
+    for state in states:
+        obs = dict(state.observations or {})
+        # 按模型所见的事实包形状构造：观测嵌套在 observations 键下（模型写
+        # [[步.observations.字段]]），同时保留顶层别名（[[步.字段]] 双兼容）。
+        resolver[state.id] = {**obs, "observations": obs, "id": state.id}
     resolver["run"] = {
         "verdict": _VERDICT_LABELS.get(result.verdict, result.verdict.value),
         "steps_passed": str(sum(1 for state in states if state.status == StepStatus.PASSED)),

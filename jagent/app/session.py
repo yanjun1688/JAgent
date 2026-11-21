@@ -1293,11 +1293,13 @@ def _render_advice_slots(advice: Advice, evidence: EvidenceBundle | None) -> tup
     + unverified 照投。
     """
 
-    resolver = {
-        item.step_id: dict(item.observations)
-        for item in (evidence.items if evidence is not None else ())
-        if item.status == "ok"
-    }
+    resolver = {}
+    for item in (evidence.items if evidence is not None else ()):
+        if item.status != "ok":
+            continue
+        obs = dict(item.observations)
+        # 按模型所见的事实包形状构造（observations 别名自指，双兼容写法）。
+        resolver[item.step_id] = {**obs, "observations": obs}
     resolved: list[tuple[str, str]] = []
     unresolved: list[str] = []
 
