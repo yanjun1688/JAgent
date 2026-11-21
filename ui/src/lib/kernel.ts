@@ -403,7 +403,6 @@ const FALLBACK_LABEL: Record<string, string> = {
   model_unavailable: '模型服务没有响应',
   draft_empty: '模型没有产出总结',
   directive: '总结含指令性表述',
-  verdict_inconsistent: '总结与实际结果不一致',
   cancelled: '任务已取消',
   reply_blocked: '回复被安全检查拦下',
 }
@@ -412,7 +411,6 @@ const FALLBACK_LABEL: Record<string, string> = {
 const ADVICE_CODE_LABEL: Record<string, string> = {
   ADVICE_NO_CITATION: '建议缺少引用',
   ADVICE_CITATION_UNRESOLVED: '引用解析不到',
-  ADVICE_NUMBER_UNGROUNDED: '数字没有依据',
   ADVICE_EVIDENCE_INCOMPLETE: '取数声明未满足',
 }
 
@@ -433,11 +431,14 @@ export function deliverySentence(delivery: DeliveryView | null | undefined): str
     const tail = rest.length > 0 ? `（${rest.join(':')}）` : ''
     return `已退回安全模板 · ${label}${tail}；想要完整总结可以重试`
   }
-  if (reason.startsWith('number_ungrounded')) {
-    const numbers = reason.slice('number_ungrounded:'.length).split(',').filter(Boolean)
+  if (reason.startsWith('prose_numbers')) {
+    const numbers = reason.slice('prose_numbers:'.length).split(',').filter(Boolean)
     const shown = numbers.slice(0, 4).join('、')
     const more = numbers.length > 4 ? ` 等 ${numbers.length} 个` : ''
-    return `模型总结已照常交付 · 数字未通过对账（${shown}${more}）· 徽标「未核验」`
+    return `模型总结已照常交付 · 手写数字未核对（${shown}${more}）· 徽标「未核验」`
+  }
+  if (reason.startsWith('slots_unresolved') || reason.startsWith('artifact_unresolved')) {
+    return '模型总结已照常交付 · 部分槽位缺数据 · 徽标「未核验」'
   }
   if (delivery.regime === 'grounded') return `模型总结已交付 · ${badge?.label ?? '数字已核对'}`
   if (delivery.regime === 'verified') return '已按系统模板交付'

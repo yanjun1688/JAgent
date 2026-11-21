@@ -133,32 +133,6 @@ def scan_reply(text: str) -> tuple[Violation, ...]:
     return tuple(violations)
 
 
-def _resolve(evidence: EvidenceBundle, citation: Citation) -> tuple[EvidenceItem | None, list[str]]:
-    """步骤级引用解析（D-056）。
-
-    引用的语义是"这条结论来自哪个**已产出证据的步骤**"——粒度是步骤，
-    不是字段路径。MCP 载荷的嵌套形状不固定、模型输出的路径写法也不定型，
-    字段级路径核对等于无限穷举（I4 同族）；内容正确性由数字对账兜底
-    （该步骤的全部观测进入允许数字池），字段路径只作为给人看的来源标注。
-
-    解析成功 = 步骤真实存在于证据包中、**已通过**（status == "ok"；失败步骤的
-    stderr/错误文本是不可信输出，不能进数字池——D-056 补口，评审发现），
-    且至少有一条非空观测；返回该步骤的全部观测文本（供数字对账取数）。
-    """
-    if not citation.step_id or not citation.field:
-        return None, []
-    for item in evidence.items:
-        if item.step_id != citation.step_id:
-            continue
-        if item.status != "ok":
-            return None, []
-        values = [_observation_text(value) for value in item.observations.values() if value]
-        if not values:
-            return None, []
-        return item, values
-    return None, []
-
-
 def _observation_text(value: Any) -> str:
     """观测值 → 参与数字对账的文本：dict/list 是 JSON 载荷（MCP data），
     原样序列化以便数字等价匹配；其余按字符串。"""
@@ -256,6 +230,29 @@ class AdviceGate:
         )
 
     # ------------------------------------------------------------------ T1 --
+    def _resolve(self, evidence: EvidenceBundle, citation: Citation) -> EvidenceItem | None:
+        """步骤级引用解析（D-056）。
+
+        引用的语义是"这条结论来自哪个**已产出证据的步骤**"——粒度是步骤，
+        不是字段路径。MCP 载荷的嵌套形状不固定、模型输出的路径写法也不定型，
+        字段级路径核对等于无限穷举（I4 同族）。
+
+        解析成功 = 步骤真实存在于证据包中、**已通过**（status == "ok"；失败步骤的
+        stderr/错误文本是不可信输出——D-056 补口，评审发现），且至少有一条非空观测。
+        数字对账已随 D-057 退役：观测文本不再返回（原数字池取数已死）。
+        """
+        if not citation.step_id or not citation.field:
+            return None
+        for item in evidence.items:
+            if item.step_id != citation.step_id:
+                continue
+            if item.status != "ok":
+                return None
+            if not any(item.observations.values()):
+                return None
+            return item
+        return None
+
     def _reconcile(self, advice: Advice, evidence: EvidenceBundle, mode: str) -> list[Violation]:
         violations: list[Violation] = []
 
@@ -268,10 +265,9 @@ class AdviceGate:
                 )
             )
 
-        resolved: list[tuple[Citation, EvidenceItem, list[str]]] = []
         for citation in advice.refs:
-            item, values = _resolve(evidence, citation)
-            if item is None or not values:
+            item = self._resolve(evidence, citation)
+            if item is None:
                 violations.append(
                     _violation(
                         _CODE_CITATION_UNRESOLVED,
@@ -279,7 +275,4 @@ class AdviceGate:
                         f"引用解析不到：{citation.step_id}（步骤未通过或无有效观测）",
                     )
                 )
-                continue
-            resolved.append((citation, item, values))
-
         return violations

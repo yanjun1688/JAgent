@@ -96,7 +96,7 @@ def render_slots(
         return rendered
 
     out = SLOT.sub(_replace, text)
-    return out, SlotReport(tuple(resolved), tuple(dict.fromkeys(unresolved)))
+    return out, SlotReport(tuple(dict.fromkeys(resolved)), tuple(dict.fromkeys(unresolved)))
 
 
 #: 制品槽位：[[step.artifact:N]]（N = 该步第 N 个制品，序号制——模型给不了
@@ -106,12 +106,17 @@ ARTIFACT_SLOT = re.compile(r"\[\[([A-Za-z0-9_]+)\.artifact:(\d+)\]\]")
 
 @dataclass(frozen=True)
 class ArtifactPart:
-    """一个已解析的制品件：verbatim 摘录 + 全文 sha256 引用（审计可回查）。"""
+    """一个已解析的制品件：verbatim 摘录 + 全文 sha256 引用（审计可回查）。
+
+    ``text`` 是摘录（可能截断），``full_chars`` 是全文长度——截断边界由块头
+    声明（"逐字摘录前 N 字符，全文 M 字符"），承诺是"所引必逐字"。
+    """
 
     step: str
     ordinal: int
     sha256: str
     text: str
+    full_chars: int = 0
 
 
 def split_artifact_slots(
@@ -142,13 +147,10 @@ def split_artifact_slots(
             return MISSING
         sha256, content = entries[ordinal]
         shown = content[:excerpt_chars]
-        boundary = (
-            f"（逐字摘录前 {len(shown)} 字符，全文 {len(content)} 字符）"
-            if len(content) > excerpt_chars
-            else "（逐字）"
-        )
-        resolved.append(ArtifactPart(step=step, ordinal=ordinal, sha256=sha256, text=shown))
-        return f"【交付｜制品 {step}#{ordinal} · sha256:{sha256[:16]}…{boundary}】\n{shown}"
+        resolved.append(ArtifactPart(step=step, ordinal=ordinal, sha256=sha256, text=shown, full_chars=len(content)))
+        # 残余文本只留位置标记（交付本体块前置承载内容）：制品里的数字不是
+        # 手写，留在 residual 会被 number_claims 误登记（审计修复）。
+        return f"（交付本体：制品 {step}#{ordinal}，见上）"
 
     residual = ARTIFACT_SLOT.sub(_sub, text)
     return residual, tuple(resolved), tuple(dict.fromkeys(unresolved))

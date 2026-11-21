@@ -45,4 +45,6 @@ sensor 列取值：`numbers.grounded` / `citations.grounded` / `directives.absen
 | ~~numbers 对账~~ | ~~正文数字⊆证据~~ | 开放集（误伤 22/27） | 退役（D-057） |
 | ~~成败词表~~ | ~~不得改写判定~~ | 开放集（误杀读诗场景） | 退役（D-058） |
 
-新 agent/新领域接入输出 = 注册槽位类型/制品类型（slot_render），机制零改动。
+| reporter | 不得新增事实块里没有的结论；不得把推断写成事实 | unverified：开放集无 Sensor（D-059 成对退役裁决）——残余风险由分块标注（解读格恒 unverified）+ 系统判定/数据格并排承接 |
+
+## Sensor 盘点（D-059 输出侧控制平面收编）

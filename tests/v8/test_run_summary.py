@@ -281,6 +281,28 @@ def test_artifact_slot_renders_deliverable_verbatim_with_hash(tmp_path) -> None:
     assert artifact_claims[0]["sha256"], "制品主张带全文哈希"
 
 
+def test_artifact_content_with_digits_is_not_labeled_prose(tmp_path) -> None:
+    """审计修复回归钉：制品内容里的数字是系统渲染，不算手写（regime 保持 grounded）。"""
+
+    app = _app(
+        tmp_path,
+        RecordingSummarizer("读取完成，交付如下：[[s1.artifact:0]]"),
+        file_text="2023年报：营收增长 12%",
+    )
+    try:
+        out = app.session.handle_turn("读一下 a.txt")
+        delivered = _delivered(app)[-1]
+    finally:
+        app.close()
+
+    assert "2023年报" in out.text and "12%" in out.text
+    delivery = delivered["delivery"]
+    assert delivery["regime"] == "grounded", "制品数字被误登记为手写（审计阻断 1 回归）"
+    assert not [c for c in delivery["claims"] if c["kind"] == "prose_number"], (
+        "制品内容不得进入手写数字登记"
+    )
+
+
 def test_slot_with_bad_reference_is_unverified_not_template(tmp_path) -> None:
     """槽位引用不存在的字段 →（数据缺失）+ unverified 照投，不退模板（梯度统一）。"""
 

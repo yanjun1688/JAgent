@@ -156,7 +156,7 @@ def _interpretation_and_artifacts(
 
     residual, artifact_parts, artifact_unresolved = split_artifact_slots(draft, artifacts or {}, excerpt_chars=raw_cap)
     rendered, slots = render_slots(residual, resolver, raw_max_chars=raw_cap)
-    prose = number_claims(residual)
+    prose = number_claims(draft)
 
     claims: list[Claim] = []
     grounds_list: list[int] = []
@@ -191,7 +191,16 @@ def _interpretation_and_artifacts(
     artifact_blocks = [
         Block(
             kind="artifact",
-            text=(f"【交付｜制品 {part.step}#{part.ordinal} · sha256:{part.sha256[:16]}…】" + "\n" + part.text),
+            text=(
+                f"【交付｜制品 {part.step}#{part.ordinal} · sha256:{part.sha256[:16]}…】"
+                + (
+                    f"（逐字摘录前 {len(part.text)} 字符，全文 {part.full_chars} 字符）"
+                    if part.full_chars > len(part.text)
+                    else "（逐字）"
+                )
+                + "\n"
+                + part.text
+            ),
             regime=Regime.VERIFIED,
             claims=(artifact_claim_by_ref[f"artifact:{part.step}:{part.ordinal}"],),
         )

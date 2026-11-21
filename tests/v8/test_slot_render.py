@@ -85,12 +85,14 @@ def test_artifact_slot_resolves_to_verbatim_excerpt_with_hash() -> None:
     artifacts = {"s1": [("abcd1234abcd1234abcd1234abcd1234", "《读李义山集》全文")]}
     out, parts, unresolved = split_artifact_slots("为您取到：[[s1.artifact:0]] 请查收。", artifacts)
 
-    assert "《读李义山集》全文" in out
-    assert "sha256:abcd1234abcd1234" in out
-    assert "（逐字）" in out
+    # 残余文本只留位置标记（内容由交付本体块独家承载，其中的数字不算手写）
+    assert "（交付本体：制品 s1#0，见上）" in out
+    assert "《读李义山集》全文" not in out
     assert len(parts) == 1
     assert parts[0].step == "s1" and parts[0].ordinal == 0
+    assert parts[0].text == "《读李义山集》全文"
     assert parts[0].sha256 == "abcd1234abcd1234abcd1234abcd1234"
+    assert parts[0].full_chars == len("《读李义山集》全文")
     assert unresolved == ()
 
 
@@ -101,7 +103,8 @@ def test_artifact_slot_truncates_with_explicit_boundary() -> None:
     out, parts, unresolved = split_artifact_slots("[[s1.artifact:0]]", artifacts, excerpt_chars=2000)
 
     assert len(parts[0].text) == 2000
-    assert "逐字摘录前 2000 字符，全文 3000 字符" in out
+    assert parts[0].full_chars == 3000, "截断边界由块头声明（full_chars）"
+    assert "（交付本体：制品 s1#0，见上）" in out
     assert unresolved == ()
 
 
@@ -112,3 +115,25 @@ def test_artifact_slot_unresolved_is_soft() -> None:
     assert MISSING in out
     assert unresolved == ("s1.artifact:2",)
     assert parts == ()
+
+
+
+def test_run_level_slots_render_verdict_and_steps() -> None:
+    """run.* 判定槽位（D-058）：verdict 渲染人话、步数渲染计数。"""
+
+    resolver = {"run": {"verdict": "已完成", "steps_passed": "3", "steps_total": "3"}}
+    out, report = render_slots(
+        "本次运行 [[run.verdict]]（[[run.steps_passed]]/[[run.steps_total]] 步）。", resolver
+    )
+    assert out == "本次运行 已完成（3/3 步）。"
+    assert report.resolved == (("run", "verdict"), ("run", "steps_passed"), ("run", "steps_total"))
+
+
+def test_duplicate_slots_resolve_to_single_claims() -> None:
+    """同一槽位引用两次 → resolved 去重（claims 不重复登记）。"""
+
+    resolver = {"s1": {"content": "hello"}}
+    out, report = render_slots("前 [[s1.content]] 中 [[s1.content]] 后。", resolver)
+    assert out == "前 hello 中 hello 后。"
+    assert report.resolved == (("s1", "content"),)
+    assert report.unresolved == ()
