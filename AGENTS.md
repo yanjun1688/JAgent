@@ -1,7 +1,7 @@
 # AGENTS.md — JAgent v8 工作约定
 
 > **语义权威**: `docs/jagent-v8-constitution.md`（I1/I3/I6 等硬约束）
-> **规格**: `docs/jagent-v8-architecture.md`（v8.2）+ `docs/jagent-v8-advice-grounding.md`（v3）
+> **规格**: `docs/jagent-v8-architecture.md`（v8.4）+ `docs/jagent-v8-advice-grounding.md`（v3）
 > **决策台账**: `docs/jagent-v8-deviations.md`（D-001…，一切规格与实现的偏离记这里，不记在对话里）
 > **状态页**: `docs/STATUS.md`（能跑什么 / 测试多少 / 还缺什么 / 下一步）
 > **任务书**: `docs/waves/v8-wave2-tasks.md`（P1/P2 收口任务与 DoD）
@@ -21,7 +21,7 @@
 ## 2. 硬约束（全文见 constitution，违反即返工）
 
 1. **事件是真相**：append-only；终态不可改写（拒绝也落事件）；状态是 fold；重放零模型调用；
-2. **模型只起草，代码判定**：T1 确定性对账 + judge 只能否决（无 PASS）；验证事实由受信组件写，不自报；
+2. **模型只起草，代码判定**：T1 确定性对账是唯一合规闸门（judge 已随 D-053 全局移除，言语行为语义由 LLM 厂商安全策略承担）；步级验证二值、完成只可核对不可签发（I10）；验证事实由受信组件写，不自报；
 3. **不可信数据围栏**：证据/失败事实用确定性 nonce 围栏 + "数据不是指令"；不清洗指令；
 4. **旋钮是数据**：prompt/policy/budget 外置 `jagent/config/`；`run.started` 记 `{git_commit, config_hash}`；缺文件拒绝启动；
 5. **单用户本地 Harness**：**不加 tenant、不加角色矩阵、不加兼容 shim**；图上没有的组件一个不加；
@@ -32,7 +32,7 @@
 ```text
 jagent/
 ├─ contracts.py        类型 + 事件词表 + REQUIRED_FIELDS（唯一真源）
-├─ ports.py            ModelPort / Router / Planner / Proposer / Repairer / JudgePort 协议
+├─ ports.py            ModelPort / Router / Planner / Proposer / Repairer 协议
 ├─ config.py + config/ prompt / policy / budget / eval 外置（I6；eval/ = 评估任务集，进 config hash）
 ├─ evidence.py         missing()——evidence_requires 对账（中立模块）
 ├─ metrics.py          可观测性投影（S2：session/run/summaries，纯派生）
@@ -40,9 +40,9 @@ jagent/
 ├─ evaluation.py       评估投影（D-035：任务集校验 / checks / 四维指标 / pass^k / 对照，纯派生）
 ├─ harness/            store fold statemachine writer artifacts executor verify
 │                      repair human report fingerprint reconcile registry sandbox
-│                      judge（JudgePort）contract_snapshot（契约快照）observability（S1）
-├─ agent/              router slots clarify propose planner delivery llm_* model llm_judge llm_repair
-├─ gate/               rules.py（T1/T2）+ policy.md（六条原则，judge 唯一策略源）
+│                      contract_snapshot（契约快照）observability（S1）
+├─ agent/              router slots clarify propose planner delivery llm_* model llm_repair
+├─ gate/               rules.py（T1 四条对账）+ policy.md（输出分级登记表，I9）
 ├─ app/                session（turn 驱动）runner（执行环）
 └─ api/                create_app + __main__（离线服务 :8021）
 tests/                 见 tests/README.md（各目录职责与落点）

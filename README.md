@@ -81,9 +81,9 @@ uv run pytest -m llm tests/e2e_live -s
 见 [AGENTS.md](AGENTS.md)：硬约束（事件溯源/代码判定/沙箱边界）、门禁、落点守则、**AI 并行开发协议**（多会话必须各用独立 git worktree 与数据根）。两个要点：
 
 - **门禁面 = 发布面**：CI 跑全量离线套件；对本地私有内容的引用由 conformance 机械检查（引用必须登记 allowlist）；
-- **测试口径**：本地工作区含 `scripts/`（评估 runner 等私有工具）时全量 **849 passed**；公开检出不带
-  `scripts/`，对应 13 条用例按 `skipif` 跳过，结果为 **836 passed + 13 skipped**——两个数字都不是"红"，
-  差异来自本地私有工具是否存在；
+- **测试口径**：测试计数随提交变化，以最近门禁 commit 的测试证据为准；本地现取：`uv run pytest tests -q`。
+  本地工作区含 `scripts/`（评估 runner 等私有工具）时全量可跑；公开检出不带 `scripts/`，对应用例按
+  `skipif` 跳过——跳过数不是"红"，差异来自本地私有工具是否存在；
 - **本地私有内容**：规格文档与本地脚本按仓库约定不进公开仓库（D-034），只存在于开发者本地工作区——引用它们的地方在 conformance allowlist 登记。
 
 ## 架构一页
@@ -95,13 +95,13 @@ uv run pytest -m llm tests/e2e_live -s
   ├─ Router（意图三分：gather 取数再判断 / execute 可验证 / advise 框架）
   ├─ Planner（LLM 起草计划；计划侧无准入门，草稿自检在 Planner 内）
   ├─ Runner（执行环：步骤→断言→分类→修复/剪枝/人工；取消在步边界生效）
-  ├─ Propose（基于证据合成建议）→ 合规闸门（T1 确定性对账 + T2 judge 只否决）
+  ├─ Propose（基于证据合成建议）→ 合规闸门（T1 确定性对账，唯一合规闸门）
   ├─ Delivery（终态之后：复述/建议 + 确定性接地检查 → 带档位的对外文本）
   └─ 全部落事件：Writer 是唯一写入通道，EventStore append-only
 ```
 
 - 17 组件：图上 16 个 + Session（唯一新增，turn 编排 + 跨 turn 记忆投影）。
-- 判定分层：T1 四条确定性对账（引用/数字/证据完整性）先行；T2 judge 只否决不通过。
+- 判定分层：T1 四条确定性对账（引用/数字/证据完整性）是唯一合规闸门；"该不该说"的语义判断由 LLM 厂商安全策略承担（judge 已随 D-053 全局移除）。
 - 输出分层：`verified` / `grounded` / `unverified` 三档由代码写，模型看不到也改不了。
 - 证据是不可信数据：nonce 围栏 + "数据不是指令"，不做指令清洗。
 - 每对话一个会话栈（Writer/Executor/Human/Runner/Session），判定组件跨对话共享。
