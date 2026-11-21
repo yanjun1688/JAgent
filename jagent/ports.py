@@ -8,7 +8,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Any, Protocol, Sequence
+from typing import Any, Protocol, Sequence
 
 from .contracts import (
     Advice,
@@ -20,9 +20,6 @@ from .contracts import (
     PlannerDraft,
     Slot,
 )
-
-if TYPE_CHECKING:
-    from .harness.judge import JudgePort
 
 
 @dataclass
@@ -89,11 +86,6 @@ class RepairerPort(Protocol):
 
 class AdviceGatePort(Protocol):
     """建议侧合规校验端口。实现方（gate/）不依赖 agent/。"""
-
-    @property
-    def effective_judge(self) -> JudgePort | None:
-        """装配层判定「接了模型却没接 judge」时只读它，不反射私有属性。"""
-        ...
 
     def check(
         self,

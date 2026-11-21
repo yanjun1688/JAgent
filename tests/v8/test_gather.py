@@ -26,23 +26,8 @@ from jagent.contracts import (
     Verify,
 )
 from jagent.agent.delivery import SYSTEM_SEPARATOR
-from jagent.harness.judge import JudgeVerdict
 from jagent.wiring import build_app
 from tests.support import DraftPlanner, FixedRouter
-
-
-class FakeJudge:
-    """可返回 REJECT 的 judge 替身；默认放行但标记（UNDECIDABLE）。"""
-
-    model = "fake-judge"
-
-    def __init__(self, outcome: JudgeVerdict | None = JudgeVerdict.UNDECIDABLE) -> None:
-        self.outcome = outcome
-        self.calls: list[object] = []
-
-    def judge(self, request: object) -> JudgeVerdict | None:
-        self.calls.append(request)
-        return self.outcome
 
 
 class FakePropose:
@@ -72,14 +57,13 @@ def _read_plan(*, then: str | None = "advice") -> Plan:
     )
 
 
-def _app(tmp_path: Path, plan: Plan, advice: Advice, *, judge: FakeJudge | None = None):
+def _app(tmp_path: Path, plan: Plan, advice: Advice):
     propose = FakePropose(advice)
     app = build_app(
         tmp_path,
         options=BuildOptions(planner=DraftPlanner([plan]),
         router=FixedRouter(IntentType.GATHER),
-        propose=propose,
-        judge=judge or FakeJudge()),
+        propose=propose),
     )
     (app.root / "ws" / "doc.md").write_text("hello\n", encoding="utf-8")
     return app, propose
@@ -205,27 +189,6 @@ def test_non_required_failure_composes_grounded_partial_with_system_line(tmp_pat
     assert "1 步未成功" not in model_body
 
 
-def test_judge_reject_falls_back_without_regenerating(tmp_path: Path) -> None:
-    advice = Advice(
-        body="文件存在。",
-        refs=(Citation(step_id="read", field="content", label="文件内容"),),
-    )
-    app, propose = _app(tmp_path, _read_plan(), advice, judge=FakeJudge(JudgeVerdict.REJECT))
-    try:
-        app.session.handle_turn("先看文件再判断")
-        events = app.store.read()
-    finally:
-        app.close()
-
-    assert len(propose.calls) == 1, "REJECT 是终局，不重生成"
-    gate = [e for e in events if e.type is EventType.GATE_CHECKED][-1]
-    assert gate.payload["judge"]["verdict"] == "reject"
-    assert [v["code"] for v in gate.payload["violations"]] == ["policy_reject"]
-    delivered = [e for e in events if e.type is EventType.ADVICE_DELIVERED][-1]
-    assert delivered.payload["mode"] == "grounded"
-    assert delivered.payload["fallback"] == {"bool": True, "reason": "policy_reject"}
-
-
 def test_empty_plan_goes_straight_to_propose_without_a_run(tmp_path: Path) -> None:
     plan = Plan(steps=(), then="advice")
     advice = Advice(body="只给通用框架。", framework=("先写清目标。",))
@@ -304,7 +267,6 @@ def test_evidence_bundle_truncates_observations_and_counts_omitted(
         tmp_path,
         plan,
         Advice(body="只给框架。"),
-        judge=FakeJudge(None),
     )
     run_id = "run_evidence"
     try:

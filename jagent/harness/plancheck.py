@@ -37,13 +37,22 @@ def _parse_expr(expr: str) -> str | None:
     return None
 
 
+#: 白名单函数名不算"引用了观测"——它们只是函数（草案 v0.2 / D-050）。
+#: 与 verify._ALLOWED_FUNCS 同源；这里只列名字，避免 plancheck 依赖 verifier。
+_FUNCTION_NAMES = frozenset({"len", "str", "int", "float", "abs", "any", "all"})
+
+
 def _names_anything(expr: str) -> bool:
-    """断言里至少要引用一个名字（观测字段），否则它是常量真。"""
+    """断言里至少要引用一个**观测字段**名，否则它是常量真。
+
+    `abs(0) >= 0` 里的 `abs` 是函数名，不是观测；旧实现把它当名字，
+    恒真断言得以通过。这里排除白名单函数名，堵住该绕过。
+    """
     try:
         tree = ast.parse(expr, mode="eval")
     except SyntaxError:
         return True  # 语法错由 _parse_expr 报，不在这里重复
-    return any(isinstance(node, ast.Name) for node in ast.walk(tree))
+    return any(isinstance(node, ast.Name) and node.id not in _FUNCTION_NAMES for node in ast.walk(tree))
 
 
 def check_plan(  # noqa: C901 - 预存复杂度热点（架构审计 §3 P1-1 God Object），待专项重构；门禁仍拦截新增热点

@@ -1,7 +1,7 @@
 """JAgent v8 · HTTP 产品面。
 
 只暴露网页需要的几个 JSON 接口，所有文案都按「人话」返回：
-不暴露事件、token、错误堆栈或内部术语。单会话 MVP，不做多用户鉴权。
+不暴露事件、token、错误堆栈或内部术语。多会话（D-034，缺省 s_main），不做多用户鉴权。
 """
 
 from __future__ import annotations
@@ -12,7 +12,7 @@ import logging
 import queue as _queue
 from collections.abc import AsyncIterator, Sequence
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from fastapi import FastAPI, Query, Request
 from fastapi.exceptions import RequestValidationError
@@ -22,12 +22,15 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 from ..adapters.mcp import McpServer
-from ..app.session import TurnOutcome
+from ..app.outcome import TurnOutcome
 from ..audit import run_verification
 from ..contracts import Result, RunStateError, RunStatus
 from ..metrics import run_metrics, session_metrics, session_summaries
-from ..wiring import App, BuildOptions, build_app
+from .bootstrap import build_app_for_http
 from .logsink import LogEntry, LogSink
+
+if TYPE_CHECKING:
+    from ..wiring import App
 
 logger = logging.getLogger(__name__)
 
@@ -114,33 +117,20 @@ class CancelRequest(BaseModel):
     reason: str = ""
 
 
-def create_app(  # noqa: C901 - 预存复杂度热点（架构审计 §3 P1-1 God Object），待专项重构；门禁仍拦截新增热点
+def create_app(  # noqa: C901 - 15 个路由闭包在此注册（装配已移出到 bootstrap）；路由拆分属后续
     *,
     root: str | Path,
     app: App | None = None,
     model: Any = None,
-    judge: Any = None,
     mcp_servers: Sequence[McpServer] | None = None,
 ) -> FastAPI:
-    """建一个给网页用的 FastAPI 应用。
+    """给网页建一个 FastAPI 应用：注册路由，不负责装配。
 
-    `app` 传入已装配的 App 时直接复用；否则按 `root` 装配（默认模板/规则，离线可跑）。
-    `model` 只在需要接真实模型时传入，本层不感知它的具体实现；接了模型就同时装
-    T2 的 judge（`LLMJudge(model)`），否则 `build_app` 会拒绝启动。
-    `mcp_servers` 非空时把 MCP 工具注册进工具层（见 `jagent.adapters.mcp`）。
+    `app` 传入已装配的 App 时直接复用；否则委托 `bootstrap.build_app_for_http`
+    按 `root` 装配（默认模板/规则，离线可跑）。装配不在这个模块里做——本层只
+    是把 HTTP 请求接到业务入口、把结果转成人话。
     """
-    if app is None and model is not None and judge is None:
-        from ..agent.llm_judge import LLMJudge
-
-        judge = LLMJudge(model)
-    app_obj = (
-        app
-        if app is not None
-        else build_app(
-            Path(root),
-            options=BuildOptions(model=model, judge=judge, mcp_servers=mcp_servers),
-        )
-    )
+    app_obj = app if app is not None else build_app_for_http(root, model=model, mcp_servers=mcp_servers)
 
     api = FastAPI(title="JAgent", version="8", docs_url=None, redoc_url=None, openapi_url=None)
     api.state.jagent = app_obj

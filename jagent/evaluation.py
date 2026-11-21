@@ -33,8 +33,6 @@ EVAL_SCHEMA = "eval.tasks.v1"
 _RUN_EXPECT = (RunStatus.COMPLETED, RunStatus.FAILED, RunStatus.CANCELLED)
 _AT_CHOICES = ("all", "last")
 _TURN_ACTIONS = ("approve", "reject", "cancel")
-#: judge 四态（D-021）。judge 没有 PASS（I3）——这个列表里故意没有它。
-_JUDGE_VERDICTS = ("reject", "undecidable", "unavailable", "none")
 #: 四维指标键（路线图 15 §2.5 / 14 §2.4）：质量由 checks 承载，这里只放
 #: 成本 / 效率 / 人工介入的度量值。
 FOUR_DIM_KEYS = (
@@ -362,11 +360,6 @@ def _validate_gate(params: dict[str, Any]) -> None:
         _require(isinstance(params["pass"], bool), "pass 必须是布尔值")
     if "mode" in params:
         _require(isinstance(params["mode"], str) and params["mode"], "mode 必须是非空字符串")
-    if "judge" in params:
-        _require(
-            params["judge"] in _JUDGE_VERDICTS,
-            f"judge 必须是 {'/'.join(_JUDGE_VERDICTS)}（judge 没有 PASS，I3）",
-        )
     for key in ("rules_present", "rules_absent"):
         if key in params:
             value = params[key]
@@ -420,7 +413,7 @@ _KIND_SPECS: dict[str, _KindSpec] = {
     ),
     "gate_checked": _KindSpec(
         frozenset(),
-        frozenset({"pass", "mode", "judge", "rules_present", "rules_absent"}),
+        frozenset({"pass", "mode", "rules_present", "rules_absent"}),
         _validate_gate,
     ),
     "step_started_max": _KindSpec(frozenset({"step_id", "max"}), frozenset(), _validate_step_started_max),
@@ -643,12 +636,9 @@ def _check_gate_checked(ctx: _Attempt, check: CheckDef) -> CheckResult:
         return _result(check, False, None)
     payload = gates[-1].payload
     violation_ids = [str(v.get("rule_id")) for v in payload.get("violations") or []]
-    #: judge 记录缺席按 none 处理（D-021：none = 没配 judge——与"调不通"可区分）。
-    judge_verdict = (payload.get("judge") or {}).get("verdict") or "none"
     observed = {
         "pass": payload.get("pass"),
         "mode": payload.get("mode"),
-        "judge": judge_verdict,
         "violations": violation_ids,
     }
     params = check.params
@@ -657,8 +647,6 @@ def _check_gate_checked(ctx: _Attempt, check: CheckDef) -> CheckResult:
         violations.append("pass")
     if "mode" in params and observed["mode"] != params["mode"]:
         violations.append("mode")
-    if "judge" in params and observed["judge"] != params["judge"]:
-        violations.append("judge")
     for rule_id in params.get("rules_present", ()):
         if rule_id not in violation_ids:
             violations.append(f"rules_present:{rule_id}")

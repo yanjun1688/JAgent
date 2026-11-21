@@ -124,16 +124,8 @@ def test_tampered_history_is_rejected_on_read(harness) -> None:
 def test_replay_uses_no_model(tmp_path) -> None:
     from jagent.agent.model import CountingModel, ScriptedModel
 
-    class _Judge:
-        """可返回 REJECT 的 judge 替身；重放测试里 judge 不该被调用。"""
-
-        model = "fake-judge"
-
-        def judge(self, request):
-            return None
-
     model = CountingModel(ScriptedModel([]))
-    app = build_app(tmp_path / "replay", options=BuildOptions(model=model, judge=_Judge()))
+    app = build_app(tmp_path / "replay", options=BuildOptions(model=model))
     try:
         assert model.calls == 0
         app.reload()

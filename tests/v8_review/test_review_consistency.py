@@ -155,6 +155,26 @@ def test_a_failed_run_described_as_success_is_not_grounded() -> None:
     )
 
 
+def test_equivalent_number_form_is_cited_to_its_own_step() -> None:
+    """事实 0.032 / 正文 3.2%：同一数值只该指回它所在的那步，不许全量兜底。"""
+    run = RunState(run_id="r", kind="execute", status="completed")
+    run.steps["s1"] = StepState(
+        id="s1", status="passed", evidence_seqs=[5], observations={"data": "0.032"}
+    )
+    run.steps["s2"] = StepState(
+        id="s2", status="passed", evidence_seqs=[6], observations={"data": "无相关数据"}
+    )
+    result = Result(run_id="r", verdict=RunVerdict.COMPLETED, summary="模板摘要")
+
+    class Summarizer:
+        def summarize(self, facts):
+            return "关键数据 3.2%。"
+
+    delivery = build_run_delivery(run, result, summarizer=Summarizer())
+    assert delivery.regime is Regime.GROUNDED
+    assert delivery.grounds == (5,), "等价写法没匹配上，退回了全量证据兜底"
+
+
 # --------------------------------------------------------------------------- #
 # RVW-40 classify.py 死代码（已转正，见下方）
 # --------------------------------------------------------------------------- #
@@ -200,18 +220,12 @@ def test_import_failure_of_planner_is_reported(tmp_path: Path, monkeypatch) -> N
         def complete(self, **kwargs):
             return ModelReply(text="ok")
 
-    class FakeJudge:
-        model = "fake"
-
-        def judge(self, request):
-            return None
-
     app = None
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always")
         monkeypatch.setattr(builtins, "__import__", failing_import)
         try:
-            app = build_app(root, options=BuildOptions(model=FakeModel(), judge=FakeJudge()))
+            app = build_app(root, options=BuildOptions(model=FakeModel()))
         finally:
             if app is not None:
                 app.close()

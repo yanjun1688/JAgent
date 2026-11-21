@@ -13,7 +13,6 @@ from pathlib import Path
 import pytest
 
 from jagent.contracts import Budget
-from jagent.harness.judge import JudgeVerdict
 from jagent.ports import NoModel
 from jagent.wiring import build_app
 from jagent.app.session import PATH_SLOT
@@ -26,24 +25,6 @@ POOL = {
     "risk_profile": "均衡",
     "capital": "10万以内",
 }
-
-
-class FakeJudge:
-    """可返回 REJECT 的 T2 替身（C1 硬约束：不许用永远 UNDECIDABLE 的桩）。
-
-    默认 ``None``（没有意见）只用于**不会走到 advice 闸门**的用例；
-    真正过闸的用例显式选择结论。
-    """
-
-    model = "fake-judge"
-
-    def __init__(self, outcome: JudgeVerdict | None = None) -> None:
-        self.outcome = outcome
-        self.calls: list[object] = []
-
-    def judge(self, request: object) -> JudgeVerdict | None:
-        self.calls.append(request)
-        return self.outcome
 
 
 class DispatchModel:
@@ -104,8 +85,7 @@ def root(tmp_path: Path) -> Path:
 def test_llm_planner_end_to_end_completes(root):
     model = DispatchModel(router=ROUTER_EXECUTE, planner=PLANNER_READ)
     app = build_app(
-        root, options=BuildOptions(model=model, judge=FakeJudge(),
-        budget=Budget(auto_approve_tools=("shell.exec",))),
+        root, options=BuildOptions(model=model, budget=Budget(auto_approve_tools=("shell.exec",))),
     )
     out = run_turn(app, "读一下 doc.md")
     assert out.result is not None
@@ -134,34 +114,13 @@ PLANNER_ADVICE = (
 def test_llm_planner_advice_mode_delivers_gated_advice(root):
     # 建议由 planner 的 advice 草稿产出，过 AdviceGate 后投递（建议没有第二套生产路径）。
     model = DispatchModel(router=ROUTER_ADVISE, planner=PLANNER_ADVICE)
-    # 过闸的建议用例：judge 必须存在；这里显式选 UNDECIDABLE（放行但标记），
-    # 真正的 REJECT 路径由 test_llm_advice_judge_reject_falls_back 覆盖。
-    app = build_app(root, options=BuildOptions(model=model, judge=FakeJudge(JudgeVerdict.UNDECIDABLE)))
+    app = build_app(root, options=BuildOptions(model=model))
     out = run_turn(app, "这支股票值得买吗", max_turns=8)
     assert out.status == "answered"
     delivered = [e for e in app.store.read() if e.type.value == "advice.delivered"]
     assert delivered and delivered[-1].payload["mode"] == "gated"
     assert model.calls.count("planner") == 1
     app.close()
-
-
-def test_llm_advice_judge_reject_falls_back(root):
-    """C1 硬约束：迁移后的 build_app 测试必须真的走一次 judge REJECT 路径。"""
-    judge = FakeJudge(JudgeVerdict.REJECT)
-    model = DispatchModel(router=ROUTER_ADVISE, planner=PLANNER_ADVICE)
-    app = build_app(root, options=BuildOptions(model=model, judge=judge))
-    out = run_turn(app, "这支股票值得买吗", max_turns=8)
-    try:
-        assert out.status == "answered"
-        assert judge.calls, "judge 必须被调用过"
-        delivered = [e for e in app.store.read() if e.type.value == "advice.delivered"][-1]
-        assert delivered.payload["mode"] == "fallback"
-        assert delivered.payload["fallback"] == {"bool": True, "reason": "policy_reject"}
-        checked = [e for e in app.store.read() if e.type.value == "gate.checked"][-1]
-        assert checked.payload["judge"]["verdict"] == "reject"
-        assert any(v["code"] == "policy_reject" for v in checked.payload["violations"])
-    finally:
-        app.close()
 
 
 class OnceClarifyModel:
@@ -202,8 +161,7 @@ def test_llm_planner_clarify_mode_asks_model_questions(root):
         steps=PLANNER_READ,
     )
     app = build_app(
-        root, options=BuildOptions(model=model, judge=FakeJudge(),
-        budget=Budget(auto_approve_tools=("shell.exec",))),
+        root, options=BuildOptions(model=model, budget=Budget(auto_approve_tools=("shell.exec",))),
     )
     out = app.session.handle_turn("帮我看下那个文件")
     assert out.status == "needs_input"
@@ -223,7 +181,7 @@ def test_llm_planner_clarify_mode_asks_model_questions(root):
 def test_llm_planner_reply_mode_answers_without_run(root):
     # 闲聊走 reply 模式：不建 run、不做计划，直接回答。
     model = DispatchModel(router=ROUTER_EXECUTE, planner='{"mode":"reply","text":"你好，我是 JAgent。"}')
-    app = build_app(root, options=BuildOptions(model=model, judge=FakeJudge()))
+    app = build_app(root, options=BuildOptions(model=model))
     out = app.session.handle_turn("你好")
     assert out.status == "answered"
     assert out.result is None
@@ -240,7 +198,7 @@ def test_llm_planner_reply_mode_directive_is_blocked(root):
         router=ROUTER_EXECUTE,
         planner='{"mode":"reply","text":"建议你买入这只股票，稳赚。"}',
     )
-    app = build_app(root, options=BuildOptions(model=model, judge=FakeJudge()))
+    app = build_app(root, options=BuildOptions(model=model))
     out = app.session.handle_turn("你好")
     assert out.status == "answered"
     delivered = [e for e in app.store.read() if e.type.value == "advice.delivered"]
@@ -253,7 +211,7 @@ def test_bad_planner_output_gives_human_message_not_crash(root):
         router=ROUTER_EXECUTE,
         planner='{"steps":[]}',   # 空计划，必被拒
     )
-    app = build_app(root, options=BuildOptions(model=model, judge=FakeJudge()))
+    app = build_app(root, options=BuildOptions(model=model))
     out = run_turn(app, "读一下 doc.md")
     assert out.status == "answered"
     assert out.result is None                    # 没建 run
@@ -285,7 +243,7 @@ def test_model_quota_failure_degrades_to_honest_message(root):
         def complete(self, *, system: str = "", prompt: str = "", temperature: float = 0.0):
             raise ModelCallFailed('model endpoint returned an error (HTTP 403): insufficient_quota')
 
-    app = build_app(root, options=BuildOptions(model=QuotaModel(), judge=FakeJudge()))
+    app = build_app(root, options=BuildOptions(model=QuotaModel()))
     out = app.session.handle_turn("读一下 doc.md")
     assert out.status == "answered"
     assert "模型" in out.text and "稍后再试" in out.text
@@ -309,7 +267,7 @@ def test_llm_planner_rejects_undeclared_observation(root):
             '"verify":{"expr":"len(entries) > 0","needs":["entries"]}}]}'
         ),
     )
-    app = build_app(root, options=BuildOptions(model=model, judge=FakeJudge()))
+    app = build_app(root, options=BuildOptions(model=model))
     out = run_turn(app, "读一下 doc.md")
     assert out.result is None
     assert not [e for e in app.store.read() if e.type.value == "plan.frozen"]

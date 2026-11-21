@@ -26,7 +26,7 @@ from jagent.contracts import (
 from jagent.wiring import build_app
 from tests.support import DraftPlanner, FixedRouter
 
-from .support import FakeJudge, FakePropose, write_doc
+from .support import FakePropose, write_doc
 
 
 def _read() -> Step:
@@ -47,8 +47,7 @@ def test_reply_summary_keeps_run_verdict(tmp_path) -> None:
     app = build_app(
         tmp_path,
         options=BuildOptions(planner=planner,
-        router=FixedRouter(IntentType.EXECUTE),
-        judge=FakeJudge()),
+        router=FixedRouter(IntentType.EXECUTE)),
     )
     write_doc(app)
     try:
@@ -75,8 +74,7 @@ def test_e19_compose_keeps_run_verdict(tmp_path) -> None:
         tmp_path,
         options=BuildOptions(planner=DraftPlanner([plan]),
         router=FixedRouter(IntentType.GATHER),
-        propose=FakePropose(advice),
-        judge=FakeJudge()),
+        propose=FakePropose(advice)),
     )
     write_doc(app)
     try:

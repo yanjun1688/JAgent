@@ -142,6 +142,47 @@ def _failed(expr: str, reason: str) -> VerifyOutcome:
     )
 
 
+#: 弱断言探测器用的扰动值（草案 v0.2 / D-050）。覆盖字符串/数字/布尔/空值各型。
+#: 原理：一个真正有判别力的断言，改动它引用的观测值后**必然能变假**；
+#: 若把所有可改名逐一扰动成各型值都无法让它变假，它就是恒真剧场，否决。
+_PROBE_VALUES: tuple[Any, ...] = ("", "__jagent_weak_probe__", 0, 1, -1, None, False, True, (), [])
+
+
+def _probe_eval(code: Any, observations: dict[str, Any], funcs: dict[str, Callable[..., Any]]) -> bool | None:
+    """对一组观测求值；类型不合（如 len(0)）返回 None（既不判真也不判假）。"""
+    try:
+        return bool(eval(code, {"__builtins__": {}}, {**observations, **funcs}))  # noqa: S307
+    except Exception:  # noqa: BLE001 - 扰动值类型不合属预期，非断言失败
+        return None
+
+
+def _is_weak_assertion(tree: ast.Expression, observations: dict[str, Any]) -> bool:
+    """断言是否对所有观测取值都恒真（无判别力）。纯函数，不改传入对象。
+
+    ``tree`` 是 ``ast.parse(expr, mode="eval")`` 的产物（``ast.Expression``）——
+    注解收窄到这个类型才能过 ``compile`` 的重载（mypy：裸 ``ast.AST`` 不在
+    ``compile`` 的 source 联合类型里）。
+    """
+    names = {node.id for node in ast.walk(tree) if isinstance(node, ast.Name) and node.id not in _ALLOWED_FUNCS}
+    if not names:
+        # 不含任何观测名的表达式是常量（1 == 1 / abs(0) >= 0），必为弱断言。
+        return True
+    code = compile(tree, "<verify-weak-probe>", "eval")
+    evaluated = 0
+    for name in names:
+        for value in _PROBE_VALUES:
+            trial = dict(observations)
+            trial[name] = value
+            result = _probe_eval(code, trial, _ALLOWED_FUNCS)
+            if result is None:
+                continue
+            evaluated += 1
+            if not result:
+                return False  # 存在让它变假的取值 → 有判别力 → 不是弱断言
+    # 没有任何有效求值时不能断定恒真（fail-safe：拿不准不否决）。
+    return evaluated > 0
+
+
 class Verifier:
     """纯函数式：只读 `StepOutcome.observations`，不写事件、不调工具。"""
 
@@ -156,6 +197,17 @@ class Verifier:
 
         expr = step.verify.expr
         observations = dict(outcome.observations or {})
+
+        # 完成对账否决（草案 v0.2 / D-050）：读回内容与 step.args 不符时，
+        # 即使工具自报 ok、断言也为真，这一步不得判 pass。
+        if observations.get("completion_matched") is False:
+            return VerifyOutcome(
+                passed=False,
+                checks=(
+                    {"expr": "completion_matched", "passed": False, "detail": "read-back did not match step.args"},
+                ),
+                reason="completion_mismatch: read-back differs from step.args",
+            )
 
         try:
             tree = ast.parse(expr, mode="eval")
@@ -189,6 +241,13 @@ class Verifier:
 
         passed = bool(value)
         check = {"expr": expr, "passed": passed, "detail": f"{expr} -> {_short(value)}"}
+        if passed and _is_weak_assertion(tree, observations):
+            # Sensor 真的会失败：恒真断言不得把 run 判成完成（草案 v0.2 / D-050）。
+            return VerifyOutcome(
+                passed=False,
+                checks=({"expr": expr, "passed": False, "detail": "tautology / no discriminating power"},),
+                reason="weak_assertion: tautology or no discriminating power",
+            )
         if passed:
             return VerifyOutcome(passed=True, checks=(check,), reason="")
         return VerifyOutcome(

@@ -14,18 +14,8 @@ import inspect
 from pathlib import Path
 
 from jagent.agent.llm_planner import LLMPlanner
-from jagent.harness.judge import JudgeVerdict
 from jagent.ports import ModelReply
 from jagent.wiring import build_app
-
-
-class _Judge:
-    """可返回 REJECT 的 judge 替身；本文件不跑建议路径，默认没有意见。"""
-
-    model = "fake-judge"
-
-    def judge(self, request: object) -> JudgeVerdict | None:
-        return None
 
 
 class _Model:
@@ -43,7 +33,7 @@ def test_llm_planner_has_no_max_attempts_parameter() -> None:
 
 
 def test_wiring_builds_llm_planner_without_max_attempts(tmp_path: Path) -> None:
-    app = build_app(tmp_path, options=BuildOptions(model=_Model(), judge=_Judge()))
+    app = build_app(tmp_path, options=BuildOptions(model=_Model()))
     try:
         assert isinstance(app.session.planner, LLMPlanner)
     finally:

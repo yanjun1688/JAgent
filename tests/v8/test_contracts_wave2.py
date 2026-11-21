@@ -17,7 +17,6 @@ from jagent.contracts import (
     Fallback,
     GateVerdict,
     IntentType,
-    JudgeRecord,
     Plan,
     Step,
     Verify,
@@ -153,13 +152,11 @@ def test_gate_verdict_three_positional_arguments_still_work() -> None:
     assert verdict.partial is False
     assert verdict.fallback is None
     assert verdict.citations == ()
-    assert verdict.judge is None
 
 
 def test_gate_verdict_extended_fields_hold_their_values() -> None:
     citation = Citation(step_id="s1", field="data.pe", label="行情", seq=7)
     fallback = Fallback(reason="advice.no_citation", detail="refs 为空")
-    judge = JudgeRecord(verdict="UNDECIDABLE", reason="证据不足", model="judge-1")
 
     verdict = GateVerdict(
         "advice",
@@ -169,14 +166,12 @@ def test_gate_verdict_extended_fields_hold_their_values() -> None:
         partial=True,
         fallback=fallback,
         citations=(citation,),
-        judge=judge,
     )
 
     assert verdict.mode == "insufficient_evidence"
     assert verdict.partial is True
     assert verdict.fallback == fallback
     assert verdict.citations == (citation,)
-    assert verdict.judge == judge
 
 
 def test_advice_refs_default_and_round_trip() -> None:

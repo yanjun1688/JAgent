@@ -64,18 +64,11 @@ class _Model:
         return ModelReply(text='{"type":"execute","confidence":0.92,"reason":"读行情文件"}')
 
 
-class _Judge:
-    model = "stub-judge"
-
-    def judge(self, request: object) -> None:
-        return None
-
-
 def _plan_app(tmp_path, model: _Model):
     (tmp_path / "ws").mkdir(parents=True, exist_ok=True)
     (tmp_path / "ws" / "quote.txt").write_text(f"last_price={PRICE}\n", encoding="utf-8")
     return build_app(
-        tmp_path, options=BuildOptions(model=model, judge=_Judge(), budget=Budget(auto_approve_tools=("shell.exec",)))
+        tmp_path, options=BuildOptions(model=model, budget=Budget(auto_approve_tools=("shell.exec",)))
     )
 
 

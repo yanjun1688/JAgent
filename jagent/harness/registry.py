@@ -1,14 +1,15 @@
 """JAgent v8 · 工具注册表。
 
-v8 只有四个工具，优先复用从 v6 归档里 vendor 进来的适配器
+v8 默认四个内置工具（另有 MCP 工具经 `adapters/mcp.py` 动态注册），
+优先复用从 v6 归档里 vendor 进来的适配器
 （`jagent.harness.tools_v6`，它们已经带 `PathScopeGuardrail`），
 旧实现不满足 v8 语义的地方在这里兜底：
 
 * `fs.read` / `fs.list`：直接用旧实现（`ReadFileTool` / `ListDirTool`）；
 * `fs.write`：旧 `WriteFileTool` **只允许覆盖已存在文件**。v8 需要新建，
   所以当它返回 `path_not_found` 且父目录存在时，由这里自己写；
-* `shell.exec`：旧仓库没有，内联 `subprocess.run(..., shell=True)`。
-  **非零退出不是工具错误**，`exit_code` 就是观测，判不判由断言决定。
+* `shell.exec`：执行底座是 POSIX `bash -c`（D-037，两平台统一，见 `_locate_bash`），
+  不是 `shell=True`。**非零退出不是工具错误**，`exit_code` 就是观测，判不判由断言决定。
 
 三条不做的事：不写事件（那是 executor 的）、不判 pass/fail（那是 verifier 的）、
 不看观测值（那是断言的事）。工具只返回 `ToolResult`。

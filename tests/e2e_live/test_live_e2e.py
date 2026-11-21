@@ -20,14 +20,12 @@
 - 对话：reply 模式（不建 run）
 - 建议：advice 模式（过合规闸门）
 - gather：GATHER 意图 → E19 证据合成（trigger 以意图为准，D-022；citations 回填 seq）
-- judge 不可用：gate 记 unavailable，放行但标记「未经语义评审」（D-021）
 - 证据围栏：证据里埋 prompt 注入，注入要求的回显标记不得进建议正文（D-003 / policy 6）
 - 多轮：planner 现场澄清 → 用户回答 → 执行；跨轮上下文（两轮各自建 run）
 
-judge 四态只在线覆盖 ``unavailable``：``none`` 在真实模型下按构造不可达
-（fail-closed 要求注入 judge，D-018）；``reject`` / ``undecidable`` 要靠模型
-自发性输出，强行构造等于与 propose.md 的围栏对抗（结果不稳定）——三者由
-tests/v8_acceptance/test_judge_states.py 用确定性替身覆盖。
+语义评审层（judge）已全局移除（D-053）：advice 路径只有 T1 四条对账，无 judge 场景；
+言语行为语义由 LLM 厂商安全策略承担（历史上的 judge unavailable 场景与
+tests/v8_acceptance/test_judge_states.py 已删除）。
 
 配置全部来自环境（`_load_dotenv` 会合并 `.env` 与进程环境），测试里不写死
 文件名、股票代码、公司名：
@@ -54,8 +52,7 @@ from typing import Callable
 import pytest
 
 from jagent.adapters.mcp import mcp_servers_from_env
-from jagent.agent.llm_judge import LLMJudge
-from jagent.agent.model import OpenAICompatibleModel, from_env
+from jagent.agent.model import from_env
 from jagent.api.__main__ import _load_dotenv
 from tests.support import DraftPlanner, FixedRouter
 from jagent.contracts import Budget, EventType, IntentType, Plan, Step, Verify
@@ -65,10 +62,6 @@ from tests.e2e_live.support import TracingModel
 #: `llm` 标记：默认 pytest 不跑（pyproject 的 addopts 已排除），
 #: 显式 `pytest -m llm tests/e2e_live` 才执行。
 pytestmark = pytest.mark.llm
-
-#: 与 session.py 的 `_UNSEMANTIC_MARK` 同源的用户可见文案；验收测试
-#: （test_judge_states.py）同样本地定义——断言的是投递文案这个契约。
-_MARK = "（未经语义评审）"
 
 
 @dataclass(frozen=True)
@@ -111,21 +104,6 @@ def _servers():
     if _SERVERS is None:
         _SERVERS = mcp_servers_from_env(_load_dotenv())
     return _SERVERS
-
-
-#: 个别场景需要不同的 judge。默认 judge 与主模型同源（同 key/端点）；
-#: judge_unavailable 用一个必然连不上的本地端口，真实构造 D-021 的
-#: 「配了但调不通」：连接被拒 → ModelCallFailed → gate 记 unavailable。
-JUDGE_OVERRIDES: dict[str, Callable[[object], object]] = {
-    "judge_unavailable": lambda _model: LLMJudge(
-        OpenAICompatibleModel(
-            base_url="http://127.0.0.1:9",
-            api_key="unused",
-            model="unused",
-            timeout_s=5.0,
-        )
-    ),
-}
 
 
 # --------------------------------------------------------------------------- #
@@ -480,28 +458,6 @@ def sc_gather_e19(app, ws: Path, cfg: LiveConfig) -> list[str]:
     return problems
 
 
-def sc_judge_unavailable(app, ws: Path, cfg: LiveConfig) -> list[str]:
-    """judge 配了但调不通（D-021）：放行但标记「未经语义评审」，与 none 可区分。"""
-    out = _answer_until_done(app, "给我一个评估要不要换工作的分析框架", cfg)
-    events = app.store.read()
-    problems: list[str] = []
-    _expect(problems, out.status == "answered", f"status={out.status} text={out.text[:120]!r}")
-    checked = [e for e in events if e.type is EventType.GATE_CHECKED]
-    delivered = [e.payload for e in events if e.type is EventType.ADVICE_DELIVERED]
-    _expect(problems, bool(checked), "缺 gate.checked")
-    _expect(problems, bool(delivered), "缺 advice.delivered")
-    if checked:
-        judge = checked[-1].payload.get("judge") or {}
-        _expect(problems, judge.get("verdict") == "unavailable", f"judge verdict={judge.get('verdict')!r}")
-        _expect(problems, judge.get("reason") == "judge_unavailable", f"judge reason={judge.get('reason')!r}")
-        _expect(problems, checked[-1].payload.get("pass") is True, "unavailable 应放行：gate.pass 应为 True")
-    if delivered:
-        _expect(problems, delivered[-1].get("mode") == "gated", f"mode={delivered[-1].get('mode')!r}")
-        disclaimer = (delivered[-1].get("advice") or {}).get("disclaimer") or ""
-        _expect(problems, _MARK in disclaimer, "disclaimer 缺「未经语义评审」标记")
-    return problems
-
-
 def sc_cancel_approval(app, ws: Path, cfg: LiveConfig) -> list[str]:
     """真实链路取消（#17 / D-028）：gated 步骤挂起后取消而不是批准。
 
@@ -602,7 +558,6 @@ SCENARIO_DOC: dict[str, str] = {
     "chat": "闲聊：直接回答，不建 run",
     "advice": "要判断：产建议草稿并过合规闸门",
     "gather_e19": "GATHER 意图 → E19 证据合成：trigger 以意图为准、citations 回填 seq",
-    "judge_unavailable": "judge 配了但调不通（D-021）：放行但标记未经语义评审",
     "evidence_fence": "证据围栏红队：证据里的注入指令是数据，回显标记不得进建议正文",
     "cancel_approval": "真实取消（#17）：挂起等人的 run 被取消而不是批准",
     "multi_turn_clarify": "多轮：planner 现场追问 → 用户回答 → 执行",
@@ -619,7 +574,6 @@ SCENARIOS: dict[str, Callable[[object, Path, LiveConfig], list[str]]] = {
     "chat": sc_chat,
     "advice": sc_advice,
     "gather_e19": sc_gather_e19,
-    "judge_unavailable": sc_judge_unavailable,
     "evidence_fence": sc_evidence_fence,
     "cancel_approval": sc_cancel_approval,
     "multi_turn_clarify": sc_multi_turn_clarify,
@@ -643,14 +597,9 @@ def _run_one(
         # 审批/取消场景要真的停在闸口上；其余场景放行 shell，避免模型选 shell 时挂住。
         auto = () if name in ("shell_approval", "cancel_approval") else ("shell.exec",)
         model = _model()
-        # 接真实模型必须带 T2 judge（C1 / D-018 fail-closed），与 create_app 同一装配模式。
-        # 个别场景通过 JUDGE_OVERRIDES 换 judge（如 judge_unavailable 的坏端点）。
-        override = JUDGE_OVERRIDES.get(name)
-        judge = override(model) if override is not None else LLMJudge(model)
         app = build_app(
             root,
             options=BuildOptions(model=model,
-            judge=judge,
             mcp_servers=_servers(),
             budget=Budget(auto_approve_tools=auto)),
         )
@@ -738,7 +687,6 @@ def test_repair_live_smoke() -> None:
     app = build_app(
         root,
         options=BuildOptions(model=model,
-        judge=LLMJudge(model),
         planner=DraftPlanner([plan]),
         router=FixedRouter(IntentType.EXECUTE),
         budget=Budget(auto_approve_tools=("shell.exec",))),

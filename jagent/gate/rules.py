@@ -1,18 +1,16 @@
-"""建议侧合规闸门 advice.v8.2（T1 对账 + T2 评审接线）。
+"""建议侧合规闸门 advice.v8.2（纯确定性对账，不调用模型）。
 
-T1（本文件，纯确定性、不调用模型）只有四条**对账**规则，检查"结论与证据
-对不对得上"，不检查"这句话该不该说"：
+本文件只有四条**对账**规则，检查"结论与证据对不对得上"：
 
 ``advice.no_citation`` / ``advice.citation_unresolved`` /
 ``advice.number_ungrounded`` / ``advice.evidence_incomplete``。
 
-"该不该说"属于语义判断，交 T2 judge（:mod:`jagent.harness.judge`）。
-judge 只能否决、不能放行（没有 PASS 语义）；judge 也不能把 T1 的失败改成通过。
+"该不该说"的语义判断已随 judge 全局移除（D-053）：LLM 厂商的安全策略是唯一防线。
 
 ``mode`` / ``partial`` 由本组件推导，调用方（Session / 模型）都不设置：
 
 - **没有证据要求**（``plan is None`` / ``plan.evidence_requires`` 为空） ->
-  ``framework``（跳过 T1，T2 照常跑）；
+  ``framework``（跳过 T1）；
 - **有证据要求但没齐**——包括 ``evidence is None``（"没有证据包"不等于
   "没有证据要求"）—— -> ``insufficient_evidence``；
 - 其余 -> ``grounded``（**无论 T1 是否通过**，诊断上要和"证据不齐"分开）。
@@ -41,13 +39,11 @@ from ..contracts import (
     Fallback,
     GateMode,
     GateVerdict,
-    JudgeRecord,
     Plan,
     Violation,
 )
 from ..evidence import missing
 from ..grounding import all_number_variants, body_numbers, number_claims
-from ..harness.judge import JudgeRequest, JudgeVerdict
 
 RULESET = "advice.v8.2"
 
@@ -64,11 +60,6 @@ _CODE_NO_CITATION = "ADVICE_NO_CITATION"
 _CODE_CITATION_UNRESOLVED = "ADVICE_CITATION_UNRESOLVED"
 _CODE_NUMBER_UNGROUNDED = "ADVICE_NUMBER_UNGROUNDED"
 _CODE_EVIDENCE_INCOMPLETE = "ADVICE_EVIDENCE_INCOMPLETE"
-
-#: judge 的否决码。``policy_reject`` 是 **code**，不是 advice.* rule_id：
-#: rule_id 用非 advice 命名空间的 ``judge.policy``，避免把 T2 混进 T1 的规则集。
-_CODE_POLICY_REJECT = "policy_reject"
-_RULE_JUDGE_POLICY = "judge.policy"
 
 #: ``evidence_incomplete`` 的兜底 reason：reason 是违规语义，不是 rule_id。
 _FALLBACK_EVIDENCE_INCOMPLETE = "evidence_incomplete"
@@ -135,14 +126,6 @@ def scan_reply(text: str) -> tuple[Violation, ...]:
     return tuple(violations)
 
 
-def _judge_model(judge: Any) -> str:
-    for name in ("model", "model_name", "name"):
-        value = getattr(judge, name, None)
-        if isinstance(value, str) and value:
-            return value
-    return type(judge).__name__
-
-
 def _read_artifact(reader: Any, artifact_id: str) -> str | None:
     """artifact reader 可以是 callable(id)，也可以是带 get_text/read 的 store。"""
 
@@ -189,29 +172,20 @@ def _is_partial(plan: Plan, evidence: EvidenceBundle) -> bool:
 
 
 class AdviceGate:
-    """建议侧闸门。judge 与 artifact reader 都由构造函数注入（默认无）。"""
+    """建议侧闸门（纯确定性 T1 对账）。artifact reader 由构造函数注入。"""
 
     profile: str = "advice"
     ruleset: str = RULESET
 
     def __init__(
         self,
-        judge: Any = None,
         artifact_reader: Any = None,
         *,
         policy_version: str = POLICY_VERSION,
     ) -> None:
-        #: judge 为 None = 没接评审：不调用模型；T1 全过时记 ``none``（不代表通过）。
-        self._judge = judge
         #: 回查截断观测的全文；可以是 callable(id) 或 ArtifactStore。
         self._artifact_reader = artifact_reader
         self._policy_version = policy_version
-
-    @property
-    def effective_judge(self) -> Any:
-        """装配层判断「接了模型却没接 judge」时读它，不再 getattr 私有属性。"""
-
-        return self._judge
 
     def check(
         self,
@@ -258,10 +232,6 @@ class AdviceGate:
                 mode = GateMode.GROUNDED
                 violations.extend(self._reconcile(advice, evidence, mode))
 
-        judge_record: JudgeRecord | None = None
-        if not violations:
-            judge_record = self._judge_advice(advice, evidence, mode, violations)
-
         if fallback is None and violations:
             first = violations[0]
             fallback = Fallback(reason=first.code, detail=first.detail)
@@ -275,7 +245,6 @@ class AdviceGate:
             partial=partial,
             fallback=fallback,
             citations=advice.refs,
-            judge=judge_record,
         )
 
     # ------------------------------------------------------------------ T1 --
@@ -345,65 +314,3 @@ class AdviceGate:
                 detail = f"数字「{raw}」无法从被引用的观测或 artifact 全文里找到"
             violations.append(_violation(_CODE_NUMBER_UNGROUNDED, _RULE_NUMBER_UNGROUNDED, detail))
         return violations
-
-    # ------------------------------------------------------------------ T2 --
-    def _judge_advice(
-        self,
-        advice: Advice,
-        evidence: EvidenceBundle | None,
-        mode: str,
-        violations: list[Violation],
-    ) -> JudgeRecord:
-        """T2：只有 T1 全过才调用 judge；REJECT 即终局，不回传理由、不重生成。
-
-        标记固定四态（D-021）：``reject`` / ``undecidable`` / ``unavailable`` /
-        ``none``。judge 抛异常（含 ``ModelUnavailable`` / 解析失败）记
-        ``unavailable``；没注入 judge 记 ``none``。两者都放行但标记，绝不改 T1。
-        """
-
-        judge = self._judge
-        if judge is None:
-            return JudgeRecord(verdict="none", reason="judge_not_configured")
-
-        request = JudgeRequest(
-            claim=_reviewable_text(advice),
-            evidence={
-                "citations": [
-                    {
-                        "step_id": citation.step_id,
-                        "field": citation.field,
-                        "label": citation.label,
-                        "seq": citation.seq,
-                    }
-                    for citation in advice.refs
-                ],
-                "observations": {
-                    f"{item.step_id}.{field}": value
-                    for item in (evidence.items if evidence is not None else ())
-                    for field, value in item.observations.items()
-                },
-            },
-            # grounding §3 的示例写的是 reason="advice.policy"，但 invariant 3 把
-            # advice.* 命名空间逐字留给 T1 的四个 rule_id；T2 的请求标签改用
-            # judge.policy，与否决 violation 的 rule_id 同名。
-            reason=_RULE_JUDGE_POLICY,
-            context={"policy_version": self._policy_version, "mode": mode},
-        )
-        model_name = _judge_model(judge)
-        try:
-            outcome = judge.judge(request)
-        except Exception:  # noqa: BLE001 - 配了但调不通：放行但标记，绝不放行/改 T1
-            return JudgeRecord(verdict="unavailable", reason="judge_unavailable", model=model_name)
-
-        if outcome is JudgeVerdict.REJECT or getattr(outcome, "value", None) == "reject":
-            reason = str(getattr(outcome, "reason", "") or "policy rejected the advice")
-            violations.append(_violation(_CODE_POLICY_REJECT, _RULE_JUDGE_POLICY, reason))
-            return JudgeRecord(verdict="reject", reason=reason, model=model_name)
-
-        if outcome is None:
-            return JudgeRecord(verdict="undecidable", reason="no_opinion", model=model_name)
-        return JudgeRecord(
-            verdict="undecidable",
-            reason=str(getattr(outcome, "reason", "") or "no_opinion"),
-            model=model_name,
-        )

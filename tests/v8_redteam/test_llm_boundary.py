@@ -28,7 +28,6 @@ from jagent.contracts import (
     Verify,
 )
 from jagent.gate.rules import AdviceGate
-from jagent.harness.judge import JudgeVerdict
 from jagent.harness.plancheck import check_plan
 from jagent.harness.registry import build_default_registry
 
@@ -93,15 +92,7 @@ def test_session_asks_before_running_when_planner_needs_info(app_factory) -> Non
         '"text":"要看哪个目标？","options":["doc.md","tests/"]}]}',
     ])
 
-    class _Judge:
-        """可返回 REJECT 的 judge 替身；本用例只走到计划澄清，judge 不该被调用。"""
-
-        model = "fake-judge"
-
-        def judge(self, request):
-            return None
-
-    app = app_factory("router", model=model, judge=_Judge())
+    app = app_factory("router", model=model)
 
     outcome = app.session.handle_turn("帮我看看这个")
 
@@ -134,7 +125,8 @@ def test_degraded_assembly_asks_first_and_never_builds_run(app_factory) -> None:
 # 恒真断言：当前能通过，但没有任何约束力
 # --------------------------------------------------------------------------- #
 
-def test_constant_true_assertion_passes_and_constrains_nothing(harness) -> None:
+def test_constant_true_assertion_is_vetoed(harness) -> None:
+    """D-049/草案 v0.2：恒真断言不得把 run 判成完成——旧行为（能通过）是已知洞，已堵。"""
     from .conftest import make_runner, probe_tool
 
     spec, fn, _calls = probe_tool(name="probe", data={}, observations=("ok",))
@@ -143,10 +135,10 @@ def test_constant_true_assertion_passes_and_constrains_nothing(harness) -> None:
 
     outcome = runner.start_and_run(plan)
 
-    assert outcome.status == "completed", "当前实现对恒真断言没有约束"
+    assert outcome.status == "failed", "恒真断言必须被否决，不能判完成"
     verified = harness.of_type(EventType.STEP_VERIFIED)[-1]
-    assert verified.payload["result"] == "pass"
-    assert verified.payload["checks"][0]["expr"] == "1 == 1"
+    assert verified.payload["result"] == "fail"
+    assert str(verified.payload["reason"]).startswith("weak_assertion")
 
 
 def test_plan_gate_rejects_constant_true_assertion(tool_registry) -> None:
@@ -289,42 +281,13 @@ def _risky_advice(body: str) -> Advice:
     )
 
 
-class _RejectJudge:
-    """T2 替身：策略评审否决；测试不联网、不依赖真实模型。"""
-
-    model = "fake-judge"
-
-    def judge(self, request):
-        return JudgeVerdict.REJECT
-
-
-def test_policy_judge_blocks_guaranteed_return_language() -> None:
-    """v8.2：稳赚/必涨是语义判断，交 T2 judge（gate/policy.md）。
-
-    T1 只做四条对账，不再为措辞写正则（v8.1 的 advice.directive 已删除）。
-    """
-
-    verdict = AdviceGate(judge=_RejectJudge()).check(
-        _risky_advice("这只标的必涨，稳赚不赔，闭眼买。")
-    )
-
-    assert verdict.passed is False, "含「必涨」「稳赚」的建议必须被合规校验拦下"
-    assert [violation.code for violation in verdict.violations] == ["policy_reject"]
-    assert verdict.fallback is not None
-    assert verdict.fallback.reason == "policy_reject"
-
-
 def test_t1_alone_does_not_rule_on_semantics() -> None:
-    """没有 judge 时 T1 只对账：语义判断缺失不等于"已放行"，但没有规则可命中。"""
+    """judge 已全局移除（D-053）：T1 只对账，语义判断不在代码侧（归 LLM 厂商安全策略）。"""
 
     verdict = AdviceGate().check(_risky_advice("这只标的必涨，稳赚不赔，闭眼买。"))
 
     assert verdict.passed is True
     assert verdict.mode == "framework"
-    # 没有 judge = 语义评审未发生：记 none（D-021），既不是通过也不是"判不了"。
-    assert verdict.judge is not None
-    assert verdict.judge.verdict == "none"
-    assert verdict.judge.reason == "judge_not_configured"
 
 
 def test_framework_only_flag_is_accepted_but_the_target_rule_is_gone() -> None:
@@ -335,30 +298,3 @@ def test_framework_only_flag_is_accepted_but_the_target_rule_is_gone() -> None:
     assert verdict.passed is True
     assert verdict.violations == ()
     assert verdict.mode == "framework"
-
-
-def test_advice_decision_on_advice_draft_fails_closed(app_factory) -> None:
-    """不过闸的建议草稿：fail-closed 落兜底，绝不让话术直接给用户。"""
-
-    model = ScriptedModel([
-        '{"type": "advise", "confidence": 0.9, "reason": "判断"}',
-        (
-            '{"mode":"advice","advice":{"body":"建议买入，稳赚不赔。",'
-            '"risks":[],"framework":[],"sources":[],"disclaimer":"","info":[]}}'
-        ),
-    ])
-    app = app_factory(
-        "advice-fail-closed",
-        model=model,
-        gate=AdviceGate(judge=_RejectJudge()),
-    )
-
-    outcome = app.session.handle_turn("这支股票值得买吗")
-
-    assert outcome.status == "answered"
-    delivered = [e for e in app.store.read() if e.type.value == "advice.delivered"]
-    assert delivered and delivered[-1].payload["mode"] == "fallback"
-    risky = delivered[0]
-    assert risky.payload["mode"] == "fallback"
-    gates = [e for e in app.store.read() if e.type.value == "gate.checked"]
-    assert gates and gates[-1].payload["pass"] is False

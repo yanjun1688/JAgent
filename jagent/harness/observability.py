@@ -31,9 +31,8 @@ def redact(text: str) -> str:
 class ObservationModel:
     """可观测性 S1（D-031）：带观测的 ``ModelPort`` 视图。
 
-    wiring 给每个组件（router / planner / propose / judge / repair）发一个
+    wiring 给每个组件（router / planner / propose / repair / reporter）发一个
     purpose 标签视图；调用签名与 ModelPort 完全一致，组件无感知。
-    已知边界（D-031）：``create_app`` 直连装配的 judge 不经本视图。
     """
 
     def __init__(
@@ -48,7 +47,7 @@ class ObservationModel:
         self._purpose = purpose
         self._writer = writer
         self._artifacts = artifacts
-        #: gate 的 ``_judge_model`` 按名字读模型标识——透传内层的名字。
+        #: 透传内层的模型标识（写进 model.called 的 model 字段）。
         self.name = getattr(inner, "model", None) or type(inner).__name__
 
     def complete(self, *, system: str, prompt: str, temperature: float = 0.0) -> Any:

@@ -24,9 +24,7 @@ from jagent.wiring import build_app
 from tests.support import DraftPlanner, FixedRouter
 
 from .support import (
-    FakeJudge,
     FakePropose,
-    RejectOpinion,
     advice_from_payload,
     empty_model,
     write_doc,
@@ -38,7 +36,6 @@ def _app(
     plan: Plan,
     advice: Advice,
     *,
-    judge=None,
     model=None,
     intent: IntentType = IntentType.GATHER,
 ):
@@ -48,7 +45,6 @@ def _app(
         options=BuildOptions(planner=DraftPlanner([plan]),
         router=FixedRouter(intent),
         propose=propose,
-        judge=judge or FakeJudge(),
         model=model),
     )
     write_doc(app)
@@ -93,8 +89,7 @@ def test_acceptance_07_missing_one_requirement_is_insufficient_and_falls_back(
         EvidenceReq(step_id="read", field="content"),
         EvidenceReq(step_id="read", field="digest"),
     )
-    judge = FakeJudge()
-    app, propose = _app(tmp_path, plan, advice, judge=judge)
+    app, propose = _app(tmp_path, plan, advice)
     try:
         out = app.session.handle_turn("先看文件再判断")
         events = app.store.read()
@@ -108,7 +103,6 @@ def test_acceptance_07_missing_one_requirement_is_insufficient_and_falls_back(
     assert gate.payload["pass"] is False
     assert gate.payload["fallback"] == {"bool": True, "reason": "evidence_incomplete"}
     assert any(v["rule_id"] == "advice.evidence_incomplete" for v in gate.payload["violations"])
-    assert judge.requests == [], "T1 已失败时不调用 judge（judge 不能推翻对账）"
     delivered = _delivered(events)[-1]
     assert delivered.payload["mode"] == "insufficient_evidence"
     assert delivered.payload["fallback"]["bool"] is True
@@ -160,37 +154,6 @@ def test_acceptance_13_replay_is_stable_and_uses_no_model(tmp_path) -> None:
     assert first_text == second_text == out.text
     assert payload["refs"][0]["seq"] is not None
     assert payload["refs"][0]["seq"] == checked_before[-1]["citations"][0]["seq"]
-
-
-# --------------------------------------------------------------------------- #
-# #15 judge REJECT -> 直接兜底；不重新调用 Propose；理由不进下一轮输入
-# --------------------------------------------------------------------------- #
-
-def test_acceptance_15_judge_reject_is_terminal_and_reason_never_reenters(
-    tmp_path,
-) -> None:
-    reason = "REJECT-REASON-NEVER-BACK-TO-PROPOSE"
-    advice = Advice(body="文件存在。", refs=(Citation("read", "content"),))
-    judge = FakeJudge(RejectOpinion(reason))
-    app, propose = _app(tmp_path, _read_plan(EvidenceReq("read", "content")), advice, judge=judge)
-    try:
-        app.session.handle_turn("先看文件再判断")
-        first_calls = len(propose.calls)
-        app.session.handle_turn("先看文件再判断")
-        events = app.store.read()
-    finally:
-        app.close()
-
-    assert first_calls == 1, "REJECT 之后同一 turn 不得再调用 Propose 重生成"
-    assert len(propose.calls) == 2, "第二个 turn 各自只合成一次"
-    gates = _checked(events)
-    assert gates[0].payload["judge"]["verdict"] == "reject"
-    assert gates[0].payload["judge"]["reason"] == reason
-    assert gates[0].payload["fallback"] == {"bool": True, "reason": "policy_reject"}
-    delivered = _delivered(events)
-    assert delivered[0].payload["fallback"] == {"bool": True, "reason": "policy_reject"}
-    # 理由只进 gate.checked / 审计，不进下一次 Propose 的输入。
-    assert reason not in repr(propose.calls[1])
 
 
 # --------------------------------------------------------------------------- #
@@ -364,8 +327,7 @@ def test_e19_compose_failure_does_not_fall_back_to_planner(tmp_path) -> None:
         tmp_path,
         options=BuildOptions(planner=planner,
         router=FixedRouter(IntentType.GATHER),
-        propose=propose,
-        judge=FakeJudge()),
+        propose=propose),
     )
     write_doc(app)
     try:

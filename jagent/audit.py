@@ -14,8 +14,17 @@ from collections.abc import Iterable
 from typing import Any
 
 from .contracts import Event, EventType, RunStatus, StepStatus, is_legal_transition, plan_from_dict
+from .harness.ownership import owner_session_id
 
 _REQUIRED_STATUSES = (StepStatus.PASSED, StepStatus.SKIPPED)
+
+#: 模型调用的作用域（D-052 / D-031⑤）：token 归会话级，不归单 run。
+#: 本视图在 ``model_calls``（run 归属，生产路径恒空）之外另列同会话调用。
+MODEL_CALLS_SCOPE = "session"
+
+#: 诚实作用域声明（草案 v0.2 / D-050）：一致性 ≠ 真相。本视图只核对证据链，
+#: 不声称动作符合用户请求——语义判断归人。UI/CLI 应原样呈现，不得省略。
+DISCLAIMER = "本视图只核对「声称 vs 证据链」的一致性，不代表动作符合你的请求；语义真相需由人对照原始请求裁决。"
 
 
 def run_verification(events: Iterable[Event], run_id: str) -> dict[str, Any]:  # noqa: C901 - 预存复杂度热点（架构审计 §3 P1-1 God Object），待专项重构；门禁仍拦截新增热点
@@ -24,7 +33,10 @@ def run_verification(events: Iterable[Event], run_id: str) -> dict[str, Any]:  #
     - ``claimed``：run 级事件的结论（completed / failed / cancelled + 原因）；
     - ``steps``：每步的工具、参数、观测、断言逐条结果、最终状态、尝试次数、
       是否被失效过——「完成了」的每一条证据都在这里；
-    - ``model_calls``：本次 run 的模型调用（purpose / token / 耗时）；
+    - ``model_calls``：run 归属的模型调用（RVW-36 口径，生产路径恒空——model.called
+      不带 run_id）；
+    - ``session_model_calls``：同会话全部模型调用（与 run 无关，D-031⑤ token 归会话级）；
+      作用域由 ``model_calls_scope`` 声明；
     - ``consistent`` / ``problems``：声称与证据的对账结论——completed 必须所有
       必需步骤 passed 且断言通过；failed 必须有可追溯的失败原因。
     """
@@ -32,6 +44,10 @@ def run_verification(events: Iterable[Event], run_id: str) -> dict[str, Any]:  #
     in_run = [e for e in events if e.run_id == run_id]
     if not in_run:
         return {}
+
+    # D-052：run 的归属会话只从事件事实推导（首条 RUN_STARTED.session_id）。
+    # 缺 RUN_STARTED 的 hand-seeded 视图返回 None，此时 session_model_calls 为空。
+    session_id = owner_session_id(in_run, run_id)
 
     claimed_verdict = "none"
     fail_reason = ""
@@ -56,9 +72,11 @@ def run_verification(events: Iterable[Event], run_id: str) -> dict[str, Any]:  #
     error_codes: dict[str, str | None] = {}
     checks: dict[str, list[dict[str, Any]]] = {}
     verified_result: dict[str, str] = {}
+    verified_reason: dict[str, str] = {}
     classes: dict[str, dict[str, Any]] = {}
     invalidated: list[dict[str, Any]] = []
     model_calls: list[dict[str, Any]] = []
+    session_model_calls: list[dict[str, Any]] = []
     for event in events:
         kind = event.type
         payload = event.payload
@@ -73,6 +91,7 @@ def run_verification(events: Iterable[Event], run_id: str) -> dict[str, Any]:  #
             step_id = str(payload.get("step_id") or "")
             checks[step_id] = list(payload.get("checks") or [])
             verified_result[step_id] = str(payload.get("result") or "")
+            verified_reason[step_id] = str(payload.get("reason") or "")
         elif kind is EventType.FAILURE_CLASSIFIED and event.run_id == run_id:
             step_id = str(payload.get("step_id") or "")
             classes[step_id] = {
@@ -84,6 +103,10 @@ def run_verification(events: Iterable[Event], run_id: str) -> dict[str, Any]:  #
             invalidated.append({"step_id": payload.get("step_id"), "reason": payload.get("reason")})
         elif kind is EventType.MODEL_CALLED and event.run_id == run_id:
             model_calls.append(dict(payload))
+        # 独立的 if（不是 elif）：同一调用可同时进 run 归属与会话归属两个视图。
+        # 生产路径 model.called 不带 run_id，故只进这里——router/planner/reporter 可见。
+        if kind is EventType.MODEL_CALLED and session_id is not None and event.session_id == session_id:
+            session_model_calls.append(dict(payload))
 
     plan_steps = {
         step.id: {"tool": step.tool, "args": dict(step.args or {}), "required": step.required}
@@ -108,6 +131,7 @@ def run_verification(events: Iterable[Event], run_id: str) -> dict[str, Any]:  #
             "status": status,
             "attempts": attempts.get(step_id, 0),
             "verified": verified_result.get(step_id, ""),
+            "assertion_weak": verified_reason.get(step_id, "").startswith("weak_assertion"),
             "checks": checks.get(step_id, []),
             "observations": observations.get(step_id, {}),
             "error_code": error_codes.get(step_id),
@@ -135,7 +159,10 @@ def run_verification(events: Iterable[Event], run_id: str) -> dict[str, Any]:  #
         "claimed": {"verdict": claimed_verdict, "fail_reason": fail_reason},
         "steps": steps,
         "model_calls": model_calls,
+        "session_model_calls": session_model_calls,
+        "model_calls_scope": MODEL_CALLS_SCOPE,
         "invalidations": invalidated,
         "consistent": not problems,
         "problems": problems,
+        "disclaimer": DISCLAIMER,
     }

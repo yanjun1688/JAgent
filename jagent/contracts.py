@@ -2,9 +2,10 @@
 
 只放类型，不放行为。`agent/` 与 `harness/` 都只依赖这个文件，互相不认识。
 
-设计约束（来自架构图的 15 个框 + Session）：
+设计约束（来自架构图的 16 个框 + Session）：
 - 一个 run 的产物是 Result；一次建议的产物是 Advice。
-- 判定只有 pass / fail，没有第三态；判不了按 fail 处理，理由写 evidence_missing。
+- 步级验证（verify）是二值 pass/fail，判不了按 fail（evidence_missing）；
+  对外投递档位另有三值 Regime（verified/grounded/unverified，宪法 I3），unverified 不是通过。
 - 每一步都带 verify 断言，断言由代码求值，模型不参与。
 """
 
@@ -615,19 +616,11 @@ class Violation:
 
 @dataclass(frozen=True)
 class Fallback:
-    """兜底原因。``reason`` 的取值是违规码 / ``policy_reject``（``run_aborted`` 已随 D-028 删除）。"""
+    """兜底原因。``reason`` 的取值是违规码（``run_aborted`` 已随 D-028 删除；
+    ``policy_reject`` 曾是 judge REJECT 的落账码，已随 D-053 judge 全局移除一并删除）。"""
 
     reason: str
     detail: str = ""
-
-
-@dataclass(frozen=True)
-class JudgeRecord:
-    """T2 评审结论。judge 只出 REJECT / UNDECIDABLE / None，没有 PASS。"""
-
-    verdict: str
-    reason: str = ""
-    model: str = ""
 
 
 class GateMode(StrEnum):
@@ -649,7 +642,6 @@ class GateVerdict:
     partial: bool = False
     fallback: Fallback | None = None
     citations: tuple[Citation, ...] = ()
-    judge: JudgeRecord | None = None
 
 
 class RunStateError(RuntimeError):
@@ -743,7 +735,9 @@ class Regime(StrEnum):
     三值，且**没有"通过"**：
 
     - ``VERIFIED``：文本由受信代码产生（模板 / 兜底 / 事实渲染），或由代码断言得出；
-    - ``GROUNDED``：模型写的复述，已过确定性检查（数字⊆事实、引用⊆证据、无指令性表述）；
+    - ``GROUNDED``：模型写的复述，已过确定性检查——数字⊆事实、无指令性表述、
+      结语与代码判定一致（即 ``delivery.checks`` 列出的那几项）。``grounds`` 指回本次
+      运行的证据 seq，但**不承诺逐条主张都可溯源**：无数字或数字匹配不到时按整次运行兜底。
     - ``UNVERIFIED``：没有判据，只能标注——它永远不是"通过"，也不得流入受信输入。
     """
 

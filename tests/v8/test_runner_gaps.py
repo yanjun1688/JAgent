@@ -33,7 +33,7 @@ def _sleepy_probe(rig: Rig, seconds: float) -> list[str]:
 
 
 def _sleep_plan() -> Plan:
-    return Plan(steps=(Step(id="sleeper", tool="sleeper", verify=Verify("True", needs=())),))
+    return Plan(steps=(Step(id="sleeper", tool="sleeper", verify=Verify("ok", needs=("ok",))),))
 
 
 # --------------------------------------------------------------------------- #

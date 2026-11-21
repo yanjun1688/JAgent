@@ -12,10 +12,11 @@
 10. 用户最终要建议时，steps 顶层加 "then":"advice"；系统会基于取数结果再给建议。
 11. 引用前一步的结果用 `{{step_id.路径}}`，例如 `{{step_1.data.item.0.thscode}}`；执行器会替换成真实值，取不到就判这一步失败。MCP 工具的载荷在 `data` 下，不要引用没出现过的字段。
 
-## 输出格式（只输出一个 JSON 对象，不要别的字；mode 四选一）
+## 输出格式（只输出一个 JSON 对象，不要别的字；mode 五选一，与 planner.md 一致）
 {"mode":"steps","steps":[{"id":"step_1","tool":"fs.list","args":{"path":"."},"depends_on":[],"verify":{"expr":"len(entries) > 0","needs":["entries"]},"on_fail":"repair","gated":false}],"evidence_requires":[{"step_id":"step_1","field":"entries"}]}
 {"mode":"clarify","questions":[{"slot":"path","text":"要把文件写到哪个路径？","options":["当前目录","docs/"]}]}
 {"mode":"advice","advice":{"body":"...","risks":["...","..."],"framework":["..."],"sources":["..."],"info":[]}}
 {"mode":"reply","text":"..."}
+{"mode":"memory","entries":[{"category":"user","content":"一句话长期事实"}]}
 
 steps 模式的 evidence_requires（结论必须引用的观测，可空）：每项 {"step_id":"...","field":"..."}；step_id 必须是 steps 里的 id；field 必须是该步工具 observations 里声明过的名字。

@@ -6,7 +6,6 @@
 
 wiring 组合方式：基础模型只有一个，每个组件拿到带 purpose 标签的
 ``ObservationModel`` 视图——``ModelPort`` 签名零改动，15 个测试替身不受影响。
-已知边界（D-031）：create_app 直连装配的 judge 不经观测视图。
 """
 
 from __future__ import annotations
@@ -14,7 +13,6 @@ from __future__ import annotations
 from jagent.wiring import BuildOptions
 import json
 
-from jagent.agent.llm_judge import LLMJudge
 from jagent.agent.model import ScriptedModel
 from jagent.harness.observability import ObservationModel
 from jagent.contracts import ReplyDraft
@@ -100,7 +98,6 @@ def test_wiring_observes_router_calls(tmp_path) -> None:
     app = build_app(
         tmp_path,
         options=BuildOptions(model=model,
-        judge=LLMJudge(model),
         planner=DraftPlanner([ReplyDraft(text="好的。")])),
     )
     try:

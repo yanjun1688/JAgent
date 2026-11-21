@@ -33,7 +33,6 @@ from .harness.artifacts import ArtifactStore
 from .harness.executor import Executor
 from .harness.fold import World, fold
 from .harness.human import HumanCenter
-from .harness.judge import JudgePort
 from .harness.ownership import owner_session_id
 from .harness.registry import ToolRegistry, build_default_registry
 from .harness.repair import HeuristicRepairer
@@ -63,7 +62,6 @@ class SharedComponents:
     verifier: Verifier
     reporter: Reporter
     gate: AdviceGatePort
-    judge: JudgePort | None
     model: ModelPort | None
     config: Config
     budget: Budget
@@ -297,7 +295,6 @@ class BuildOptions:
     router: RouterPort | None = None
     planner: PlannerPort | None = None
     gate: AdviceGatePort | None = None
-    judge: JudgePort | None = None
     model: ModelPort | None = None
     propose: ProposePort | None = None
     mcp_servers: Sequence[McpServer] | None = None
@@ -310,8 +307,6 @@ def build_app(root: str | Path, *, options: BuildOptions | None = None) -> App:
 
     `model` 为空 => 诚实降级装配：不猜意图（AskRouter），不拆计划（UnavailablePlanner）。
     `model` 非空 => Router / Planner 换成 LLM 实现（模型起草、代码校验），Harness 一行不改。
-    `judge` 是 T2 语义评审（`JudgePort`）：**接真实模型时必须注入**，否则启动即报错；
-    缺 judge 时语义违规的建议会被静默投递，这是不能默认接受的边界。
     `mcp_servers` 非空 => 把 MCP 服务暴露的工具注册进 ToolRegistry（工具层），
     planner 通过 descriptors 看见它们，executor 通过 registry.call 调用它们。
     `summarizer` 是收尾总结器（D-042）：不传时「有模型就按栈装配一个」，
@@ -333,7 +328,6 @@ def build_app(root: str | Path, *, options: BuildOptions | None = None) -> App:
     router = options.router
     planner = options.planner
     gate = options.gate
-    judge = options.judge
     model = options.model
     propose = options.propose
     mcp_servers = options.mcp_servers
@@ -376,15 +370,6 @@ def build_app(root: str | Path, *, options: BuildOptions | None = None) -> App:
 
     # 接模型：Router / Planner 换成 LLM 实现；不接模型则用诚实降级
     # （不猜意图、不拆计划），而不是回到模板场景层。
-    #: 真实模型 + 没有 judge：建议的语义评审会永久缺席，违规内容被静默投递。
-    #: 这不是可降级的配置，启动时直接失败（C1 / D-018）。
-    effective_judge = judge if gate is None else gate.effective_judge
-    if model is not None and effective_judge is None:
-        raise RuntimeError(
-            "接入了真实模型但没有注入 judge：advice 的语义评审缺失，"
-            "违规建议会被静默投递。请传入 judge（例如 "
-            "jagent.agent.llm_judge.LLMJudge(model)），或显式注入带 judge 的 gate。"
-        )
 
     shared = SharedComponents(
         store=store,
@@ -394,8 +379,7 @@ def build_app(root: str | Path, *, options: BuildOptions | None = None) -> App:
         root=root,
         verifier=verifier,
         reporter=reporter,
-        gate=gate or AdviceGate(judge=judge, artifact_reader=artifacts),
-        judge=judge,
+        gate=gate or AdviceGate(artifact_reader=artifacts),
         model=model,
         router_param=router,
         planner_param=planner,

@@ -219,7 +219,7 @@ def test_cancel_mid_turn_answers_with_notice_and_skips_compose(tmp_path) -> None
     run.cancelled 在事件流里。"""
     plan = Plan(
         steps=(
-            Step(id="probe", tool="probe_cancel", verify=Verify("True", needs=())),
+            Step(id="probe", tool="probe_cancel", verify=Verify("ok", needs=("ok",))),
         ),
         then="advice",
     )

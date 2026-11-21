@@ -1,6 +1,15 @@
 """JAgent v8 · Session 与 turn 驱动。
 
-Session 只做三件事：记住 turn 序列、槽位、阶梯计数。它不做判定、不写事件（通过 Writer）。
+Session 编排一个 turn 的完整生命周期：路由、规划草稿、E19 证据合成、调用 gate/grounding
+判定、终态投递、人工挂起/恢复、L2 记忆起草、取消。判定由注入的 gate/grounding 完成，
+事件只经 Writer 落盘（不做最终对错判定是设计约束，但确实会调用 gate 并 emit 事件）。
+
+关于为何不再往下拆（整理/清理时确认）：本文件剩余职责簇（E19 合成、gate 记录、规划草稿、
+人工恢复/取消）是**共享状态直调型**——它们靠可变的 `_pending_turns`（被 resume/_execute/
+cancel 三处读写，且测试直接访问）和彼此直接方法调用连接，而非通过状态转移事件。强拆会
+引入状态代理和大量回指，比现状更乱。已抽出的独立职责：TurnOutcome（outcome.py）、L2 记忆
+（session_memory.py）。要再拆需先把共享状态收敛为显式 context 对象——另案，不在本次范围。
+
 一个 turn 的流向严格按图：
 
     Router ─┬─ 模糊 → Clarify ─► Propose ─► 合规校验 ─┬─ 通过 ─► 输出建议
@@ -18,7 +27,6 @@ import json
 import time
 import uuid
 from dataclasses import dataclass, replace
-from datetime import date
 from pathlib import Path
 from typing import Any, Sequence, cast
 
@@ -39,12 +47,10 @@ from ..contracts import (
     EvidenceItem,
     IntentDecision,
     IntentType,
-    JudgeRecord,
     MemoryDraft,
     Question,
     Regime,
     ReplyDraft,
-    Result,
     RunStateError,
     RunStatus,
     StepStatus,
@@ -60,8 +66,10 @@ from ..harness.ownership import owner_session_id
 from ..harness.plancheck import PlanIssue, first_message
 from ..harness.writer import Writer
 from ..ports import AdviceGatePort
+from .outcome import TurnOutcome
 from .report_delivery import build_run_delivery, delivery_dict
 from .runner import Runner
+from .session_memory import MemoryManager
 
 PATH_SLOT = "__path__"
 
@@ -77,26 +85,6 @@ _NO_MODEL_ADVICE_TEXT = (
 _MODEL_OUTAGE_TEXT = "模型暂时不可用（配额、网络或鉴权），这次没能开始。稍后再试。"
 #: U2 收尾（D-028）：取消的 run 没有结论可给，会话流以这条 reply 通知收尾。
 _CANCEL_NOTICE = "任务已取消，未产出结论。"
-#: D-030 L2：长期记忆确认/取消词（MVP 精确匹配；条目待确认时先于路由消费）。
-_MEMORY_CONFIRM_WORDS = frozenset({"确认", "确定", "好", "要", "记下"})
-_MEMORY_CANCEL_WORDS = frozenset({"取消", "不要", "不用", "算了"})
-_MEMORY_SECTIONS = ("user", "feedback", "project", "reference")
-
-#: 没有真正发生语义评审时追加到系统声明段的标记（T3 系统段，模型正文不写）。
-_UNSEMANTIC_MARK = "（未经语义评审）"
-
-
-@dataclass
-class TurnOutcome:
-    status: str  # answered | needs_input | waiting_human
-    text: str = ""
-    question: Question | None = None
-    run_id: str | None = None
-    result: Result | None = None
-    decision: IntentDecision | None = None
-    error_code: str = ""
-    #: 对外文本的分级与来源（宪法 v2 I3/I8）：API/UI 的气泡与徽标都读它。
-    delivery: Delivery | None = None
 
 
 @dataclass(frozen=True)
@@ -148,6 +136,8 @@ class Session:
         #: workspace（那会被清空/替换）；None = 记忆落盘不可用（只起草不持久）。
         self.root = Path(identity.root) if identity.root is not None else None
         self.session_id = identity.session_id or ("s_" + uuid.uuid4().hex[:8])
+        #: L2 长期记忆职责簇（D-030）：起草/确认/取消/注入，独立于 turn 编排。
+        self._memory = MemoryManager(self.writer, self.root)
         self._pending: Question | None = None
         #: 因人工确认挂起的 turn 上下文（run_id -> decision/text）：恢复后还要合成建议。
         self._pending_turns: dict[str, tuple[IntentDecision, str]] = {}
@@ -190,11 +180,10 @@ class Session:
         # 这两个词不当普通输入路由（M6-A：起草-确认流）。
         pending = self.state.pending_memory
         if pending:
-            verdict = text.strip()
-            if verdict in _MEMORY_CONFIRM_WORDS:
-                return self._confirm_memory(pending)
-            if verdict in _MEMORY_CANCEL_WORDS:
-                return self._cancel_memory()
+            if self._memory.is_confirm(text):
+                return self._memory.confirm(pending, max(len(self.state.turns), 1))
+            if self._memory.is_cancel(text):
+                return self._memory.cancel()
 
         path_answer = answers.pop(PATH_SLOT, None)
         # 被拦后的回答不是槽位；先摘掉它，免得当未知槽位污染账本（审计 G-03）。
@@ -223,7 +212,7 @@ class Session:
                 text=text,
                 slots=self.state.slots,
                 turns=self._history_lines(),
-                memory=self._memory_lines(),
+                memory=self._memory.lines(),
             )
             # 模型路由失败（返回 confidence=0 的 fallback）时退回规则路由：
             # 把"跑测试"判成建议，比承认模型挂了更糟。
@@ -232,7 +221,7 @@ class Session:
                     text=text,
                     slots=self.state.slots,
                     turns=self._history_lines(),
-                    memory=self._memory_lines(),
+                    memory=self._memory.lines(),
                 )
                 decision = replace(rule_decision, reason=f"router_degraded_to_rules:{decision.reason}")
 
@@ -276,7 +265,7 @@ class Session:
         return self._execute(decision, text)
 
     # -------------------------------------------------------------- 执行路径 --
-    def _execute(self, decision: IntentDecision, text: str) -> TurnOutcome:  # noqa: C901 - 预存复杂度热点（架构审计 §3 P1-1 God Object），待专项重构；门禁仍拦截新增热点
+    def _execute(self, decision: IntentDecision, text: str) -> TurnOutcome:
         tools = self.registry.descriptors() if self.registry is not None else []
         if not self._draft_capable:
             try:
@@ -286,7 +275,7 @@ class Session:
                     tools=tools,
                     text=text,
                     turns=self._history_lines(),
-                    memory=self._memory_lines(),
+                    memory=self._memory.lines(),
                 )
             except Exception as exc:  # 规划失败要给用户一句人话，不能抛 500
                 return self._planning_failure(exc, decision, attempt=1)
@@ -305,7 +294,7 @@ class Session:
         if isinstance(draft, AdviceDraft):
             return self._advice_draft(draft, decision)
         if isinstance(draft, MemoryDraft):
-            return self._memory_draft(draft, decision, text)
+            return self._memory.draft(draft, decision, text)
 
         plan = draft
         self.writer.emit(
@@ -340,25 +329,8 @@ class Session:
                 decision=decision,
             )
 
-        # E19（D-002 / D-022）：触发以意图为准（GATHER）或显式 `then="advice"`，
-        # 且 run 终态 + 所有步 settled -> 证据回 Propose。普通执行仍走"模型总结"。
-        if trigger is not None and self._e19_eligible(outcome):
-            synthesized = self._compose_advice(decision, text, plan, run_id=outcome.run_id, trigger=trigger)
-            if synthesized is not None:
-                # 合成只替"文本"，不替事实：run 的判定/ID 必须留在 TurnOutcome 上，
-                # 否则真实模型下 API 的 body["result"] 会消失（在线链路回归）。
-                return replace(synthesized, run_id=outcome.run_id, result=outcome.result)
-            # E19 已尝试但合成失败（Propose 不可用 / 输出不合法）：**不得**回落到
-            # `_answer_from_evidence` -> `Planner.plan` 的总结路径（D-004：gather
-            # 的收尾只能走 Propose）。直接按普通执行结果收尾。
-            return self._handed_off(decision, outcome)
-
-        # run 到终态 → 收尾投递（输出分级 R2，D-042）：终态事件已经落完，模型在这里才参与。
-        # 复述通过接地检查就带 regime 投递，不合格降级为模板文本（仍 verified）。
-        if outcome.result is not None and outcome.status in (RunStatus.COMPLETED, RunStatus.FAILED):
-            return self._report_delivery(decision, outcome)
-
-        return self._handed_off(decision, outcome)
+        # 终态收尾（E19 合成 / R2 复述投递 / 模板兜底）与恢复路径共用同一实现。
+        return self._finalize_terminal(decision, text, outcome, plan=plan, run_id=outcome.run_id)
 
     def _handed_off(self, decision: IntentDecision | None, outcome: Any) -> TurnOutcome:
         """普通收尾：只回 run 的结果摘要（模板文本，verified），不调模型。
@@ -410,6 +382,41 @@ class Session:
             delivery=delivery,
         )
 
+    def _finalize_terminal(
+        self, decision: IntentDecision | None, text: str, outcome: Any, *, plan: Any, run_id: str | None
+    ) -> TurnOutcome:
+        """终态收尾的唯一实现：E19 合成 → R2 复述投递 → 模板兜底。
+
+        ``_execute``（首次执行到终态）与 ``resume_run``（审批恢复到终态）共用。
+        2026-11-21 用户报告的"审批后没有总结"就是两份收尾尾巴漂移的产物
+        （D-044 只接了首次执行路径）；收敛为一处后，漂移类缺陷失去载体。
+
+        分支语义（与原 ``_execute`` 尾巴逐字对齐）：
+
+        - **E19**（D-002 / D-022）：触发以意图为准（GATHER）或显式 ``then="advice"``，
+          且 run 终态 + 所有步 settled -> 证据回 Propose。合成失败（Propose 不可用 /
+          输出不合法）**不得**回落到 ``Planner.plan`` 的总结路径（D-004：gather 的
+          收尾只能走 Propose），按模板收尾。
+        - **R2 收尾投递**（输出分级 D-042 / I8）：终态事件已经落完，模型在这里才参与；
+          复述过接地检查带 regime 投递，不合格降级为模板文本（仍 verified）。
+          ``result.summary`` 是模板事实，不抢气泡——气泡正文唯一来源是 delivery 文本。
+        """
+
+        if plan is not None and self._e19_eligible(outcome):
+            trigger = self._e19_trigger(decision, plan)
+            if trigger is not None:
+                composed = self._compose_advice(decision, text, plan, run_id=run_id, trigger=trigger)
+                if composed is not None:
+                    # 合成只替"文本"，不替事实：run 的判定/ID 必须留在 TurnOutcome 上，
+                    # 否则真实模型下 API 的 body["result"] 会消失（在线链路回归）。
+                    return replace(composed, run_id=run_id, result=outcome.result)
+                return self._handed_off(decision, outcome)
+
+        if outcome.result is not None and outcome.status in (RunStatus.COMPLETED, RunStatus.FAILED):
+            return self._report_delivery(decision, outcome)
+
+        return self._handed_off(decision, outcome)
+
     # -------------------------------------------------- planner 草稿三种模式 --
     def _plan_with_feedback(
         self, decision: IntentDecision, text: str, tools: list[dict[str, Any]]
@@ -427,7 +434,7 @@ class Session:
                     feedback=issues,
                     attempt=attempt,
                     turns=self._history_lines(),
-                    memory=self._memory_lines(),
+                    memory=self._memory.lines(),
                 )
                 return draft, attempt, None
             except Exception as exc:
@@ -527,8 +534,8 @@ class Session:
     def _e19_eligible(self, outcome: Any) -> bool:
         """E19 触发条件（D-002）：run 终态且所有步 settled，非挂起/取消/恢复中。
 
-        取消（run.cancelled）延期到 P1（D-020）：这里不实现取消分支，只要求
-        run 已到 ``completed`` / ``failed``；等待人工或仍在跑的 run 不合成。
+        E19 只对 completed / failed 的 run 合成；cancelled（D-028 已实现终态）、
+        挂起或恢复中的 run 都不合成。
         """
         run = self.world.runs.get(getattr(outcome, "run_id", ""))
         if run is None:
@@ -576,8 +583,6 @@ class Session:
 
         advice = self.backfill_citation_seqs(advice, run_id)
         verdict = self.gate.check(advice, evidence, plan)
-        unreviewed = _unreviewed(verdict.judge)
-        verdict, advice = self._review_state(verdict, advice)
         self._log_gate(verdict, run_id=run_id)
         self.writer.emit(
             EventType.GATE_CHECKED,
@@ -588,13 +593,7 @@ class Session:
             ),
         )
 
-        if verdict.passed:
-            delivered = advice
-        else:
-            # 兜底模板也是"给用户看的建议"：评审没真正发生时同样要标未经语义评审。
-            delivered = fallback(verdict.violations)
-            if unreviewed:
-                delivered = _mark_unsemantic(delivered)
+        delivered = advice if verdict.passed else fallback(verdict.violations)
         if verdict.partial:
             # #16：这一行由系统生成（不交给模型），写在投递前的系统声明段里。
             delivered = _append_system_line(delivered, f"{self._failed_step_count(run_id, evidence)} 步未成功")
@@ -813,9 +812,8 @@ class Session:
 
     def _advice_draft(self, draft: AdviceDraft, decision: IntentDecision) -> TurnOutcome:
         verdict = cast(Any, self.gate).check(draft.advice, framework_only=False)
-        unreviewed = _unreviewed(verdict.judge)
         self._log_gate(verdict, session_only=True)
-        verdict, advice = self._review_state(verdict, draft.advice)
+        advice = draft.advice
         self.writer.emit(
             EventType.GATE_CHECKED,
             self._gate_payload(verdict, advice_hash=digest_of(_advice_dict(advice))),
@@ -830,7 +828,6 @@ class Session:
                     "mode": "gated",
                     "partial": verdict.partial,
                     "fallback": _fallback_dict(verdict.fallback),
-                    "judge": _judge_dict(verdict.judge),
                     "artifact_id": self._store_delivery_text(text),
                     "delivery": delivery_dict(delivery),
                 },
@@ -838,10 +835,7 @@ class Session:
             self.writer.emit(EventType.TURN_ENDED, {"outcome": "answered"})
             return TurnOutcome(status="answered", text=text, decision=decision, delivery=delivery)
         # 不过闸：一次裁决，直接落兜底（fail-closed；内容质量的重试预算已由 planner 内部用掉）。
-        # 兜底模板也是投递给用户的建议：评审没真正发生时同样要标未经语义评审。
         safe = fallback(verdict.violations)
-        if unreviewed:
-            safe = _mark_unsemantic(safe)
         text = render(safe)
         delivery = _advice_delivery(text, verdict)
         self.writer.emit(
@@ -851,7 +845,6 @@ class Session:
                 "mode": "fallback",
                 "partial": verdict.partial,
                 "fallback": _fallback_dict(verdict.fallback),
-                "judge": _judge_dict(verdict.judge),
                 "artifact_id": self._store_delivery_text(text),
                 "delivery": delivery_dict(delivery),
             },
@@ -859,28 +852,12 @@ class Session:
         self.writer.emit(EventType.TURN_ENDED, {"outcome": "answered"})
         return TurnOutcome(status="answered", text=text, decision=decision, delivery=delivery)
 
-    # ------------------------------------------------------------ 评审记录 --
-    def _review_state(self, verdict: Any, advice: Advice) -> tuple[Any, Advice]:
-        """没真正发生语义评审时，给投递文本加系统段标记。
-
-        gate 是只读组件（不在这里改 gate 的判定）：``none``（没配 judge）与
-        ``unavailable``（配了但调不通）都表示评审没有发生，投递文本由系统声明段
-        标注 ``（未经语义评审）``；``undecidable`` / ``reject`` 是真实评审结论，
-        不标。judge 缺席不等于通过。``judge is None`` 只出现在 T1 已失败、judge
-        未被问到的情形（或非 conforming gate）：同样没有评审，按未评审标注。
-        """
-        if _unreviewed(verdict.judge):
-            return verdict, _mark_unsemantic(advice)
-        return verdict, advice
-
     def _log_gate(self, verdict: Any, *, run_id: str | None = None, session_only: bool = False) -> None:
         """gate 结论进日志：通过一行，违规逐条（为什么被拦一目了然）。"""
         fields: dict[str, Any] = {"mode": verdict.mode}
         if run_id:
             fields["run"] = run_id
         if verdict.passed:
-            if verdict.judge is not None:
-                fields["judge"] = f"{verdict.judge.verdict}:{verdict.judge.reason}"
             logsupport.event("gate pass", session=self.session_id, **fields)
             return
         for violation in verdict.violations:
@@ -890,16 +867,6 @@ class Session:
                 code=violation.code,
                 rule=violation.rule_id,
                 detail=violation.detail,
-                **({"run": run_id} if run_id else {}),
-            )
-        judge = verdict.judge
-        if judge is not None and judge.verdict != "none":
-            logsupport.warn(
-                "judge verdict",
-                session=self.session_id,
-                verdict=judge.verdict,
-                reason=judge.reason,
-                model=judge.model,
                 **({"run": run_id} if run_id else {}),
             )
         if session_only:
@@ -930,7 +897,6 @@ class Session:
             "partial": verdict.partial,
             "fallback": _fallback_dict(verdict.fallback),
             "citations": [_citation_dict(c) for c in verdict.citations],
-            "judge": _judge_dict(verdict.judge),
         }
         if advice_hash:
             payload["advice_hash"] = advice_hash
@@ -997,24 +963,13 @@ class Session:
             self._emit_cancel_notice()
             return TurnOutcome(status="answered", run_id=run_id, text=_CANCEL_NOTICE)
 
-        # E19：挂起不合成，恢复后到终态再合成（D-002 / D-022）。上下文丢了就从事件日志取原文；
-        # decision 也丢了时只剩 `then` 可用（与原文降级的边界一致）。
-        plan = self.world.runs[run_id].plan
-        if plan is not None and self._e19_eligible(outcome):
-            decision_obj, text = context if context is not None else (None, self._last_turn_text())
-            trigger = self._e19_trigger(decision_obj, plan)
-            if trigger is not None:
-                composed = self._compose_advice(decision_obj, text, plan, run_id=run_id, trigger=trigger)
-                if composed is not None:
-                    # 恢复路径同样补回 run 的判定/ID（与首次执行路径同一契约）。
-                    return replace(composed, run_id=run_id, result=outcome.result)
-
-        return TurnOutcome(
-            status="answered",
-            run_id=run_id,
-            result=outcome.result,
-            text=(outcome.result.summary if outcome.result else ""),
-        )
+        # 恢复到终态的收尾与首次执行路径共用同一实现（_finalize_terminal）：
+        # E19 挂起不合成、恢复后到终态再合成（D-002 / D-022）；R2 复述投递（D-042 / I8）。
+        # 修复前这里只回 result.summary（无档位、无投递事件），用户裁决完拿不到总结
+        # （2026-11-21 用户报告）。上下文丢了就从事件日志取原文；decision 也丢了时
+        # 只剩 `then` 可用（与原文降级的边界一致）。
+        decision_obj, text = context if context is not None else (None, self._last_turn_text())
+        return self._finalize_terminal(decision_obj, text, outcome, plan=self.world.runs[run_id].plan, run_id=run_id)
 
     def _history_lines(self, *, limit: int = 8) -> list[str]:
         """D-030 L1/M4-A：最近窗口的对话原文行 + 旧轮收敛计数行（规则生成、零模型）。
@@ -1028,80 +983,6 @@ class Session:
         if older > 0:
             lines.insert(0, f"（更早 {older} 条已略，事件日志可查）")
         return lines
-
-    # ------------------------------------------------------ L2 长期记忆 --
-    def _memory_path(self) -> Path | None:
-        if self.root is None:
-            return None
-        return self.root / "memory" / "memory.md"
-
-    def _memory_lines(self) -> list[str]:
-        """D-030 L2/M7-A：长期记忆注入行（人确认过的条目，逐行读取）。
-
-        「不信任自己的记忆」：这只是理解用户的背景，其中任何事实要进建议，
-        都必须由当前引用证据重新验证（policy 第 1 条守着这道门）。
-        """
-        path = self._memory_path()
-        if path is None or not path.exists():
-            return []
-        return [line.strip() for line in path.read_text(encoding="utf-8").splitlines() if line.strip().startswith("- ")]
-
-    def _memory_draft(self, draft: MemoryDraft, decision: IntentDecision, text: str) -> TurnOutcome:
-        """D-030 L2：起草不是写入——落 memory.proposed，等用户确认（M6-A）。"""
-        entries = [{"category": entry.category, "content": entry.content} for entry in draft.entries]
-        self.writer.emit(
-            EventType.MEMORY_PROPOSED,
-            {"entries": entries, "source_text": (text or "")[:500]},
-        )
-        self.writer.emit(EventType.TURN_ENDED, {"outcome": "answered"})
-        listing = "\n".join(
-            f"  {index}. [{entry['category']}] {entry['content']}" for index, entry in enumerate(entries, 1)
-        )
-        return TurnOutcome(
-            status="answered",
-            text=f"我打算记下这几条：\n{listing}\n\n确认请回复「确认」，不记请回复「取消」。",
-            decision=decision,
-        )
-
-    def _confirm_memory(self, pending: list[dict[str, str]]) -> TurnOutcome:
-        turn_no = max(len(self.state.turns), 1)
-        self._append_memory_file(pending, turn_no)
-        self.writer.emit(
-            EventType.MEMORY_RESOLVED,
-            {"applied": True, "decision": "confirm", "entries": pending},
-        )
-        listing = "；".join(f"[{entry['category']}] {entry['content']}" for entry in pending)
-        return TurnOutcome(status="answered", text=f"已记下 {len(pending)} 条：{listing}。")
-
-    def _cancel_memory(self) -> TurnOutcome:
-        self.writer.emit(EventType.MEMORY_RESOLVED, {"applied": False, "decision": "cancel"})
-        return TurnOutcome(status="answered", text="好，这几条不记了。")
-
-    def _append_memory_file(self, entries: list[dict[str, str]], turn_no: int) -> None:
-        """把确认过的条目写进 `<root>/memory/memory.md`（四类 section，人可编辑）。"""
-        path = self._memory_path()
-        if path is None:
-            return
-        path.parent.mkdir(parents=True, exist_ok=True)
-        sections: dict[str, list[str]] = {name: [] for name in _MEMORY_SECTIONS}
-        if path.exists():
-            current: str | None = None
-            for line in path.read_text(encoding="utf-8").splitlines():
-                stripped = line.strip()
-                if stripped in sections:
-                    current = stripped
-                    continue
-                if current and stripped:
-                    sections[current].append(line)
-        for entry in entries:
-            sections.setdefault(entry["category"], []).append(
-                f"- [{date.today().isoformat()}] {entry['content']}（来源：第 {turn_no} 轮对话）"
-            )
-        blocks = ["# JAgent 记忆（人确认过的条目；可手工编辑，注入时逐行读取）"]
-        for name in _MEMORY_SECTIONS:
-            blocks.append(f"## {name}")
-            blocks.extend(sections[name] or ["（暂无）"])
-        path.write_text("\n".join(blocks) + "\n", encoding="utf-8")
 
     # ---------------------------------------------------------- 投递全文落盘 --
     def _store_delivery_text(self, text: str) -> str | None:
@@ -1247,35 +1128,11 @@ def _citation_dict(citation: Citation) -> dict[str, Any]:
     }
 
 
-def _judge_dict(record: JudgeRecord | None) -> dict[str, Any] | None:
-    if record is None:
-        return None
-    return {"verdict": record.verdict, "reason": record.reason, "model": record.model}
-
-
-def _unreviewed(record: JudgeRecord | None) -> bool:
-    """语义评审是否没有真正发生：未配置（``none``）、调不通（``unavailable``）或没有记录。"""
-
-    return record is None or record.verdict in ("none", "unavailable")
-
-
 def _fallback_dict(fallback_record: Any) -> dict[str, Any]:
     """``fallback{bool, reason}``，与 mode 正交（grounding §3 T1 / §4）。"""
     if fallback_record is None:
         return {"bool": False, "reason": ""}
     return {"bool": True, "reason": fallback_record.reason}
-
-
-def _mark_unsemantic(advice: Advice) -> Advice:
-    """把"未经语义评审"写进**系统声明段**（不改模型正文）。
-
-    ``Advice.disclaimer`` 非空时替代默认声明，所以这里先把默认声明补上，
-    再追加标记；投递层（delivery.py）不需要知道 judge 的存在。
-    """
-    base = advice.disclaimer.strip() or DEFAULT_DISCLAIMER
-    if _UNSEMANTIC_MARK in base:
-        return advice
-    return replace(advice, disclaimer=f"{base}\n{_UNSEMANTIC_MARK}")
 
 
 def _append_system_line(advice: Advice, line: str) -> Advice:
@@ -1355,5 +1212,5 @@ def _is_planning_failure(exc: BaseException) -> bool:
         from ..agent.llm_planner import PlanDraftError
 
         return isinstance(exc, PlanDraftError)
-    except ImportError:  # 还没接 LLM planner
+    except ImportError:  # llm_planner 模块不可用（防御性守卫；正常装配已接入）
         return False

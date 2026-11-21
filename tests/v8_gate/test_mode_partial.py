@@ -5,21 +5,20 @@ from __future__ import annotations
 from jagent.contracts import Fallback
 from jagent.gate.rules import AdviceGate
 
-from .support import RejectJudge, advice, bundle, cite, item, plan, req
+from .support import advice, bundle, cite, item, plan, req
 
 
 # --------------------------------------------------------------------------- #
 # mode 三态
 # --------------------------------------------------------------------------- #
 
-def test_framework_mode_when_evidence_is_none_and_t2_still_runs() -> None:
-    judge = RejectJudge()
-    verdict = AdviceGate(judge=judge).check(advice(body="只给通用框架。"))
+def test_framework_mode_with_no_requirements_passes() -> None:
+    """judge 全局移除（D-053）：framework 模式没有语义否决，T1 无要求 → 通过。"""
+    verdict = AdviceGate().check(advice(body="只给通用框架。"))
 
     assert verdict.mode == "framework"
-    assert verdict.passed is False, "T2 在 framework 模式照常运行"
-    assert [violation.code for violation in verdict.violations] == ["policy_reject"]
-    assert len(judge.calls) == 1
+    assert verdict.passed is True
+    assert verdict.violations == ()
 
 
 def test_insufficient_evidence_mode() -> None:

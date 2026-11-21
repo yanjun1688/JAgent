@@ -1,7 +1,7 @@
 """输出分级（Output Regimes）· 契约测试（先红后绿）。
 
 对应 `docs/jagent-v8-output-regimes.md` 与宪法 v2 的 I3 / I8 / I9。这些断言在改造前
-**必须红**——它们钉的正是今天的结构缺陷：
+**必须红**（TDD）；相关缺陷已在 D-044 / 92c8b9c 修复，现为回归断言、应全绿。它们钉的不变量：
 
 - I8：终态记录（`report.rendered` / `run.completed`）只能装 verified 事实（模板可重算），
   模型草稿不得进 `Result`；
@@ -66,18 +66,11 @@ class _Model:
         return ModelReply(text=json.dumps({"type": kind, "confidence": 0.9, "reason": "stub"}))
 
 
-class _Judge:
-    model = "stub-judge"
-
-    def judge(self, request: object) -> None:
-        return None
-
-
 def _app(tmp_path, model: _Model):
     (tmp_path / "ws").mkdir(parents=True, exist_ok=True)
     (tmp_path / "ws" / "quote.txt").write_text("last_price=17.19\n", encoding="utf-8")
     return build_app(
-        tmp_path, options=BuildOptions(model=model, judge=_Judge(), budget=Budget(auto_approve_tools=("shell.exec",)))
+        tmp_path, options=BuildOptions(model=model, budget=Budget(auto_approve_tools=("shell.exec",)))
     )
 
 

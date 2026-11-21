@@ -255,3 +255,31 @@ def parse_model_json_object(text: str) -> dict[str, Any]:
     if not isinstance(outer, dict):
         raise ValueError("model output is not a JSON object")
     return outer
+
+
+def bounded_observations(
+    observations: dict[str, Any],
+    *,
+    fields: int = 8,
+    value_chars: int = 120,
+    total_chars: int = 1000,
+) -> dict[str, str]:
+    """实际观测的有界摘要。默认值是"修复事实"的量级（8 字段 × 120 字符，合计 ≤ 1000）。
+
+    收尾复述要报"结果"，用更大的预算（``Budget.delivery_*``）——同一个实现、
+    不同消费者各自的边界（D-046）。键名截到 40 字符，保证单条记录的 JSON
+    不会因为键名超长而突破总上限。
+    """
+
+    bounded: dict[str, str] = {}
+    for key, value in list((observations or {}).items())[:fields]:
+        text = value if isinstance(value, str) else dump(value)
+        bounded[clip(str(key), 40)] = clip(text, value_chars)
+        try:
+            size = len(json.dumps(bounded, ensure_ascii=False, separators=(",", ":")))
+        except (TypeError, ValueError):  # pragma: no cover - 值已经全是字符串
+            size = total_chars + 1
+        if size > total_chars:
+            bounded.popitem()
+            break
+    return bounded

@@ -26,7 +26,6 @@ from pathlib import Path
 import pytest
 
 from jagent.adapters.mcp import mcp_servers_from_env
-from jagent.agent.llm_judge import LLMJudge
 from jagent.agent.model import from_env
 from jagent.api.__main__ import _load_dotenv
 from jagent.contracts import Budget, EventType
@@ -55,11 +54,9 @@ def test_compound_request_one_shot() -> None:
 
     model = TracingModel(inner)
     root = Path(tempfile.mkdtemp(prefix="e2e_compound_"))
-    # 接真实模型必须带 T2 judge（C1 / D-018 fail-closed），与 create_app 同一装配模式。
     app = build_app(
         root,
         options=BuildOptions(model=model,
-        judge=LLMJudge(model),
         mcp_servers=servers,
         budget=Budget(auto_approve_tools=("shell.exec",))),
     )

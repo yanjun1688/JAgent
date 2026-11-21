@@ -1,5 +1,11 @@
 """JAgent v8 · 执行环（Planner → Executor → Verifier → 分类器 → Repair → Reporter）。
 
+关于为何不再往下拆（整理/清理时确认）：本文件的失败策略 / 恢复对账 / 修复 / 审批簇
+是**状态机驱动型**——各块不直接互调，而是经 `writer.step_to()` 写状态转移事件、由
+`drive`/`_settle` 的控制令牌（CONTINUE / fail:* / waiting:*）串联，接口本质是状态+事件。
+强拆只会引入对主循环的回指，收益有限；共享的观测裁剪工具已抽出（`llm_text.bounded_observations`）。
+要再拆需先把状态机驱动口收敛为显式 port——另案，不在本次范围。
+
 这个文件是图上右半边那条环的唯一实现：
 - 严格按 DAG 依赖取就绪步；
 - 每步执行完立刻断言（不攒到最后）；
@@ -61,7 +67,7 @@ from ..harness.reconcile import (
 from ..harness.repair import reuse_key
 from ..harness.statemachine import RUN_TERMINAL
 from ..harness.writer import Writer
-from ..llm_text import clip, dump
+from ..llm_text import bounded_observations, clip
 from ..logsupport import event, fail, warn
 
 #: `_settle` 的控制令牌：继续跑下一步。
@@ -92,12 +98,10 @@ def _plan_detail(plan: Plan) -> str:
     return "\n".join(lines)
 
 
-#: 修复调用只喂失败事实：实际观测摘要与 stderr 的字符上限（runner 侧先截断一次，
-#: 修复 prompt 侧还有第二道同类上限）。这两个值就是"失败事实"的输入边界：
-#: 观测最多 8 个字段、每个值 120 字符、JSON 摘要合计 ≤ 1000 字符；stderr ≤ 1000 字符。
+#: 修复调用只喂失败事实：stderr 的字符上限（runner 侧先截断一次，修复 prompt 侧
+#: 还有第二道同类上限）。观测摘要的上限实现已移到 llm_text.bounded_observations，
+#: 这里保留 REPAIR_OBSERVATIONS_CHARS 作为测试/文档引用的公开常量。
 REPAIR_OBSERVATIONS_CHARS = 1000
-REPAIR_OBSERVATION_FIELDS = 8
-REPAIR_OBSERVATION_VALUE_CHARS = 120
 REPAIR_ERROR_MESSAGE_CHARS = 1000
 
 
@@ -447,7 +451,7 @@ class Runner:
                 "error_code": outcome.error_code,
                 "checks": list(verdict.checks),
                 # 修复只喂失败事实：实际观测（含 stdout/stderr）与 stderr 都先截断。
-                "observations": _bounded_observations(outcome.observations),
+                "observations": bounded_observations(outcome.observations),
                 "error_message": clip(
                     outcome.error_message or str((outcome.observations or {}).get("stderr") or ""),
                     REPAIR_ERROR_MESSAGE_CHARS,
@@ -891,34 +895,6 @@ def _brief(args: dict[str, Any], limit: int = 200) -> str:
     except Exception:
         text = str(args)
     return text if len(text) <= limit else text[: limit - 3] + "..."
-
-
-def _bounded_observations(
-    observations: dict[str, Any],
-    *,
-    fields: int = REPAIR_OBSERVATION_FIELDS,
-    value_chars: int = REPAIR_OBSERVATION_VALUE_CHARS,
-    total_chars: int = REPAIR_OBSERVATIONS_CHARS,
-) -> dict[str, str]:
-    """实际观测的有界摘要：默认是"修复事实"的量级（8 字段 × 120 字符，合计 ≤ 1000）。
-
-    修复器只该看到"实际值"这一项事实；run 收尾复述要报"结果"，用更大的预算
-    （`Budget.delivery_*`）——同一个实现、不同消费者各自的边界（D-046）。
-    键名截到 40 字符，保证单条记录的 JSON 不会因为键名超长而突破总上限。
-    """
-
-    bounded: dict[str, str] = {}
-    for key, value in list((observations or {}).items())[:fields]:
-        text = value if isinstance(value, str) else dump(value)
-        bounded[clip(str(key), 40)] = clip(text, value_chars)
-        try:
-            size = len(json.dumps(bounded, ensure_ascii=False, separators=(",", ":")))
-        except (TypeError, ValueError):  # pragma: no cover - 值已经全是字符串
-            size = total_chars + 1
-        if size > total_chars:
-            bounded.popitem()
-            break
-    return bounded
 
 
 def _result_dict(result: Result) -> dict[str, Any]:

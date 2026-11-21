@@ -29,7 +29,6 @@ REQUIRED_PROMPTS: tuple[str, ...] = (
     "planner_select",
     "planner_rules",
     "propose",
-    "judge",
     "repair",
     "reporter",
 )

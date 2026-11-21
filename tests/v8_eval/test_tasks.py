@@ -245,7 +245,6 @@ def test_event_count_param_validation():
 def test_gate_checked_param_validation():
     bad = [
         {"kind": "gate_checked", "pass": "yes"},
-        {"kind": "gate_checked", "judge": "pass"},  # judge 没有 PASS（I3）
         {"kind": "gate_checked", "rules_present": "advice.no_citation"},  # 要列表
         {"kind": "gate_checked", "bogus": 1},
     ]

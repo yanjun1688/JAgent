@@ -17,11 +17,16 @@ import dataclasses
 from typing import Any
 
 from ..contracts import Budget, Delivery, Regime, Result, RunVerdict, StepStatus
-from ..grounding import CHECK_DIRECTIVES, CHECK_NUMBERS, body_numbers, check_numbers
+from ..grounding import (
+    CHECK_DIRECTIVES,
+    CHECK_NUMBERS,
+    all_number_variants,
+    body_numbers,
+    check_numbers,
+)
 from ..harness.fold import RunState
-from ..llm_text import clip
+from ..llm_text import bounded_observations, clip
 from ..logsupport import event, warn
-from .runner import _bounded_observations
 
 #: 事实包里最多带几步的兜底（未注入 Budget 时）：预算里是 ``delivery_max_steps``。
 SUMMARY_MAX_STEPS = 12
@@ -34,7 +39,7 @@ def summary_facts(run: RunState, result: Result, *, budget: Budget | None = None
 
     - ``verdict`` / ``remaining_plan`` / ``budget_used`` 来自 ``Result``（代码判定）；
     - 每步的 status / attempts / failure_class / error_code / verified_reason 来自事件投影；
-    - ``observations`` 走 ``_bounded_observations``，但用 **投递侧预算**（``delivery_*``）：
+    - ``observations`` 走 ``bounded_observations``，但用 **投递侧预算**（``delivery_*``）：
       这是"报结果"的上下文，不能沿用修复 prompt 的小预算（8 字段 × 120 字符）——
       实测会把行情价格剪掉，模型只能说"内容被截断"（D-046）；
     - ``template_summary`` 是 Reporter 的模板摘要：失败时那里的"转人工"说明不能被吞掉。
@@ -57,7 +62,7 @@ def summary_facts(run: RunState, result: Result, *, budget: Budget | None = None
                 "failure_class": state.failure_class or "",
                 "error_code": state.error_code or "",
                 "reason": clip(state.verified_reason or "", SUMMARY_TEXT_CHARS),
-                "observations": _bounded_observations(
+                "observations": bounded_observations(
                     state.observations,
                     fields=16,
                     value_chars=value_chars,
@@ -135,13 +140,13 @@ def _claims(text: str, run: RunState, result: Result) -> tuple[GroundedClaim, ..
 
     claims: list[GroundedClaim] = []
     all_seqs = tuple(seq for state in run.step_list() for seq in (state.evidence_seqs or ()))
-    for raw, _variants in body_numbers(text):
+    for raw, variants in body_numbers(text):
         citations = (
             tuple(
                 seq
                 for state in run.step_list()
                 for seq in (state.evidence_seqs or ())
-                if raw in str(state.observations)
+                if variants & all_number_variants(str(state.observations))
             )
             or all_seqs
         )

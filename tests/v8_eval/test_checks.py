@@ -151,7 +151,7 @@ def test_advice_delivered_last_wins(rig):
 
 def test_gate_checked_fields(rig):
     rig.advice_delivery(
-        mode="grounded", passed=True, judge="none", violations=("advice.no_citation",)
+        mode="grounded", passed=True, violations=("advice.no_citation",)
     )
     ok = run_check(
         rig,
@@ -159,7 +159,6 @@ def test_gate_checked_fields(rig):
             "kind": "gate_checked",
             "pass": True,
             "mode": "grounded",
-            "judge": "none",
             "rules_absent": ["advice.number_ungrounded"],
         },
     )
@@ -178,9 +177,8 @@ def test_gate_checked_fields(rig):
     assert present.passed
 
 
-def test_gate_checked_judge_reject(rig):
-    rig.advice_delivery(mode="grounded", passed=False, judge="reject", fallback=True)
-    assert run_check(rig, {"kind": "gate_checked", "judge": "reject"}).passed
+def test_gate_checked_failed_pass(rig):
+    rig.advice_delivery(mode="grounded", passed=False, fallback=True)
     assert run_check(rig, {"kind": "gate_checked", "pass": False}).passed
     assert not run_check(rig, {"kind": "gate_checked", "pass": True}).passed
 

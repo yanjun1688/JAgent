@@ -3,9 +3,9 @@
 覆盖：AskRouter 的确定性兜底（不猜意图）、gate 的 profile / ruleset / 模式推导、
 通用投递（render / fallback）。
 
-注意：v8.2 起建议闸门只做四条对账（T1），"建议买入 / 稳赚"这类语义判断
-交 T2 judge（见 tests/v8_gate 与 gate/policy.md）；本文件不再断言已删除的
-v8.1 规则（advice.directive / unsourced_claim / no_risk / unaligned_target）。
+注意：建议闸门只做四条对账（T1），"建议买入 / 稳赚"这类语义判断不由系统组件
+承担——judge 已随 D-053 全局移除，语义防线在 LLM 厂商安全策略；本文件不再断言
+已删除的 v8.1 规则（advice.directive / unsourced_claim / no_risk / unaligned_target）。
 """
 
 from __future__ import annotations

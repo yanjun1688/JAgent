@@ -190,6 +190,91 @@ def test_verification_follows_the_amended_plan(tmp_path) -> None:
         writer.store.close()
 
 
+def test_session_model_calls_are_visible(tmp_path) -> None:
+    """D-052：router/planner/reporter 的 model.called 不带 run_id（D-031⑤ token 归会话级），
+    但按 run 所属会话投影后，审计视图能看到它们。"""
+    writer = Writer(EventStore(tmp_path / "events.db"), World(), "s-audit")
+    try:
+        run_id = "run_mc"
+        writer.emit(
+            EventType.RUN_STARTED,
+            {"run_id": run_id, "kind": "execute", "env": {"git_commit": "t", "config_hash": "t"}},
+            run_id=run_id,
+        )
+        # 生产路径：model.called 只带 purpose，不带 run_id。
+        for purpose in ("router", "planner", "reporter"):
+            writer.emit(EventType.MODEL_CALLED, {
+                "purpose": purpose, "model": "stub", "tokens_in": 10, "tokens_out": 5,
+                "duration_ms": 3, "prompt_chars": 100, "reply_chars": 20,
+            })
+        view = run_verification(writer.store.read(), run_id)
+        assert {c["purpose"] for c in view["session_model_calls"]} == {
+            "router", "planner", "reporter",
+        }
+    finally:
+        writer.store.close()
+
+
+def test_session_model_calls_exclude_foreign_session(tmp_path) -> None:
+    """D-052：别的会话的 model.called 不得串进本 run 的审计视图。"""
+    store = EventStore(tmp_path / "events.db")
+    own = Writer(store, World(), "s-audit")
+    foreign = Writer(store, World(), "s-other")
+    try:
+        run_id = "run_mc2"
+        own.emit(
+            EventType.RUN_STARTED,
+            {"run_id": run_id, "kind": "execute", "env": {"git_commit": "t", "config_hash": "t"}},
+            run_id=run_id,
+        )
+        own.emit(EventType.MODEL_CALLED, {
+            "purpose": "router", "model": "stub", "tokens_in": 1, "tokens_out": 1, "duration_ms": 1,
+        })
+        foreign.emit(EventType.MODEL_CALLED, {
+            "purpose": "planner", "model": "stub", "tokens_in": 9, "tokens_out": 9, "duration_ms": 9,
+        })
+        view = run_verification(store.read(), run_id)
+        assert [c["purpose"] for c in view["session_model_calls"]] == ["router"]
+    finally:
+        store.close()
+
+
+def test_original_model_calls_key_stays_empty(tmp_path) -> None:
+    """RVW-36 不回退：run 归属的 model_calls 仍为空（model.called 不带 run_id）。"""
+    writer = Writer(EventStore(tmp_path / "events.db"), World(), "s-audit")
+    try:
+        run_id = "run_mc3"
+        writer.emit(
+            EventType.RUN_STARTED,
+            {"run_id": run_id, "kind": "execute", "env": {"git_commit": "t", "config_hash": "t"}},
+            run_id=run_id,
+        )
+        writer.emit(EventType.MODEL_CALLED, {
+            "purpose": "router", "model": "stub", "tokens_in": 1, "tokens_out": 1, "duration_ms": 1,
+        })
+        view = run_verification(writer.store.read(), run_id)
+        assert view["model_calls"] == []
+        assert len(view["session_model_calls"]) == 1
+    finally:
+        writer.store.close()
+
+
+def test_model_calls_scope_label(tmp_path) -> None:
+    """D-052：视图声明模型调用的作用域是 session，不冒充 run 级。"""
+    writer = Writer(EventStore(tmp_path / "events.db"), World(), "s-audit")
+    try:
+        run_id = "run_mc4"
+        writer.emit(
+            EventType.RUN_STARTED,
+            {"run_id": run_id, "kind": "execute", "env": {"git_commit": "t", "config_hash": "t"}},
+            run_id=run_id,
+        )
+        view = run_verification(writer.store.read(), run_id)
+        assert view["model_calls_scope"] == "session"
+    finally:
+        writer.store.close()
+
+
 def test_unknown_run_returns_empty(tmp_path) -> None:
     """Given 不存在的 run_id，When 核对，Then 空视图（调用方自行 404）。"""
     app = build_app(tmp_path)

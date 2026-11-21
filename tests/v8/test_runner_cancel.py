@@ -61,7 +61,7 @@ def _register(rig: Rig, name: str, fn: Callable[[dict, Any, float], ToolResult])
 
 
 def _three_step_plan() -> Plan:
-    verify = Verify("True", needs=())
+    verify = Verify("ok", needs=("ok",))
     return Plan(
         steps=(
             Step(id="probe_a", tool="probe_a", verify=verify),

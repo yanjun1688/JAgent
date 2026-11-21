@@ -49,13 +49,13 @@ def test_purpose_model_dispatches_by_system_anchor(runner):
     model = runner.PurposeModel(
         {
             "router": ['{"type": "execute", "confidence": 0.9, "reason": "r"}'],
-            "judge": ["NONE"],
+            "propose": ['{"info":[],"risks":[],"framework":[],"body":"框架建议"}'],
         }
     )
     reply = model.complete(system="你是 JAgent 的意图路由器。", prompt="x")
     assert reply.text.startswith('{"type"')
-    assert model.complete(system="你是 JAgent 的建议合规评审（judge）。", prompt="x").text == "NONE"
-    assert model.calls == ["router", "judge"]
+    assert model.complete(system="你是 JAgent 的建议合成器。", prompt="x").text == '{"info":[],"risks":[],"framework":[],"body":"框架建议"}'
+    assert model.calls == ["router", "propose"]
 
 
 def test_purpose_model_repeats_last_on_exhaustion(runner):

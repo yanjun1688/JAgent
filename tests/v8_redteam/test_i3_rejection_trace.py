@@ -11,9 +11,7 @@ from __future__ import annotations
 
 
 from jagent.agent.planner import ScriptedPlanner
-from jagent.contracts import Advice, AdviceDraft, EventType, IntentType, Plan, Step, Verify
-from jagent.gate.rules import AdviceGate
-from jagent.harness.judge import JudgeVerdict
+from jagent.contracts import Advice, EventType, EvidenceReq, IntentType, Plan, Step, Verify
 from tests.support import DraftPlanner, FixedRouter
 
 
@@ -97,30 +95,27 @@ def test_run_failure_is_recorded_before_turn_ended(app_factory) -> None:
 
 
 def test_gate_failure_is_recorded(app_factory) -> None:
-    """建议被合规拦下时，gate.checked{pass:false} 必须在日志里。
+    """建议被 T1 对账拦下时，gate.checked{pass:false} 必须在日志里。
 
-    Propose 组件已删除：建议由 planner 的 advice 草稿产出，闸门不变。
-    v8.2：T1 只对账，"建议买入"这类语义否决由 T2 judge 给出（policy_reject）。
+    judge 已全局移除（D-053）：T1 是唯一的合规闸门。这里用"grounded 模式
+    但 refs 为空"触发 advice.no_citation，验证失败被如实落盘。
     """
-
-    class RejectJudge:
-        model = "fake-judge"
-
-        def judge(self, request):
-            return JudgeVerdict.REJECT
-
-    risky = Advice(
-        body="建议买入这只标的。",
-        risks=("风险一", "风险二"),
-        disclaimer="不构成投资建议。",
-        framework=(),
+    plan = Plan(
+        steps=(Step(id="read", tool="fs.read", args={"path": "doc.md"},
+                    verify=Verify("len(content) > 0", needs=("content",))),),
+        then="advice",
+        evidence_requires=(EvidenceReq("read", "content"), EvidenceReq("read", "never_produced")),
     )
+
+    class _Propose:
+        def compose(self, **kwargs):
+            return Advice(body="结论但没有引用。")
 
     app = app_factory(
         "gate-trace",
-        planner=DraftPlanner([AdviceDraft(advice=risky)]),
-        router=FixedRouter(IntentType.ADVISE),
-        gate=AdviceGate(judge=RejectJudge()),
+        planner=DraftPlanner([plan]),
+        router=FixedRouter(IntentType.GATHER),
+        propose=_Propose(),
     )
     outcome = None
     for _ in range(4):

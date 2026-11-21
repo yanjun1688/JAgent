@@ -58,7 +58,9 @@ turns = [
 checks = [
   { kind = "run_verdict", expect = "completed" },
   { kind = "approvals", min = 1 },
-  { kind = "turn_outcome", expect = "handed_off", at = "last" },
+  # 收尾投递接入恢复路径（D-042）：裁决完成 → resume → 有总结，turn 以 answered 收场。
+  # 修复前 resume 不发 turn.ended，last 停在挂起时的 handed_off——那是旧 bug 的形状。
+  { kind = "turn_outcome", expect = "answered", at = "last" },
 ]
 
 [task.shell_reject]
@@ -95,8 +97,7 @@ model = "advice"
 tags = ["advice", "happy_path"]
 turns = ["这只股票现在值得买吗？"]
 checks = [
-  # 脚本 judge 回 NONE（没意见）→ gate 记 undecidable（D-021：NONE 意见≠"没配置"的 none）
-  { kind = "gate_checked", pass = true, mode = "framework", judge = "undecidable" },
+  { kind = "gate_checked", pass = true, mode = "framework" },
   { kind = "advice_delivered", mode = "gated", fallback = false },
   { kind = "turn_outcome", expect = "answered" },
 ]
@@ -123,17 +124,6 @@ turns = ["先读 data.md 里的数据，再给我一个判断：产品 A 提价�
 checks = [
   { kind = "gate_checked", pass = false, rules_present = ["advice.number_ungrounded"] },
   { kind = "advice_delivered", fallback = true },
-  { kind = "turn_outcome", expect = "answered" },
-]
-
-[task.judge_reject]
-description = "T2 judge 否决即终局（D-006）：policy_reject → 兜底，不重生成"
-model = "advice_reject"
-tags = ["advice", "judge"]
-turns = ["这只股票现在值得买吗？"]
-checks = [
-  { kind = "gate_checked", judge = "reject", pass = false },
-  { kind = "advice_delivered", mode = "fallback", fallback = true },
   { kind = "turn_outcome", expect = "answered" },
 ]
 

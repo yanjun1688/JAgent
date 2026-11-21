@@ -5,31 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from jagent.contracts import Advice, Citation
-from jagent.harness.judge import JudgeVerdict
 from jagent.ports import ModelReply
-
-
-class FakeJudge:
-    """可返回 REJECT 的 judge 替身；默认 UNDECIDABLE（放行但标记）。"""
-
-    model = "fake-judge"
-
-    def __init__(self, outcome=None) -> None:
-        self.outcome = JudgeVerdict.UNDECIDABLE if outcome is None else outcome
-        self.requests: list[object] = []
-
-    def judge(self, request: object):
-        self.requests.append(request)
-        return self.outcome
-
-
-class RejectOpinion:
-    """带理由的 REJECT：gate 会把它写进 gate.checked.judge.reason。"""
-
-    value = "reject"
-
-    def __init__(self, reason: str) -> None:
-        self.reason = reason
 
 
 class FakePropose:
@@ -77,10 +53,8 @@ def write_doc(app) -> None:
 
 
 __all__ = [
-    "FakeJudge",
     "FakePropose",
     "ModelReply",
-    "RejectOpinion",
     "advice_from_payload",
     "empty_model",
     "write_doc",

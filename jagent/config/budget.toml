@@ -1,6 +1,6 @@
 # JAgent v8 · 预算（宪法 I6 / brief §5.5）。
 # 字段与 jagent.contracts.Budget 一一对应；缺任何一项都拒绝启动。
-# 这里的值是 519-passed 基线（p0）时的代码默认值，不是新调参。
+# 这里的值是 p0 基线时的代码默认值，不是新调参。
 
 max_steps = 10
 max_wall_s = 120.0

@@ -4,7 +4,7 @@
 registry 里的 ``fs.write`` 被换掉（插件重载/测试注入/热更新），同一个计划
 会以不同语义执行，重放也不再可信。
 
-接线后的契约（实现方案在 ``ext/contract_snapshot.py`` 的 docstring 里）：
+接线后的契约（实现方案在 ``jagent/harness/contract_snapshot.py``，已从 ext/ 停车场迁入 harness 正编）：
 - 冻结：``PLAN_FROZEN`` 载荷带 ``tool_snapshot``（对全部 ToolSpec 的稳定哈希，
   ``observations`` 参与哈希——观测面变了旧断言会悄悄退化）；
 - 派发：executor 每次 ``registry.call`` 之前复核；不符 →
@@ -25,7 +25,7 @@ from .test_runner_cancel import _probe_spec
 
 
 def _probe_plan() -> Plan:
-    return Plan(steps=(Step(id="probe", tool="probe", verify=Verify("True", needs=())),))
+    return Plan(steps=(Step(id="probe", tool="probe", verify=Verify("ok", needs=("ok",))),))
 
 
 def _ok(args, ws, t) -> ToolResult:

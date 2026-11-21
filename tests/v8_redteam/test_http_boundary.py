@@ -196,7 +196,7 @@ def test_decision_on_a_run_without_pending_approval_is_409(api) -> None:
                 id="list",
                 tool="fs.list",
                 args={"path": "."},
-                verify=Verify("len(entries) >= 0", needs=("entries",)),
+                verify=Verify("ok", needs=("ok",)),
             ),
         )
     )

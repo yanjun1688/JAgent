@@ -1,7 +1,7 @@
 """建议闸门测试的共享构造器（grounding v3 §3 / §6）。
 
 这里只建 **公开契约**（Advice / Citation / EvidenceBundle / Plan），
-不复制 gate 的内部逻辑；judge 一律用本地替身，测试不联网。
+不复制 gate 的内部逻辑。
 """
 
 from __future__ import annotations
@@ -15,7 +15,6 @@ from jagent.contracts import (
     Plan,
     Step,
 )
-from jagent.harness.judge import JudgeVerdict
 
 
 def item(
@@ -85,44 +84,3 @@ def advice(
         refs=refs,
         disclaimer="以上内容仅为信息整理与通用决策框架，不构成具体行动指令。",
     )
-
-
-class RecordingJudge:
-    """返回固定结论，并记录每次请求（用来断言"T1 失败时不调用 judge"）。"""
-
-    def __init__(self, outcome: JudgeVerdict | None = None) -> None:
-        self.outcome = outcome
-        self.calls: list[object] = []
-        self.model = "fake-judge"
-
-    def judge(self, request: object) -> JudgeVerdict | None:
-        self.calls.append(request)
-        return self.outcome
-
-
-class RejectJudge(RecordingJudge):
-    def __init__(self) -> None:
-        super().__init__(JudgeVerdict.REJECT)
-
-
-class UndecidableJudge(RecordingJudge):
-    def __init__(self) -> None:
-        super().__init__(JudgeVerdict.UNDECIDABLE)
-
-
-class NoOpinionJudge(RecordingJudge):
-    def __init__(self) -> None:
-        super().__init__(None)
-
-
-class UnavailableJudge:
-    """judge 调不通：调用即抛，模拟网络/服务不可用。"""
-
-    model = "fake-unavailable"
-
-    def __init__(self) -> None:
-        self.calls = 0
-
-    def judge(self, request: object) -> None:
-        self.calls += 1
-        raise RuntimeError("judge service unavailable")

@@ -182,7 +182,6 @@ class EvalRig:
         *,
         mode: str = "grounded",
         passed: bool = True,
-        judge: str = "none",
         citations: int = 1,
         fallback: bool = False,
         violations: tuple[str, ...] = (),
@@ -206,7 +205,6 @@ class EvalRig:
                     {"step_id": f"s{i}", "field": "ok", "label": f"c{i}", "seq": i}
                     for i in range(citations)
                 ],
-                "judge": {"verdict": judge, "reason": "", "model": "stub"},
             },
         )
         self.emit(

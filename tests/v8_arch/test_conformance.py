@@ -1,15 +1,13 @@
 """v8 架构符合性 · 结构 / 事件枚举级断言（只读、无模型、无网络、< 1s）。
 
-这是 `docs/jagent-v8-conformance.md` 的可执行部分，只断言三件事：
+只断言三件事：
 1. 17 个组件各有一个家（§0.1 的 16 个框 + Session）；
 2. 分层边界：`harness/` 不碰模型/agent，`agent/` 不写事件；
-3. 事件词表：§3.2 的 18 条事件都在 `contracts.EventType` 里。
+3. 事件词表：架构 §3.2 的事件都在 `contracts.EventType` 里，且都有 emit 点。
 
-其中 3 个用例是 **xfail(strict=True)**，它们就是报告里的缺口本身：
-    G-01 计划侧存在准入闸门（§4.4/§5/§9 明确"没有"）
-    G-02 Session 直接写事件并决定路径（§0.2 三条硬禁止）
-    G-10 `step.invalidated` 定义但从未 emit
-缺口修好后这些用例会 XPASS(strict) 报警——届时删掉 xfail、把报告结论改成「守住」。
+历史：早期 conformance 报告中的 G-01/G-02/G-10 三个缺口已修复并 re-baseline
+（D-001 / D-033；`step.invalidated` 已在 session.py 与 reconcile.py emit），
+不再是 xfail。时点快照见 `docs/jagent-v8-conformance.md`（已标记过时，非现行规格）。
 
 用法：.venv\\Scripts\\python.exe -m pytest tests/v8_arch -q
 """
@@ -48,7 +46,7 @@ COMPONENTS: dict[str, str] = {
     "17 Session": "app/session.py",
 }
 
-#: §3.2「最小事件集」原样 18 条。
+#: §3.2「最小事件集」的规格子集断言（现 23 名成员，单向超集检查 implementation >= SPEC_VOCAB）。
 SPEC_VOCAB: frozenset[str] = frozenset(
     {
         "intent.routed",
@@ -76,9 +74,6 @@ SPEC_VOCAB: frozenset[str] = frozenset(
         "model.called",
     }
 )
-
-#: 只有归约（fold）里出现过、生产代码没有 emit 点的事件（报告 G-10）。
-KNOWN_DEAD: frozenset[str] = frozenset({"step.invalidated"})
 
 
 def _sources() -> dict[pathlib.Path, str]:
@@ -122,8 +117,8 @@ def test_seventeen_components_each_have_a_home() -> None:
 def test_harness_never_imports_agent_or_a_model_client() -> None:
     """`harness/` 是确定性内核：不认模型、不认 agent、不直连网络（§0 分层）。
 
-    注意要覆盖子包（`harness/ext/`）：只看 `path.parent.name == "harness"` 会漏掉
-    子目录里的文件。
+    注意用 `is_relative_to(harness_root)` 覆盖子包：只看 `path.parent.name == "harness"`
+    会漏掉子目录里的文件（曾经的 `harness/ext/` 停车场已在 G-23 清空，但判据仍要对）。
     """
     forbidden = (".agent", "agent.", "httpx", "openai", "anthropic", "requests")
     harness_root = JAGENT / "harness"
@@ -182,14 +177,15 @@ def test_gate_profile_is_advice_only() -> None:
 
 def test_no_unwired_extension_ports_inside_harness() -> None:
     """G-23 re-baseline（2026-11-14）：ext/ 停车场已清空——judge 与
-    contract_snapshot 迁入 harness 正编，resources.py（未接线的投机组件）
-    删除，容器落地时从 git 复活。「图上没有的组件一个都不加」回归字面。"""
+    contract_snapshot 迁入 harness 正编（judge 后又随 D-053 全局移除），
+    resources.py（未接线的投机组件）删除，容器落地时从 git 复活。
+    「图上没有的组件一个都不加」回归字面。"""
     assert not (JAGENT / "harness" / "ext").exists()
 
 
 def test_every_event_type_has_an_emit_point() -> None:
     dead = sorted(event.value for event in EventType if not _emit_sites(event))
-    assert dead == [], f"定义了但从未 emit 的事件（应为 {sorted(KNOWN_DEAD)}）：{dead}"
+    assert dead == [], f"定义了但从未 emit 的事件：{dead}"
 
 
 def test_planner_to_executor_has_no_admission_gate() -> None:

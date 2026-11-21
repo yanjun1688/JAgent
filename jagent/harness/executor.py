@@ -21,7 +21,7 @@ import math
 import re
 import time
 from pathlib import Path
-from typing import Any, cast
+from typing import Any, Callable, cast
 
 from .. import logsupport
 from ..contracts import (
@@ -91,6 +91,42 @@ def _observations(result: ToolResult, data: dict[str, Any]) -> dict[str, Any]:
     }
     observations.update(data)
     return observations
+
+
+#: per-tool 完成钩子（草案 v0.2 / D-050）：代码能严格证明的唯一一件事是
+#: 「工具是否照 plan 的 args 做了」。expected value 就在冻结的 step.args 里；
+#: 读回世界状态跟它对账，结果写进观测。它**不证明 plan 符合用户请求**（语义归人）。
+#: 只有 fs.write 一个 PoC：读回文件内容 == args["content"]。其余工具观测本就是读回值。
+_CompletionCheck = Callable[[Path, dict[str, Any]], bool | None]
+
+
+def _fs_write_matched(workspace: Path, args: dict[str, Any]) -> bool | None:
+    """写后读回：文件内容是否等于 step.args 里的期望内容。
+    路径按 workspace 做 containment 校验，读失败/不可信路径 → None（无法判定，不伪造结论）。"""
+    path = args.get("path")
+    expected = args.get("content")
+    if not isinstance(path, str) or not isinstance(expected, str):
+        return None
+    root = workspace.resolve()
+    target = (root / path).resolve()
+    if target != root and root not in target.parents:
+        return None
+    try:
+        return target.read_text(encoding="utf-8") == expected
+    except (OSError, UnicodeDecodeError):
+        return None
+
+
+_COMPLETION_CHECKS: dict[str, _CompletionCheck] = {"fs.write": _fs_write_matched}
+
+
+def _completion_observation(tool: str, args: dict[str, Any], result: ToolResult, workspace: Path) -> dict[str, Any]:
+    """运行 per-tool 完成对账；结果在 `_observations` 之后写入，覆盖工具自报同名字段。"""
+    check = _COMPLETION_CHECKS.get(tool)
+    if check is None or not result.ok:
+        return {}
+    matched = check(workspace, args)
+    return {} if matched is None else {"completion_matched": matched}
 
 
 def _contains_binding(value: Any) -> bool:
@@ -192,18 +228,21 @@ class Executor:
         step_started = time.perf_counter()
 
         # 缺口 4：契约快照复核——冻结后工具被换（契约变了）→ 派发即拒，工具不跑。
+        bound_args = raw_args
         frozen = self.writer.world.runs[run_id].tool_snapshot
         if frozen and not verify_contract(frozen, self.registry.specs()):
             result = ToolResult(ok=False, error_code="tool_contract_changed")
         else:
             try:
-                args = self._bind_args(run_id, raw_args)
-                result = self._invoke(run_id, step, args)
+                bound_args = self._bind_args(run_id, raw_args)
+                result = self._invoke(run_id, step, bound_args)
             except BindingError as exc:
                 result = ToolResult(ok=False, error_code="invalid_args", error_message=f"binding failed: {exc}")
         data = _jsonable(result.data or {})
         artifact_refs = self._write_artifacts(run_id, step.id, result, data)
         observations = _observations(result, data)
+        # 完成对账：在 _observations 之后写，覆盖工具自报的同名字段——不可伪造。
+        observations.update(_completion_observation(step.tool, bound_args, result, self.workspace))
         duration_ms = int((time.perf_counter() - step_started) * 1000)
 
         self.writer.emit(

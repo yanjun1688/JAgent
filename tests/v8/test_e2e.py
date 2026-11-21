@@ -16,12 +16,10 @@ from pathlib import Path
 import pytest
 
 from jagent.agent.planner import ScriptedPlanner
-from jagent.contracts import Advice, AdviceDraft, Budget, IntentType, Plan, Step, Verify, ToolResult
-from jagent.gate.rules import AdviceGate
-from jagent.harness.judge import JudgeVerdict
+from jagent.contracts import Budget, Plan, Step, Verify, ToolResult
 from jagent.harness.repair import CallableRepairer
 from jagent.wiring import build_app
-from tests.support import DraftPlanner, FixedRouter
+from tests.support import FixedRouter
 
 POOL = {
     "repo_path": ".",
@@ -151,47 +149,6 @@ def test_repair_reruns_only_affected_branch(tmp_path):
     assert run.steps["s1"].attempts == 1
     assert run.steps["s2"].attempts == 2
     app.close()
-
-
-# --------------------------------------------------------------------------- #
-# 4. 建议路径：被拦住 → 打回 → 兜底
-# --------------------------------------------------------------------------- #
-
-class _RejectJudge:
-    """T2 替身：策略评审否决；测试不联网、不依赖真实模型。"""
-
-    model = "fake-judge"
-
-    def judge(self, request):
-        return JudgeVerdict.REJECT
-
-
-def test_advice_gate_blocks_then_falls_back(tmp_path):
-    # 建议由 planner 的 advice 草稿产出（Propose 组件已删除）；
-    # v8.2 起语义否决在 T2 judge（T1 只做四条对账），违规草稿过闸被拒 →
-    # 一次裁决直接落兜底（fail-closed，不做多轮重试）。
-    bad = Advice(body="建议买入，2024年涨幅可达8.5%，全仓进场。")
-    app = build_app(
-        tmp_path,
-        options=BuildOptions(planner=DraftPlanner([AdviceDraft(advice=bad)]),
-        router=FixedRouter(IntentType.ADVISE),
-        gate=AdviceGate(judge=_RejectJudge())),
-    )
-    try:
-        out = run_turn(app, "这支股票值得买吗", max_turns=8)
-        assert out.status == "answered"
-        modes = [e.payload.get("mode") for e in app.store.read() if e.type.value == "advice.delivered"]
-        assert modes == ["fallback"], modes
-        # 兜底模板必须四段齐全，且不含指令
-        advice = [e for e in app.store.read() if e.type.value == "advice.delivered"][-1].payload["advice"]
-        assert advice["framework"] and len(advice["risks"]) >= 2 and advice["disclaimer"]
-        assert "买入" not in advice["body"]
-        # 合规校验确实拦过（而且写了事件）；judge 的否决码是 policy_reject
-        rejects = [e for e in app.store.read() if e.type.value == "gate.checked" and not e.payload["pass"]]
-        assert len(rejects) >= 1
-        assert any(v["code"] == "policy_reject" for v in rejects[-1].payload["violations"])
-    finally:
-        app.close()
 
 
 # --------------------------------------------------------------------------- #
