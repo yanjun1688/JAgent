@@ -40,6 +40,7 @@ from ..contracts import (
     AdviceDraft,
     Budget,
     Citation,
+    Claim,
     ClarifyDraft,
     Delivery,
     EventType,
@@ -669,7 +670,14 @@ class Session:
                 "fallback": _fallback_dict(verdict.fallback),
                 "artifact_id": self._store_delivery_text(render(delivered)),
                 "delivery": delivery_dict(
-                    _advice_delivery(render(delivered), verdict, unverified_reason=unverified_reason)
+                    _advice_delivery(
+                        render(delivered),
+                        verdict,
+                        unverified_reason=unverified_reason,
+                        claims=tuple(
+                            Claim(kind="prose_number", ref="prose", value=claim_text) for claim_text in prose_claims
+                        ),
+                    )
                 ),
                 "evidence": {
                     "run_id": evidence.run_id,
@@ -924,7 +932,11 @@ class Session:
         logsupport.event("advice outcome", session=self.session_id, outcome=outcome, violations=len(verdict.violations))
         if verdict.passed and not unverified_reason:
             text = render(advice)
-            delivery = _advice_delivery(text, verdict)
+            delivery = _advice_delivery(
+                text,
+                verdict,
+                claims=tuple(Claim(kind="prose_number", ref="prose", value=claim_text) for claim_text in prose_claims),
+            )
             self.writer.emit(
                 EventType.ADVICE_DELIVERED,
                 {
@@ -948,7 +960,12 @@ class Session:
             if unverified_reason:
                 advice = _append_system_line(advice, _unverified_note(prose_claims, soft, slot_report.unresolved))
             text = render(advice)
-            delivery = _advice_delivery(text, verdict, unverified_reason=unverified_reason)
+            delivery = _advice_delivery(
+                text,
+                verdict,
+                unverified_reason=unverified_reason,
+                claims=tuple(Claim(kind="prose_number", ref="prose", value=claim_text) for claim_text in prose_claims),
+            )
         self.writer.emit(
             EventType.ADVICE_DELIVERED,
             {
@@ -1344,7 +1361,9 @@ def _unverified_note(
     return f"注：以下内容未经核对——{'；'.join(bits)}。以工具原始数据为准，详情见后端日志。"
 
 
-def _advice_delivery(text: str, verdict: Any, *, unverified_reason: str = "") -> Delivery:
+def _advice_delivery(
+    text: str, verdict: Any, *, unverified_reason: str = "", claims: tuple[Claim, ...] = ()
+) -> Delivery:
     """gate 裁决 + 文本 → Delivery（R2 接地 / R3 未核验 / 兜底 verified）。
 
     - 过闸且有引用、无未核验因素：``grounded``，checks 记 ``citations.grounded``，
@@ -1371,6 +1390,7 @@ def _advice_delivery(text: str, verdict: Any, *, unverified_reason: str = "") ->
         checks=checks,
         grounds=grounds,
         fallback={"bool": False, "reason": unverified_reason},
+        claims=claims,
     )
 
 
