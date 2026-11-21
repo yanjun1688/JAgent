@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from 'react'
-import { ChatCircleDots, Plus } from '@phosphor-icons/react'
+import { ChatCircleDots, Moon, Plus, Sun } from '@phosphor-icons/react'
 import { Led } from './Led'
 import { MetricStrip } from './MetricStrip'
 import { runStatusLabel, runStatusTone } from '../lib/kernel'
 import type { SessionSummary } from '../lib/api'
+import { saveTheme, type Theme } from '../lib/theme'
 import { cx } from '../lib/cx'
 
 interface HeaderProps {
@@ -36,6 +37,15 @@ export function Header({
 }: HeaderProps) {
   const tone = runStatusTone(status)
   const [open, setOpen] = useState(false)
+  // main.tsx 已在挂载前 applyInitialTheme()——这里从 dataset 取当前值，两边不会不一致。
+  const [theme, setTheme] = useState<Theme>(() =>
+    document.documentElement.dataset.theme === 'light' ? 'light' : 'dark',
+  )
+  const toggleTheme = () => {
+    const next: Theme = theme === 'dark' ? 'light' : 'dark'
+    setTheme(next)
+    saveTheme(next)
+  }
   const menuRef = useRef<HTMLDivElement>(null)
   const current = sessions.find((session) => session.session_id === sessionId)
 
@@ -57,7 +67,7 @@ export function Header({
             JAGENT
           </span>
           <span className="hidden font-mono text-[10px] uppercase tracking-[0.18em] text-neon-magenta neon-magenta-glow sm:inline">
-            v8 // NIGHT DRIVE
+            {theme === 'dark' ? 'v8 // NIGHT DRIVE' : 'v8 // DAY DRIVE'}
           </span>
         </div>
 
@@ -95,6 +105,16 @@ export function Header({
           >
             {online === true ? 'LIVE' : online === false ? 'OFFLINE' : '…'}
           </span>
+
+          <button
+            type="button"
+            onClick={toggleTheme}
+            aria-label={theme === 'dark' ? '切换到白天主题' : '切换到夜晚主题'}
+            title={theme === 'dark' ? '切换到白天主题' : '切换到夜晚主题'}
+            className="flex items-center border border-night-500 px-2 py-1 text-xs text-text-secondary transition-colors duration-300 ease-base hover:border-neon-cyan/60 hover:text-text-primary"
+          >
+            {theme === 'dark' ? <Sun size={13} aria-hidden /> : <Moon size={13} aria-hidden />}
+          </button>
 
           <MetricStrip sessionId={sessionId} />
 
