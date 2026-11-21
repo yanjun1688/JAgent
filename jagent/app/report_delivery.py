@@ -7,13 +7,14 @@
 - ``report.rendered.result.summary`` 变成不可重算的文本（纯函数渲染与事件各说各话）。
 
 分工：Runner 只写模板事实（verified）；Session 在终态之后调本模块拿草稿，过确定性检查，
-再以 ``advice.delivered{mode:"report", delivery:{...}}`` 投递。失败语义分场景（D-055）：
+再以 ``advice.delivered{mode:"report", delivery:{...}}`` 投递。失败语义（D-055/D-057）：
 
-- **数字对账未过**（``number_ungrounded``）：草稿**照常投递**，降级 ``unverified`` +
-  系统免责注（含未过账数字清单）+ 日志留痕——检查器从"行刑者"变成"贴标签的"
-  （用户裁决 2026-11-21：诚实软失败；舍入规则明确不做，语法保持严格）；
-- **指令句 / 结语说反成败 / 模型不可用 / 空草稿**：退模板文本（仍是 verified），
-  **不阻断事实**——前两者是安全与误导边界，不是准确性问题。
+- **数字**：唯一合法通道是槽位渲染（:mod:`jagent.slot_render`，代码从观测填数，
+  舍入由代码做）；手写数字一律降档 ``unverified`` 照投 + 免责注——对账语法退役，
+  "数字已核对"只能由槽位构造达成；
+- **指令句**：硬拦退模板（安全边界，不是准确性问题）；
+- **结语说反成败**：降档 unverified（梯度统一：准确性问题只贴标签）；
+- **模型不可用 / 空草稿**：退模板（没有草稿可标注）。
 """
 
 from __future__ import annotations
@@ -22,16 +23,11 @@ import dataclasses
 from typing import Any
 
 from ..contracts import Budget, Delivery, Regime, Result, RunVerdict, StepStatus
-from ..grounding import (
-    CHECK_DIRECTIVES,
-    CHECK_NUMBERS,
-    all_number_variants,
-    body_numbers,
-    check_numbers,
-)
+from ..grounding import CHECK_DIRECTIVES, CHECK_NUMBERS, number_claims
 from ..harness.fold import RunState
 from ..llm_text import bounded_observations, clip
 from ..logsupport import event, warn
+from ..slot_render import render_slots
 
 #: 事实包里最多带几步的兜底（未注入 Budget 时）：预算里是 ``delivery_max_steps``。
 SUMMARY_MAX_STEPS = 12
@@ -106,15 +102,6 @@ def _directive_codes(text: str) -> tuple[str, ...]:
     )
 
 
-@dataclasses.dataclass(frozen=True)
-class GroundedClaim:
-    """一条对外主张：文本 + 可追溯证据 + 与代码判定的一致性（架构 §4.2 item 2）。"""
-
-    text: str
-    citations: tuple[int, ...]
-    verdict_consistent: bool = True
-
-
 #: 结语里对成败的断言（用于与 Result.verdict 做代码级对账，不依赖模型自觉遵守）。
 _SUCCESS_CLAIMS = ("成功完成", "全部成功", "顺利完成", "全部完成", "非常理想", "已完成", "顺利结束")
 _FAILURE_CLAIMS = ("失败", "未完成", "没能完成", "未能完成", "出错了")
@@ -127,44 +114,6 @@ def _verdict_consistent(text: str, result: Result) -> bool:
         (result.verdict is RunVerdict.COMPLETED and negative and not positive)
         or (result.verdict in (RunVerdict.FAILED, RunVerdict.CANCELLED) and positive and not negative)
     )
-
-
-#: 纯结构性套话，不指回任何事实（RVW-37：claim-free 文本不该挂证据）。
-_META_PHRASES = ("总体情况如下", "不再逐条展开", "情况如下", "总结如下", "如上所述", "不再赘述")
-
-
-def _has_factual_claim(text: str) -> bool:
-    remainder = text
-    for phrase in _META_PHRASES:
-        remainder = remainder.replace(phrase, "")
-    return bool(remainder.strip("，。；、： 　"))
-
-
-def _claims(text: str, run: RunState, result: Result) -> tuple[GroundedClaim, ...]:
-    """逐主张生成可核对结构：没有可溯源主张的文本不带 grounds（RVW-37/38）。"""
-
-    claims: list[GroundedClaim] = []
-    all_seqs = tuple(seq for state in run.step_list() for seq in (state.evidence_seqs or ()))
-    for raw, variants in body_numbers(text):
-        citations = (
-            tuple(
-                seq
-                for state in run.step_list()
-                for seq in (state.evidence_seqs or ())
-                if variants & all_number_variants(str(state.observations))
-            )
-            or all_seqs
-        )
-        claims.append(GroundedClaim(raw, citations))
-    if not claims and _has_factual_claim(text):
-        claims.append(GroundedClaim("summary", all_seqs))
-    if any(word in text for word in (*_SUCCESS_CLAIMS, *_FAILURE_CLAIMS)):
-        claims.append(GroundedClaim("verdict", (), _verdict_consistent(text, result)))
-    return tuple(claims)
-
-
-def _grounds(claims: tuple[GroundedClaim, ...]) -> tuple[int, ...]:
-    return tuple(dict.fromkeys(seq for claim in claims for seq in claim.citations))
 
 
 def build_run_delivery(
@@ -202,32 +151,55 @@ def build_run_delivery(
         warn("delivery downgraded", run=run.run_id, reason="directive", codes=list(codes))
         return dataclasses.replace(template, fallback={"bool": True, "reason": "directive"})
 
-    grounded, missing = check_numbers(text, facts)
-    if not grounded:
-        # 诚实软失败（D-055）：草稿照投，降级 unverified。检查器贴标签，不当行刑者——
-        # 错误方向安全：真数字被标"未核验"，而不是假数字被标"已核对"（I3：unverified
-        # 永远不算通过）。未过账数字清单进免责注与日志，用户可循迹到证据链/日志核对。
-        listed = list(missing[:8])
-        note = f"（注：以上数字未通过核对——{'、'.join(listed)} 与证据对不上；以工具原始数据为准，详情见后端日志。）"
-        warn("delivery unverified", run=run.run_id, reason="number_ungrounded", numbers=listed)
+    # 槽位渲染（D-057）：数字的唯一合法通道——代码从观测填数，舍入由代码做。
+    resolver = {state.id: dict(state.observations or {}) for state in run.step_list()}
+    raw_cap = int(getattr(budget, "delivery_observation_chars", 2000) or 2000)
+    rendered, slots = render_slots(text, resolver, raw_max_chars=raw_cap)
+    # 手写数字声明（预渲染原文）：一律降档 unverified，不判对错——
+    # 对账语法退役（D-057），"数字已核对"只能由槽位构造达成。
+    prose = number_claims(text)
+    consistent = _verdict_consistent(rendered, result)
+
+    soft: list[str] = []
+    if prose:
+        soft.append("prose_numbers:" + ",".join(prose[:8]))
+    if slots.unresolved:
+        soft.append("slots_unresolved:" + ",".join(slots.unresolved[:8]))
+    if not consistent:
+        soft.append("verdict_inconsistent")
+
+    seqs_by_step = {state.id: tuple(state.evidence_seqs or ()) for state in run.step_list()}
+    grounds = tuple(dict.fromkeys(seq for step, _field in slots.resolved for seq in seqs_by_step.get(step, ())))
+
+    if soft:
+        # 诚实软失败（D-055/D-057）：草稿照投 + 降档 unverified + 免责注列清单。
+        # 梯度统一：准确性问题只贴标签，不没收内容；槽位溯源（grounds）仍如实保留。
+        detail_bits: list[str] = []
+        if prose:
+            detail_bits.append("手写数字未核对：" + "、".join(prose[:8]))
+        if slots.unresolved:
+            detail_bits.append("槽位缺数据：" + "、".join(slots.unresolved[:8]))
+        if not consistent:
+            detail_bits.append("结语与运行判定不一致")
+        note = f"（注：以下内容未经核对——{'；'.join(detail_bits)}。以工具原始数据为准，详情见后端日志。）"
+        warn("delivery unverified", run=run.run_id, reason=";".join(soft))
         return Delivery(
-            text=f"{text}\n\n{note}",
+            text=f"{rendered}\n\n{note}",
             regime=Regime.UNVERIFIED,
-            checks=(CHECK_DIRECTIVES, CHECK_NUMBERS),
-            grounds=(),
-            fallback={"bool": False, "reason": f"number_ungrounded:{','.join(listed)}"},
+            checks=(CHECK_DIRECTIVES,),
+            grounds=grounds,
+            fallback={"bool": False, "reason": ";".join(soft)},
         )
 
-    claims = _claims(text, run, result)
-    if any(not claim.verdict_consistent for claim in claims):
-        # Sensor 真的会失败：结语结论与代码判定相反时不得进 GROUNDED（RVW-38）。
-        warn("delivery downgraded", run=run.run_id, reason="verdict_inconsistent")
-        return dataclasses.replace(template, fallback={"bool": True, "reason": "verdict_inconsistent"})
-
-    grounds = _grounds(claims)
-    event("delivery grounded", run=run.run_id, chars=len(text), grounds=len(grounds))
+    event(
+        "delivery grounded",
+        run=run.run_id,
+        chars=len(rendered),
+        grounds=len(grounds),
+        slots=len(slots.resolved),
+    )
     return Delivery(
-        text=text,
+        text=rendered,
         regime=Regime.GROUNDED,
         checks=(CHECK_DIRECTIVES, CHECK_NUMBERS),
         grounds=grounds,

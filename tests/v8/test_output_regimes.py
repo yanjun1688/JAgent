@@ -38,7 +38,7 @@ PLAN_READ_PRICE = json.dumps(
     ensure_ascii=False,
 )
 
-SUMMARY = "读取完成：文件里的最新价是 17.19 元。"
+SUMMARY = "读取完成：文件里的最新价是 [[s1.content:.2f]] 元。"
 
 
 class _Model:
@@ -68,7 +68,7 @@ class _Model:
 
 def _app(tmp_path, model: _Model):
     (tmp_path / "ws").mkdir(parents=True, exist_ok=True)
-    (tmp_path / "ws" / "quote.txt").write_text("last_price=17.19\n", encoding="utf-8")
+    (tmp_path / "ws" / "quote.txt").write_text("17.19\n", encoding="utf-8")
     return build_app(
         tmp_path, options=BuildOptions(model=model, budget=Budget(auto_approve_tools=("shell.exec",)))
     )
@@ -179,7 +179,7 @@ def test_api_exposes_the_delivery_regime(tmp_path) -> None:
 
     assert body["status"] == "answered"
     assert body["delivery"]["regime"] == "grounded"
-    assert body["message"] == SUMMARY, "面板气泡必须是这段复述，不是模板摘要"
+    assert body["message"] == SUMMARY.replace("[[s1.content:.2f]]", "17.19"), "面板气泡必须是渲染后的复述"
 
 
 # --------------------------------------------------------------------------- #

@@ -49,9 +49,9 @@ def _plan(*, verify: str = "ok == true") -> Plan:
     )
 
 
-def _app(tmp_path, summarizer, *, plan: Plan | None = None, budget: Budget | None = None):
+def _app(tmp_path, summarizer, *, plan: Plan | None = None, budget: Budget | None = None, file_text: str = "hello"):
     (tmp_path / "ws").mkdir(parents=True, exist_ok=True)
-    (tmp_path / "ws" / "a.txt").write_text("hello", encoding="utf-8")
+    (tmp_path / "ws" / "a.txt").write_text(file_text, encoding="utf-8")
     return build_app(
         tmp_path,
         options=BuildOptions(planner=DraftPlanner([plan or _plan()]),
@@ -70,7 +70,7 @@ def _report(app) -> dict:
 
 
 def test_completed_run_text_is_the_draft_and_artifact_is_the_template(tmp_path) -> None:
-    summarizer = RecordingSummarizer()
+    summarizer = RecordingSummarizer("读取了 [[s1.content]]，内容已交给后续步骤。")
     app = _app(tmp_path, summarizer)
     try:
         out = app.session.handle_turn("读一下 a.txt")
@@ -80,7 +80,7 @@ def test_completed_run_text_is_the_draft_and_artifact_is_the_template(tmp_path) 
         app.close()
 
     assert out.status == "answered"
-    assert out.text == summarizer.text, "气泡是复述"
+    assert out.text == "读取了 hello，内容已交给后续步骤。", "气泡是复述（槽位已渲染）"
     assert out.result is not None and out.result.summary == "1/1 步通过", "Result 仍是模板事实"
     assert report["result"]["summary"] == "1/1 步通过", "终态记录里没有模型文本（I8）"
     assert delivered["mode"] == "report"
@@ -147,7 +147,7 @@ def test_delivery_facts_carry_large_observations(tmp_path) -> None:
     long_body = "x" * 1200 + "\nlast_price=17.19\n" + "y" * 400
     (tmp_path / "ws").mkdir(parents=True, exist_ok=True)
     (tmp_path / "ws" / "a.txt").write_text(long_body, encoding="utf-8")
-    summarizer = RecordingSummarizer("读取完成：最新价 17.19 元。")
+    summarizer = RecordingSummarizer("读取完成：最新价 [[s1.content]] 元。")
 
     app = build_app(
         tmp_path,
@@ -163,8 +163,7 @@ def test_delivery_facts_carry_large_observations(tmp_path) -> None:
     facts = summarizer.facts[-1]
     blob = repr(facts)
     assert "17.19" in blob, "长观测里的价格没进事实包（上下文预算太小）"
-    assert "（已截断）" not in blob[:0]  # 只是提示：截断标注本身允许存在
-    assert out.text == "读取完成：最新价 17.19 元。", "有真实价格的事实应能通过接地检查"
+    assert "last_price=17.19" in out.text, "槽位应把观测原文填进正文（投递预算内不截断）"
     assert out.delivery is not None and out.delivery.regime.value == "grounded"
 
 
@@ -211,10 +210,10 @@ def test_directive_draft_falls_back_to_template(tmp_path) -> None:
 
 
 def test_ungrounded_number_delivered_as_unverified(tmp_path) -> None:
-    """诚实软失败（D-055）：数字对不上账时草稿照投，降级 unverified + 免责注。
+    """诚实软失败（D-055/D-057）：手写数字不判对错，整段降档 unverified 照投。
 
-    检查照跑、语法不动；失败的后果从"没收全文退模板"改成"照常投递 + 诚实徽标
-    + 指向日志"。编造的 99.9% 也会被投递——风险方向是"真数字被标未核验"，
+    槽位渲染（D-057）之后，"数字已核对"只能由槽位构造达成；手写数字一律
+    未核验 + 免责注列清单。99.9% 是编造的——风险方向是"真数字被标未核验"，
     不是"假数字被标已核对"（I3：unverified 永远不算通过）。
     """
     app = _app(tmp_path, RecordingSummarizer("读取完成，准确率 99.9%。"))
@@ -226,18 +225,53 @@ def test_ungrounded_number_delivered_as_unverified(tmp_path) -> None:
 
     # 草稿不再被没收：模型原文 + 系统免责注一起可见（免责注由系统追加，模型不写）
     assert "读取完成，准确率 99.9%。" in out.text
-    assert "99.9" in out.text and "未通过核对" in out.text
-    assert "99.9" in delivered["advice"]["body"]
+    assert "手写数字未核对" in out.text and "99.9%" in out.text
+    assert "99.9%" in delivered["advice"]["body"]
 
     delivery = delivered["delivery"]
     assert delivery["regime"] == "unverified"
-    assert "numbers.grounded" in delivery["checks"]
-    # 未退模板（bool=False），但降级原因含数字清单，留痕到事件
+    # 数字对账已退役：unverified 投递不再挂 numbers.grounded（那是槽位的徽章）
+    assert delivery["checks"] == ["directives.absent"]
+    # 未退模板（bool=False），降级原因含手写数字清单，留痕到事件
     assert delivery["fallback"]["bool"] is False
-    assert delivery["fallback"]["reason"].startswith("number_ungrounded:")
-    assert "99.9" in delivery["fallback"]["reason"]
-    # 未过账不带 grounds：诚实，不假装可溯源
+    assert delivery["fallback"]["reason"].startswith("prose_numbers:")
+    assert "99.9%" in delivery["fallback"]["reason"]
+    # 没有槽位 → 没有 grounds（不假装可溯源）
     assert delivery["grounds"] == []
+
+
+def test_slot_draft_renders_observation_and_stays_grounded(tmp_path) -> None:
+    """槽位是数字的唯一合法通道：代码从观测填数，草稿保持 grounded。"""
+
+    app = _app(tmp_path, RecordingSummarizer("读取完成：文件数值 [[s1.content:.2f]]。"), file_text="17.19")
+    try:
+        out = app.session.handle_turn("读一下 a.txt")
+        delivered = _delivered(app)[-1]
+    finally:
+        app.close()
+
+    # 槽位被观测值替换（代码做的舍入），数字与事实逐字一致
+    assert out.text == "读取完成：文件数值 17.19。"
+    delivery = delivered["delivery"]
+    assert delivery["regime"] == "grounded"
+    assert "numbers.grounded" in delivery["checks"]
+    assert delivery["grounds"], "槽位引用的步骤必须能指回事件 seq"
+
+
+def test_slot_with_bad_reference_is_unverified_not_template(tmp_path) -> None:
+    """槽位引用不存在的字段 →（数据缺失）+ unverified 照投，不退模板（梯度统一）。"""
+
+    app = _app(tmp_path, RecordingSummarizer("读取完成：数值 [[s1.price]]。"))
+    try:
+        out = app.session.handle_turn("读一下 a.txt")
+        delivered = _delivered(app)[-1]
+    finally:
+        app.close()
+
+    assert "（数据缺失）" in out.text
+    delivery = delivered["delivery"]
+    assert delivery["regime"] == "unverified"
+    assert delivery["fallback"]["reason"].startswith("slots_unresolved:s1.price")
 
 
 def test_no_drafter_keeps_the_template_text(tmp_path) -> None:

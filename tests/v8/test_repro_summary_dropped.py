@@ -67,7 +67,7 @@ class _Model:
 
 def _plan_app(tmp_path, model: _Model):
     (tmp_path / "ws").mkdir(parents=True, exist_ok=True)
-    (tmp_path / "ws" / "quote.txt").write_text(f"last_price={PRICE}\n", encoding="utf-8")
+    (tmp_path / "ws" / "quote.txt").write_text(PRICE, encoding="utf-8")
     return build_app(
         tmp_path, options=BuildOptions(model=model, budget=Budget(auto_approve_tools=("shell.exec",)))
     )
@@ -76,7 +76,7 @@ def _plan_app(tmp_path, model: _Model):
 def test_grounded_price_in_summary_reaches_the_user(tmp_path) -> None:
     """观测里有 17.19，总结复述 17.19 → 用户必须看到这句话，而不是"1/1 步通过"。"""
 
-    summary = f"读取完成：行情文件里的最新价是 {PRICE} 元。"
+    summary = "读取完成：行情文件里的最新价是 [[s1.content]] 元。"
     model = _Model(summary)
     app = _plan_app(tmp_path, model)
     try:
@@ -85,9 +85,10 @@ def test_grounded_price_in_summary_reaches_the_user(tmp_path) -> None:
         app.close()
 
     assert outcome.status == "answered", outcome.text
-    assert PRICE in outcome.text, f"回答里丢了观测里的价格：{outcome.text!r}"
-    assert outcome.text == summary
-    assert _message(outcome) == summary, "API 给面板的 message 也必须是这句（不是模板摘要）"
+    assert PRICE in outcome.text, f"槽位没被观测值替换：{outcome.text!r}"
+    assert outcome.text == summary.replace("[[s1.content]]", PRICE), "槽位应替换为观测原值"
+    assert outcome.delivery.regime.value == "grounded", "槽位数字是代码填的，必须 grounded"
+    assert _message(outcome) == outcome.text, "API 给面板的 message 也必须是这句（不是模板摘要）"
 
 
 def test_summary_with_a_fabricated_number_is_labeled_unverified(tmp_path) -> None:
@@ -103,10 +104,10 @@ def test_summary_with_a_fabricated_number_is_labeled_unverified(tmp_path) -> Non
     # 真实数字与编造数字都可见，但整段降级：未核验徽标 + 系统免责注（含未过账清单）
     assert PRICE in outcome.text, f"观测里的真实价格丢了：{outcome.text!r}"
     assert "99.9" in outcome.text
-    assert "未通过核对" in outcome.text and "99.9" in outcome.text.split("未通过核对", 1)[1]
+    assert "未经核对" in outcome.text and "99.9" in outcome.text.split("未经核对", 1)[1]
     assert outcome.delivery is not None
     assert outcome.delivery.regime.value == "unverified"
     assert outcome.delivery.fallback["bool"] is False
-    assert outcome.delivery.fallback["reason"].startswith("number_ungrounded:")
+    assert outcome.delivery.fallback["reason"].startswith("prose_numbers:")
     # API 给面板的 message 同样带着免责注（不是模板摘要）
-    assert "未通过核对" in _message(outcome)
+    assert "未经核对" in _message(outcome)

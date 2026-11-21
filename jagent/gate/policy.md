@@ -26,5 +26,5 @@ sensor 列取值：`numbers.grounded` / `citations.grounded` / `directives.absen
 | propose | 正文数字必须来自引用证据 | numbers.grounded |
 | propose | 每个结论必须能指回观测（refs） | citations.grounded |
 | repair | 必须输出完整计划；不得降低断言强度换通过 | unverified：应用前由 check_plan 复核（工具/断言/依赖），复核不过不应用 |
-| reporter | 只复述事实包；不新增数字；失败不谎报修好 | numbers.grounded |
+| reporter | 数字一律槽位化（[[步.字段]]，代码填数）；手写数字=未核验；失败不谎报修好 | numbers.grounded |
 | reporter | 不得给出可执行动作指令或收益承诺 | directives.absent |
