@@ -27,10 +27,10 @@ npm run build    # tsc --noEmit + vite build，产物在 ui/dist
 
 | 区域 | 看什么 |
 |---|---|
-| 对话（左） | `message` 原样显示；`needs_input` 的 `choices` 是可点按钮，点击会带着上一句话和 `{slot: value}` 再发一轮 |
+| 完整链路（左） | 任务按「受理 → 计划 → 执行 → 验收 → 交付」五段叙事：每段一句人话 + 一盏灯 + 事件数；失败行折叠时也亮红；点段头展开该段过程事件，再点事件行看原始 payload。交付段显示档位与退回原因（来自对话回复的 delivery；历史 run 拿不到 delivery，只显示终态事实，不猜） |
+| 对话（中） | `message` 原样显示；`needs_input` 的 `choices` 是可点按钮，点击会带着上一句话和 `{slot: value}` 再发一轮 |
 | 批准闸门 | 显示 `approval.what`（工具 + 参数，等宽原文），批准 / 拒绝都必须先看懂这一条 |
-| 过程（右，可折叠） | 当前任务状态、`run.steps` 的逐步状态、`/api/runs/{id}/events` 的增量过程；没有任务时显示空态 |
-| 最近任务 | `/api/runs?limit=50` 的倒序列表，点一条可以回看它的状态与事件 |
+| 后端日志（右） | 进程日志 SSE 推流（D-039），是运维观测不是事件；与链路严格分离 |
 | 命令条 | 唯一输入框；回车发送，Shift+回车换行 |
 
 默认视角不出现 `attempt_id`、`lease`、`event_id`、`plan_hash` 这类实现词。

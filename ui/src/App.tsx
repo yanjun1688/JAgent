@@ -13,6 +13,7 @@ import {
   type ApprovalView,
   type ChatReply,
   type Decision,
+  type DeliveryView,
   type RunView,
   type SessionSummary,
 } from './lib/api'
@@ -72,6 +73,8 @@ export default function App() {
   const [runId, setRunId] = useState<string | null>(null)
   const [run, setRun] = useState<RunView | null>(null)
   const [gate, setGate] = useState<ApprovalView | null>(null)
+  /** 最近一次对话的交付结论（档位 + 退回原因）：链路「交付」段的人话数据源。 */
+  const [delivery, setDelivery] = useState<{ runId: string; delivery: DeliveryView } | null>(null)
   const nextId = useRef(2)
 
   const pushMessage = useCallback(
@@ -183,6 +186,9 @@ export default function App() {
       })
 
       setPending(reply.status === 'needs_input' ? reply : null)
+      if (reply.run_id && reply.delivery) {
+        setDelivery({ runId: reply.run_id, delivery: reply.delivery })
+      }
       if (reply.run_id) {
         if (reply.run_id !== runId) setRun(null)
         setRunId(reply.run_id)
@@ -295,6 +301,7 @@ export default function App() {
     setRunId(null)
     setRun(null)
     setGate(null)
+    setDelivery(null)
     setNotice(null)
     setLastInput('')
   }, [])
@@ -345,7 +352,12 @@ export default function App() {
       />
 
       <div className="relative z-10 flex min-h-0 flex-1">
-        <DataFlowPanel runId={runId} live={live} run={run} />
+        <DataFlowPanel
+          runId={runId}
+          live={live}
+          run={run}
+          delivery={delivery && delivery.runId === runId ? delivery.delivery : null}
+        />
 
         <main id="main" className="flex min-h-0 min-w-0 flex-1 flex-col">
           {/* 任务状态条：运行中的任务可以在这里取消（D-028） */}
