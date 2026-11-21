@@ -620,9 +620,7 @@ class Session:
             delivered = _append_system_line(delivered, f"{self._failed_step_count(run_id, evidence)} 步未成功")
         unverified_reason = _unverified_reason(prose_claims, soft, slot_report.unresolved)
         outcome = (
-            "fallback_framework"
-            if hard
-            else ("delivered_unverified" if unverified_reason else "delivered_grounded")
+            "fallback_framework" if hard else ("delivered_unverified" if unverified_reason else "delivered_grounded")
         )
         logsupport.event(
             "advice outcome",
@@ -894,9 +892,7 @@ class Session:
         soft = [v for v in verdict.violations if v.code in SOFT_VIOLATION_CODES]
         unverified_reason = _unverified_reason(prose_claims, soft, slot_report.unresolved)
         outcome = (
-            "fallback_framework"
-            if hard
-            else ("delivered_unverified" if unverified_reason else "delivered_grounded")
+            "fallback_framework" if hard else ("delivered_unverified" if unverified_reason else "delivered_grounded")
         )
         logsupport.event("advice outcome", session=self.session_id, outcome=outcome, violations=len(verdict.violations))
         if verdict.passed and not unverified_reason:

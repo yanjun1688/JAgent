@@ -1,7 +1,8 @@
 r"""第二轮评审 · 主结论缺陷复现（A 组）。
 
-对应 RVW-23…RVW-29：amend 当 approve、大整数摘要碰撞、数字接地过松、
-墙钟预算不累计、approved 集合无对账。全部走公开契约，生产代码不改。
+对应 RVW-23…RVW-29 的存留面：amend 当 approve、大整数摘要碰撞、墙钟预算
+不累计、approved 集合无对账（数字对账语法已随 D-057 退役——原 RVW-25/27
+两条由槽位渲染构造性消灭，测试随之退役）。全部走公开契约，生产代码不改。
 """
 
 from __future__ import annotations
@@ -12,7 +13,6 @@ from types import SimpleNamespace
 
 from jagent.app.runner import RunOutcome
 from jagent.contracts import Step, digest_of
-from jagent.grounding import check_numbers
 from jagent.harness.human import HumanCenter
 from jagent.harness.reconcile import reconcile_in_doubt
 from jagent.wiring import build_app
@@ -82,22 +82,6 @@ def test_approval_payload_binding_distinguishes_large_integers() -> None:
 # --------------------------------------------------------------------------- #
 # RVW-26 / RVW-27 数字接地把事实包里的杂项数字当作事实
 # --------------------------------------------------------------------------- #
-
-
-def test_fabricated_short_number_is_not_grounded_by_run_id() -> None:
-    facts = {"run_id": "abc7def", "verdict": "failed", "steps": []}
-
-    grounded, missing = check_numbers("PE 为 7。", facts)
-
-    assert not grounded, f"编造的 7 被 run_id 里的数字接地了: missing={missing}"
-
-
-def test_comma_stripping_does_not_merge_separate_numbers() -> None:
-    facts = {"observations": {"data": "1,2"}}
-
-    grounded, missing = check_numbers("数值为 12。", facts)
-
-    assert not grounded, f"1,2 被拼接成 12 后把编造的 12 接地了: missing={missing}"
 
 
 # --------------------------------------------------------------------------- #

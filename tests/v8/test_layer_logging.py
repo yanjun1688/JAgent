@@ -24,7 +24,7 @@ from jagent.contracts import (
     EvidenceReq,
 )
 from jagent.wiring import BuildOptions, build_app
-from tests.support import DraftPlanner, FixedRouter
+from tests.support import DraftPlanner
 
 ADVICE = {
     "info": ["数据已取到"],

@@ -44,8 +44,27 @@ def test_delivery_regime_without_any_delivery_fails(rig) -> None:
     assert not run_check(rig, {"kind": "delivery_regime", "expect": "grounded"}).passed
 
 
-def test_numbers_grounded_flags_a_numeric_delivery_without_the_check(rig) -> None:
-    # 直接造一条"带数字但没声明 numbers.grounded"的投递：这是契约违规。
+def test_numbers_grounded_flags_a_prose_number_delivery_claiming_grounded(rig) -> None:
+    """D-057 新契约：手写数字 + grounded regime 是违规（grounded 数字必须槽位构造）。"""
+    from jagent.contracts import EventType
+
+    rig.emit(
+        EventType.ADVICE_DELIVERED,
+        {
+            "advice": {"body": "最新价 17.19 元。"},
+            "mode": "reply",
+            "delivery": {"regime": "grounded", "checks": ["numbers.grounded"], "grounds": [1], "fallback": {}},
+        },
+    )
+
+    result = run_check(rig, {"kind": "numbers_grounded"})
+
+    assert not result.passed
+    assert result.evidence["seqs"], "违规投递的 seq 必须可追溯"
+
+
+def test_numbers_grounded_passes_for_prose_number_delivery_marked_unverified(rig) -> None:
+    """手写数字 + unverified：诚实标注，不是违规（D-055/D-057）。"""
     from jagent.contracts import EventType
 
     rig.emit(
@@ -59,8 +78,7 @@ def test_numbers_grounded_flags_a_numeric_delivery_without_the_check(rig) -> Non
 
     result = run_check(rig, {"kind": "numbers_grounded"})
 
-    assert not result.passed
-    assert result.evidence["seqs"], "违规投递的 seq 必须可追溯"
+    assert result.passed
 
 
 def test_numbers_grounded_passes_when_check_is_declared(rig) -> None:

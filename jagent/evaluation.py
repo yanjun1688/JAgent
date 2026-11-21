@@ -23,7 +23,7 @@ from typing import Any
 
 from .audit import run_verification
 from .contracts import Event, EventType, RunStatus
-from .grounding import CHECK_NUMBERS, number_claims
+from .grounding import number_claims
 from .harness.fold import fold
 from .metrics import active_wall_s, run_metrics, session_metrics
 
@@ -721,17 +721,18 @@ def _check_delivery_regime(ctx: _Attempt, check: CheckDef) -> CheckResult:
 
 
 def _check_numbers_grounded(ctx: _Attempt, check: CheckDef) -> CheckResult:
-    """``numbers_grounded``：带数字声明的投递必须声明过 ``numbers.grounded``。
+    """``numbers_grounded``（D-057 新语义）：手写数字的投递必须不是 grounded。
 
-    只查契约（声明 vs 实际），不重算数字——重算属于运行时接地检查（R2），
+    grounded 数字只能由槽位渲染构造（代码填数）；散文手写数字一律 unverified。
+    只查契约（regime vs 声明），不重算数字——重算属于运行时构造（slot_render），
     评估面再算一遍就会变成第二套实现（I9）。
     """
 
     offenders = []
     for event in _deliveries(ctx):
         text = str((event.payload.get("advice") or {}).get("body") or "")
-        checks = tuple((event.payload.get("delivery") or {}).get("checks") or ())
-        if number_claims(text) and CHECK_NUMBERS not in checks:
+        regime = str((event.payload.get("delivery") or {}).get("regime") or "")
+        if number_claims(text) and regime == "grounded":
             offenders.append(event.seq)
     return _result(check, not offenders, len(offenders), seqs=offenders)
 
