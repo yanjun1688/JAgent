@@ -15,7 +15,7 @@ import hashlib
 import json
 from dataclasses import dataclass, field, fields
 from enum import StrEnum
-from typing import Any
+from typing import Any, Sequence
 
 SCHEMA_VERSION = 1
 
@@ -803,6 +803,37 @@ class Delivery:
     artifact_id: str | None = None
     blocks: tuple[Block, ...] = ()
     claims: tuple[Claim, ...] = ()
+
+
+#: 档位严格序（D-058）：整条交付的 regime = 各格取最严格。
+_REGIME_STRICTNESS = {
+    Regime.VERIFIED: 0,
+    Regime.GROUNDED: 1,
+    Regime.UNVERIFIED: 2,
+}
+
+
+def compose_delivery(blocks: Sequence[Block], *, checks: Sequence[str] = ()) -> Delivery:
+    """分块 → Delivery（D-058 交付组合器）。
+
+    text 按格序以空行拼接；regime 取各格**最严格**档位（一格未核验，整条未核验）；
+    grounds 是 claims 里全部 seq 的有序并集（派生兼容字段，真源是 claims）。
+    空块列表 → 空文本 verified 交付（纯系统、无解读的退化形态）。
+    """
+
+    blocks = tuple(blocks)
+    claims = tuple(claim for block in blocks for claim in block.claims)
+    grounds = tuple(dict.fromkeys(claim.seq for claim in claims if claim.seq is not None))
+    regime = max((block.regime for block in blocks), key=lambda r: _REGIME_STRICTNESS[r]) if blocks else Regime.VERIFIED
+    text = "\n\n".join(block.text for block in blocks if block.text)
+    return Delivery(
+        text=text,
+        regime=regime,
+        checks=tuple(checks),
+        grounds=grounds,
+        blocks=blocks,
+        claims=claims,
+    )
 
 
 # --------------------------------------------------------------------------- #
