@@ -428,11 +428,10 @@ class Session:
 
         - **E19**（D-002 / D-022）：触发以意图为准（GATHER）或显式 ``then="advice"``，
           且 run 终态 + 所有步 settled -> 证据回 Propose。合成失败（Propose 不可用 /
-          输出不合法）**不得**回落到 ``Planner.plan`` 的总结路径（D-004：gather 的
-          收尾只能走 Propose），按模板收尾。
+          输出不合法）**不得**回落到 ``Planner.plan`` 的总结路径（D-004），
+          但也**不能什么都不投**：改走事实块收尾（证据照给，只是没有解读）。
         - **R2 收尾投递**（输出分级 D-042 / I8）：终态事件已经落完，模型在这里才参与；
-          复述过接地检查带 regime 投递，不合格降级为模板文本（仍 verified）。
-          ``result.summary`` 是模板事实，不抢气泡——气泡正文唯一来源是 delivery 文本。
+          事实块恒由代码写，解读可空。``result.summary`` 不抢气泡。
         """
 
         if plan is not None and self._e19_eligible(outcome):
@@ -443,6 +442,10 @@ class Session:
                     # 合成只替"文本"，不替事实：run 的判定/ID 必须留在 TurnOutcome 上，
                     # 否则真实模型下 API 的 body["result"] 会消失（在线链路回归）。
                     return replace(composed, run_id=run_id, result=outcome.result)
+                # 2026-11-22 回归：合成失败曾直接 `_handed_off`，气泡只剩「8/8 步通过」，
+                # 事实块也没了。合成失败只是"没有解读"，事实必须照投。
+                if outcome.result is not None and outcome.status in (RunStatus.COMPLETED, RunStatus.FAILED):
+                    return self._report_delivery(decision, outcome)
                 return self._handed_off(decision, outcome)
 
         if outcome.result is not None and outcome.status in (RunStatus.COMPLETED, RunStatus.FAILED):

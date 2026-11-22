@@ -312,7 +312,9 @@ def test_e19_compose_failure_does_not_fall_back_to_planner(tmp_path) -> None:
     assert planner.calls == 1
     assert out.status == "answered"
     assert out.result is not None and out.result.verdict.value == "completed"
-    assert _checked(events) == []
-    assert _delivered(events) == []
-    ended = [event for event in events if event.type is EventType.TURN_ENDED][-1]
-    assert ended.payload["outcome"] == "handed_off"
+    # 合成失败只是"没有解读"：事实块照投（2026-11-22 线上回归的修复）。
+    delivered = _delivered(events)[-1]
+    assert delivered.payload["mode"] == "report"
+    assert delivered.payload["delivery"]["facts"].startswith("【事实】")
+    assert delivered.payload["delivery"]["interpretation"] == ""
+    assert out.text.startswith("【事实】")

@@ -29,6 +29,7 @@ from jagent.contracts import (
     ToolSpec,
     Verify,
 )
+from jagent.agent.propose import ProposeError
 from jagent.wiring import BuildOptions, build_app
 from tests.support import DraftPlanner, FixedRouter
 
@@ -328,3 +329,41 @@ def test_gather_shows_nested_mcp_payload_verbatim(tmp_path: Path) -> None:
 
     assert "600188.SH" in out.text, "声明字段原样进事实块（嵌套 JSON 不猜结构）"
     assert "查询到目标标的" in out.text
+
+class FailingPropose:
+    """合成失败（模型输出不合法/不可用）：只能退回事实块，不能什么都不投。"""
+
+    def __init__(self) -> None:
+        self.calls = 0
+
+    def compose(self, **kwargs):
+        self.calls += 1
+        raise ProposeError("模型输出不是合法 JSON")
+
+
+def test_compose_failure_still_delivers_the_facts(tmp_path: Path) -> None:
+    """回归（2026-11-22 线上）：E19 合成失败曾走 _handed_off，气泡只剩「8/8 步通过」。"""
+
+    propose = FailingPropose()
+    app = build_app(
+        tmp_path,
+        options=BuildOptions(
+            planner=DraftPlanner([_read_plan()]),
+            router=FixedRouter(IntentType.GATHER),
+            propose=propose,
+        ),
+    )
+    (app.root / "ws" / "doc.md").write_text("hello\n", encoding="utf-8")
+    try:
+        out = app.session.handle_turn("先看文件再判断")
+        events = app.store.read()
+    finally:
+        app.close()
+
+    assert propose.calls == 1
+    assert out.status == "answered"
+    assert out.text.startswith("【事实】"), "合成失败也必须给事实块"
+    assert "content: hello" in out.text
+    delivered = [e for e in events if e.type is EventType.ADVICE_DELIVERED][-1]
+    assert delivered.payload["mode"] == "report"
+    assert delivered.payload["delivery"]["interpretation"] == ""
