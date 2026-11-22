@@ -26,6 +26,7 @@ from ..app.outcome import TurnOutcome
 from ..audit import run_verification
 from ..contracts import Result, RunStateError, RunStatus
 from ..metrics import run_metrics, session_metrics, session_summaries
+from ..timeline import build_timeline, run_verdict_label, step_statuses, timeline_nodes
 from .bootstrap import build_app_for_http
 from .logsink import LogEntry, LogSink
 
@@ -315,6 +316,23 @@ def create_app(  # noqa: C901 - 15 个路由闭包在此注册（装配已移出
         ]
         next_seq = events[-1].seq if events else after_seq
         return JSONResponse({"events": body, "next_seq": next_seq})
+
+    @api.get("/api/runs/{run_id}/timeline")
+    def run_timeline(run_id: str) -> JSONResponse:
+        """事件 → 人话时间线 + 星图节点（前端不解析事件）。"""
+        if run_id not in app_obj.world.runs:
+            return _error(404, "没有找到这次任务。")
+        events = list(app_obj.store.read(run_id=run_id))
+        items = build_timeline(events, run_id)
+        return JSONResponse(
+            {
+                "run_id": run_id,
+                "verdict": run_verdict_label(events, run_id),
+                "step_statuses": step_statuses(events, run_id),
+                "items": items,
+                "nodes": timeline_nodes(items),
+            }
+        )
 
     @api.get("/api/logs")
     def recent_logs(after: int = Query(-1, ge=-1)) -> JSONResponse:

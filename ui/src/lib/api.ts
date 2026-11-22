@@ -93,6 +93,28 @@ export interface EventsPage {
   next_seq: number
 }
 
+/** One row of the run timeline: the backend already turned events into words. */
+export interface TimelineItem {
+  seq: number
+  at: number
+  phase: string
+  phase_label: string
+  title: string
+  detail: string
+  status: string
+  step_id: string | null
+  node: boolean
+  index?: number
+}
+
+export interface TimelineView {
+  run_id: string
+  verdict: string
+  step_statuses: Record<string, string>
+  items: TimelineItem[]
+  nodes: TimelineItem[]
+}
+
 export interface RunsPage {
   runs: RunRow[]
 }
@@ -263,6 +285,10 @@ export const api = {
     request<EventsPage>(
       `/api/runs/${encodeURIComponent(runId)}/events?after_seq=${afterSeq}`,
     ),
+
+  /** Events already folded into a readable chain plus star map nodes. */
+  timeline: (runId: string) =>
+    request<TimelineView>(`/api/runs/${encodeURIComponent(runId)}/timeline`),
 
   /** Sessions (D-034). New conversations register their stack on creation. */
   listSessions: () => request<SessionsPage>('/api/sessions'),
