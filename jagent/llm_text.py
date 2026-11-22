@@ -283,3 +283,39 @@ def bounded_observations(
             bounded.popitem()
             break
     return bounded
+
+
+def scrub_slot_syntax(text: str) -> str:
+    """删掉文本里残留的 ``[[...]]``（平衡方括号，支持 ``[0]`` 下标）。
+
+    这是**我们自己的旧语法**，不该出现在用户可见文本里。所以这不是"检查模型
+    说得对不对"，而是清掉我们自己的标记：命中即整段删除，不替换成占位符
+    （新契约里没有槽位语义，占位符反而是新噪音）。没有配对的 ``[[`` 一路删到
+    结尾——宁可少一句，也不把语法漏给用户。
+    """
+
+    out: list[str] = []
+    index = 0
+    while index < len(text):
+        if not text.startswith("[[", index):
+            out.append(text[index])
+            index += 1
+            continue
+        depth = 0
+        cursor = index
+        while cursor < len(text):
+            if text.startswith("[[", cursor):
+                depth += 1
+                cursor += 2
+                continue
+            if text.startswith("]]", cursor):
+                depth -= 1
+                cursor += 2
+                if depth == 0:
+                    break
+                continue
+            cursor += 1
+        if depth != 0:
+            break
+        index = cursor
+    return "".join(out)

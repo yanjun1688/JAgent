@@ -34,9 +34,11 @@ def compose_answer(
     facts_text = (facts or "").strip()
     interpretation_text = (interpretation or "").strip()
     text = "\n\n".join(part for part in (facts_text, interpretation_text) if part)
+    #: ``fallback`` 总是显式给出布尔值：空 dict 会让消费方分不清"没降级"与"没这个字段"。
+    normalized = dict(fallback) if fallback else {"bool": False, "reason": ""}
     return Delivery(
         text=text,
         facts=facts_text,
         interpretation=interpretation_text,
-        fallback=dict(fallback or {}),
+        fallback=normalized,
     )

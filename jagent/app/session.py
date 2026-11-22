@@ -67,8 +67,10 @@ from ..harness.human import HumanCenter
 from ..harness.ownership import owner_session_id
 from ..harness.plancheck import PlanIssue, first_message
 from ..harness.writer import Writer
+from ..llm_text import scrub_slot_syntax
 from ..ports import AdviceGatePort
 from ..slot_render import SlotReport, render_slots
+from .answer import compose_answer
 from .outcome import TurnOutcome
 from .report_delivery import build_run_delivery, delivery_dict
 from .runner import Runner
@@ -927,64 +929,19 @@ class Session:
         return TurnOutcome(status="answered", text=text, decision=decision, delivery=delivery)
 
     def _advice_draft(self, draft: AdviceDraft, decision: IntentDecision) -> TurnOutcome:
-        prose_claims = number_claims(reviewable_text(draft.advice))
-        advice, slot_report = _render_advice_slots(draft.advice, None)
-        verdict = cast(Any, self.gate).check(advice, framework_only=False)
-        self._log_gate(verdict, session_only=True)
-        self.writer.emit(
-            EventType.GATE_CHECKED,
-            self._gate_payload(verdict, advice_hash=digest_of(_advice_dict(advice))),
-        )
-        hard = [v for v in verdict.violations if v.code not in SOFT_VIOLATION_CODES]
-        soft = [v for v in verdict.violations if v.code in SOFT_VIOLATION_CODES]
-        unverified_reason = _unverified_reason(prose_claims, soft, slot_report.unresolved)
-        outcome = (
-            "fallback_framework" if hard else ("delivered_unverified" if unverified_reason else "delivered_grounded")
-        )
-        logsupport.event("advice outcome", session=self.session_id, outcome=outcome, violations=len(verdict.violations))
-        if verdict.passed and not unverified_reason:
-            text = render(advice)
-            delivery = _advice_delivery(
-                text,
-                verdict,
-                claims=tuple(Claim(kind="prose_number", ref="prose", value=claim_text) for claim_text in prose_claims),
-            )
-            self.writer.emit(
-                EventType.ADVICE_DELIVERED,
-                {
-                    "advice": _advice_dict(advice),
-                    "mode": "gated",
-                    "partial": verdict.partial,
-                    "fallback": _fallback_dict(verdict.fallback),
-                    "artifact_id": self._store_delivery_text(text),
-                    "delivery": delivery_dict(delivery),
-                },
-            )
-            self.writer.emit(EventType.TURN_ENDED, {"outcome": "answered"})
-            return TurnOutcome(status="answered", text=text, decision=decision, delivery=delivery)
-        if hard:
-            # 硬边界（证据不齐）：一次裁决，直接落兜底（fail-closed）。
-            safe = fallback(hard)
-            text = render(safe)
-            delivery = _advice_delivery(text, verdict)
-        else:
-            # 软违规/手写数字/槽位缺数据：照投建议，降档 unverified（D-057）。
-            if unverified_reason:
-                advice = _append_system_line(advice, _unverified_note(prose_claims, soft, slot_report.unresolved))
-            text = render(advice)
-            delivery = _advice_delivery(
-                text,
-                verdict,
-                unverified_reason=unverified_reason,
-                claims=tuple(Claim(kind="prose_number", ref="prose", value=claim_text) for claim_text in prose_claims),
-            )
+        """建议草稿 → 一次回答：只有解读，没有取数事实（thin-delivery D-060）。
+
+        建议是**观点**，不是执行结果：不查数字、不下档、不过闸门。事实块为空是
+        因为这条路径本来就没取数；模型若仍写旧槽位语法，整段删掉再投。
+        """
+
+        text = scrub_slot_syntax(render(draft.advice))
+        delivery = compose_answer("", text)
         self.writer.emit(
             EventType.ADVICE_DELIVERED,
             {
-                "advice": _advice_dict(safe),
-                "mode": "fallback",
-                "partial": verdict.partial,
-                "fallback": _fallback_dict(verdict.fallback),
+                "advice": {"body": text},
+                "mode": "advice",
                 "artifact_id": self._store_delivery_text(text),
                 "delivery": delivery_dict(delivery),
             },

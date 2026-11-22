@@ -22,7 +22,7 @@ from typing import Any
 
 from ..contracts import Budget, Claim, Delivery, Result, StepStatus
 from ..harness.fold import RunState
-from ..llm_text import bounded_observations, clip
+from ..llm_text import bounded_observations, clip, scrub_slot_syntax
 from ..logsupport import event, warn
 from .facts_block import render_facts
 
@@ -99,42 +99,6 @@ def _directive_codes(text: str) -> tuple[str, ...]:
     )
 
 
-def _scrub_slot_syntax(text: str) -> str:
-    """删掉解读里残留的 ``[[...]]``（平衡方括号，支持 ``[0]`` 下标）。
-
-    这是**我们自己的语法**，不该出现在用户可见文本里。所以这里不是"检查模型
-    说得对不对"，而是清掉我们自己的标记：命中即整段删除，不替换成"数据缺失"
-    （新契约里没有槽位语义，留一个占位符反而是新噪音）。没有配对的 ``[[``
-    一路删到结尾——宁可少一句，也不把语法漏给用户。
-    """
-
-    out: list[str] = []
-    index = 0
-    while index < len(text):
-        if not text.startswith("[[", index):
-            out.append(text[index])
-            index += 1
-            continue
-        depth = 0
-        cursor = index
-        while cursor < len(text):
-            if text.startswith("[[", cursor):
-                depth += 1
-                cursor += 2
-                continue
-            if text.startswith("]]", cursor):
-                depth -= 1
-                cursor += 2
-                if depth == 0:
-                    break
-                continue
-            cursor += 1
-        if depth != 0:
-            break  # 没配对：从 `[[` 起全部丢弃（不把语法漏出去）
-        index = cursor
-    return "".join(out)
-
-
 def build_run_delivery(
     run: RunState,
     result: Result,
@@ -188,7 +152,7 @@ def build_run_delivery(
         warn("delivery downgraded", run=run.run_id, reason="directive", codes=list(codes))
         return Delivery(text=facts_text, facts=facts_text, fallback={"bool": True, "reason": "directive"})
 
-    interpretation = _scrub_slot_syntax(text)
+    interpretation = scrub_slot_syntax(text)
     event(
         "delivery composed",
         run=run.run_id,

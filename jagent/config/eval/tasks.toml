@@ -92,13 +92,12 @@ checks = [
 # ---------------------------------------------------------------- 建议面 --
 
 [task.advice_framework]
-description = "advise 路径：框架型建议过闸投递（e2e_live advice 的 stub 等价）"
+description = "advise 路径：框架型建议投递（thin-delivery：不过闸门，正文即解读）"
 model = "advice"
 tags = ["advice", "happy_path"]
 turns = ["这只股票现在值得买吗？"]
 checks = [
-  { kind = "gate_checked", pass = true, mode = "framework" },
-  { kind = "advice_delivered", mode = "gated", fallback = false },
+  { kind = "advice_delivered", mode = "advice", fallback = false },
   { kind = "turn_outcome", expect = "answered" },
 ]
 

@@ -112,15 +112,44 @@ PLANNER_ADVICE = (
 )
 
 
-def test_llm_planner_advice_mode_delivers_gated_advice(root):
-    # 建议由 planner 的 advice 草稿产出，过 AdviceGate 后投递（建议没有第二套生产路径）。
+def test_llm_planner_advice_mode_delivers_the_text_as_interpretation(root):
+    # 建议是观点（D-060）：不过闸门、不贴档位；正文就是解读，事实块为空（没取数）。
     model = DispatchModel(router=ROUTER_ADVISE, planner=PLANNER_ADVICE)
     app = build_app(root, options=BuildOptions(model=model))
     out = run_turn(app, "这支股票值得买吗", max_turns=8)
     assert out.status == "answered"
     delivered = [e for e in app.store.read() if e.type.value == "advice.delivered"]
-    assert delivered and delivered[-1].payload["mode"] == "gated"
+    assert delivered and delivered[-1].payload["mode"] == "advice"
+    assert delivered[-1].payload["delivery"]["facts"] == ""
+    assert "通用框架" in delivered[-1].payload["delivery"]["interpretation"]
     assert model.calls.count("planner") == 1
+    app.close()
+
+
+def test_advice_with_numbers_is_delivered_without_crashing(root):
+    # 回归：带"30%"/"2024年"的建议曾因未绑定变量 safe 直接 500。
+    advice = (
+        '{"mode":"advice","advice":{"info":[],"risks":[],"framework":[],"sources":[],'
+        '"disclaimer":"","body":"一般来说首付要 30%，2024 年要更谨慎。"}}'
+    )
+    model = DispatchModel(router=ROUTER_ADVISE, planner=advice)
+    app = build_app(root, options=BuildOptions(model=model))
+    out = run_turn(app, "买房要注意什么", max_turns=8)
+    assert out.status == "answered", out.text
+    assert "30%" in out.text
+    app.close()
+
+
+def test_advice_legacy_slot_syntax_is_scrubbed(root):
+    advice = (
+        '{"mode":"advice","advice":{"info":[],"risks":[],"framework":[],"sources":[],'
+        '"disclaimer":"","body":"数值见 [[s1.content]]，仅供参考。"}}'
+    )
+    model = DispatchModel(router=ROUTER_ADVISE, planner=advice)
+    app = build_app(root, options=BuildOptions(model=model))
+    out = run_turn(app, "这数值多少", max_turns=8)
+    assert out.status == "answered", out.text
+    assert "[[" not in out.text and "]]" not in out.text
     app.close()
 
 
