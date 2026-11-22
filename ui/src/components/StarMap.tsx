@@ -152,7 +152,7 @@ export function StarMap({ nodes, live, selected, theme, onSelect }: StarMapProps
     const resize = () => {
       const width = host.clientWidth || 1
       const height = host.clientHeight || 1
-      renderer.setSize(width, height, false)
+      renderer.setSize(width, height)
       camera.aspect = width / height
       camera.updateProjectionMatrix()
     }
@@ -217,5 +217,5 @@ export function StarMap({ nodes, live, selected, theme, onSelect }: StarMapProps
     )
   }
 
-  return <div ref={hostRef} className="h-full w-full" data-testid="star-map" />
+  return <div ref={hostRef} className="absolute inset-0" data-testid="star-map" />
 }

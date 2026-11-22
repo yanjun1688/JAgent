@@ -425,6 +425,9 @@ def _turn_payload(outcome: TurnOutcome, approval: dict[str, Any] | None = None) 
             "checks": list(outcome.delivery.checks),
             "grounds": list(outcome.delivery.grounds),
             "fallback": dict(outcome.delivery.fallback),
+            # thin-delivery：事实块与解读分两半给前端，气泡不再自己切字符串。
+            "facts": outcome.delivery.facts,
+            "interpretation": outcome.delivery.interpretation,
         }
 
     return body

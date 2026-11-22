@@ -72,7 +72,7 @@ export function DataFlowPanel({ runId, live, run }: DataFlowPanelProps) {
   const picked: TimelineItem | null = selected !== null ? (nodes[selected] ?? null) : null
 
   return (
-    <aside className="flex w-[30%] min-w-[18rem] shrink-0 flex-col border-r border-night-600 bg-night-900/60">
+    <aside className="flex w-[30%] min-w-[18rem] shrink-0 flex-col overflow-hidden border-r border-night-600 bg-night-900/60">
       <div className="flex shrink-0 items-center justify-between border-b border-night-600 px-4 py-2">
         <span className="font-mono text-[10px] uppercase tracking-[0.22em] text-text-tertiary">
           {runId ? 'RUN CONSTELLATION' : 'STANDBY'}
@@ -82,7 +82,7 @@ export function DataFlowPanel({ runId, live, run }: DataFlowPanelProps) {
         </span>
       </div>
 
-      <div className="relative min-h-0 flex-1 px-2 py-3">
+      <div className="relative min-h-0 min-w-0 flex-1 overflow-hidden px-2 py-3">
         <StarMap
           nodes={nodes}
           verdict={timeline?.verdict ?? ''}

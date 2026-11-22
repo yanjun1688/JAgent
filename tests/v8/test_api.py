@@ -161,6 +161,8 @@ def test_chat_regression_asks_then_runs(tmp_path: Path) -> None:
             assert answered["status"] == "answered"
             assert answered["run_id"].startswith("run_")
             assert answered["message"].startswith("【事实】"), "气泡正文来自交付（事实块 + 解读）"
+            assert answered["delivery"]["facts"].startswith("【事实】"), "/chat 必须把事实块也发给前端"
+            assert "interpretation" in answered["delivery"]
             assert answered["result"]["summary"] == "2/2 步通过", "终态记录仍是模板事实"
             assert answered["result"]["verdict"] == "completed"
             assert answered["result"]["steps"] == [
