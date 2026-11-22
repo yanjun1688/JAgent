@@ -1,7 +1,7 @@
 """v8 架构符合性 · 结构 / 事件枚举级断言（只读、无模型、无网络、< 1s）。
 
 只断言三件事：
-1. 17 个组件各有一个家（§0.1 的 16 个框 + Session）；
+1. 16 个组件各有一个家（§0.1 的 15 个框 + Session；合规闸门已随 D-061 退役）；
 2. 分层边界：`harness/` 不碰模型/agent，`agent/` 不写事件；
 3. 事件词表：架构 §3.2 的事件都在 `contracts.EventType` 里，且都有 emit 点。
 
@@ -23,27 +23,26 @@ from jagent.contracts import REQUIRED_FIELDS, EventType
 
 JAGENT = pathlib.Path(__file__).resolve().parents[2] / "jagent"
 
-#: §0.1 的 16 个框 + §0.2 的 Session。审计口径：一个框至少一个模块认领。
+#: §0.1 的 15 个框 + §0.2 的 Session（合规闸门随 D-061 退役）。
 #: 注：Clarify Loop 与 Propose 已并入 planner 的 clarify / advice 两种草稿模式
 #: （模板建议层删除后不再有独立模块），两者的认领文件同为 agent/llm_planner.py。
 COMPONENTS: dict[str, str] = {
     "1 Router": "agent/router.py",
     "2 Clarify Loop": "agent/llm_planner.py",
     "3 Propose": "agent/llm_planner.py",
-    "4 合规校验": "gate/rules.py",
-    "5 输出建议": "agent/delivery.py",
-    "6 Planner": "agent/planner.py",
-    "7 Executor": "harness/executor.py",
-    "8 Verifier": "harness/verify.py",
-    "9 失败分类器": "harness/classify.py",
-    "10 Repair·Replan": "harness/repair.py",
-    "11 Reporter": "harness/report.py",
-    "12 人工确认中心": "harness/human.py",
-    "13 Event Log": "harness/store.py",
-    "14 Artifact Store": "harness/artifacts.py",
-    "15 State Machine": "harness/statemachine.py",
-    "16 Tool Registry": "harness/registry.py",
-    "17 Session": "app/session.py",
+    "4 输出建议": "agent/delivery.py",
+    "5 Planner": "agent/planner.py",
+    "6 Executor": "harness/executor.py",
+    "7 Verifier": "harness/verify.py",
+    "8 失败分类器": "harness/classify.py",
+    "9 Repair·Replan": "harness/repair.py",
+    "10 Reporter": "harness/report.py",
+    "11 人工确认中心": "harness/human.py",
+    "12 Event Log": "harness/store.py",
+    "13 Artifact Store": "harness/artifacts.py",
+    "14 State Machine": "harness/statemachine.py",
+    "15 Tool Registry": "harness/registry.py",
+    "16 Session": "app/session.py",
 }
 
 #: §3.2「最小事件集」的规格子集断言（现 23 名成员，单向超集检查 implementation >= SPEC_VOCAB）。
@@ -53,7 +52,6 @@ SPEC_VOCAB: frozenset[str] = frozenset(
         "clarify.asked",
         "slot.updated",
         "plan.proposed",
-        "gate.checked",
         "plan.frozen",
         "step.started",
         "step.finished",
@@ -107,7 +105,7 @@ def test_seventeen_components_each_have_a_home() -> None:
     missing = [f"{name} -> jagent/{rel}" for name, rel in COMPONENTS.items()
                if not (JAGENT / rel).is_file()]
     assert not missing, f"规格里的组件没有实现文件：{missing}"
-    assert len(COMPONENTS) == 17, "16 个框 + Session = 17，不多不少"
+    assert len(COMPONENTS) == 16, "15 个框 + Session = 16，不多不少"
 
 
 # --------------------------------------------------------------------------- #
@@ -159,20 +157,17 @@ def test_required_fields_cover_every_event_type() -> None:
     assert set(REQUIRED_FIELDS) == set(EventType)
 
 
-def test_gate_profile_is_advice_only() -> None:
-    """§4.4：v8 的合规校验只有建议侧 profile。
+def test_removed_delivery_machinery_is_gone() -> None:
+    """D-061：旧交付栈（gate / Regime / Claim / Block / slot_render / grounding）
+    连同 gate.checked 事件一起退役，禁止以兼容层复活。"""
 
-    v8.2 起 gate 允许接收 Plan，但只用于 ``missing(plan, evidence)`` 的
-    evidence_requires 对账，不是计划准入门（grounding v3 §3 / D-001）：
-    v8.1 的「规则文件里不许出现 plan 字样」已由「不许出现计划门」取代。
-    """
-    from jagent.gate.rules import AdviceGate
+    import jagent.contracts as contracts
 
-    assert AdviceGate().profile == "advice"
-    rules = (JAGENT / "gate" / "rules.py").read_text(encoding="utf-8")
-    assert "check_plan" not in rules, "合规校验里出现了计划草稿校验"
-    assert "plancheck" not in rules, "合规校验里出现了计划草稿校验"
-    assert ".plan(" not in rules, "合规校验里出现了计划门调用"
+    for name in ("Regime", "Claim", "Block", "GateVerdict", "GateMode", "Violation", "Fallback"):
+        assert not hasattr(contracts, name), f"contracts.{name} 已退役，别再复活"
+    assert "gate.checked" not in {event.value for event in EventType}
+    for rel in ("gate", "grounding.py", "slot_render.py"):
+        assert not (JAGENT / rel).exists(), f"jagent/{rel} 已退役，别再复活"
 
 
 def test_no_unwired_extension_ports_inside_harness() -> None:
@@ -192,13 +187,10 @@ def test_planner_to_executor_has_no_admission_gate() -> None:
     """G-01 re-baseline（2026-11-14，D-001/D-026）：Session 无准入门。
 
     plancheck.py 的合法用途收敛为两处——Planner 的草稿自检（D-001）与
-    runner 的修复复核（D-026）；Session 侧不得在 start_and_run 之前调它，
-    gate 侧也不得（合规校验只审建议，不审计划）。
+    runner 的修复复核（D-026）；Session 侧不得在 start_and_run 之前调它。
     """
     session = (JAGENT / "app" / "session.py").read_text(encoding="utf-8")
     assert "check_plan" not in session
-    gate_rules = (JAGENT / "gate" / "rules.py").read_text(encoding="utf-8")
-    assert "check_plan" not in gate_rules
 
 
 def test_session_writes_events_only_through_the_writer() -> None:
@@ -207,8 +199,8 @@ def test_session_writes_events_only_through_the_writer() -> None:
 
     仍然成立的两条边界：
     - Session 不直接写 EventStore——写一律经 Writer（本断言）；
-    - Session 不做"对错"判定（判定在 Verifier / 合规校验）——设计约束，
-      由判定组件的归属测试（G-01 / gate 系列）间接守住。
+    - Session 不做"对错"判定（判定在 Verifier）——设计约束，
+      由判定组件的归属测试间接守住。
     """
     session = (JAGENT / "app" / "session.py").read_text(encoding="utf-8")
     assert "store.append" not in session, "Session 直接写 EventStore（绕过 Writer）"

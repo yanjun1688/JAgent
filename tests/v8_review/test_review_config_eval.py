@@ -34,8 +34,6 @@ def test_missing_eval_corpus_refuses_startup(tmp_path: Path) -> None:
     package = tmp_path / "pkg"
     config_dir = package / "config"
     shutil.copytree(CONFIG_ROOT, config_dir)
-    (package / "gate").mkdir()
-    shutil.copy(CONFIG_ROOT.parent / "gate" / "policy.md", package / "gate" / "policy.md")
 
     (config_dir / "eval" / "tasks.toml").unlink()
 
@@ -66,11 +64,10 @@ def test_report_mode_delivery_fallback_is_read_from_the_payload() -> None:
         event_type=EventType.ADVICE_DELIVERED,
         payload={
             "advice": {"body": "b", "refs": []},
-            "mode": "framework",
+            "mode": "report",
             "delivery": {
-                "regime": "grounded",
-                "checks": [],
-                "grounds": [],
+                "facts": "",
+                "interpretation": "b",
                 "fallback": {"bool": False, "reason": ""},
             },
         },

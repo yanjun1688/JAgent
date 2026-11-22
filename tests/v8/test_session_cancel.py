@@ -95,10 +95,8 @@ def test_cancel_waiting_human_run_emits_cancel_and_reply_notice(tmp_path) -> Non
     assert len(delivered) == 1, "取消收尾恰好一条 reply 通知"
     assert delivered[0]["mode"] == "reply"
     assert "已取消" in delivered[0]["advice"]["body"]
-
-    # 通知走 reply 侧合规闸（profile=reply），不是建议闸（不产 mode=gated/grounded）
-    checked = [e.payload for e in events if e.type is EventType.GATE_CHECKED]
-    assert checked and all(c.get("profile") == "reply" for c in checked)
+    assert delivered[0]["delivery"]["fallback"]["reason"] == "cancelled"
+    assert delivered[0]["delivery"]["facts"] == "", "取消通知只有解读，没有事实块"
 
     # run 终态；取消之后没有新 turn 事件（取消不是 turn）
     assert app.world.runs[run_id].status == "cancelled"

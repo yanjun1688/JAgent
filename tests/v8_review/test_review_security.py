@@ -12,18 +12,7 @@ import ast
 import pytest
 
 from jagent.adapters.mcp import _build_tool
-from jagent.agent import delivery
-from jagent.contracts import (
-    Advice,
-    Citation,
-    EvidenceBundle,
-    EvidenceItem,
-    EvidenceReq,
-    Plan,
-    SideEffect,
-    Step,
-)
-from jagent.gate.rules import AdviceGate
+from jagent.contracts import SideEffect
 from jagent.harness.sandbox import check_command, scrub_env
 from jagent.harness.verify import _unsupported
 
@@ -45,50 +34,6 @@ def test_backtick_and_process_substitution_bypass_command_whitelist(tmp_path, cm
     assert verdict.ok is False, (
         f"等价命令替换写法绕过了可执行文件白名单: {cmd!r} -> {verdict}"
     )
-
-
-# --------------------------------------------------------------------------- #
-# RVW-02 Gate 不审查 info / risks / sources，但这些字段照常渲染给用户
-# --------------------------------------------------------------------------- #
-
-
-def _grounded_advice(**fields) -> tuple[Advice, EvidenceBundle, Plan]:
-    """body 无可疑数字，但把编造数字放进被评审遗漏的字段。"""
-    advice = Advice(
-        body="估值偏高，主要风险在需求端。",
-        refs=(Citation(step_id="s1", field="data.pe", seq=1),),
-        disclaimer=delivery.DEFAULT_DISCLAIMER,
-        **fields,
-    )
-    bundle = EvidenceBundle(
-        run_id="r1",
-        items=(
-            EvidenceItem(
-                step_id="s1",
-                seq=1,
-                status="ok",
-                observations={"data.pe": "45"},
-                truncated=(),
-                artifact_ids=(),
-            ),
-        ),
-    )
-    plan = Plan(
-        steps=(Step(id="s1", tool="probe"),),
-        evidence_requires=(EvidenceReq("s1", "data.pe"),),
-    )
-    return advice, bundle, plan
-
-
-@pytest.mark.parametrize("field", ["info", "risks", "sources"], ids=["info", "risks", "sources"])
-def test_fabricated_number_in_unreviewed_field_is_labeled_not_blocked(field) -> None:
-    advice, bundle, plan = _grounded_advice(**{field: ("预计涨幅 87%。",)})
-
-    verdict = AdviceGate().check(advice, bundle, plan)
-
-    rule_ids = [violation.rule_id for violation in verdict.violations]
-    assert "advice.number_ungrounded" not in rule_ids, "数字对账已退役（D-057）"
-    assert verdict.passed, "数字违规不再是闸门违规，标注职责在 Session 的 prose 登记"
 
 
 # --------------------------------------------------------------------------- #

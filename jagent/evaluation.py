@@ -23,7 +23,6 @@ from typing import Any
 
 from .audit import run_verification
 from .contracts import Event, EventType, RunStatus
-from .grounding import number_claims
 from .harness.fold import fold
 from .metrics import active_wall_s, run_metrics, session_metrics
 
@@ -305,19 +304,6 @@ def _validate_turn_outcome(params: dict[str, Any]) -> None:
     _validate_at(params)
 
 
-_REGIMES = ("verified", "grounded", "unverified")
-
-
-def _validate_delivery_regime(params: dict[str, Any]) -> None:
-    """输出分级（I3）：期望档位只能是三值之一；``at`` 只允许 last/all。"""
-
-    _require(
-        params.get("expect") in _REGIMES,
-        f"delivery_regime.expect 必须是 {'/'.join(_REGIMES)}",
-    )
-    _validate_at(params)
-
-
 def _validate_steps(params: dict[str, Any]) -> None:
     _require(
         _is_int(params.get("count")) and params["count"] >= 0,
@@ -348,25 +334,6 @@ def _validate_advice(params: dict[str, Any]) -> None:
     for key in ("fallback", "partial"):
         if key in params:
             _require(isinstance(params[key], bool), f"{key} 必须是布尔值")
-    if "min_citations" in params:
-        _require(
-            _is_int(params["min_citations"]) and params["min_citations"] >= 0,
-            "min_citations 必须是非负整数",
-        )
-
-
-def _validate_gate(params: dict[str, Any]) -> None:
-    if "pass" in params:
-        _require(isinstance(params["pass"], bool), "pass 必须是布尔值")
-    if "mode" in params:
-        _require(isinstance(params["mode"], str) and params["mode"], "mode 必须是非空字符串")
-    for key in ("rules_present", "rules_absent"):
-        if key in params:
-            value = params[key]
-            _require(
-                isinstance(value, list) and bool(value) and all(isinstance(item, str) and item for item in value),
-                f"{key} 必须是非空的 rule_id 列表",
-            )
 
 
 def _validate_event_count(params: dict[str, Any]) -> None:
@@ -408,19 +375,12 @@ _KIND_SPECS: dict[str, _KindSpec] = {
     "clarify_asked": _KindSpec(frozenset(), frozenset({"min", "max"}), _validate_min_max),
     "advice_delivered": _KindSpec(
         frozenset(),
-        frozenset({"mode", "fallback", "partial", "min_citations"}),
+        frozenset({"mode", "fallback", "partial"}),
         _validate_advice,
-    ),
-    "gate_checked": _KindSpec(
-        frozenset(),
-        frozenset({"pass", "mode", "rules_present", "rules_absent"}),
-        _validate_gate,
     ),
     "step_started_max": _KindSpec(frozenset({"step_id", "max"}), frozenset(), _validate_step_started_max),
     "event_count": _KindSpec(frozenset({"type"}), frozenset({"min", "max", "exact"}), _validate_event_count),
     "replay_consistent": _KindSpec(frozenset(), frozenset(), _validate_no_params),
-    "delivery_regime": _KindSpec(frozenset({"expect"}), frozenset({"at"}), _validate_delivery_regime),
-    "numbers_grounded": _KindSpec(frozenset(), frozenset(), _validate_no_params),
 }
 
 
@@ -582,30 +542,11 @@ def _check_budget_within(ctx: _Attempt, check: CheckDef) -> CheckResult:
     )
 
 
-def _make_count_check(event_type: EventType) -> Any:
-    def _check(ctx: _Attempt, check: CheckDef) -> CheckResult:
-        selected = [e for e in ctx.events if e.type is event_type]
-        count = len(selected)
-        minimum = check.params.get("min")
-        maximum = check.params.get("max")
-        passed = (minimum is None or count >= minimum) and (maximum is None or count <= maximum)
-        return _result(
-            check,
-            passed,
-            count,
-            seqs=[e.seq for e in selected],
-            run_ids=sorted({e.run_id for e in selected if e.run_id}),
-        )
-
-    return _check
-
-
 def _check_advice_delivered(ctx: _Attempt, check: CheckDef) -> CheckResult:
     deliveries = [e for e in ctx.events if e.type is EventType.ADVICE_DELIVERED]
     if not deliveries:
         return _result(check, False, None)
     payload = deliveries[-1].payload
-    citations = len((payload.get("evidence") or {}).get("citations") or [])
     observed = {
         "mode": payload.get("mode"),
         # report 模式的真值在 delivery.fallback；顶层 fallback 只作兼容回落（RVW-20）。
@@ -615,7 +556,6 @@ def _check_advice_delivered(ctx: _Attempt, check: CheckDef) -> CheckResult:
             else (payload.get("fallback") or {}).get("bool")
         ),
         "partial": payload.get("partial"),
-        "citations": citations,
     }
     params = check.params
     violations = []
@@ -625,35 +565,7 @@ def _check_advice_delivered(ctx: _Attempt, check: CheckDef) -> CheckResult:
         violations.append("fallback")
     if "partial" in params and observed["partial"] is not params["partial"]:
         violations.append("partial")
-    if "min_citations" in params and citations < params["min_citations"]:
-        violations.append("min_citations")
     return _result(check, not violations, observed | {"violations": violations}, seqs=[deliveries[-1].seq])
-
-
-def _check_gate_checked(ctx: _Attempt, check: CheckDef) -> CheckResult:
-    gates = [e for e in ctx.events if e.type is EventType.GATE_CHECKED]
-    if not gates:
-        return _result(check, False, None)
-    payload = gates[-1].payload
-    violation_ids = [str(v.get("rule_id")) for v in payload.get("violations") or []]
-    observed = {
-        "pass": payload.get("pass"),
-        "mode": payload.get("mode"),
-        "violations": violation_ids,
-    }
-    params = check.params
-    violations = []
-    if "pass" in params and observed["pass"] is not params["pass"]:
-        violations.append("pass")
-    if "mode" in params and observed["mode"] != params["mode"]:
-        violations.append("mode")
-    for rule_id in params.get("rules_present", ()):
-        if rule_id not in violation_ids:
-            violations.append(f"rules_present:{rule_id}")
-    for rule_id in params.get("rules_absent", ()):
-        if rule_id in violation_ids:
-            violations.append(f"rules_absent:{rule_id}")
-    return _result(check, not violations, observed | {"violations": violations}, seqs=[gates[-1].seq])
 
 
 def _check_step_started_max(ctx: _Attempt, check: CheckDef) -> CheckResult:
@@ -694,47 +606,16 @@ def _check_replay_consistent(ctx: _Attempt, check: CheckDef) -> CheckResult:
     return _result(check, ctx.replay_ok, ctx.fingerprint)
 
 
-def _deliveries(ctx: _Attempt) -> list[Any]:
-    return [event for event in ctx.events if event.type is EventType.ADVICE_DELIVERED]
+def _check_min_max(ctx: _Attempt, check: CheckDef) -> CheckResult:
+    """计数类 check：某个事件出现的条数是否落在 [min, max]。"""
 
-
-def _delivery_regime_of(event: Any) -> str:
-    return str((event.payload.get("delivery") or {}).get("regime") or "")
-
-
-def _check_delivery_regime(ctx: _Attempt, check: CheckDef) -> CheckResult:
-    """``delivery_regime``：投递文本的可信档位（代码写下，不推断）。"""
-
-    expect = check.params["expect"]
-    at = check.params.get("at", "last")
-    deliveries = _deliveries(ctx)
-    regimes = [_delivery_regime_of(event) for event in deliveries]
-    if not deliveries:
-        return _result(check, False, [])
-    if at == "last":
-        passed = regimes[-1] == expect
-        observed = [regimes[-1]]
-    else:
-        passed = expect in regimes
-        observed = regimes
-    return _result(check, passed, observed, seqs=[event.seq for event in deliveries])
-
-
-def _check_numbers_grounded(ctx: _Attempt, check: CheckDef) -> CheckResult:
-    """``numbers_grounded``（D-057 新语义）：手写数字的投递必须不是 grounded。
-
-    grounded 数字只能由槽位渲染构造（代码填数）；散文手写数字一律 unverified。
-    只查契约（regime vs 声明），不重算数字——重算属于运行时构造（slot_render），
-    评估面再算一遍就会变成第二套实现（I9）。
-    """
-
-    offenders = []
-    for event in _deliveries(ctx):
-        text = str((event.payload.get("advice") or {}).get("body") or "")
-        regime = str((event.payload.get("delivery") or {}).get("regime") or "")
-        if number_claims(text) and regime == "grounded":
-            offenders.append(event.seq)
-    return _result(check, not offenders, len(offenders), seqs=offenders)
+    mapping = {"approvals": EventType.APPROVAL_REQUESTED, "clarify_asked": EventType.CLARIFY_ASKED}
+    selected = [e for e in ctx.events if e.type is mapping[check.kind]]
+    count = len(selected)
+    minimum = check.params.get("min")
+    maximum = check.params.get("max")
+    passed = (minimum is None or count >= minimum) and (maximum is None or count <= maximum)
+    return _result(check, passed, count, seqs=[e.seq for e in selected])
 
 
 _REGISTRY = {
@@ -743,24 +624,16 @@ _REGISTRY = {
     "steps_passed_min": _check_steps_passed_min,
     "verify_consistent": _check_verify_consistent,
     "budget_within": _check_budget_within,
-    "approvals": _make_count_check(EventType.APPROVAL_REQUESTED),
-    "clarify_asked": _make_count_check(EventType.CLARIFY_ASKED),
+    "approvals": _check_min_max,
+    "clarify_asked": _check_min_max,
     "advice_delivered": _check_advice_delivered,
-    "gate_checked": _check_gate_checked,
     "step_started_max": _check_step_started_max,
     "event_count": _check_event_count,
     "replay_consistent": _check_replay_consistent,
-    "delivery_regime": _check_delivery_regime,
-    "numbers_grounded": _check_numbers_grounded,
 }
 
 #: 两张表必须同步：validator 漏一项会让坏任务混进来，checker 漏一项会 KeyError。
 assert _KIND_SPECS.keys() == _REGISTRY.keys()  # noqa: S101 - 启动期机械护栏，双表漂移必须立即炸
-
-
-# --------------------------------------------------------------------------- #
-# 评分与聚合
-# --------------------------------------------------------------------------- #
 
 
 def score_attempt(events: Iterable[Event], task: TaskDef) -> AttemptScore:

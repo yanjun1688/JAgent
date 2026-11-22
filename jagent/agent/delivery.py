@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from typing import Sequence
 
-from ..contracts import Advice, Citation, Violation
+from ..contracts import Advice, Citation
 
 DEFAULT_DISCLAIMER = (
     "以上内容仅为信息整理与通用决策框架，不构成任何具体行动指令。请基于你自己的事实与风险承受能力做判断。"
@@ -17,19 +17,6 @@ DEFAULT_DISCLAIMER = (
 
 #: 模型正文与末尾系统声明段之间的固定分隔符（T3 / C3-01）。
 SYSTEM_SEPARATOR = "\n\n---\n\n"
-
-_GENERIC_FRAMEWORK: tuple[str, ...] = (
-    "先写清目标：要满足的条件、放弃的条件分别是什么。",
-    "再写清约束：期限、可承受的代价、这笔资源的用途。",
-    "把问题拆成可核对的事实：来源、口径、时间点是否一致。",
-    "至少比较两种方案，分别写上代价与放弃条件。",
-    "先用小额、可逆的方式验证判断，再决定是否扩大。",
-)
-
-_GENERIC_RISKS: tuple[str, ...] = (
-    "信息风险：回答只基于你提供的或可为核的信息，可能存在滞后、遗漏或口径不一致。",
-    "时效风险：状态变化后结论会失效；本次回答不代表结论长期成立。",
-)
 
 
 def _bullets(items: Sequence[str]) -> str:
@@ -112,26 +99,3 @@ def render(advice: Advice) -> str:
     if not model_text:
         return _system_segment(advice)
     return f"{model_text}{SYSTEM_SEPARATOR}{_system_segment(advice)}"
-
-
-def fallback(violations: Sequence[Violation]) -> Advice:
-    """未过闸时的兜底：为什么不能给结论 / 通用框架 / 风险清单 / 还要什么信息。"""
-
-    codes = tuple(dict.fromkeys(v.code for v in violations))
-    if codes:
-        why = (
-            "本次模型输出未通过合规校验，违规码【"
-            + "、".join(codes)
-            + "】。按规则，存在这些问题的内容不会作为结论发给你。"
-        )
-    else:
-        why = "本次输出没有给出可核对的依据。"
-
-    return Advice(
-        info=("想要结论的话，先给我可核对的事实：对象、来源、期限各是什么。",),
-        risks=_GENERIC_RISKS,
-        framework=_GENERIC_FRAMEWORK,
-        sources=(),
-        disclaimer=DEFAULT_DISCLAIMER,
-        body=why + "\n下面只给通用的判断框架，不给任何具体动作指令。",
-    )

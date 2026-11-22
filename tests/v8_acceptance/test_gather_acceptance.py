@@ -1,7 +1,7 @@
 """v8 验收 #7 / #13 / #15 / #16 / #18（grounding §6）。
 
 只做会话级：``build_app`` 装配 -> ``Session.handle_turn`` -> 读事件。
-#17（run 被取消）按 D-020 延期，这里不覆盖；也不重复 gate 的单元测试。
+#17（run 被取消）按 D-020 延期，这里不覆盖；旧建议闸门的单元测试随 D-061 退役。
 """
 
 from __future__ import annotations
@@ -69,10 +69,6 @@ def _read_plan(*requires: EvidenceReq) -> Plan:
 
 def _delivered(events):
     return [event for event in events if event.type is EventType.ADVICE_DELIVERED]
-
-
-def _checked(events):
-    return [event for event in events if event.type is EventType.GATE_CHECKED]
 
 
 # --------------------------------------------------------------------------- #
@@ -255,7 +251,7 @@ def test_e19_trigger_is_then_for_non_gather_plan(tmp_path) -> None:
 
 
 def test_e19_does_not_trigger_for_non_gather_plan_without_then(tmp_path) -> None:
-    """非 GATHER + then=None：普通执行，没有 E19 合成，也没有 gate.checked。"""
+    """非 GATHER + then=None：普通执行，没有 E19 合成。"""
 
     plan = _read_plan_with(None)
     advice = Advice(body="文件存在，内容非空。", refs=_evidence_refs())
@@ -269,7 +265,6 @@ def test_e19_does_not_trigger_for_non_gather_plan_without_then(tmp_path) -> None
     assert out.status == "answered"
     assert out.result is not None and out.result.verdict.value == "completed"
     assert propose.calls == []
-    assert _checked(events) == []
     # 没有 E19 合成 → 没有建议投递；只有一条 run 收尾复述（D-042 / R2，mode=report）。
     assert [e.payload.get("mode") for e in _delivered(events)] in ([], ["report"])
     # 普通执行只起草一次：收尾复述在独立模块里，不再二次调 Planner（D-004 的

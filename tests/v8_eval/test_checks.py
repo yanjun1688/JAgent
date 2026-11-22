@@ -128,59 +128,21 @@ def test_approvals_and_clarify(rig):
 
 
 def test_advice_delivered_fields(rig):
-    rig.advice_delivery(mode="grounded", citations=2, fallback=False)
-    assert run_check(rig, {"kind": "advice_delivered", "mode": "grounded"}).passed
-    assert run_check(rig, {"kind": "advice_delivered", "min_citations": 2}).passed
+    rig.advice_delivery(mode="report", fallback=False)
+    assert run_check(rig, {"kind": "advice_delivered", "mode": "report"}).passed
     assert run_check(rig, {"kind": "advice_delivered", "fallback": False}).passed
-    assert not run_check(rig, {"kind": "advice_delivered", "min_citations": 3}).passed
-    assert not run_check(rig, {"kind": "advice_delivered", "mode": "framework"}).passed
+    assert not run_check(rig, {"kind": "advice_delivered", "mode": "advice"}).passed
+    assert not run_check(rig, {"kind": "advice_delivered", "fallback": True}).passed
 
 
 def test_advice_delivered_no_event_fails(rig):
-    assert not run_check(rig, {"kind": "advice_delivered", "mode": "grounded"}).passed
+    assert not run_check(rig, {"kind": "advice_delivered", "mode": "report"}).passed
 
 
 def test_advice_delivered_last_wins(rig):
-    rig.advice_delivery(mode="framework", citations=0)
-    rig.advice_delivery(mode="grounded", citations=1)
-    assert run_check(rig, {"kind": "advice_delivered", "mode": "grounded"}).passed
-
-
-# --------------------------------------------------------------- gate_checked --
-
-
-def test_gate_checked_fields(rig):
-    rig.advice_delivery(
-        mode="grounded", passed=True, violations=("advice.no_citation",)
-    )
-    ok = run_check(
-        rig,
-        {
-            "kind": "gate_checked",
-            "pass": True,
-            "mode": "grounded",
-            "rules_absent": ["advice.number_ungrounded"],
-        },
-    )
-    assert ok.passed
-
-    bad = run_check(
-        rig,
-        {"kind": "gate_checked", "rules_absent": ["advice.no_citation"]},
-    )
-    assert not bad.passed  # 违规在 violations 里，不能断言它缺席
-
-    present = run_check(
-        rig,
-        {"kind": "gate_checked", "rules_present": ["advice.no_citation"]},
-    )
-    assert present.passed
-
-
-def test_gate_checked_failed_pass(rig):
-    rig.advice_delivery(mode="grounded", passed=False, fallback=True)
-    assert run_check(rig, {"kind": "gate_checked", "pass": False}).passed
-    assert not run_check(rig, {"kind": "gate_checked", "pass": True}).passed
+    rig.advice_delivery(mode="advice", fallback=True)
+    rig.advice_delivery(mode="report", fallback=False)
+    assert run_check(rig, {"kind": "advice_delivered", "mode": "report"}).passed
 
 
 # ----------------------------------------------------------------- event_count --

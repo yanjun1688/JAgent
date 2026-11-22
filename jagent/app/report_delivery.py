@@ -20,9 +20,9 @@ from __future__ import annotations
 
 from typing import Any
 
-from ..contracts import Budget, Claim, Delivery, Result, StepStatus
+from ..contracts import Budget, Delivery, Result, StepStatus
 from ..harness.fold import RunState
-from ..llm_text import bounded_observations, clip, scrub_slot_syntax
+from ..llm_text import bounded_observations, clip, directive_hits, scrub_slot_syntax
 from ..logsupport import event, warn
 from .facts_block import render_facts
 
@@ -85,18 +85,12 @@ def summary_facts(run: RunState, result: Result, *, budget: Budget | None = None
 
 
 def _directive_codes(text: str) -> tuple[str, ...]:
-    """言语行为检查（I4）：只取"指令性表述"，不取数字规则——数字走槽位构造。
+    """言语行为检查（I4）：只取"指令性表述"，不取数字规则——数字不再对账。
 
-    惰性 import：``gate/`` 依赖 ``contracts``，不能反向依赖 ``app/``。
+    这是开放集绊网（D-060 ④），真防线是审批闸门与沙箱；命中即只投事实块。
     """
 
-    from ..gate.rules import scan_reply
-
-    return tuple(
-        getattr(violation, "code", "")
-        for violation in scan_reply(text)
-        if getattr(violation, "code", "") == "REPLY_DIRECTIVE"
-    )
+    return directive_hits(text)
 
 
 def build_run_delivery(
@@ -105,7 +99,6 @@ def build_run_delivery(
     *,
     summarizer: Any = None,
     budget: Budget | None = None,
-    artifacts: dict[str, list[tuple[str, str]]] | None = None,
 ) -> Delivery:
     """终态 Result → 交付（thin-delivery wave S3）。
 
@@ -116,8 +109,6 @@ def build_run_delivery(
       不做数字对账、不下档——它不参与任何判定；
     - 模型不可用 / 空草稿 / 指令句：只给事实块 + `fallback{reason}`。
     """
-
-    del artifacts  # 制品并入事实块排在 S4（本片先只交付执行事实）
 
     #: 事实块由代码写：输入是 fold 投影，模型碰不到（thin-delivery wave S2）。
     facts_text = render_facts(
@@ -167,36 +158,14 @@ def build_run_delivery(
 
 
 def delivery_dict(delivery: Delivery | None) -> dict[str, Any] | None:
-    """`Delivery` → 事件/API 载荷（regime 必填，checks/grounds 有序）。"""
+    """`Delivery` → 事件/API 载荷（只剩事实、解读、降级原因）。"""
 
     if delivery is None:
         return None
-
-    def _claim_dict(claim: Claim) -> dict[str, Any]:
-        return {
-            "kind": claim.kind,
-            "ref": claim.ref,
-            **({"value": claim.value} if claim.value else {}),
-            **({"seq": claim.seq} if claim.seq is not None else {}),
-            **({"sha256": claim.sha256} if claim.sha256 else {}),
-        }
-
     return {
-        "regime": delivery.regime.value,
-        "checks": list(delivery.checks),
-        "grounds": list(delivery.grounds),
-        "fallback": dict(delivery.fallback),
-        "artifact_id": delivery.artifact_id,
+        "text": delivery.text,
         "facts": delivery.facts,
         "interpretation": delivery.interpretation,
-        "blocks": [
-            {
-                "kind": block.kind,
-                "regime": block.regime.value,
-                "text": block.text,
-                "claims": [_claim_dict(claim) for claim in block.claims],
-            }
-            for block in delivery.blocks
-        ],
-        "claims": [_claim_dict(claim) for claim in delivery.claims],
+        "fallback": dict(delivery.fallback),
+        "artifact_id": delivery.artifact_id,
     }

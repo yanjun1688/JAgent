@@ -14,7 +14,6 @@ from .contracts import (
     Advice,
     EvidenceBundle,
     EvidenceReq,
-    GateVerdict,
     IntentDecision,
     Plan,
     PlannerDraft,
@@ -82,17 +81,6 @@ class RepairerPort(Protocol):
         failure: dict[str, Any],
         attempt: int,
     ) -> Plan | None: ...
-
-
-class AdviceGatePort(Protocol):
-    """建议侧合规校验端口。实现方（gate/）不依赖 agent/。"""
-
-    def check(
-        self,
-        advice: Advice,
-        evidence: EvidenceBundle | None = None,
-        plan: Plan | None = None,
-    ) -> GateVerdict: ...
 
 
 class ProposePort(Protocol):

@@ -1,7 +1,7 @@
 """JAgent v8 · 配置加载（宪法 I6 / brief §5.5）。
 
 prompt / budget 是数据，不是代码：启动时从**包内** ``jagent/config/`` 读入，
-并对 ``config/**`` + ``gate/policy.md`` 算一个 sha256。缺文件、缺字段一律拒绝启动，
+并对 ``config/**`` 算一个 sha256。缺文件、缺字段一律拒绝启动，
 不回落代码里的内联默认值——"配置漏写却照样跑"会让 A/B 结果无法归因。
 
 没有全局单例：``wiring.build_app`` 调一次 :func:`load_config`，把 ``Config`` 注入各组件。
@@ -46,7 +46,7 @@ REQUIRED_FILES: tuple[str, ...] = ("eval/tasks.toml", "protect.toml")
 class Config:
     """一次启动读到的全部外部化旋钮。
 
-    ``hash`` 覆盖 ``config/**`` 与 ``gate/policy.md``：改任何一个字节都会变。
+    ``hash`` 覆盖 ``config/**``：改任何一个字节都会变。
     """
 
     root: Path
@@ -54,14 +54,13 @@ class Config:
     budget: Budget
     #: fs.delete 的高危目标保护清单（D-054）：命中即 protected_target，审批不能覆盖。
     protect: tuple[ProtectRule, ...]
-    policy_path: Path
     hash: str
 
 
 def load_config(root: Path | None = None) -> Config:
     """读配置并算指纹；``root`` 只用于测试或替换整棵配置树。
 
-    缺 ``budget.toml``、``gate/policy.md`` 或预算字段时抛 :class:`ConfigError`。
+    缺 ``budget.toml``、``protect.toml``、必需 prompt 或预算字段时抛 :class:`ConfigError`。
     """
     root = CONFIG_ROOT if root is None else Path(root).resolve()
     budget_path = root / "budget.toml"
@@ -77,14 +76,12 @@ def load_config(root: Path | None = None) -> Config:
     if missing_files:
         raise ConfigError(f"缺少必需配置：{', '.join(missing_files)}（目录 {root}）")
     protect = _load_protect(root / "protect.toml")
-    policy_path = _policy_path(root)
     return Config(
         root=root,
         prompts=prompts,
         budget=budget,
         protect=protect,
-        policy_path=policy_path,
-        hash=_hash(root, policy_path),
+        hash=_hash(root),
     )
 
 
@@ -141,20 +138,12 @@ def _load_prompts(root: Path) -> dict[str, str]:
         raise ConfigError(f"无法读取 prompt 目录 {directory}：{exc}") from exc
 
 
-def _policy_path(root: Path) -> Path:
-    """``config/`` 与 ``gate/`` 是同一个包内的兄弟目录。"""
-    path = root.parent / "gate" / "policy.md"
-    if not path.is_file():
-        raise ConfigError(f"缺少策略文件：{path}")
-    return path
-
-
 _JUNK_PARTS = (".DS_Store", "Thumbs.db", "__pycache__")
 _JUNK_SUFFIXES = (".swp", ".tmp")
 
 
-def _config_files(root: Path, policy_path: Path) -> list[tuple[str, Path]]:
-    """`config/**` + `gate/policy.md` 的确定性文件枚举，过滤 OS/编辑器垃圾（RVW-42）。
+def _config_files(root: Path) -> list[tuple[str, Path]]:
+    """``config/**`` 的确定性文件枚举，过滤 OS/编辑器垃圾（RVW-42）。
 
     `_hash` 与 `config_manifest` 必须共用它，否则「指纹覆盖面」与「清单」会分叉。
     """
@@ -171,17 +160,16 @@ def _config_files(root: Path, policy_path: Path) -> list[tuple[str, Path]]:
         )
 
     entries = [(path.relative_to(package).as_posix(), path) for path in sorted(root.rglob("*")) if keep(path)]
-    entries.append((policy_path.relative_to(package).as_posix(), policy_path))
     return sorted(entries)
 
 
-def _hash(root: Path, policy_path: Path) -> str:
-    """sha256 over 排序后的 ``(相对路径, 字节)``：``config/**`` + ``gate/policy.md``。
+def _hash(root: Path) -> str:
+    """sha256 over 排序后的 ``(相对路径, 字节)``：``config/**``。
 
     相对路径一律相对包目录（``config/`` 的父目录），所以同一份配置换机器/换工作区
     仍得到同一个 hash；绝对路径不参与。
     """
-    entries = _config_files(root, policy_path)
+    entries = _config_files(root)
     digest = hashlib.sha256()
     for relative, path in entries:
         digest.update(relative.encode("utf-8"))
@@ -192,15 +180,14 @@ def _hash(root: Path, policy_path: Path) -> str:
 
 
 def config_manifest(root: Path | None = None) -> dict[str, str]:
-    """``config/**`` + ``gate/policy.md`` 的逐文件 sha256 清单（D-035）。
+    """``config/**`` 的逐文件 sha256 清单（D-035）。
 
     与 :func:`_hash` 同一套文件枚举（相对包目录的 posix 路径为键），所以
     manifest 的键集合与 ``config_hash`` 的覆盖面一致——评估对照（compare）
     用两份 manifest 的差异把 config_hash 变化归因到具体文件。
     """
     root = CONFIG_ROOT if root is None else Path(root).resolve()
-    policy_path = root.parent / "gate" / "policy.md"
-    entries = _config_files(root, policy_path)
+    entries = _config_files(root)
     return {relative: hashlib.sha256(path.read_bytes()).hexdigest() for relative, path in entries}
 
 

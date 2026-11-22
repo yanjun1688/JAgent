@@ -32,7 +32,6 @@ def test_loader_is_package_relative_not_cwd(
     config = load_config()
 
     assert config.root == CONFIG_ROOT
-    assert config.policy_path == CONFIG_ROOT.parent / "gate" / "policy.md"
     assert config.hash
 
 
@@ -76,12 +75,11 @@ def test_hash_is_stable_and_covers_every_config_byte(config_copy: Path) -> None:
     assert load_config(config_copy).hash != first.hash
 
 
-def test_hash_covers_gate_policy(config_copy: Path) -> None:
+def test_hash_covers_eval_corpus(config_copy: Path) -> None:
+    """指纹覆盖 ``config/**`` 的每一个文件，不只是 budget.toml。"""
     before = load_config(config_copy).hash
-    policy = config_copy.parent / "gate" / "policy.md"
-    policy.write_text(
-        policy.read_text(encoding="utf-8") + "\n<!-- hash probe -->\n", encoding="utf-8"
-    )
+    corpus = config_copy / "eval" / "tasks.toml"
+    corpus.write_text(corpus.read_text(encoding="utf-8") + "\n# hash probe\n", encoding="utf-8")
 
     assert load_config(config_copy).hash != before
 

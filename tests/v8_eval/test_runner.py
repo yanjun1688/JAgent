@@ -130,11 +130,10 @@ def test_mini_corpus_end_to_end(runner, tmp_path):
     fp = report["fingerprint"]
     assert fp["git_commit"] and fp["config_hash"] and fp["eval_tasks_hash"] == "h" * 2
     assert "config/eval/tasks.toml" in fp["config_files"]
-    assert "gate/policy.md" in fp["config_files"]
 
 
 def test_real_corpus_runs_green(runner, corpus):
-    """语料自检：真实 tasks.toml 的 16 个任务全部 pass^k 通过。
+    """语料自检：真实 tasks.toml 的 15 个任务全部 pass^k 通过。
 
     这条同时钉住 runner 与语料的契约——谁坏了这里都会红。
     """
@@ -158,12 +157,11 @@ def test_report_verdicts_deterministic(runner, corpus):
 # ------------------------------------------------------------------ manifest --
 
 
-def test_config_manifest_covers_config_and_policy():
+def test_config_manifest_covers_every_config_file():
     manifest = config_manifest()
     assert "config/budget.toml" in manifest
     assert "config/eval/tasks.toml" in manifest
     assert "config/prompts/router.md" in manifest
-    assert "gate/policy.md" in manifest
     assert manifest == config_manifest()  # 稳定
 
 

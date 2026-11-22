@@ -3,9 +3,9 @@
 只放类型，不放行为。`agent/` 与 `harness/` 都只依赖这个文件，互相不认识。
 
 设计约束（来自架构图的 16 个框 + Session）：
-- 一个 run 的产物是 Result；一次建议的产物是 Advice。
+- 一个 run 的产物是 Result；一次对话的产物是 Delivery（事实块 + 解读）。
 - 步级验证（verify）是二值 pass/fail，判不了按 fail（evidence_missing）；
-  对外投递档位另有三值 Regime（verified/grounded/unverified，宪法 I3），unverified 不是通过。
+  事实块由代码写，解读由模型写且不参与判定。
 - 每一步都带 verify 断言，断言由代码求值，模型不参与。
 """
 
@@ -15,7 +15,7 @@ import hashlib
 import json
 from dataclasses import dataclass, field, fields
 from enum import StrEnum
-from typing import Any, Sequence
+from typing import Any
 
 SCHEMA_VERSION = 1
 
@@ -75,7 +75,6 @@ class EventType(StrEnum):
     # 计划
     PLAN_PROPOSED = "plan.proposed"
     PLAN_REJECTED = "plan.rejected"
-    GATE_CHECKED = "gate.checked"
     PLAN_FROZEN = "plan.frozen"
     PLAN_AMENDED = "plan.amended"
     # 执行
@@ -128,7 +127,6 @@ REQUIRED_FIELDS: dict[EventType, tuple[str, ...]] = {
     EventType.TURN_ENDED: ("outcome",),
     EventType.PLAN_PROPOSED: ("plan", "plan_hash", "attempt"),
     EventType.PLAN_REJECTED: ("attempt", "issues", "plan_hash"),
-    EventType.GATE_CHECKED: ("profile", "pass", "ruleset"),
     EventType.PLAN_FROZEN: ("plan", "plan_hash", "version"),
     EventType.PLAN_AMENDED: ("plan", "plan_hash", "version", "reason", "invalidated"),
     EventType.STEP_STATE_CHANGED: ("step_id", "from", "to", "reason"),
@@ -567,10 +565,10 @@ class ClarifyDraft:
 
 @dataclass(frozen=True)
 class ReplyDraft:
-    """无需工具、也无合规风险的直接回答（闲聊 / 常识问答）。
+    """无需工具的直接回答（闲聊 / 常识问答）。
 
-    投递前仍要过 reply 侧合规扫描：命中指令性表述或无来源数字声明即拦截，
-    拦下后走兜底文本，不让合规风险绕过闸门。
+    正文只做旧槽位语法清洗；指令词表已删除（D-060 ④：报告解读仍保留一条绊网，
+    闲聊直答不再扫描）。
     """
 
     text: str
@@ -578,7 +576,7 @@ class ReplyDraft:
 
 @dataclass(frozen=True)
 class AdviceDraft:
-    """结论性建议草稿，必须过 AdviceGate 才投递。"""
+    """结论性建议草稿；正文直接作为解读投递（不再过闸门）。"""
 
     advice: Advice
 
@@ -606,43 +604,6 @@ class MemoryDraft:
 
 
 PlannerDraft = Plan | ClarifyDraft | ReplyDraft | AdviceDraft | MemoryDraft
-
-
-@dataclass(frozen=True)
-class Violation:
-    code: str
-    rule_id: str
-    detail: str = ""
-
-
-@dataclass(frozen=True)
-class Fallback:
-    """兜底原因。``reason`` 的取值是违规码（``run_aborted`` 已随 D-028 删除；
-    ``policy_reject`` 曾是 judge REJECT 的落账码，已随 D-053 judge 全局移除一并删除）。"""
-
-    reason: str
-    detail: str = ""
-
-
-class GateMode(StrEnum):
-    """建议的接地档位（由 gate 从 evidence_requires 推导，不由模型决定）。"""
-
-    GROUNDED = "grounded"
-    INSUFFICIENT = "insufficient_evidence"
-    FRAMEWORK = "framework"
-
-
-@dataclass(frozen=True)
-class GateVerdict:
-    profile: str  # advice（v8 只有建议侧）
-    passed: bool
-    violations: tuple[Violation, ...] = ()
-    ruleset: str = "advice.v8.1"
-    #: 只描述证据状况，由 gate 从 evidence_requires 推导；与是否兜底正交。
-    mode: GateMode = GateMode.FRAMEWORK
-    partial: bool = False
-    fallback: Fallback | None = None
-    citations: tuple[Citation, ...] = ()
 
 
 class RunStateError(RuntimeError):
@@ -730,114 +691,18 @@ def result_from_dict(data: dict[str, Any]) -> Result:
     )
 
 
-class Regime(StrEnum):
-    """对外文本的可信档位（宪法 v2 I3）。
-
-    三值，且**没有"通过"**：
-
-    - ``VERIFIED``：文本由受信代码产生（模板 / 兜底 / 事实渲染），或由代码断言得出；
-    - ``GROUNDED``：模型写的复述，已过确定性检查——数字⊆事实、无指令性表述、
-      结语与代码判定一致（即 ``delivery.checks`` 列出的那几项）。``grounds`` 指回本次
-      运行的证据 seq，但**不承诺逐条主张都可溯源**：无数字或数字匹配不到时按整次运行兜底。
-    - ``UNVERIFIED``：没有判据，只能标注——它永远不是"通过"，也不得流入受信输入。
-    """
-
-    VERIFIED = "verified"
-    GROUNDED = "grounded"
-    UNVERIFIED = "unverified"
-
-
-@dataclass(frozen=True)
-class Claim:
-    """一条可溯源的交付主张（D-058）：claim → seq（grounds）→ regime 的机读单元。
-
-    ``kind``：``verdict``（系统渲染判定）/ ``slot``（槽位数字，代码填数）/
-    ``artifact``（制品逐字引用）/ ``prose_number``（模型手写数字声明）。
-    ``seq`` 只在主张能指回事件时非空——prose 声明没有 seq，这正是它 unverified
-    的构造性原因（I3：unverified 永远不算通过）。
-    """
-
-    kind: str
-    ref: str
-    value: str = ""
-    seq: int | None = None
-    sha256: str = ""
-
-
-@dataclass(frozen=True)
-class Block:
-    """交付的一个格子（D-058）：信任档位由"谁写的"构造决定，不由检查推断。
-
-    ``kind``：``artifact``（交付本体，逐字+哈希）/ ``data``（关键数据）/
-    ``verdict``（判定状态）/ ``interpretation``（模型解读，恒 unverified）/
-    ``declaration``（系统声明）。
-    """
-
-    kind: str
-    text: str
-    regime: Regime
-    claims: tuple[Claim, ...] = ()
-
-
 @dataclass(frozen=True)
 class Delivery:
-    """对外文本（对话气泡的唯一来源）。
-
-    ``regime`` / ``checks`` / ``grounds`` / ``fallback`` **全部由代码写**，模型看不到、
-    也改不了；``text`` 才是模型可能参与的那一部分。终态记录（``Result``）不装本对象的
-    文本——事实与措辞分家（I8）。
-
-    D-058 分块结构：``blocks`` 是交付的格子（每格自带信任档位），``claims`` 是
-    结构化主张（grounds 的真源——``grounds`` 派生自 claims 里全部 seq 的有序并集）。
-    两者皆为可选字段：旧构造（不传）序列化为空列表，既有消费方不受影响。
-    """
+    """一次对外回答：事实块 + 解读。两者都由 ``app.answer.compose_answer`` 组装。"""
 
     text: str
-    regime: Regime = Regime.VERIFIED
-    #: 本次实际跑过且通过的确定性检查 id（见 `jagent/grounding.py`）。
-    checks: tuple[str, ...] = ()
-    #: 派生兼容字段：claims 里全部 seq 的有序并集（真源是 ``claims``）。
-    grounds: tuple[int, ...] = ()
-    #: 降级与原因：``{"bool": bool, "reason": str}``；未降级时为空 dict。
+    #: 代码写的事实块。
+    facts: str = ""
+    #: 模型写的解读（可为空）。
+    interpretation: str = ""
+    #: 只表达"模型没给出话"这一类降级。
     fallback: dict[str, Any] = field(default_factory=dict)
     artifact_id: str | None = None
-    blocks: tuple[Block, ...] = ()
-    claims: tuple[Claim, ...] = ()
-    #: 代码写的事实块（thin-delivery wave）：回答里「发生了什么」的那一半。
-    facts: str = ""
-    #: 模型写的解读（可为空）：不参与判定，也不被逐字检查。
-    interpretation: str = ""
-
-
-#: 档位严格序（D-058）：整条交付的 regime = 各格取最严格。
-_REGIME_STRICTNESS = {
-    Regime.VERIFIED: 0,
-    Regime.GROUNDED: 1,
-    Regime.UNVERIFIED: 2,
-}
-
-
-def compose_delivery(blocks: Sequence[Block], *, checks: Sequence[str] = ()) -> Delivery:
-    """分块 → Delivery（D-058 交付组合器）。
-
-    text 按格序以空行拼接；regime 取各格**最严格**档位（一格未核验，整条未核验）；
-    grounds 是 claims 里全部 seq 的有序并集（派生兼容字段，真源是 claims）。
-    空块列表 → 空文本 verified 交付（纯系统、无解读的退化形态）。
-    """
-
-    blocks = tuple(blocks)
-    claims = tuple(claim for block in blocks for claim in block.claims)
-    grounds = tuple(dict.fromkeys(claim.seq for claim in claims if claim.seq is not None))
-    regime = max((block.regime for block in blocks), key=lambda r: _REGIME_STRICTNESS[r]) if blocks else Regime.VERIFIED
-    text = "\n\n".join(block.text for block in blocks if block.text)
-    return Delivery(
-        text=text,
-        regime=regime,
-        checks=tuple(checks),
-        grounds=grounds,
-        blocks=blocks,
-        claims=claims,
-    )
 
 
 # --------------------------------------------------------------------------- #

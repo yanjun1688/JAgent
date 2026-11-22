@@ -13,12 +13,11 @@ import {
   type ApprovalView,
   type ChatReply,
   type Decision,
-  type DeliveryView,
   type RunView,
   type SessionSummary,
 } from './lib/api'
 import type { ChatMessage } from './lib/chat'
-import { regimeBadge, runStatusLabel, runStatusTone, type Tone } from './lib/kernel'
+import { runStatusLabel, runStatusTone, type Tone } from './lib/kernel'
 import { cx } from './lib/cx'
 
 const GREETING =
@@ -73,12 +72,10 @@ export default function App() {
   const [runId, setRunId] = useState<string | null>(null)
   const [run, setRun] = useState<RunView | null>(null)
   const [gate, setGate] = useState<ApprovalView | null>(null)
-  /** 最近一次对话的交付结论（档位 + 退回原因）：链路「交付」段的人话数据源。 */
-  const [delivery, setDelivery] = useState<{ runId: string; delivery: DeliveryView } | null>(null)
   const nextId = useRef(2)
 
   const pushMessage = useCallback(
-    (role: ChatMessage['role'], text: string, extra?: Pick<ChatMessage, 'meta' | 'tone' | 'badge' | 'badgeTone'>) => {
+    (role: ChatMessage['role'], text: string, extra?: Pick<ChatMessage, 'meta' | 'tone' | 'facts'>) => {
       const clean = text.trim()
       if (!clean) return
       setMessages((current) => [
@@ -174,25 +171,25 @@ export default function App() {
       if (sentText !== null) setLastInput(sentText)
 
       const meta = resultMeta(reply)
-      const badge = regimeBadge(reply.delivery?.regime)
       const tone: Tone =
         meta?.tone ??
         (reply.status === 'waiting_human' || reply.status === 'needs_input' ? 'warn' : 'ok')
       const facts = reply.delivery?.facts?.trim() ?? ''
       const interpretation = reply.delivery?.interpretation?.trim() ?? ''
-      const body = facts ? interpretation : (reply.message?.trim() || fallbackMessage(reply))
+      // 只有事实块、没有解读（模型不可用 / 空草稿 / 指令句）：仍要显示事实，
+      // 用一句系统话占住气泡，不能因为正文为空把整条回复丢掉。
+      const body =
+        interpretation ||
+        (facts ? '本次只有事实块，模型没有给出解读。' : '') ||
+        reply.message?.trim() ||
+        fallbackMessage(reply)
       pushMessage('agent', body, {
         ...(meta ? { meta: meta.text } : {}),
-        ...(badge ? { badge: badge.label, badgeTone: badge.tone } : {}),
-        ...(reply.delivery?.checks?.length ? { checks: reply.delivery.checks } : {}),
         ...(facts ? { facts } : {}),
         tone,
       })
 
       setPending(reply.status === 'needs_input' ? reply : null)
-      if (reply.run_id && reply.delivery) {
-        setDelivery({ runId: reply.run_id, delivery: reply.delivery })
-      }
       if (reply.run_id) {
         if (reply.run_id !== runId) setRun(null)
         setRunId(reply.run_id)
@@ -305,7 +302,6 @@ export default function App() {
     setRunId(null)
     setRun(null)
     setGate(null)
-    setDelivery(null)
     setNotice(null)
     setLastInput('')
   }, [])
@@ -356,12 +352,7 @@ export default function App() {
       />
 
       <div className="relative z-10 flex min-h-0 flex-1">
-        <DataFlowPanel
-          runId={runId}
-          live={live}
-          run={run}
-          delivery={delivery && delivery.runId === runId ? delivery.delivery : null}
-        />
+        <DataFlowPanel runId={runId} live={live} run={run} />
 
         <main id="main" className="flex min-h-0 min-w-0 flex-1 flex-col">
           {/* 任务状态条：运行中的任务可以在这里取消（D-028） */}

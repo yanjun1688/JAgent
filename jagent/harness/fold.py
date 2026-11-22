@@ -136,7 +136,6 @@ class SessionState:
     tokens_in: int = 0
     tokens_out: int = 0
     clarify_round: int = 0
-    advice_rejects: int = 0
     runs: list[str] = field(default_factory=list)
     last_intent: dict[str, Any] | None = None
     last_outcome: str = ""
@@ -208,7 +207,6 @@ class World:
                 sid: {
                     "slots": {k: [v.value, v.source] for k, v in sorted(s.slots.items())},
                     "clarify_round": s.clarify_round,
-                    "advice_rejects": s.advice_rejects,
                     "last_outcome": s.last_outcome,
                 }
                 for sid, s in sorted(self.sessions.items())
@@ -315,12 +313,6 @@ def _turn_ended(world: World, event: Event) -> None:
     # 否则同一个会话问满 3 次之后，后续任何话题都没法再澄清。
     if s.last_outcome in ("answered", "handed_off"):
         s.clarify_round = 0
-        s.advice_rejects = 0
-
-
-def _gate_checked(world: World, event: Event) -> None:
-    if event.payload.get("profile") == "advice" and not event.payload.get("pass"):
-        _session(world, event).advice_rejects += 1
 
 
 def _run_started(world: World, event: Event) -> None:
@@ -642,7 +634,6 @@ _HANDLERS = {
     EventType.TURN_ENDED: _turn_ended,
     EventType.PLAN_PROPOSED: lambda w, e: None,
     EventType.PLAN_REJECTED: _plan_rejected,
-    EventType.GATE_CHECKED: _gate_checked,
     EventType.PLAN_FROZEN: _plan_frozen,
     EventType.PLAN_AMENDED: _plan_amended,
     EventType.STEP_STATE_CHANGED: _step_state_changed,

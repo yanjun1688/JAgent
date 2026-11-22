@@ -180,60 +180,28 @@ class EvalRig:
     def advice_delivery(
         self,
         *,
-        mode: str = "grounded",
-        passed: bool = True,
-        citations: int = 1,
+        mode: str = "report",
         fallback: bool = False,
-        violations: tuple[str, ...] = (),
         partial: bool = False,
+        facts: str = "【事实】\\n- s1 read ok",
+        interpretation: str = "总体情况如下。",
     ) -> None:
-        """建议路径收尾：gate.checked + advice.delivered（payload 形状对齐
-        session.py 的 _gate_payload / ADVICE_DELIVERED emit 点）。"""
-        self.emit(
-            EventType.GATE_CHECKED,
-            {
-                "profile": "advice",
-                "pass": passed,
-                "violations": [
-                    {"code": code, "rule_id": code, "detail": ""} for code in violations
-                ],
-                "ruleset": "advice.v8.2",
-                "mode": mode,
-                "partial": partial,
-                "fallback": {"bool": fallback, "reason": "x" if fallback else ""},
-                "citations": [
-                    {"step_id": f"s{i}", "field": "ok", "label": f"c{i}", "seq": i}
-                    for i in range(citations)
-                ],
-            },
-        )
+        """投递路径收尾：advice.delivered（D-060 形状：事实块 + 解读 + fallback）。"""
+        delivery = {
+            "text": facts + (f"\\n\\n{interpretation}" if interpretation else ""),
+            "facts": facts,
+            "interpretation": interpretation,
+            "fallback": {"bool": fallback, "reason": "x" if fallback else ""},
+            "artifact_id": "a1",
+        }
         self.emit(
             EventType.ADVICE_DELIVERED,
             {
-                "advice": {"body": "b", "refs": []},
+                "advice": {"body": delivery["text"]},
                 "mode": mode,
                 "partial": partial,
-                "fallback": {"bool": fallback, "reason": "x" if fallback else ""},
                 "artifact_id": "a1",
-                # 输出分级（I3）：投递事件必带 regime。与生产 `_advice_delivery` 同规则：
-                # 不过闸 → verified（兜底模板）；过闸且有引用 → grounded；过闸无引用 → unverified。
-                "delivery": {
-                    "regime": (
-                        "grounded" if passed and citations
-                        else "unverified" if passed
-                        else "verified"
-                    ),
-                    "checks": ["citations.grounded"] if passed and citations else [],
-                    "grounds": [i for i in range(citations)],
-                    "fallback": {"bool": fallback, "reason": "x" if fallback else ""},
-                },
-                "evidence": {
-                    "run_id": None,
-                    "citations": [
-                        {"step_id": f"s{i}", "field": "ok", "label": f"c{i}", "seq": i}
-                        for i in range(citations)
-                    ],
-                },
+                "delivery": delivery,
             },
         )
 

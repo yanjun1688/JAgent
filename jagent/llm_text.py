@@ -37,6 +37,19 @@ MARKDOWN_FENCE = "```"
 _MARKDOWN_FENCE_LINE = re.compile(r"^\s*```[^\n]*$", re.MULTILINE)
 _MISSING = object()
 
+#: 收尾解读里的指令性表述（D-060 ④ 保留的硬边界）。这是开放集绊网，不是完备过滤器：
+#: 真防线是审批闸门与沙箱；命中时只投事实块，不让解读替用户下动作指令。
+_DIRECTIVE = re.compile(
+    r"买入|卖出|建议买|建议卖|全仓|清仓|加仓|减仓|抄底|梭哈|满仓|杀入"
+    r"|稳赚|必赚|包赚|必涨|稳赢|保本保息|无风险套利|闭眼买"
+)
+
+
+def directive_hits(text: str) -> tuple[str, ...]:
+    """返回命中的指令性表述（去重、保序）；空 tuple 表示未命中。"""
+
+    return tuple(dict.fromkeys(match.group(0) for match in _DIRECTIVE.finditer(text)))
+
 
 @dataclass(frozen=True)
 class Fence:

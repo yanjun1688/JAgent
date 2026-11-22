@@ -248,8 +248,6 @@ def test_load_config_requires_the_reporter_prompt(tmp_path: Path) -> None:
 
     root = tmp_path / "config"
     shutil.copytree(CONFIG_ROOT, root)
-    (tmp_path / "gate").mkdir()
-    shutil.copy(CONFIG_ROOT.parent / "gate" / "policy.md", tmp_path / "gate" / "policy.md")
     (root / "prompts" / "reporter.md").unlink()
 
     with pytest.raises(ConfigError, match="reporter.md"):

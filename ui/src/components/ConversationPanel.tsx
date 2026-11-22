@@ -2,7 +2,6 @@ import { useEffect, useRef, useState } from 'react'
 import type { ChatReply } from '../lib/api'
 import type { ChatMessage } from '../lib/chat'
 import { cx } from '../lib/cx'
-import { checkLabel } from '../lib/kernel'
 import { Led } from './Led'
 
 interface ConversationPanelProps {
@@ -85,38 +84,18 @@ export function ConversationPanel({ messages, pending, busy, onChoice }: Convers
                   </span>
                 </div>
                 {message.facts ? <FactsCard text={message.facts} /> : null}
-                <div
-                  className={cx(
-                    'max-w-[85%] whitespace-pre-wrap break-words px-3 py-2 text-[15px] leading-7',
-                    '[overflow-wrap:anywhere]',
-                    mine
-                      ? 'border border-neon-cyan/50 bg-neon-cyan/10 text-text-primary'
-                      : 'panel-edge border border-night-500 bg-night-700 text-text-primary',
-                  )}
-                >
-                  {message.text}
-                </div>
-                {message.badge ? (
-                  <span
+                {message.text ? (
+                  <div
                     className={cx(
-                      'inline-flex items-center gap-1 border px-1.5 py-0.5 font-mono text-[9px] uppercase tracking-[0.14em]',
-                      message.badgeTone === 'warn'
-                        ? 'border-led-warn/50 text-led-warn'
-                        : message.badgeTone === 'flow'
-                          ? 'border-neon-cyan/40 text-neon-cyan'
-                          : 'border-led-ok/40 text-led-ok',
+                      'max-w-[85%] whitespace-pre-wrap break-words px-3 py-2 text-[15px] leading-7',
+                      '[overflow-wrap:anywhere]',
+                      mine
+                        ? 'border border-neon-cyan/50 bg-neon-cyan/10 text-text-primary'
+                        : 'panel-edge border border-night-500 bg-night-700 text-text-primary',
                     )}
                   >
-                    {message.badge}
-                  </span>
-                ) : null}
-                {message.checks?.length ? (
-                  <span
-                    className="font-mono text-[9px] text-text-tertiary"
-                    title="实际跑过且通过的确定性检查"
-                  >
-                    已查：{message.checks.map(checkLabel).join(' · ')}
-                  </span>
+                    {message.text}
+                  </div>
                 ) : null}
                 {message.meta ? (
                   <span

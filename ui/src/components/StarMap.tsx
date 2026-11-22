@@ -49,7 +49,6 @@ function glowTexture(color: number): THREE.Texture {
 
 interface StarMapProps {
   nodes: TimelineItem[]
-  verdict: string
   live: boolean
   selected: number | null
   theme: Theme

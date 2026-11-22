@@ -1,10 +1,10 @@
 """JAgent v8 · Session 与 turn 驱动。
 
-Session 编排一个 turn 的完整生命周期：路由、规划草稿、E19 证据合成、调用 gate/grounding
-判定、终态投递、人工挂起/恢复、L2 记忆起草、取消。判定由注入的 gate/grounding 完成，
-事件只经 Writer 落盘（不做最终对错判定是设计约束，但确实会调用 gate 并 emit 事件）。
+Session 编排一个 turn 的完整生命周期：路由、规划草稿、E19 证据合成、事实块/解读投递、
+人工挂起/恢复、L2 记忆起草、取消。事实块由代码写，解读由模型写且不参与判定；
+事件只经 Writer 落盘。
 
-关于为何不再往下拆（整理/清理时确认）：本文件剩余职责簇（E19 合成、gate 记录、规划草稿、
+关于为何不再往下拆（整理/清理时确认）：本文件剩余职责簇（E19 合成、投递记录、规划草稿、
 人工恢复/取消）是**共享状态直调型**——它们靠可变的 `_pending_turns`（被 resume/_execute/
 cancel 三处读写，且测试直接访问）和彼此直接方法调用连接，而非通过状态转移事件。强拆会
 引入状态代理和大量回指，比现状更乱。已抽出的独立职责：TurnOutcome（outcome.py）、L2 记忆
@@ -31,16 +31,13 @@ from pathlib import Path
 from typing import Any, Sequence, cast
 
 from .. import logsupport
-from ..agent.delivery import DEFAULT_DISCLAIMER, render
+from ..agent.delivery import render
 from ..agent.planner import PlanningError
 from ..agent.propose import ProposeError
 from ..agent.router import AskRouter
 from ..contracts import (
-    Advice,
     AdviceDraft,
     Budget,
-    Citation,
-    Claim,
     ClarifyDraft,
     Delivery,
     EventType,
@@ -50,7 +47,6 @@ from ..contracts import (
     IntentType,
     MemoryDraft,
     Question,
-    Regime,
     ReplyDraft,
     RunStateError,
     RunStatus,
@@ -60,16 +56,12 @@ from ..contracts import (
     plan_to_dict,
 )
 from ..evidence import missing
-from ..gate.rules import scan_reply
-from ..grounding import CHECK_CITATIONS
 from ..harness.fold import RunState, SessionState, World
 from ..harness.human import HumanCenter
 from ..harness.ownership import owner_session_id
 from ..harness.plancheck import PlanIssue, first_message
 from ..harness.writer import Writer
 from ..llm_text import scrub_slot_syntax
-from ..ports import AdviceGatePort
-from ..slot_render import SlotReport, render_slots
 from .answer import compose_answer
 from .evidence_block import render_evidence
 from .outcome import TurnOutcome
@@ -103,7 +95,6 @@ class SessionDeps:
 
     writer: Writer
     router: Any
-    gate: AdviceGatePort
     planner: Any
     runner: Runner
     human: HumanCenter
@@ -127,7 +118,6 @@ class Session:
     def __init__(self, *, deps: SessionDeps, identity: SessionIdentity, fallback_router: Any = None) -> None:
         self.writer = deps.writer
         self.router = deps.router
-        self.gate = deps.gate
         self.planner = deps.planner
         self.propose = deps.propose
         self.runner = deps.runner
@@ -308,7 +298,7 @@ class Session:
             {"plan": plan_to_dict(plan), "plan_hash": plan.hash(), "attempt": attempt},
         )
 
-        # E19：空计划没有取数路径，直接 Propose（不建 run；mode 由 gate 判 framework）。
+        # E19：空计划没有取数路径，直接 Propose（不建 run；没有事实块，只有解读）。
         trigger = self._e19_trigger(decision, plan)
         if trigger is not None and not plan.steps:
             synthesized = self._compose_advice(decision, text, plan, run_id=None, trigger=trigger)
@@ -353,46 +343,22 @@ class Session:
             run_id=outcome.run_id,
             result=result,
             decision=decision,
-            delivery=Delivery(text=text, regime=Regime.VERIFIED) if text else None,
+            delivery=Delivery(text=text) if text else None,
         )
 
     def _report_delivery(self, decision: IntentDecision | None, outcome: Any) -> TurnOutcome:
-        """run 终态之后的人话投递（R2）：草稿 + 接地检查 + regime，落一条事件。
+        """run 终态之后的人话投递（R2）：事实块 + 模型解读，落一条事件。
 
-        模型在这里才被调用（I8：不进终态事务）。草稿不合格时投递模板摘要（verified），
-        ``fallback{bool,reason}`` 说明原因；两种情况都不会改写 run 的判定（Result 只读）。
+        模型在这里才被调用（I8：不进终态事务）。模型不可用 / 空草稿 / 指令句时只投
+        事实块，``fallback{bool,reason}`` 说明原因；两种情况都不会改写 run 的判定。
         """
 
         run = self.world.runs.get(outcome.run_id or "")
-        # 制品映射（D-058 格子·交付本体）：步 → [(sha256, 全文)]——模型给句柄
-        # （步+序号），代码从档案柜逐字取并附哈希引用。
-        step_artifacts: dict[str, list[tuple[str, str]]] = {}
-        sha_by_id: dict[str, str] = {}
-        for event in self.writer.store.read(run_id=outcome.run_id or ""):
-            if event.type is EventType.ARTIFACT_WRITTEN:
-                sha_by_id[str(event.payload.get("artifact_id"))] = str(event.payload.get("sha256") or "")
-        for event in self.writer.store.read(run_id=outcome.run_id or ""):
-            if event.type is not EventType.STEP_FINISHED:
-                continue
-            step_id = str(event.payload.get("step_id") or "")
-            entries = step_artifacts.setdefault(step_id, [])
-            for artifact_id in event.payload.get("artifact_refs") or []:
-                artifact_id = str(artifact_id)
-                text = ""
-                if self.artifacts is not None:
-                    try:
-                        text = self.artifacts.get_text(artifact_id) or ""
-                    except Exception:  # noqa: BLE001 - 取不到内容的制品只渲染引用行
-                        text = ""
-                entry = (sha_by_id.get(artifact_id, ""), text)
-                if entry not in entries:
-                    entries.append(entry)
         delivery = build_run_delivery(
             cast(RunState, run),
             outcome.result,
             summarizer=self.summarizer,
             budget=self.budget,
-            artifacts=step_artifacts,
         )
         artifact_id = self._store_delivery_text(delivery.text)
         delivery = replace(delivery, artifact_id=artifact_id)
@@ -561,8 +527,8 @@ class Session:
         """E19 的唯一触发判据（D-022）：路由意图为 ``GATHER``，或显式 ``then="advice"``。
 
         ``then`` 只是补充声明，不是"要不要过建议闸门"的开关：gather 意图必须收尾，
-        模型少写一个字段不能把它静默降级成执行交付。返回写进 ``gate.checked.trigger``
-        的取值（``"intent"`` / ``"then"``），不触发时为 ``None``。
+        模型少写一个字段不能把它静默降级成执行交付。返回值只用于日志与调用方判断，
+        不再写进任何 gate 事件。
         恢复路径可能拿不到本轮 decision（进程重启后上下文丢失）：此时只剩 ``then``
         可用，与既有"上下文丢了就从事件日志取原文"的降级保持一致。
         """
@@ -674,7 +640,7 @@ class Session:
         """本轮对话链活跃的槽位（D-058）：最近一次 TURN_ENDED 之后的 slot.updated。
 
         污染现场（run_25b02e85158b，2026-11-21）：上一个话题（贵州茅台 600519）
-        的槽位残留在会话状态里，被模型抄进兖矿能源的建议正文（gate 事后拦下，
+        的槽位残留在会话状态里，被模型抄进兖矿能源的建议正文（旧闸门事后拦下，
         D-057 的软标注兜住了投递，但源头在槽位生命周期）。修复：建议合成只看
         **本轮链活跃**的槽位——链边界 = 最近一条 TURN_ENDED（任意 outcome；
         needs_input 不落 TURN_ENDED，clarify 链内的槽位因此保持活跃）。
@@ -748,49 +714,6 @@ class Session:
         )
 
     # ------------------------------------------------------- 引用序号回填 --
-    def _seq_index(self, run_id: str) -> tuple[dict[str, tuple[int, dict[str, Any]]], dict[tuple[str, str], int]]:
-        """``(step_id -> (seq, observations))`` 与 ``(step_id, artifact_id) -> seq``。
-
-        同一 step 多次执行时取**最后一次** ``step.finished``：引用要指向最终观测，
-        而不是被重试覆盖掉的那一次。工件的序号来自 ``artifact.written``。
-        """
-        steps: dict[str, tuple[int, dict[str, Any]]] = {}
-        artifacts: dict[tuple[str, str], int] = {}
-        for event in self.writer.store.read(run_id=run_id):
-            if event.type is EventType.STEP_FINISHED:
-                step_id = event.payload.get("step_id")
-                if isinstance(step_id, str):
-                    steps[step_id] = (
-                        event.seq,
-                        dict(event.payload.get("observations") or {}),
-                    )
-            elif event.type is EventType.ARTIFACT_WRITTEN:
-                artifact_id = event.payload.get("artifact_id")
-                step_id = event.step_id or event.payload.get("step_id")
-                if isinstance(artifact_id, str) and isinstance(step_id, str):
-                    artifacts[(step_id, artifact_id)] = event.seq
-        return steps, artifacts
-
-    def backfill_citation_seqs(self, advice: Advice, run_id: str | None) -> Advice:
-        """按 ``(step_id, field)`` 从 ``step.finished`` / artifact 回填 ``Citation.seq``。
-
-        模型输出的 ``seq`` **一律丢弃**（模型看不到事件序号，给了就能伪造）；
-        解析不到时保持 ``None``，交给 gate 的 ``citation_unresolved`` 判。
-        """
-        if not advice.refs:
-            return advice
-        steps, artifacts = self._seq_index(run_id) if run_id else ({}, {})
-        refs: list[Citation] = []
-        for citation in advice.refs:
-            seq: int | None = None
-            found = steps.get(citation.step_id)
-            if found is not None and citation.field in found[1]:
-                seq = found[0]
-            elif (citation.step_id, citation.field) in artifacts:
-                seq = artifacts[(citation.step_id, citation.field)]
-            refs.append(replace(citation, seq=seq))
-        return replace(advice, refs=tuple(refs))
-
     def _evidence_of(self, run_id: str | None) -> dict[str, Any]:
         if not run_id:
             return {"steps": []}
@@ -873,59 +796,6 @@ class Session:
         self.writer.emit(EventType.TURN_ENDED, {"outcome": "answered"})
         return TurnOutcome(status="answered", text=text, decision=decision, delivery=delivery)
 
-    def _log_gate(self, verdict: Any, *, run_id: str | None = None, session_only: bool = False) -> None:
-        """gate 结论进日志：通过一行，违规逐条（为什么被拦一目了然）。"""
-        fields: dict[str, Any] = {"mode": verdict.mode}
-        if run_id:
-            fields["run"] = run_id
-        if verdict.passed:
-            logsupport.event("gate pass", session=self.session_id, **fields)
-            return
-        for violation in verdict.violations:
-            logsupport.warn(
-                "gate violation",
-                session=self.session_id,
-                code=violation.code,
-                rule=violation.rule_id,
-                detail=violation.detail,
-                **({"run": run_id} if run_id else {}),
-            )
-        if session_only:
-            logsupport.event(
-                "advice fallback delivered",
-                session=self.session_id,
-                fallback=verdict.fallback.reason if verdict.fallback else "-",
-            )
-
-    def _gate_payload(
-        self,
-        verdict: Any,
-        *,
-        advice_hash: str = "",
-        trigger: str | None = None,
-    ) -> dict[str, Any]:
-        """``gate.checked`` 的公共载荷：只复制 gate 的结论，不在这里重算。
-
-        ``trigger`` 只由 E19 的 ``_compose_advice`` 传入（``intent`` / ``then``）；
-        其它路径不写这个键，事件里就不会出现"没有触发的触发方式"。
-        """
-        payload: dict[str, Any] = {
-            "profile": verdict.profile,
-            "pass": verdict.passed,
-            "violations": [{"code": v.code, "rule_id": v.rule_id, "detail": v.detail} for v in verdict.violations],
-            "ruleset": verdict.ruleset,
-            "mode": verdict.mode,
-            "partial": verdict.partial,
-            "fallback": _fallback_dict(verdict.fallback),
-            "citations": [_citation_dict(c) for c in verdict.citations],
-        }
-        if advice_hash:
-            payload["advice_hash"] = advice_hash
-        if trigger is not None:
-            payload["trigger"] = trigger
-        return payload
-
-    # ------------------------------------------------------------------ 人工 --
     def _restore_resume_context(self, run_id: str, context: Any) -> None:
         """resume 失败/仍等待时把 turn 上下文放回，避免下次降级成空决策（RVW-16）。"""
         if context is not None:
@@ -1072,33 +942,18 @@ class Session:
     def _emit_cancel_notice(self) -> None:
         """U2 收尾（D-028）：取消没有结论，给会话流一条 reply 通知。
 
-        复用 reply 侧的合规扫描与事件形状（gate.checked{profile:reply} +
-        advice.delivered{mode:reply}），不发明新事件形状；**不带 run_id**——
-        run.cancelled 已把 run 送进终态，带 run_id 的事件会被 I1 终态守卫吸收。
+        只落 ``advice.delivered{mode:reply}``（D-060 后没有 gate.checked）；
+        **不带 run_id**——run.cancelled 已把 run 送进终态，带 run_id 的事件会被
+        I1 终态守卫吸收。``fallback{reason:cancelled}`` 让前端知道为什么没有解读。
         """
-        violations = scan_reply(_CANCEL_NOTICE)
-        self.writer.emit(
-            EventType.GATE_CHECKED,
-            {
-                "profile": "reply",
-                "pass": not violations,
-                "violations": [{"code": v.code, "rule_id": v.rule_id, "detail": v.detail} for v in violations],
-                "ruleset": "reply.v8.1",
-                "text_hash": digest_of(_CANCEL_NOTICE),
-            },
-        )
+
+        delivery = compose_answer("", _CANCEL_NOTICE, fallback={"bool": True, "reason": "cancelled"})
         self.writer.emit(
             EventType.ADVICE_DELIVERED,
             {
                 "advice": {"body": _CANCEL_NOTICE},
                 "mode": "reply",
-                "delivery": delivery_dict(
-                    Delivery(
-                        text=_CANCEL_NOTICE,
-                        regime=Regime.VERIFIED,
-                        fallback={"bool": True, "reason": "cancelled"},
-                    )
-                ),
+                "delivery": delivery_dict(delivery),
             },
         )
 
@@ -1137,156 +992,6 @@ class Session:
         )
         self._pending = questions[0]
         return questions[0]
-
-
-def _citation_dict(citation: Citation) -> dict[str, Any]:
-    """引用落事件：**保留 seq**（grounding §2.1 / §4，C3-01）。"""
-    return {
-        "step_id": citation.step_id,
-        "field": citation.field,
-        "label": citation.label,
-        "seq": citation.seq,
-    }
-
-
-def _fallback_dict(fallback_record: Any) -> dict[str, Any]:
-    """``fallback{bool, reason}``，与 mode 正交（grounding §3 T1 / §4）。"""
-    if fallback_record is None:
-        return {"bool": False, "reason": ""}
-    return {"bool": True, "reason": fallback_record.reason}
-
-
-def _append_system_line(advice: Advice, line: str) -> Advice:
-    """把系统生成的一行追加到**系统声明段**（不是模型正文），再交给 render。
-
-    #16 的"N 步未成功"由 Session 写：模型输出里没有这一行，投递文本里有。
-    """
-    base = advice.disclaimer.strip() or DEFAULT_DISCLAIMER
-    return replace(advice, disclaimer=f"{base}\n{line}")
-
-
-def _advice_dict(advice: Advice) -> dict[str, Any]:
-    return {
-        "info": list(advice.info),
-        "risks": list(advice.risks),
-        "framework": list(advice.framework),
-        "refs": [_citation_dict(citation) for citation in advice.refs],
-        "sources": list(advice.sources),
-        "disclaimer": advice.disclaimer,
-        "body": advice.body,
-    }
-
-
-def _render_advice_slots(advice: Advice, evidence: EvidenceBundle | None) -> tuple[Advice, SlotReport]:
-    """建议五字段里的槽位 → 证据观测值（D-057）。
-
-    只从 ``status == "ok"`` 的步骤取数（失败步骤的输出不可信，D-056 同款纪律）；
-    解析成功的步骤自动补进 refs（**槽位引用即引用**——no_citation 在槽位场景
-    构造性满足）。没有证据包（advise 模式）时任何槽位都解析失败 →（数据缺失）
-    + unverified 照投。
-    """
-
-    resolver = {}
-    for item in evidence.items if evidence is not None else ():
-        if item.status != "ok":
-            continue
-        obs = dict(item.observations)
-        # 按模型所见的事实包形状构造（observations 别名自指，双兼容写法）。
-        resolver[item.step_id] = {**obs, "observations": obs}
-    resolved: list[tuple[str, str]] = []
-    unresolved: list[str] = []
-
-    def _render(text: str) -> str:
-        out, report = render_slots(text, resolver)
-        resolved.extend(report.resolved)
-        unresolved.extend(report.unresolved)
-        return out
-
-    rendered = replace(
-        advice,
-        body=_render(advice.body),
-        info=tuple(_render(part) for part in advice.info),
-        risks=tuple(_render(part) for part in advice.risks),
-        framework=tuple(_render(part) for part in advice.framework),
-    )
-    existing = {(citation.step_id, citation.field) for citation in rendered.refs}
-    new_refs = rendered.refs + tuple(
-        Citation(step_id=step, field=field, label="", seq=None)
-        for step, field in dict.fromkeys(resolved)
-        if (step, field) not in existing
-    )
-    report = SlotReport(
-        resolved=tuple(dict.fromkeys(resolved)),
-        unresolved=tuple(dict.fromkeys(unresolved)),
-    )
-    return replace(rendered, refs=new_refs), report
-
-
-def _unverified_reason(
-    prose_claims: Sequence[str],
-    soft_violations: Sequence[Any],
-    unresolved_slots: Sequence[str],
-) -> str:
-    """软违规/手写数字/槽位缺数据 → unverified 的 reason（D-057）；硬边界返回空。"""
-
-    parts: list[str] = []
-    if soft_violations:
-        parts.append("soft:" + ",".join(v.code for v in soft_violations))
-    if prose_claims:
-        parts.append("prose_numbers:" + ",".join(prose_claims[:8]))
-    if unresolved_slots:
-        parts.append("slots_unresolved:" + ",".join(unresolved_slots[:8]))
-    return ";".join(parts)
-
-
-def _unverified_note(
-    prose_claims: Sequence[str],
-    soft_violations: Sequence[Any],
-    unresolved_slots: Sequence[str],
-) -> str:
-    """投递文本尾部系统免责注：如实列出未核对的因素（用户裁决 2026-11-21）。"""
-
-    bits: list[str] = []
-    if soft_violations:
-        bits.append("引用核对未过：" + "；".join(v.code for v in soft_violations))
-    if prose_claims:
-        bits.append("手写数字未核对：" + "、".join(prose_claims[:8]))
-    if unresolved_slots:
-        bits.append("槽位缺数据：" + "、".join(unresolved_slots[:8]))
-    return f"注：以下内容未经核对——{'；'.join(bits)}。以工具原始数据为准，详情见后端日志。"
-
-
-def _advice_delivery(
-    text: str, verdict: Any, *, unverified_reason: str = "", claims: tuple[Claim, ...] = ()
-) -> Delivery:
-    """gate 裁决 + 文本 → Delivery（R2 接地 / R3 未核验 / 兜底 verified）。
-
-    - 过闸且有引用、无未核验因素：``grounded``，checks 记 ``citations.grounded``，
-      grounds 是引用 seq；
-    - 过闸无引用（framework）/ 软违规照投 / 手写数字（D-057）：``unverified``
-      ——没有可核对来源或来源未过账；grounds 只带真实解析到的引用 seq；
-    - 硬违规（证据不齐）：投递兜底模板（代码文本），``verified`` + ``fallback``。
-    """
-
-    citations = tuple(getattr(verdict, "citations", ()) or ())
-    grounds = tuple(citation.seq for citation in citations if getattr(citation, "seq", None) is not None)
-    if not getattr(verdict, "passed", False) and not unverified_reason:
-        codes = tuple(getattr(v, "code", "") for v in (getattr(verdict, "violations", ()) or ()))
-        return Delivery(
-            text=text,
-            regime=Regime.VERIFIED,
-            fallback={"bool": True, "reason": codes[0] if codes else "gate_blocked"},
-        )
-    grounded = bool(getattr(verdict, "passed", False)) and bool(citations) and not unverified_reason
-    checks = (CHECK_CITATIONS,) if grounded else ()
-    return Delivery(
-        text=text,
-        regime=Regime.GROUNDED if grounded else Regime.UNVERIFIED,
-        checks=checks,
-        grounds=grounds,
-        fallback={"bool": False, "reason": unverified_reason},
-        claims=claims,
-    )
 
 
 def _is_outage(exc: BaseException) -> bool:

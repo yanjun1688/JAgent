@@ -41,9 +41,11 @@ def test_advice_and_report_text_land_in_artifacts(tmp_path) -> None:
     )
     app = build_app(
         tmp_path,
-        options=BuildOptions(planner=DraftPlanner([plan]),
-        router=FixedRouter(IntentType.EXECUTE),
-        budget=Budget(auto_approve_tools=("fs.write",))),
+        options=BuildOptions(
+            planner=DraftPlanner([plan]),
+            router=FixedRouter(IntentType.EXECUTE),
+            budget=Budget(auto_approve_tools=("fs.write",)),
+        ),
     )
     try:
         out = app.session.handle_turn("写 done.txt")
@@ -58,7 +60,7 @@ def test_advice_and_report_text_land_in_artifacts(tmp_path) -> None:
 
         delivery_text = app.artifacts.get_text(delivered["artifact_id"])
         assert delivery_text, "投递全文取回为空"
-        assert delivered["delivery"]["regime"] == "verified", "没有模型装配时是模板文本"
+        assert delivered["delivery"]["facts"].startswith("【事实】"), "没有模型装配时是模板事实块"
         assert app.artifacts.get_text(report["artifact_id"]), "报告全文取回为空"
 
         # 内容寻址：产物 id 必须是全文的 sha256（与库的完整性校验一致）。

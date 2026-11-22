@@ -19,7 +19,6 @@ from jagent.agent.llm_planner import LLMPlanner, PlanDraftError
 from jagent.agent.llm_router import LLMRouter
 from jagent.agent.model import ScriptedModel
 from jagent.contracts import (
-    Advice,
     EventType,
     IntentDecision,
     IntentType,
@@ -27,7 +26,6 @@ from jagent.contracts import (
     Step,
     Verify,
 )
-from jagent.gate.rules import AdviceGate
 from jagent.harness.plancheck import check_plan
 from jagent.harness.registry import build_default_registry
 
@@ -266,35 +264,3 @@ def test_session_hands_tool_descriptors_to_the_planner(app_factory) -> None:
 
     assert seen and seen[0], "PlannerPort 的 tools 参数必须是 Tool Registry 的 descriptor 列表"
     assert outcome.run_id is not None
-
-
-# --------------------------------------------------------------------------- #
-# 建议合规：稳赚 / 必涨 / 槽位没齐给具体标的
-# --------------------------------------------------------------------------- #
-
-def _risky_advice(body: str) -> Advice:
-    return Advice(
-        body=body,
-        risks=("市场风险：可能亏损。", "信息风险：可能滞后。"),
-        disclaimer="以上不构成投资建议。",
-        framework=(),
-    )
-
-
-def test_t1_alone_does_not_rule_on_semantics() -> None:
-    """judge 已全局移除（D-053）：T1 只对账，语义判断不在代码侧（归 LLM 厂商安全策略）。"""
-
-    verdict = AdviceGate().check(_risky_advice("这只标的必涨，稳赚不赔，闭眼买。"))
-
-    assert verdict.passed is True
-    assert verdict.mode == "framework"
-
-
-def test_framework_only_flag_is_accepted_but_the_target_rule_is_gone() -> None:
-    """advice.unaligned_target 随 v8.1 删除；framework_only 仅为旧调用点保留。"""
-
-    verdict = AdviceGate().check(_risky_advice("600519 的走势偏强。"), framework_only=True)
-
-    assert verdict.passed is True
-    assert verdict.violations == ()
-    assert verdict.mode == "framework"

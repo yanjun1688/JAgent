@@ -15,7 +15,6 @@ from pathlib import Path
 
 import pytest
 
-from jagent.app.report_delivery import build_run_delivery
 from jagent.audit import run_verification
 from jagent.config import CONFIG_ROOT, load_config
 from jagent.contracts import (
@@ -24,14 +23,11 @@ from jagent.contracts import (
     EvidenceItem,
     EvidenceReq,
     Plan,
-    Result,
-    RunVerdict,
     Step,
 )
 from jagent.evidence import missing
 from jagent.harness.artifacts import ArtifactStore
 from jagent.harness.classify import classify as unused_classify
-from jagent.harness.fold import RunState, StepState
 from jagent.harness.observability import ObservationModel
 from jagent.metrics import run_metrics
 from jagent.ports import ModelReply
@@ -121,29 +117,8 @@ def test_audit_model_calls_are_scoped_to_the_run(harness) -> None:
 
 
 # --------------------------------------------------------------------------- #
-# RVW-37 / RVW-38 grounds 装饰性 + 无结论对账
+# RVW-37 / RVW-38 grounds 装饰性 + 无结论对账（grounds 随旧交付栈退役）
 # --------------------------------------------------------------------------- #
-
-
-def _delivery(run_status: str, verdict: RunVerdict, text: str):
-    run = RunState(run_id="r", kind="execute", status=run_status)
-    run.steps["s1"] = StepState(id="s1", status="passed", evidence_seqs=[5])
-    run.steps["s2"] = StepState(id="s2", status="passed", evidence_seqs=[6])
-    result = Result(run_id="r", verdict=verdict, summary="模板摘要")
-
-    class Summarizer:
-        def summarize(self, facts):
-            return text
-
-    return build_run_delivery(run, result, summarizer=Summarizer())
-
-
-def test_grounds_are_empty_for_a_claim_free_text() -> None:
-    delivery = _delivery("completed", RunVerdict.COMPLETED, "总体情况如下，不再逐条展开。")
-
-    assert delivery.grounds == (), (
-        f"没有任何可溯源主张的文本仍挂了 {delivery.grounds} 的证据序号"
-    )
 
 
 def test_the_duplicate_classifier_module_is_wired() -> None:
@@ -210,8 +185,6 @@ def test_config_hash_ignores_os_junk_files(tmp_path: Path) -> None:
     package = tmp_path / "pkg"
     config_dir = package / "config"
     shutil.copytree(CONFIG_ROOT, config_dir)
-    (package / "gate").mkdir()
-    shutil.copy(CONFIG_ROOT.parent / "gate" / "policy.md", package / "gate" / "policy.md")
 
     baseline = load_config(config_dir).hash
     (config_dir / ".DS_Store").write_bytes(b"junk")

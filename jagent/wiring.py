@@ -4,7 +4,7 @@
 测试与 demo 都从这里拿一个完全装好的 App。
 
 多对话（D-034）：**每个对话一个会话栈**（Writer / Executor / Human / Runner /
-Session / LLM 组件视图），共享底座（store / artifacts / registry / gate）与
+Session / LLM 组件视图），共享底座（store / artifacts / registry）与
 判定生成组件的**配置**。``App.stack_for(sid)`` 惰性装配；缺省 ``s_main``
 向后兼容所有既有调用方。
 
@@ -28,7 +28,6 @@ from .app.runner import Runner, RunnerDeps
 from .app.session import Session, SessionDeps, SessionIdentity
 from .config import Config, load_config, runtime_env
 from .contracts import Budget
-from .gate.rules import AdviceGate
 from .harness.artifacts import ArtifactStore
 from .harness.executor import Executor
 from .harness.fold import World, fold
@@ -40,7 +39,7 @@ from .harness.report import Reporter
 from .harness.store import EventStore
 from .harness.verify import Verifier
 from .harness.writer import Writer
-from .ports import AdviceGatePort, ModelPort, PlannerPort, ProposePort, RepairerPort, RouterPort
+from .ports import ModelPort, PlannerPort, ProposePort, RepairerPort, RouterPort
 
 SESSION_ID = "s_main"
 
@@ -61,7 +60,6 @@ class SharedComponents:
     root: Path
     verifier: Verifier
     reporter: Reporter
-    gate: AdviceGatePort
     model: ModelPort | None
     config: Config
     budget: Budget
@@ -219,7 +217,6 @@ class App:
             deps=SessionDeps(
                 writer=writer,
                 router=router,
-                gate=shared.gate,
                 planner=planner,
                 propose=propose,
                 runner=runner,
@@ -294,7 +291,6 @@ class BuildOptions:
     repairer: RepairerPort | None = None
     router: RouterPort | None = None
     planner: PlannerPort | None = None
-    gate: AdviceGatePort | None = None
     model: ModelPort | None = None
     propose: ProposePort | None = None
     mcp_servers: Sequence[McpServer] | None = None
@@ -327,7 +323,6 @@ def build_app(root: str | Path, *, options: BuildOptions | None = None) -> App:
     repairer = options.repairer
     router = options.router
     planner = options.planner
-    gate = options.gate
     model = options.model
     propose = options.propose
     mcp_servers = options.mcp_servers
@@ -379,7 +374,6 @@ def build_app(root: str | Path, *, options: BuildOptions | None = None) -> App:
         root=root,
         verifier=verifier,
         reporter=reporter,
-        gate=gate or AdviceGate(),
         model=model,
         router_param=router,
         planner_param=planner,

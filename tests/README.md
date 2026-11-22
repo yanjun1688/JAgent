@@ -7,12 +7,11 @@
 |---|---|---|
 | `v8_harness/` | harness 层单元：终态守卫、产物完整性、契约快照、事件链、取消契约 | 架构 §3 / D-028 |
 | `v8/` | 会话级与执行环：取消流程、恢复、LLM 组件、审计查询、多对话 | 架构 §4 / D-028/032/034 |
-| `v8_acceptance/` | grounding §6 验收条目（#7…#18）逐条对账 | grounding §6 |
-| `v8_gate/` | T1 闸门单元（对账四条；T2/judge 已随 D-053 移除） | grounding §3 |
+| `v8_acceptance/` | 证据围栏 / E19 / 取消验收条目逐条对账 | grounding §6（历史）/ D-002 |
 | `v8_redteam/` | 红队攻击性测试（RT-\*；含 `known_bug` strict-xfail——修一条解一条） | redteam 报告 |
-| `v8_review/` | 代码评审缺陷转正后的回归断言（49 条已转正；生产代码不改） | 评审报告 |
+| `v8_review/` | 代码评审缺陷转正后的回归断言（生产代码不改） | 评审报告 |
 | `v8_hardening/` | G-05 恢复对账独立验收 | hardening 报告 |
-| `v8_config/` | prompt/policy/budget 外置（I6） | brief §5.5 |
+| `v8_config/` | prompt/budget/protect 外置与 config hash（I6） | brief §5.5 |
 | `v8_eval/` | 评估体系：任务集 schema 校验、checks kind、评分/聚合、对照（D-035） | evaluation 规格 |
 | `v8_model/` | 模型端口层（超时/重试/outage） | ports |
 | `v8_arch/` | conformance 结构断言（已 re-baseline，随台账裁决更新；历史快照见 conformance 报告） | conformance |

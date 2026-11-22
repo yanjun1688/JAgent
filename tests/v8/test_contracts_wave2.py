@@ -1,12 +1,11 @@
 """Wave 2 · S0 契约冻结的验收测试。
 
-只测类型与纯函数，不测 gate / agent / session 的实现。
+只测类型与纯函数，不测 agent / session 的实现。
 规格：grounding v3 §2、架构 v8.2 §4.3 / §4.4 / §4.6。
 """
 
 from __future__ import annotations
 
-import inspect
 
 from jagent.contracts import (
     Advice,
@@ -14,18 +13,14 @@ from jagent.contracts import (
     EvidenceBundle,
     EvidenceItem,
     EvidenceReq,
-    Fallback,
-    GateVerdict,
     IntentType,
     Plan,
     Step,
     Verify,
-    Violation,
     plan_from_dict,
     plan_to_dict,
 )
 from jagent.evidence import missing
-from jagent.ports import AdviceGatePort, ProposePort
 
 
 def _item(
@@ -129,7 +124,7 @@ def test_missing_returns_empty_when_plan_has_no_requirements() -> None:
 
 
 # --------------------------------------------------------------------------- #
-# 3. Citation 形状；GateVerdict 向后兼容（grounding §2.1 / §4）
+# 3. Citation 形状（GateVerdict 已随 D-061 退役）
 # --------------------------------------------------------------------------- #
 
 def test_citation_seq_defaults_to_none() -> None:
@@ -137,41 +132,6 @@ def test_citation_seq_defaults_to_none() -> None:
 
     assert citation.seq is None
     assert citation.label == ""
-
-
-def test_gate_verdict_three_positional_arguments_still_work() -> None:
-    violation = Violation(code="ADVICE_NO_RISK", rule_id="advice.no_risk", detail="x")
-    verdict = GateVerdict("advice", False, (violation,))
-
-    assert verdict.profile == "advice"
-    assert verdict.passed is False
-    assert verdict.violations == (violation,)
-    # 新增字段全部有默认值，旧构造点不需要改
-    assert verdict.ruleset == "advice.v8.1"
-    assert verdict.mode == "framework"
-    assert verdict.partial is False
-    assert verdict.fallback is None
-    assert verdict.citations == ()
-
-
-def test_gate_verdict_extended_fields_hold_their_values() -> None:
-    citation = Citation(step_id="s1", field="data.pe", label="行情", seq=7)
-    fallback = Fallback(reason="advice.no_citation", detail="refs 为空")
-
-    verdict = GateVerdict(
-        "advice",
-        False,
-        (),
-        mode="insufficient_evidence",
-        partial=True,
-        fallback=fallback,
-        citations=(citation,),
-    )
-
-    assert verdict.mode == "insufficient_evidence"
-    assert verdict.partial is True
-    assert verdict.fallback == fallback
-    assert verdict.citations == (citation,)
 
 
 def test_advice_refs_default_and_round_trip() -> None:
@@ -196,14 +156,3 @@ def test_intent_type_has_exactly_the_frozen_members() -> None:
 # --------------------------------------------------------------------------- #
 # 5. 端口形状（架构 §4.3 / §4.4）
 # --------------------------------------------------------------------------- #
-
-def test_ports_freeze_the_wave2_signatures() -> None:
-    check = inspect.signature(AdviceGatePort.check)
-    assert list(check.parameters) == ["self", "advice", "evidence", "plan"]
-    assert check.parameters["evidence"].default is None
-    assert check.parameters["plan"].default is None
-
-    compose = inspect.signature(ProposePort.compose)
-    assert list(compose.parameters) == ["self", "slots", "text", "evidence", "missing", "then"]
-    for name in ("slots", "text", "evidence", "missing", "then"):
-        assert compose.parameters[name].kind is inspect.Parameter.KEYWORD_ONLY

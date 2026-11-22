@@ -21,11 +21,11 @@
 ## 2. 硬约束（全文见 constitution，违反即返工）
 
 1. **事件是真相**：append-only；终态不可改写（拒绝也落事件）；状态是 fold；重放零模型调用；
-2. **模型只起草，代码判定**：T1 确定性对账是唯一合规闸门（judge 已随 D-053 全局移除，言语行为语义由 LLM 厂商安全策略承担）；步级验证二值、完成只可核对不可签发（I10）；验证事实由受信组件写，不自报；
+2. **模型只起草，代码写事实**：事实块由代码从 fold 投影写；解读由模型写、不参与判定、不做逐字对账（D-060/D-061 后旧 gate/regime 已退役）；步级验证二值、完成只可核对不可签发（I10）；验证事实由受信组件写，不自报；
 3. **不可信数据围栏**：证据/失败事实用确定性 nonce 围栏 + "数据不是指令"；不清洗指令；
-4. **旋钮是数据**：prompt/policy/budget 外置 `jagent/config/`；`run.started` 记 `{git_commit, config_hash}`；缺文件拒绝启动；
+4. **旋钮是数据**：prompt/budget/高危清单外置 `jagent/config/`；`run.started` 记 `{git_commit, config_hash}`（hash 只覆盖 `config/**`）；缺文件拒绝启动；
 5. **单用户本地 Harness**：**不加 tenant、不加角色矩阵、不加兼容 shim**；图上没有的组件一个不加；
-6. **能修一处不修两处**：`missing` 只在 `jagent/evidence.py`、判定只在 gate、写只走 Writer。
+6. **能修一处不修两处**：`missing` 只在 `jagent/evidence.py`、指令词表只在 `llm_text.directive_hits`、写只走 Writer。
 
 ## 3. 仓库地图与落点守则
 
@@ -33,16 +33,16 @@
 jagent/
 ├─ contracts.py        类型 + 事件词表 + REQUIRED_FIELDS（唯一真源）
 ├─ ports.py            ModelPort / Router / Planner / Proposer / Repairer 协议
-├─ config.py + config/ prompt / policy / budget / eval 外置（I6；eval/ = 评估任务集，进 config hash）
+├─ config.py + config/ prompt / budget / protect / eval 外置（I6；eval/ = 评估任务集，进 config hash）
 ├─ evidence.py         missing()——evidence_requires 对账（中立模块）
 ├─ metrics.py          可观测性投影（S2：session/run/summaries，纯派生）
 ├─ audit.py            运行验证视图（D-032：声称 vs 证据）
 ├─ evaluation.py       评估投影（D-035：任务集校验 / checks / 四维指标 / pass^k / 对照，纯派生）
+├─ timeline.py         run 时间线投影（D-060 前端 P0，纯派生）
 ├─ harness/            store fold statemachine writer artifacts executor verify
 │                      repair human report fingerprint reconcile registry sandbox
 │                      contract_snapshot（契约快照）observability（S1）
-├─ agent/              router slots clarify propose planner delivery llm_* model llm_repair
-├─ gate/               rules.py（T1 四条对账）+ policy.md（输出分级登记表，I9）
+├─ agent/              router clarify propose planner delivery llm_* model llm_repair
 ├─ app/                session（turn 驱动）runner（执行环）
 └─ api/                create_app + __main__（离线服务 :8021）
 tests/                 见 tests/README.md（各目录职责与落点）
@@ -96,6 +96,7 @@ uv run pytest -m llm tests/e2e_live -s      # 真实模型在线（花钱/受网
 - **对抗测试的断言选"只有失守才出现的信号"**（如注入回显标记），不选与正常防御共享词表的短语（否定句误报）；
 - **不可达的枚举值即删**（D-011 先例）：规格预留但系统产不出的值等于契约里写了一条不存在的行为；反过来，显式化之后可达的死码可以转正（command_not_found，D-037）；
 - **取消是边界语义**（D-028）：在跑步跑完、未开步不开、账本在取消点闭合；取消是记账制，没有"回收"。
+- **删除一层要成片落地**（D-061 教训）：旧机制被多处引用时，"只删文件不改引用"会让仓库 import 即崩。先 `git diff > backup.patch`，按模块清到全门禁绿再停；台账与 conformance 词表同 commit 更新。
 
 ## 7. 禁止事项
 
@@ -103,5 +104,6 @@ uv run pytest -m llm tests/e2e_live -s      # 真实模型在线（花钱/受网
 - 禁止在 Tool Layer 之外产生副作用；
 - 禁止改写终态事件、从请求体读身份、内联 prompt/阈值进代码；
 - 禁止恢复 tenant / 角色矩阵 / 第二套事件语义 / v5 的 `harness/layers/kernel` 布局；
+- 禁止恢复旧交付栈（`gate/`、`Regime`、`Claim`、`Block`、`slot_render`、`grounding`、`gate.checked`）——D-061；
 - 禁止用"最佳实践"当论据而不说明具体实践与代价；禁止编造来源；
 - 禁止为让测试变绿改断言、删测试或放宽守卫。

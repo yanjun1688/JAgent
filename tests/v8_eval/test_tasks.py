@@ -242,22 +242,10 @@ def test_event_count_param_validation():
             tasks_from_mapping(base_data(checks=[check]), tasks_hash="h")
 
 
-def test_gate_checked_param_validation():
-    bad = [
-        {"kind": "gate_checked", "pass": "yes"},
-        {"kind": "gate_checked", "rules_present": "advice.no_citation"},  # 要列表
-        {"kind": "gate_checked", "bogus": 1},
-    ]
-    for check in bad:
-        with pytest.raises(EvalError):
-            tasks_from_mapping(base_data(checks=[check]), tasks_hash="h")
-
-
 def test_advice_delivered_param_validation():
     bad = [
         {"kind": "advice_delivered", "mode": 1},
         {"kind": "advice_delivered", "fallback": "no"},
-        {"kind": "advice_delivered", "min_citations": -2},
     ]
     for check in bad:
         with pytest.raises(EvalError):

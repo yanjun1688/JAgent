@@ -9,7 +9,6 @@ interface DataFlowPanelProps {
   runId: string | null
   live: boolean
   run: RunView | null
-  delivery: unknown
 }
 
 const STATUS_TEXT: Record<string, string> = {
@@ -85,7 +84,6 @@ export function DataFlowPanel({ runId, live, run }: DataFlowPanelProps) {
       <div className="relative min-h-0 min-w-0 flex-1 overflow-hidden px-2 py-3">
         <StarMap
           nodes={nodes}
-          verdict={timeline?.verdict ?? ''}
           live={live && nodes.length > 0}
           selected={selected}
           theme={theme}

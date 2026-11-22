@@ -418,16 +418,12 @@ def _turn_payload(outcome: TurnOutcome, approval: dict[str, Any] | None = None) 
     if outcome.status == "answered" and outcome.result is not None:
         body["result"] = _result_payload(outcome.result)
 
-    # 输出分级（宪法 v2 I3）：气泡的可信档位由代码给，前端只渲染徽标，不自己推断。
+    # 交付形状（D-060/D-061）：事实块与解读分字段给前端，不再有 regime/checks。
     if outcome.delivery is not None:
         body["delivery"] = {
-            "regime": outcome.delivery.regime.value,
-            "checks": list(outcome.delivery.checks),
-            "grounds": list(outcome.delivery.grounds),
-            "fallback": dict(outcome.delivery.fallback),
-            # thin-delivery：事实块与解读分两半给前端，气泡不再自己切字符串。
             "facts": outcome.delivery.facts,
             "interpretation": outcome.delivery.interpretation,
+            "fallback": dict(outcome.delivery.fallback),
         }
 
     return body

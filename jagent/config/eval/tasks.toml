@@ -205,24 +205,3 @@ checks = [
   { kind = "steps_passed_min", count = 2 },
   { kind = "step_started_max", step_id = "s1", max = 1 },
 ]
-
-
-[task.artifact_delivery]
-description = "制品通道：交付本体逐字渲染 + sha256 引用（D-059）"
-model = "artifact_report"
-tags = ["artifact", "execute", "delivery-blocks"]
-workspace = { "poem.md" = "《读李义山集》沧海月明珠有泪。\n" }
-turns = ["读一下 poem.md，把诗给我"]
-checks = [
-  { kind = "turn_outcome", expect = "answered" },
-]
-
-[task.verdict_slot]
-description = "判定槽位：[[run.verdict]] 系统渲染（D-059）"
-model = "verdict_slot"
-tags = ["verdict", "execute", "delivery-blocks"]
-workspace = { "quote.txt" = "last_price=17.19\n" }
-turns = ["读一下 quote.txt"]
-checks = [
-  { kind = "turn_outcome", expect = "answered" },
-]
