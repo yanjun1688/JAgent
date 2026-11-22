@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { ChatCircleDots, Moon, Plus, Sun } from '@phosphor-icons/react'
 import { Led } from './Led'
-import { MetricStrip } from './MetricStrip'
 import { runStatusLabel, runStatusTone } from '../lib/kernel'
 import type { SessionSummary } from '../lib/api'
 import { saveTheme, type Theme } from '../lib/theme'
@@ -116,7 +115,6 @@ export function Header({
             {theme === 'dark' ? <Sun size={13} aria-hidden /> : <Moon size={13} aria-hidden />}
           </button>
 
-          <MetricStrip sessionId={sessionId} />
 
           <div ref={menuRef} className="relative">
             <button

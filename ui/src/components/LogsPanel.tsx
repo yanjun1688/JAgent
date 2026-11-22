@@ -1,13 +1,11 @@
-import { useEffect, useRef, useState } from 'react'
-import { MagnifyingGlass, Pause, Play, TerminalWindow } from '@phosphor-icons/react'
-import type { LogEntry } from '../lib/api'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { Pause, Play, Trash } from '@phosphor-icons/react'
+import type { LogEntry, SessionMetrics } from '../lib/api'
+import { api } from '../lib/api'
 import { logLevelTone } from '../lib/kernel'
 import { cx } from '../lib/cx'
-import { Led } from './Led'
 
 const KEEP = 600
-
-type LevelFilter = 'all' | 'warn' | 'error'
 
 const LEVEL_ORDER: Record<string, number> = {
   DEBUG: 10,
@@ -17,203 +15,166 @@ const LEVEL_ORDER: Record<string, number> = {
   CRITICAL: 50,
 }
 
+/** 访问线/健康检查/面板自己的轮询：这些不是"系统在做什么"，只是网线在响。 */
+function isNoise(entry: LogEntry): boolean {
+  const message = entry.message
+  if (entry.logger.startsWith('uvicorn')) return true
+  if (message.includes('/healthz')) return true
+  if (message.includes('/api/metrics')) return true
+  if (message.includes('/api/logs')) return true
+  return /^(GET|POST|PUT|DELETE|PATCH) \//.test(message)
+}
+
+function isBusiness(entry: LogEntry): boolean {
+  if (isNoise(entry)) return false
+  return entry.logger.startsWith('jagent') || (LEVEL_ORDER[entry.level] ?? 0) >= LEVEL_ORDER.WARNING
+}
+
 function timeOf(at: number): string {
   const date = new Date(at * 1000)
   const pad = (value: number) => value.toString().padStart(2, '0')
   return `${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`
 }
 
-const LEVEL_TEXT: Record<string, string> = {
-  INFO: 'text-led-flow',
-  WARNING: 'text-led-warn',
-  ERROR: 'text-led-bad',
-  CRITICAL: 'text-led-bad',
-  DEBUG: 'text-text-tertiary',
+function compact(value: number): string {
+  if (value >= 100000) return `${Math.round(value / 1000)}k`
+  if (value >= 10000) return `${(value / 1000).toFixed(1)}k`
+  return String(value)
+}
+
+interface LogsPanelProps {
+  sessionId: string
 }
 
 /**
- * Right column: the backend's own log stream (D-039) — SSE push from
- * `/api/logs/stream`, no polling. What flows here is what the system is doing
- * right now: route → plan → step → verify → failure → run verdict, model
- * calls, exception stacks. Operational telemetry, NOT the event stream.
+ * Right column: what the system is doing, in its own words. The strip on top is
+ * a session projection; the list below is the business chain only (access lines
+ * are dropped by the runtime and filtered again here).
  */
-export function LogsPanel() {
+export function LogsPanel({ sessionId }: LogsPanelProps) {
   const [logs, setLogs] = useState<LogEntry[]>([])
-  const [live, setLive] = useState(false)
-  const [filter, setFilter] = useState<LevelFilter>('all')
-  const [needle, setNeedle] = useState('')
   const [paused, setPaused] = useState(false)
-  const boxRef = useRef<HTMLDivElement>(null)
-  const stickRef = useRef(true)
+  const [metrics, setMetrics] = useState<SessionMetrics | null>(null)
+  const [live, setLive] = useState(false)
+  const bottomRef = useRef<HTMLDivElement>(null)
+  const pausedRef = useRef(paused)
+  pausedRef.current = paused
 
   useEffect(() => {
-    if (paused) return
     const source = new EventSource('/api/logs/stream')
     source.onopen = () => setLive(true)
-    source.onerror = () => setLive(false) // EventSource reconnects on its own
+    source.onerror = () => setLive(false)
     source.onmessage = (message) => {
       try {
         const entry = JSON.parse(message.data) as LogEntry
-        setLogs((current) => [...current, entry].slice(-KEEP))
         setLive(true)
+        if (pausedRef.current) return
+        setLogs((current) => [...current, entry].slice(-KEEP))
       } catch {
-        // a malformed line never breaks the console
+        // 一行坏数据不该打断整条流
       }
     }
-    return () => {
-      source.close()
-      setLive(false)
-    }
-  }, [paused])
+    return () => source.close()
+  }, [])
 
-  // Stick to the bottom like a real console until the user scrolls up.
   useEffect(() => {
-    const box = boxRef.current
-    if (box && stickRef.current) {
-      box.scrollTop = box.scrollHeight
+    let cancelled = false
+    let timer: number | undefined
+    const tick = async () => {
+      try {
+        const data = await api.sessionMetrics(sessionId)
+        if (!cancelled) setMetrics(data)
+      } catch {
+        // 指标是装饰，读不到不打断日志
+      }
+      if (!cancelled) timer = window.setTimeout(tick, 10_000)
     }
-  }, [logs])
+    void tick()
+    return () => {
+      cancelled = true
+      if (timer !== undefined) window.clearTimeout(timer)
+    }
+  }, [sessionId])
 
-  const onScroll = () => {
-    const box = boxRef.current
-    if (!box) return
-    stickRef.current = box.scrollHeight - box.scrollTop - box.clientHeight < 32
-  }
+  const visible = useMemo(() => logs.filter(isBusiness).slice(-KEEP), [logs])
 
-  const threshold =
-    filter === 'error' ? LEVEL_ORDER.ERROR : filter === 'warn' ? LEVEL_ORDER.WARNING : 0
-  const needleLower = needle.trim().toLowerCase()
-  const visible = logs.filter(
-    (entry) =>
-      (LEVEL_ORDER[entry.level] ?? 0) >= threshold &&
-      (!needleLower || entry.message.toLowerCase().includes(needleLower)),
-  )
-  const errorCount = logs.filter((entry) => (LEVEL_ORDER[entry.level] ?? 0) >= LEVEL_ORDER.ERROR)
-    .length
-  const warnCount = logs.filter((entry) => (LEVEL_ORDER[entry.level] ?? 0) >= LEVEL_ORDER.WARNING)
-    .length
+  useEffect(() => {
+    if (!paused) bottomRef.current?.scrollIntoView({ block: 'end' })
+  }, [visible, paused])
+
+  const tokens = metrics ? metrics.tokens_in + metrics.tokens_out : 0
+  const rate = metrics?.completion_rate
 
   return (
-    <aside
-      aria-label="后端日志"
-      className="hidden min-h-0 w-[440px] shrink-0 flex-col border-l border-night-500 bg-night-900/80 lg:flex 2xl:w-[500px]"
-    >
-      <div className="panel-edge flex shrink-0 items-center gap-2 border-b border-night-500 px-4 py-2.5">
-        <TerminalWindow size={14} className="text-neon-cyan" aria-hidden />
-        <span className="font-display text-[13px] font-medium uppercase tracking-[0.18em] text-text-primary">
-          后端日志
-        </span>
-        <span className="font-mono text-[10px] uppercase tracking-[0.14em] text-text-tertiary">
-          SSE · D-039
-        </span>
+    <aside className="flex w-[26rem] shrink-0 flex-col border-l border-night-600 bg-night-900/60 xl:w-[30rem]">
+      <div className="shrink-0 border-b border-night-600 px-4 py-2.5">
+        <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1 font-mono text-sm tabular-nums">
+          <span className="text-text-tertiary">
+            轮次 <span className="text-text-primary">{metrics?.turns ?? '—'}</span>
+          </span>
+          <span className="text-text-tertiary">
+            任务 <span className="text-text-primary">{metrics?.runs ?? '—'}</span>
+          </span>
+          <span className="text-text-tertiary">
+            完成率{' '}
+            <span className="text-neon-cyan">
+              {rate === null || rate === undefined ? '—' : `${Math.round(rate * 100)}%*`}
+            </span>
+          </span>
+          <span className="text-text-tertiary">
+            模型 <span className="text-text-primary">{metrics?.model_calls ?? '—'}</span>
+          </span>
+          <span className="text-text-tertiary">
+            TOK <span className="text-text-primary">{compact(tokens)}</span>
+          </span>
+        </div>
+        <p className="mt-1 font-mono text-[10px] text-text-tertiary">
+          * 完成率 = 完成 / (完成 + 失败)，不含取消
+        </p>
+      </div>
+
+      <div className="flex shrink-0 items-center gap-2 border-b border-night-600 px-4 py-1.5">
         <span
           className={cx(
-            'ml-auto flex items-center gap-1.5 font-mono text-[10px] uppercase tracking-[0.14em]',
-            live ? 'text-led-ok' : 'text-led-warn',
+            'h-1.5 w-1.5 rounded-full',
+            live ? 'bg-neon-cyan' : 'bg-led-warn',
           )}
-          title={live ? '日志推流已连接' : '推流断开，自动重连中'}
-        >
-          <Led tone={live ? 'ok' : 'warn'} size="xs" breathe={!live} />
-          {live ? 'LIVE' : 'RECONNECT'}
+          aria-hidden
+        />
+        <span className="font-mono text-[10px] uppercase tracking-[0.16em] text-text-tertiary">
+          {live ? 'LIVE · 业务链' : 'RECONNECTING'}
         </span>
         <button
           type="button"
           onClick={() => setPaused((value) => !value)}
-          title={paused ? '继续推流' : '暂停推流'}
-          className={cx(
-            'border p-1 transition-colors duration-300 ease-base',
-            paused
-              ? 'border-led-warn/60 text-led-warn'
-              : 'border-night-500 text-text-tertiary hover:border-neon-cyan/60 hover:text-text-primary',
-          )}
+          className="ml-auto flex items-center gap-1 border border-night-500 px-1.5 py-0.5 font-mono text-[10px] text-text-secondary transition-colors duration-200 hover:bg-night-700"
         >
-          {paused ? <Play size={11} aria-hidden /> : <Pause size={11} aria-hidden />}
+          {paused ? <Play size={10} /> : <Pause size={10} />}
+          {paused ? '继续' : '暂停'}
+        </button>
+        <button
+          type="button"
+          onClick={() => setLogs([])}
+          className="flex items-center gap-1 border border-night-500 px-1.5 py-0.5 font-mono text-[10px] text-text-secondary transition-colors duration-200 hover:bg-night-700"
+        >
+          <Trash size={10} />
+          清屏
         </button>
       </div>
 
-      <div className="flex shrink-0 items-center gap-1.5 border-b border-night-600 px-4 py-1.5">
-        {(
-          [
-            ['all', '全部'],
-            ['warn', 'WARN+'],
-            ['error', 'ERROR'],
-          ] as Array<[LevelFilter, string]>
-        ).map(([value, label]) => (
-          <button
-            key={value}
-            type="button"
-            onClick={() => setFilter(value)}
-            className={cx(
-              'border px-2 py-0.5 font-mono text-[10px] transition-colors duration-300 ease-base',
-              filter === value
-                ? 'border-neon-cyan/70 text-neon-cyan'
-                : 'border-night-500 text-text-tertiary hover:text-text-secondary',
-            )}
-          >
-            {label}
-          </button>
-        ))}
-        {errorCount > 0 ? (
-          <span className="font-mono text-[10px] text-led-bad">✕{errorCount}</span>
-        ) : null}
-        {warnCount > 0 ? (
-          <span className="font-mono text-[10px] text-led-warn">!{warnCount}</span>
-        ) : null}
-
-        <span className="ml-auto flex items-center gap-1 border border-night-500 bg-night-800 px-1.5 py-0.5">
-          <MagnifyingGlass size={10} className="text-text-tertiary" aria-hidden />
-          <input
-            value={needle}
-            onChange={(event) => setNeedle(event.target.value)}
-            placeholder="过滤关键字 / run_id"
-            className="w-[140px] bg-transparent font-mono text-[10px] text-text-primary placeholder:text-text-tertiary focus:outline-none"
-          />
-        </span>
-        <span className="font-mono text-[10px] tabular-nums text-text-tertiary">
-          {visible.length} 行
-        </span>
-      </div>
-
-      <div
-        ref={boxRef}
-        onScroll={onScroll}
-        className="min-h-0 flex-1 overflow-y-auto px-2 py-2 scroll-thin"
-      >
+      <div className="min-h-0 flex-1 overflow-auto px-3 py-2 font-mono text-xs leading-relaxed">
         {visible.length === 0 ? (
-          <p className="px-3 py-8 text-center font-mono text-xs leading-relaxed text-text-tertiary">
-            {paused ? '推流已暂停。' : '等待服务日志……'}
-            <br />
-            <span className="text-[10px]">
-              发一条消息，系统内部每一步（路由 / 计划 / 执行 / 校验）都会流经这里。
-            </span>
-          </p>
+          <p className="px-1 py-2 text-text-tertiary">等系统说第一句话</p>
         ) : (
-          <ul className="flex flex-col font-mono text-[11px] leading-relaxed">
-            {visible.map((entry) => {
-              const tone = logLevelTone(entry.level)
-              return (
-                <li
-                  key={entry.id}
-                  className={cx(
-                    'animate-neon-in flex items-start gap-2 rounded-none px-2 py-0.5 hover:bg-night-700/70',
-                    entry.level === 'ERROR' && 'bg-led-bad/5',
-                  )}
-                >
-                  <span className="mt-1.5 shrink-0">
-                    <Led tone={tone} size="xs" flash={entry.id} />
-                  </span>
-                  <span className="shrink-0 tabular-nums text-text-tertiary">{timeOf(entry.at)}</span>
-                  <span className={cx('shrink-0 uppercase', LEVEL_TEXT[entry.level] ?? 'text-text-tertiary')}>
-                    {entry.level}
-                  </span>
-                  <span className="min-w-0 flex-1 whitespace-pre-wrap break-words text-text-secondary [overflow-wrap:anywhere]">
-                    {entry.message}
-                  </span>
-                </li>
-              )
-            })}
-          </ul>
+          visible.map((entry) => (
+            <div key={entry.id} className="flex gap-2 py-0.5">
+              <span className="shrink-0 text-text-tertiary">{timeOf(entry.at)}</span>
+              <span className={cx('shrink-0 uppercase', logLevelTone(entry.level))}>{entry.level}</span>
+              <span className="min-w-0 break-words text-text-secondary">{entry.message}</span>
+            </div>
+          ))
         )}
+        <div ref={bottomRef} />
       </div>
     </aside>
   )

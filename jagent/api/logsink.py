@@ -92,11 +92,21 @@ class LogSink:
                 self._subscribers.remove(q)
 
 
+#: 面板噪音：面板自己的轮询与健康检查不是"系统在做什么"。
+_EXCLUDED_FRAGMENTS = ("/healthz", "/api/metrics", "/api/logs")
+
+
 class _PanelFilter(logging.Filter):
-    """面板过滤：访问线不进窗口（控制台不受影响）。"""
+    """面板过滤：访问线、健康检查、面板自身轮询都不进窗口（控制台不受影响）。"""
 
     def filter(self, record: logging.LogRecord) -> bool:
-        return record.name not in _EXCLUDED_LOGGERS
+        if record.name in _EXCLUDED_LOGGERS:
+            return False
+        try:
+            message = record.getMessage()
+        except Exception:  # noqa: BLE001 - 取不到消息的坏记录直接放过
+            return True
+        return not any(fragment in message for fragment in _EXCLUDED_FRAGMENTS)
 
 
 class LogSinkHandler(logging.Handler):

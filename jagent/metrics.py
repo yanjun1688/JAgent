@@ -45,6 +45,7 @@ def session_metrics(events: Iterable[Event]) -> dict[str, Any]:  # noqa: C901 - 
     runs_started = 0
     verdicts: dict[RunStatus, int] = {RunStatus.COMPLETED: 0, RunStatus.FAILED: 0, RunStatus.CANCELLED: 0}
     approvals = 0
+    runs_with_approval: set[str] = set()
     model_calls = 0
     tokens_in = 0
     tokens_out = 0
@@ -71,6 +72,8 @@ def session_metrics(events: Iterable[Event]) -> dict[str, Any]:  # noqa: C901 - 
             verdicts[RunStatus.CANCELLED] += 1
         elif kind is EventType.APPROVAL_REQUESTED:
             approvals += 1
+            if event.run_id:
+                runs_with_approval.add(event.run_id)
         elif kind is EventType.MODEL_CALLED:
             model_calls += 1
             tokens_in += int(event.payload.get("tokens_in") or 0)
@@ -103,7 +106,9 @@ def session_metrics(events: Iterable[Event]) -> dict[str, Any]:  # noqa: C901 - 
         "verdicts": verdicts,
         "completion_rate": (verdicts[RunStatus.COMPLETED] / finished) if finished else None,
         "human_interventions": approvals,
-        "human_intervention_rate": (approvals / runs_started) if runs_started else None,
+        "runs_with_approval": len(runs_with_approval),
+        #: 口径：**有审批的 run** / 总 run（按 run 计数，不按审批次数——一次 run 三次审批不算 300%）。
+        "human_intervention_rate": (len(runs_with_approval) / runs_started) if runs_started else None,
         "model_calls": model_calls,
         "tokens_in": tokens_in,
         "tokens_out": tokens_out,

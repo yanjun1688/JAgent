@@ -418,7 +418,7 @@ export default function App() {
           </div>
         </main>
 
-        <LogsPanel />
+        <LogsPanel sessionId={sessionId} />
       </div>
     </div>
   )
