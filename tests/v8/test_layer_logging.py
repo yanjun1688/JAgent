@@ -133,7 +133,7 @@ def test_gather_turn_logs_the_seven_layer_story(tmp_path, caplog) -> None:
         "slots active",
         "gate ",
         "advice outcome",
-        "delivery grounded",
+        "delivery composed",
     )
     for marker in layers:
         assert marker in story, f"七层日志缺 {marker} 层"
@@ -141,6 +141,6 @@ def test_gather_turn_logs_the_seven_layer_story(tmp_path, caplog) -> None:
     tail_markers = ["evidence bundle", "slots active", "gate ", "advice outcome"]
     tail_pos = [story.rindex(marker) for marker in tail_markers]
     assert tail_pos == sorted(tail_pos), "建议链日志乱序"
-    assert story.rindex("delivery grounded") < tail_pos[0], "turn2 报告应先于 turn3 建议链"
+    assert story.rindex("delivery composed") < tail_pos[0], "turn2 报告应先于 turn3 建议链"
     # 槽位生命周期（D-058）：clarify 链内 active=1，换话题后 stale=1
     assert "slots active active=0 stale=1" in story, "D-058：换话题后陈旧槽位应被过滤（日志可见）"

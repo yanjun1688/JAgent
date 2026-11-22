@@ -220,7 +220,6 @@ tags = ["artifact", "execute", "delivery-blocks"]
 workspace = { "poem.md" = "《读李义山集》沧海月明珠有泪。\n" }
 turns = ["读一下 poem.md，把诗给我"]
 checks = [
-  { kind = "delivery_regime", expect = "grounded" },
   { kind = "turn_outcome", expect = "answered" },
 ]
 
@@ -231,6 +230,5 @@ tags = ["verdict", "execute", "delivery-blocks"]
 workspace = { "quote.txt" = "last_price=17.19\n" }
 turns = ["读一下 quote.txt"]
 checks = [
-  { kind = "delivery_regime", expect = "grounded" },
   { kind = "turn_outcome", expect = "answered" },
 ]

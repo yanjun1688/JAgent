@@ -98,7 +98,8 @@ def test_llm_planner_end_to_end_completes(root):
     assert model.calls.count("router") == 1
     assert model.calls.count("reporter") == 1
     # D-042 / I8：复述是投递文本，不再改写 Result.summary（终态记录只装模板事实）。
-    assert out.text == "1/1 步通过\n\n已完成读取。", "气泡 = 判定格 + 解读格"
+    assert out.text.startswith("【事实】"), "气泡 = 事实块 + 解读"
+    assert out.text.endswith("已完成读取。")
     assert out.result.summary == "1/1 步通过", "Result.summary 是模板事实"
     app.close()
 

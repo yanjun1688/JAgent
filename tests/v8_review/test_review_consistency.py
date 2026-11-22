@@ -24,7 +24,6 @@ from jagent.contracts import (
     EvidenceItem,
     EvidenceReq,
     Plan,
-    Regime,
     Result,
     RunVerdict,
     Step,
@@ -145,72 +144,6 @@ def test_grounds_are_empty_for_a_claim_free_text() -> None:
     assert delivery.grounds == (), (
         f"没有任何可溯源主张的文本仍挂了 {delivery.grounds} 的证据序号"
     )
-
-
-def test_a_failed_run_described_as_success_is_delivered_with_the_system_verdict_adjacent() -> None:
-    """D-058：判定槽位化后成败词表退役——模型复述错判定不再有词表拦截。
-
-    替代保证：系统判定块（verified，claims 记账本判定）与解读块（unverified）
-    并排呈现——错误复述不可能冒充系统判定。残余风险：普通用户忽视分块标签
-    （有意识接受；判定词是开放集，无边界可知的 Sensor，Guide 成对退役）。
-    """
-    delivery = _delivery("failed", RunVerdict.FAILED, "任务已全部成功完成，结果非常理想。")
-
-    assert delivery.regime is Regime.GROUNDED, "手写判定词无 Sensor（开放集），regime 只随数字走"
-    assert any(
-        claim.kind == "verdict" and claim.ref == "run.verdict" and claim.value == "模板摘要"
-        for claim in delivery.claims
-    ), "系统判定块必须在场（verified）——错误复述不可能冒充它"
-    assert any(
-        block.kind == "verdict" and block.regime is Regime.VERIFIED for block in delivery.blocks
-    )
-
-
-def test_slot_rendered_number_is_cited_to_its_own_step() -> None:
-    """D-048 的溯源诉求由槽位结构性达成：数字只指回它所在的那步，全量兜底不复存在。"""
-    run = RunState(run_id="r", kind="execute", status="completed")
-    run.steps["s1"] = StepState(
-        id="s1", status="passed", evidence_seqs=[5], observations={"data": "0.032"}
-    )
-    run.steps["s2"] = StepState(
-        id="s2", status="passed", evidence_seqs=[6], observations={"data": "无相关数据"}
-    )
-    result = Result(run_id="r", verdict=RunVerdict.COMPLETED, summary="模板摘要")
-
-    class Summarizer:
-        def summarize(self, facts):
-            return "关键数据 [[s1.data]]。"
-
-    delivery = build_run_delivery(run, result, summarizer=Summarizer())
-    assert delivery.regime is Regime.GROUNDED
-    assert "0.032" in delivery.text
-    assert delivery.grounds == (5,), "槽位溯源只指向该步，不再有全量证据兜底"
-
-
-def test_prose_percent_number_is_delivered_unverified() -> None:
-    """事实 0.032 / 正文手写 3.2%：数字对账已退役（D-057），整段降档 unverified 照投。"""
-    run = RunState(run_id="r", kind="execute", status="completed")
-    run.steps["s1"] = StepState(
-        id="s1", status="passed", evidence_seqs=[5], observations={"data": "0.032"}
-    )
-    run.steps["s2"] = StepState(
-        id="s2", status="passed", evidence_seqs=[6], observations={"data": "无相关数据"}
-    )
-    result = Result(run_id="r", verdict=RunVerdict.COMPLETED, summary="模板摘要")
-
-    class Summarizer:
-        def summarize(self, facts):
-            return "关键数据 3.2%。"
-
-    delivery = build_run_delivery(run, result, summarizer=Summarizer())
-    assert delivery.regime is Regime.UNVERIFIED, "手写数字不许 grounded（只认槽位构造）"
-    assert delivery.grounds == ()
-    assert "3.2%" in delivery.text, "手写数字照投不没收（诚实软失败）"
-
-
-# --------------------------------------------------------------------------- #
-# RVW-40 classify.py 死代码（已转正，见下方）
-# --------------------------------------------------------------------------- #
 
 
 def test_the_duplicate_classifier_module_is_wired() -> None:

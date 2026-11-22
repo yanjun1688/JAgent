@@ -160,7 +160,8 @@ def test_chat_regression_asks_then_runs(tmp_path: Path) -> None:
             answered = second.json()
             assert answered["status"] == "answered"
             assert answered["run_id"].startswith("run_")
-            assert answered["message"] == answered["result"]["summary"]
+            assert answered["message"].startswith("【事实】"), "气泡正文来自交付（事实块 + 解读）"
+            assert answered["result"]["summary"] == "2/2 步通过", "终态记录仍是模板事实"
             assert answered["result"]["verdict"] == "completed"
             assert answered["result"]["steps"] == [
                 {"id": "find_tests", "status": "passed"},
