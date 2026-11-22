@@ -41,8 +41,9 @@
   `grounding`、`gate.checked` 已从代码删除；不再有"已核验/未核验"档位。
 
 调参在 `jagent/config/budget.toml`（进配置指纹）：`delivery_max_steps` /
-`delivery_observation_chars` / `delivery_observations_chars` 控制事实块能读到多少观测——
-报"结果"要读到关键值，与修复 prompt 的小预算分开。
+`delivery_observation_chars` / `delivery_observations_chars` 控制**投递给模型的观测摘要**
+能读到多少内容（不是事实块全文）；报"结果"要读到关键值，与修复 prompt 的小预算分开。
+摘要超限时会出现 `…（已截断）`，完整观测仍在 `step.finished` 事件与产物里。
 
 ## 执行与语义边界（D-062）
 
