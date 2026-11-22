@@ -106,7 +106,7 @@ export function LogsPanel({ sessionId }: LogsPanelProps) {
   const rate = metrics?.completion_rate
 
   return (
-    <aside className="flex w-[26rem] shrink-0 flex-col border-l border-night-600 bg-night-900/60 xl:w-[30rem]">
+    <aside className="flex w-[30%] min-w-[18rem] shrink-0 flex-col border-l border-night-600 bg-night-900/60">
       <div className="shrink-0 border-b border-night-600 px-4 py-2.5">
         <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1 font-mono text-sm tabular-nums">
           <span className="text-text-tertiary">

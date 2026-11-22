@@ -1,4 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
+
+type Theme = 'dark' | 'light'
 import { api, type TimelineItem, type TimelineView } from '../lib/api'
 import type { RunView } from '../lib/api'
 import { StarMap } from './StarMap'
@@ -26,6 +28,9 @@ const STATUS_TEXT: Record<string, string> = {
  */
 export function DataFlowPanel({ runId, live, run }: DataFlowPanelProps) {
   const [timeline, setTimeline] = useState<TimelineView | null>(null)
+  const [theme, setTheme] = useState<Theme>(() =>
+    document.documentElement.dataset.theme === 'light' ? 'light' : 'dark',
+  )
   const [selected, setSelected] = useState<number | null>(null)
 
   useEffect(() => {
@@ -55,11 +60,19 @@ export function DataFlowPanel({ runId, live, run }: DataFlowPanelProps) {
     }
   }, [runId, live])
 
+  useEffect(() => {
+    const observer = new MutationObserver(() => {
+      setTheme(document.documentElement.dataset.theme === 'light' ? 'light' : 'dark')
+    })
+    observer.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] })
+    return () => observer.disconnect()
+  }, [])
+
   const nodes = useMemo(() => timeline?.nodes ?? [], [timeline])
   const picked: TimelineItem | null = selected !== null ? (nodes[selected] ?? null) : null
 
   return (
-    <aside className="flex w-[30rem] shrink-0 flex-col border-r border-night-600 bg-night-900/60 xl:w-[34rem]">
+    <aside className="flex w-[30%] min-w-[18rem] shrink-0 flex-col border-r border-night-600 bg-night-900/60">
       <div className="flex shrink-0 items-center justify-between border-b border-night-600 px-4 py-2">
         <span className="font-mono text-[10px] uppercase tracking-[0.22em] text-text-tertiary">
           {runId ? 'RUN CONSTELLATION' : 'STANDBY'}
@@ -75,6 +88,7 @@ export function DataFlowPanel({ runId, live, run }: DataFlowPanelProps) {
           verdict={timeline?.verdict ?? ''}
           live={live && nodes.length > 0}
           selected={selected}
+          theme={theme}
           onSelect={(node) => setSelected(node.index ?? null)}
         />
       </div>

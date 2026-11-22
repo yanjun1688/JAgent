@@ -2,13 +2,28 @@ import { useEffect, useRef } from 'react'
 import * as THREE from 'three'
 import type { TimelineItem } from '../lib/api'
 
-const COLOR: Record<string, number> = {
-  ok: 0x22d3ee,
-  live: 0xf0abfc,
-  bad: 0xef4444,
-  warn: 0xf59e0b,
-  skip: 0x4b5563,
-  pending: 0x374151,
+type Theme = 'dark' | 'light'
+
+interface Palette {
+  clear: number
+  line: number
+  dust: number
+  color: Record<string, number>
+}
+
+const PALETTE: Record<Theme, Palette> = {
+  dark: {
+    clear: 0x05050a,
+    line: 0x164e63,
+    dust: 0x1e3a5f,
+    color: { ok: 0x22d3ee, live: 0xf0abfc, bad: 0xef4444, warn: 0xf59e0b, skip: 0x4b5563, pending: 0x374151 },
+  },
+  light: {
+    clear: 0xeef0f8,
+    line: 0x93a4c4,
+    dust: 0x9aa6bd,
+    color: { ok: 0x0e7490, live: 0xbe185d, bad: 0xdc2626, warn: 0xb45309, skip: 0x94a3b8, pending: 0xcbd5e1 },
+  },
 }
 
 function glowTexture(color: number): THREE.Texture {
@@ -37,14 +52,16 @@ interface StarMapProps {
   verdict: string
   live: boolean
   selected: number | null
+  theme: Theme
   onSelect: (node: TimelineItem) => void
 }
 
 /**
  * The run as a constellation in space: one star per timeline node, top to
  * bottom in time order, connected by a faint line. Click a star to read it.
+ * The palette follows the page theme — the canvas is opaque, so it must.
  */
-export function StarMap({ nodes, live, selected, onSelect }: StarMapProps) {
+export function StarMap({ nodes, live, selected, theme, onSelect }: StarMapProps) {
   const hostRef = useRef<HTMLDivElement | null>(null)
   const latest = useRef({ nodes, onSelect })
   latest.current = { nodes, onSelect }
@@ -53,12 +70,13 @@ export function StarMap({ nodes, live, selected, onSelect }: StarMapProps) {
     const host = hostRef.current
     if (!host || nodes.length === 0) return
     const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    const palette = PALETTE[theme]
 
     const scene = new THREE.Scene()
     const camera = new THREE.PerspectiveCamera(45, 1, 0.1, 400)
-    const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true })
+    const renderer = new THREE.WebGLRenderer({ antialias: true })
     renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2))
-    renderer.setClearColor(0x000000, 0)
+    renderer.setClearColor(palette.clear, 1)
     host.appendChild(renderer.domElement)
 
     const span = Math.max(nodes.length - 1, 1) * 1.65
@@ -70,7 +88,7 @@ export function StarMap({ nodes, live, selected, onSelect }: StarMapProps) {
     const starGeometry = new THREE.BufferGeometry().setFromPoints(positions)
     const colors = new Float32Array(nodes.length * 3)
     nodes.forEach((node, index) => {
-      const color = new THREE.Color(COLOR[node.status] ?? COLOR.pending)
+      const color = new THREE.Color(palette.color[node.status] ?? palette.color.pending)
       colors.set([color.r, color.g, color.b], index * 3)
     })
     starGeometry.setAttribute('color', new THREE.BufferAttribute(colors, 3))
@@ -87,10 +105,9 @@ export function StarMap({ nodes, live, selected, onSelect }: StarMapProps) {
     scene.add(stars)
 
     const lineGeometry = new THREE.BufferGeometry().setFromPoints(positions)
-    const lineMaterial = new THREE.LineBasicMaterial({ color: 0x164e63, transparent: true, opacity: 0.75 })
+    const lineMaterial = new THREE.LineBasicMaterial({ color: palette.line, transparent: true, opacity: 0.85 })
     scene.add(new THREE.Line(lineGeometry, lineMaterial))
 
-    // 背景星尘：给"太空"一点纵深，不参与交互。
     const dustCount = 320
     const dust = new Float32Array(dustCount * 3)
     for (let i = 0; i < dustCount; i += 1) {
@@ -100,19 +117,29 @@ export function StarMap({ nodes, live, selected, onSelect }: StarMapProps) {
     }
     const dustGeometry = new THREE.BufferGeometry()
     dustGeometry.setAttribute('position', new THREE.BufferAttribute(dust, 3))
-    const dustMaterial = new THREE.PointsMaterial({ color: 0x1e3a5f, size: 0.05, transparent: true, opacity: 0.7 })
+    const dustMaterial = new THREE.PointsMaterial({ color: palette.dust, size: 0.06, transparent: true, opacity: 0.75 })
     const dustPoints = new THREE.Points(dustGeometry, dustMaterial)
     scene.add(dustPoints)
 
     const sprite = new THREE.Sprite(
-      new THREE.SpriteMaterial({ map: glowTexture(0xf0abfc), transparent: true, depthWrite: false, blending: THREE.AdditiveBlending }),
+      new THREE.SpriteMaterial({
+        map: glowTexture(palette.color.live),
+        transparent: true,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+      }),
     )
     sprite.scale.setScalar(2.6)
     sprite.position.copy(positions[positions.length - 1])
     if (live) scene.add(sprite)
 
-    const ringGeometry = new THREE.RingGeometry(0.34, 0.38, 48)
-    const ringMaterial = new THREE.MeshBasicMaterial({ color: 0x22d3ee, transparent: true, opacity: 0.9, side: THREE.DoubleSide })
+    const ringGeometry = new THREE.RingGeometry(0.34, 0.4, 48)
+    const ringMaterial = new THREE.MeshBasicMaterial({
+      color: palette.color.ok,
+      transparent: true,
+      opacity: 0.9,
+      side: THREE.DoubleSide,
+    })
     const ring = new THREE.Mesh(ringGeometry, ringMaterial)
     if (selected !== null && positions[selected]) {
       ring.position.copy(positions[selected])
@@ -156,7 +183,7 @@ export function StarMap({ nodes, live, selected, onSelect }: StarMapProps) {
       const elapsed = clock.getElapsedTime()
       if (!reduced) {
         dustPoints.rotation.z = Math.sin(elapsed * 0.06) * 0.04
-        starMaterial.opacity = 0.82 + Math.sin(elapsed * 2.2) * 0.14
+        starMaterial.opacity = 0.86 + Math.sin(elapsed * 2.2) * 0.1
         if (live) sprite.scale.setScalar(2.3 + Math.sin(elapsed * 2.6) * 0.5)
       }
       renderer.render(scene, camera)
@@ -180,7 +207,7 @@ export function StarMap({ nodes, live, selected, onSelect }: StarMapProps) {
       renderer.dispose()
       host.removeChild(renderer.domElement)
     }
-  }, [nodes, live, selected])
+  }, [nodes, live, selected, theme])
 
   if (nodes.length === 0) {
     return (
