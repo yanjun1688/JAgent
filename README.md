@@ -44,6 +44,28 @@
 `delivery_observation_chars` / `delivery_observations_chars` 控制事实块能读到多少观测——
 报"结果"要读到关键值，与修复 prompt 的小预算分开。
 
+## 执行与语义边界（D-062）
+
+**Harness 只保证执行可核对、边界可控、证据可追溯，不承诺回答语义正确。**
+语义正确性交给工具 owner 的合同测试、用户验收或外部验收器。
+
+- **验证只认工具合同**：`Verify` 没有 `expr`；一步只能选工具 `postconditions` 里声明的
+  通用后置条件（v1：`exit_code_zero` / `observation_present` / `schema_valid` /
+  `read_back_matches`），或对没有合同的 opaque 工具省略 verify。
+- **三种等级**：`contract`（合同证据）/ `execution_only`（仅执行成功）/
+  `not_applicable`（未执行）。工具声明了后置条件却省略 verify 会被 plancheck 拒绝；
+  `execution_only` 不是跳过合同的逃生门。
+- **`run.completed` 只表示执行完成**：摘要写成
+  `执行完成：N/M 步；X 步有合同证据，Y 步仅执行成功`；`/runs/{id}`、`/chat`、
+  `/api/runs/{id}/timeline`、`/api/runs/{id}/verify` 都带等级/计数。
+- **原始返回直接给用户**：工具 `observations` 进 `step.finished`，前端用通用
+  `ToolOutputCard` 展示（默认截断、可展开、纯文本转义、敏感键隐藏）；模型解读单独标
+  “未校验”。MCP 默认 `opaque=true`，不要求声明 schema/postconditions。
+- **证据不是语义**：`contract` 只证明合同后置条件为真，`execution_only` 只证明工具执行成功；
+  两者都不代表动作符合用户请求。不可逆动作仍然必须审批，沙箱/预算/事件溯源不变。
+- **旧数据不迁移**：D-062 之前的 `data/` 事件库/产物/run 数据一次性清除；I1 从 D-062 起
+  对新事件生效。
+
 ## 快速开始
 
 ```bash
