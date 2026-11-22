@@ -13,4 +13,6 @@ export interface ChatMessage {
   badgeTone?: Tone
   /** 本次实际跑过且通过的确定性检查（delivery.checks），由后端代码写。 */
   checks?: string[]
+  /** 代码写的事实块（与 text 分开展示）。 */
+  facts?: string
 }

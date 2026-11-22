@@ -178,10 +178,14 @@ export default function App() {
       const tone: Tone =
         meta?.tone ??
         (reply.status === 'waiting_human' || reply.status === 'needs_input' ? 'warn' : 'ok')
-      pushMessage('agent', reply.message?.trim() || fallbackMessage(reply), {
+      const facts = reply.delivery?.facts?.trim() ?? ''
+      const interpretation = reply.delivery?.interpretation?.trim() ?? ''
+      const body = facts ? interpretation : (reply.message?.trim() || fallbackMessage(reply))
+      pushMessage('agent', body, {
         ...(meta ? { meta: meta.text } : {}),
         ...(badge ? { badge: badge.label, badgeTone: badge.tone } : {}),
         ...(reply.delivery?.checks?.length ? { checks: reply.delivery.checks } : {}),
+        ...(facts ? { facts } : {}),
         tone,
       })
 

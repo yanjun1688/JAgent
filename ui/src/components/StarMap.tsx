@@ -1,29 +1,36 @@
-import { useMemo } from 'react'
+import { useEffect, useRef } from 'react'
+import * as THREE from 'three'
 import type { TimelineItem } from '../lib/api'
 
-const PHASES = ['intake', 'plan', 'execute', 'verify', 'deliver'] as const
-
-const PHASE_LABEL: Record<string, string> = {
-  intake: '受理',
-  plan: '计划',
-  execute: '执行',
-  verify: '验收',
-  deliver: '交付',
+const COLOR: Record<string, number> = {
+  ok: 0x22d3ee,
+  live: 0xf0abfc,
+  bad: 0xef4444,
+  warn: 0xf59e0b,
+  skip: 0x4b5563,
+  pending: 0x374151,
 }
 
-const TONE: Record<string, { fill: string; glow: string }> = {
-  ok: { fill: '#22D3EE', glow: 'url(#starGlow)' },
-  live: { fill: '#F0ABFC', glow: 'url(#starGlow)' },
-  bad: { fill: '#EF4444', glow: 'url(#starGlowBad)' },
-  warn: { fill: '#F59E0B', glow: 'url(#starGlow)' },
-  skip: { fill: '#4B5563', glow: '' },
-  pending: { fill: '#374151', glow: '' },
+function glowTexture(color: number): THREE.Texture {
+  const size = 128
+  const canvas = document.createElement('canvas')
+  canvas.width = size
+  canvas.height = size
+  const ctx = canvas.getContext('2d')
+  if (ctx) {
+    const c = new THREE.Color(color)
+    const rgb = `${Math.round(c.r * 255)}, ${Math.round(c.g * 255)}, ${Math.round(c.b * 255)}`
+    const gradient = ctx.createRadialGradient(size / 2, size / 2, 0, size / 2, size / 2, size / 2)
+    gradient.addColorStop(0, `rgba(${rgb}, 0.9)`)
+    gradient.addColorStop(0.35, `rgba(${rgb}, 0.35)`)
+    gradient.addColorStop(1, `rgba(${rgb}, 0)`)
+    ctx.fillStyle = gradient
+    ctx.fillRect(0, 0, size, size)
+  }
+  const texture = new THREE.CanvasTexture(canvas)
+  texture.needsUpdate = true
+  return texture
 }
-
-const W = 360
-const GAP = 54
-const TOP = 46
-const BOTTOM = 54
 
 interface StarMapProps {
   nodes: TimelineItem[]
@@ -34,36 +41,146 @@ interface StarMapProps {
 }
 
 /**
- * The run as a constellation, top to bottom. One star per timeline node, lit in
- * order; the vertical axis is time, so the chain reads like a descent.
+ * The run as a constellation in space: one star per timeline node, top to
+ * bottom in time order, connected by a faint line. Click a star to read it.
  */
-export function StarMap({ nodes, verdict, live, selected, onSelect }: StarMapProps) {
-  const height = Math.max(TOP + BOTTOM + GAP, TOP + BOTTOM + (nodes.length - 1) * GAP)
+export function StarMap({ nodes, live, selected, onSelect }: StarMapProps) {
+  const hostRef = useRef<HTMLDivElement | null>(null)
+  const latest = useRef({ nodes, onSelect })
+  latest.current = { nodes, onSelect }
 
-  const points = useMemo(
-    () =>
-      nodes.map((node, index) => ({
-        node,
-        y: TOP + index * GAP,
-        x: W / 2 + Math.sin(index * 1.05) * 84,
-      })),
-    [nodes],
-  )
+  useEffect(() => {
+    const host = hostRef.current
+    if (!host || nodes.length === 0) return
+    const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches
 
-  const bands = useMemo(() => {
-    const seen = new Map<string, { start: number; end: number }>()
-    points.forEach((point, index) => {
-      const current = seen.get(point.node.phase)
-      if (!current) seen.set(point.node.phase, { start: index, end: index })
-      else current.end = index
+    const scene = new THREE.Scene()
+    const camera = new THREE.PerspectiveCamera(45, 1, 0.1, 400)
+    const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true })
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2))
+    renderer.setClearColor(0x000000, 0)
+    host.appendChild(renderer.domElement)
+
+    const span = Math.max(nodes.length - 1, 1) * 1.65
+    const positions: THREE.Vector3[] = nodes.map((_, index) => {
+      const offset = index - (nodes.length - 1) / 2
+      return new THREE.Vector3(Math.sin(index * 1.05) * 1.5, -offset * 1.65, Math.cos(index * 0.86) * 0.9)
     })
-    return PHASES.filter((phase) => seen.has(phase)).map((phase) => {
-      const range = seen.get(phase)!
-      const from = points[range.start].y - GAP / 2
-      const to = points[range.end].y + GAP / 2
-      return { phase, from, to }
+
+    const starGeometry = new THREE.BufferGeometry().setFromPoints(positions)
+    const colors = new Float32Array(nodes.length * 3)
+    nodes.forEach((node, index) => {
+      const color = new THREE.Color(COLOR[node.status] ?? COLOR.pending)
+      colors.set([color.r, color.g, color.b], index * 3)
     })
-  }, [points])
+    starGeometry.setAttribute('color', new THREE.BufferAttribute(colors, 3))
+    const starMaterial = new THREE.PointsMaterial({
+      size: 0.34,
+      vertexColors: true,
+      transparent: true,
+      opacity: 0.95,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+      sizeAttenuation: true,
+    })
+    const stars = new THREE.Points(starGeometry, starMaterial)
+    scene.add(stars)
+
+    const lineGeometry = new THREE.BufferGeometry().setFromPoints(positions)
+    const lineMaterial = new THREE.LineBasicMaterial({ color: 0x164e63, transparent: true, opacity: 0.75 })
+    scene.add(new THREE.Line(lineGeometry, lineMaterial))
+
+    // 背景星尘：给"太空"一点纵深，不参与交互。
+    const dustCount = 320
+    const dust = new Float32Array(dustCount * 3)
+    for (let i = 0; i < dustCount; i += 1) {
+      dust[i * 3] = (Math.random() - 0.5) * 26
+      dust[i * 3 + 1] = (Math.random() - 0.5) * (span + 14)
+      dust[i * 3 + 2] = -4 - Math.random() * 16
+    }
+    const dustGeometry = new THREE.BufferGeometry()
+    dustGeometry.setAttribute('position', new THREE.BufferAttribute(dust, 3))
+    const dustMaterial = new THREE.PointsMaterial({ color: 0x1e3a5f, size: 0.05, transparent: true, opacity: 0.7 })
+    const dustPoints = new THREE.Points(dustGeometry, dustMaterial)
+    scene.add(dustPoints)
+
+    const sprite = new THREE.Sprite(
+      new THREE.SpriteMaterial({ map: glowTexture(0xf0abfc), transparent: true, depthWrite: false, blending: THREE.AdditiveBlending }),
+    )
+    sprite.scale.setScalar(2.6)
+    sprite.position.copy(positions[positions.length - 1])
+    if (live) scene.add(sprite)
+
+    const ringGeometry = new THREE.RingGeometry(0.34, 0.38, 48)
+    const ringMaterial = new THREE.MeshBasicMaterial({ color: 0x22d3ee, transparent: true, opacity: 0.9, side: THREE.DoubleSide })
+    const ring = new THREE.Mesh(ringGeometry, ringMaterial)
+    if (selected !== null && positions[selected]) {
+      ring.position.copy(positions[selected])
+      scene.add(ring)
+    }
+
+    camera.position.set(0, 0, span * 0.9 + 8.5)
+    camera.lookAt(0, 0, 0)
+
+    const resize = () => {
+      const width = host.clientWidth || 1
+      const height = host.clientHeight || 1
+      renderer.setSize(width, height, false)
+      camera.aspect = width / height
+      camera.updateProjectionMatrix()
+    }
+    resize()
+    const observer = new ResizeObserver(resize)
+    observer.observe(host)
+
+    const raycaster = new THREE.Raycaster()
+    raycaster.params.Points!.threshold = 0.45
+    const pointer = new THREE.Vector2()
+
+    const onPointerDown = (event: PointerEvent) => {
+      const rect = renderer.domElement.getBoundingClientRect()
+      pointer.x = ((event.clientX - rect.left) / rect.width) * 2 - 1
+      pointer.y = -((event.clientY - rect.top) / rect.height) * 2 + 1
+      raycaster.setFromCamera(pointer, camera)
+      const hit = raycaster.intersectObject(stars)[0]
+      if (hit?.index !== undefined) {
+        const node = latest.current.nodes[hit.index]
+        if (node) latest.current.onSelect(node)
+      }
+    }
+    renderer.domElement.addEventListener('pointerdown', onPointerDown)
+
+    const clock = new THREE.Clock()
+    let frame = 0
+    const animate = () => {
+      const elapsed = clock.getElapsedTime()
+      if (!reduced) {
+        dustPoints.rotation.z = Math.sin(elapsed * 0.06) * 0.04
+        starMaterial.opacity = 0.82 + Math.sin(elapsed * 2.2) * 0.14
+        if (live) sprite.scale.setScalar(2.3 + Math.sin(elapsed * 2.6) * 0.5)
+      }
+      renderer.render(scene, camera)
+      frame = requestAnimationFrame(animate)
+    }
+    animate()
+
+    return () => {
+      cancelAnimationFrame(frame)
+      observer.disconnect()
+      renderer.domElement.removeEventListener('pointerdown', onPointerDown)
+      scene.traverse((object) => {
+        if (object instanceof THREE.Mesh || object instanceof THREE.Points || object instanceof THREE.Line) {
+          object.geometry.dispose()
+          const material = object.material
+          if (Array.isArray(material)) material.forEach((item) => item.dispose())
+          else material.dispose()
+        }
+        if (object instanceof THREE.Sprite) object.material.map?.dispose()
+      })
+      renderer.dispose()
+      host.removeChild(renderer.domElement)
+    }
+  }, [nodes, live, selected])
 
   if (nodes.length === 0) {
     return (
@@ -73,105 +190,5 @@ export function StarMap({ nodes, verdict, live, selected, onSelect }: StarMapPro
     )
   }
 
-  const path = points.map((point) => `${point.x},${point.y}`).join(' ')
-
-  return (
-    <div className="h-full overflow-auto">
-      <svg
-        viewBox={`0 0 ${W} ${height}`}
-        style={{ minHeight: height }}
-        className="w-full"
-        role="img"
-        aria-label="执行链路星图"
-      >
-        <defs>
-          <filter id="starGlow" x="-120%" y="-120%" width="340%" height="340%">
-            <feGaussianBlur stdDeviation="4" result="blur" />
-            <feMerge>
-              <feMergeNode in="blur" />
-              <feMergeNode in="SourceGraphic" />
-            </feMerge>
-          </filter>
-          <filter id="starGlowBad" x="-120%" y="-120%" width="340%" height="340%">
-            <feGaussianBlur stdDeviation="5" result="blur" />
-            <feMerge>
-              <feMergeNode in="blur" />
-              <feMergeNode in="SourceGraphic" />
-            </feMerge>
-          </filter>
-        </defs>
-
-        {/* 五段分区：横向条带，从上往下就是时间 */}
-        {bands.map((band) => (
-          <g key={band.phase}>
-            <rect
-              x={14}
-              y={band.from}
-              width={W - 28}
-              height={Math.max(band.to - band.from, 44)}
-              rx={10}
-              fill="#0B0B0B"
-              stroke="#1F2937"
-              strokeDasharray="2 6"
-            />
-            <text x={24} y={band.from + 12} className="fill-[#4B5563] font-mono" fontSize={10} letterSpacing="0.18em">
-              {PHASE_LABEL[band.phase] ?? band.phase}
-            </text>
-          </g>
-        ))}
-
-        <polyline points={path} fill="none" stroke="#164E63" strokeWidth={1.2} strokeDasharray="4 6" opacity={0.9} />
-
-        {points.map((point, index) => {
-          const tone = TONE[point.node.status] ?? TONE.pending
-          const isSelected = selected === index
-          return (
-            <g
-              key={`${point.node.seq}-${index}`}
-              role="button"
-              tabIndex={0}
-              aria-label={`${point.node.phase_label} ${point.node.title}`}
-              onClick={() => onSelect(point.node)}
-              onKeyDown={(event) => {
-                if (event.key === 'Enter' || event.key === ' ') onSelect(point.node)
-              }}
-              className="cursor-pointer outline-none"
-            >
-              {isSelected ? (
-                <circle cx={point.x} cy={point.y} r={15} fill="none" stroke="#22D3EE" strokeWidth={1} opacity={0.7} />
-              ) : null}
-              <circle
-                cx={point.x}
-                cy={point.y}
-                r={point.node.status === 'live' ? 8 : 6}
-                fill={point.node.status === 'skip' ? 'none' : tone.fill}
-                stroke={tone.fill}
-                strokeWidth={point.node.status === 'skip' ? 1.4 : 0}
-                filter={tone.glow || undefined}
-                className={point.node.status === 'live' ? 'star-live' : undefined}
-              />
-              {index === points.length - 1 && verdict ? (
-                <text x={point.x + 14} y={point.y + 4} className="fill-[#9CA3AF] font-mono" fontSize={10}>
-                  {verdict}
-                </text>
-              ) : null}
-            </g>
-          )
-        })}
-
-        {live ? (
-          <circle
-            cx={points[points.length - 1].x}
-            cy={points[points.length - 1].y}
-            r={14}
-            fill="none"
-            stroke="#F0ABFC"
-            strokeWidth={1}
-            className="star-live"
-            opacity={0.6}
-          />
-        ) : null}
-      </svg>
-    </div>
-  )
+  return <div ref={hostRef} className="h-full w-full" data-testid="star-map" />
 }

@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { ChatReply } from '../lib/api'
 import type { ChatMessage } from '../lib/chat'
 import { cx } from '../lib/cx'
@@ -23,6 +23,32 @@ function timeOf(at: number): string {
  * The conversation, not an intake form: the runtime's `message` is the voice,
  * and `choices` become neon buttons that answer the *previous* utterance.
  */
+
+function FactsCard({ text }: { text: string }) {
+  const [open, setOpen] = useState(false)
+  const lines = text.split('\n')
+  const shown = open ? lines : lines.slice(0, 6)
+  return (
+    <div className="w-full max-w-[85%] border border-night-500 bg-black/60 px-3 py-2">
+      <div className="mb-1 flex items-center justify-between font-mono text-[10px] uppercase tracking-[0.16em] text-text-tertiary">
+        <span>事实</span>
+        {lines.length > 6 ? (
+          <button
+            type="button"
+            onClick={() => setOpen((value) => !value)}
+            className="border border-night-500 px-1.5 py-0.5 text-text-secondary transition-colors duration-200 hover:bg-night-700"
+          >
+            {open ? '收起' : `展开 ${lines.length - 6} 行`}
+          </button>
+        ) : null}
+      </div>
+      <pre className="whitespace-pre-wrap break-words font-mono text-xs leading-relaxed text-text-secondary">
+        {shown.join('\n')}
+      </pre>
+    </div>
+  )
+}
+
 export function ConversationPanel({ messages, pending, busy, onChoice }: ConversationPanelProps) {
   const endRef = useRef<HTMLDivElement>(null)
 
@@ -58,6 +84,7 @@ export function ConversationPanel({ messages, pending, busy, onChoice }: Convers
                     {timeOf(message.at)}
                   </span>
                 </div>
+                {message.facts ? <FactsCard text={message.facts} /> : null}
                 <div
                   className={cx(
                     'max-w-[85%] whitespace-pre-wrap break-words px-3 py-2 text-[15px] leading-7',

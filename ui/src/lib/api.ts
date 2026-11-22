@@ -58,10 +58,14 @@ export interface ChatReply {
 export type Regime = 'verified' | 'grounded' | 'unverified'
 
 export interface DeliveryView {
-  regime: Regime
-  checks: string[]
-  grounds: number[]
-  fallback: { bool?: boolean; reason?: string }
+  regime?: Regime
+  checks?: string[]
+  grounds?: number[]
+  fallback?: { bool?: boolean; reason?: string }
+  /** 代码写的事实块（thin-delivery）。 */
+  facts?: string
+  /** 模型写的解读；可为空。 */
+  interpretation?: string
 }
 
 export interface RunView {
