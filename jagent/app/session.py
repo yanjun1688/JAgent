@@ -676,8 +676,7 @@ class Session:
                         unverified_reason=unverified_reason,
                         claims=(
                             tuple(
-                                Claim(kind="prose_number", ref="prose", value=claim_text)
-                                for claim_text in prose_claims
+                                Claim(kind="prose_number", ref="prose", value=claim_text) for claim_text in prose_claims
                             )
                             + tuple(
                                 Claim(
@@ -1307,7 +1306,7 @@ def _render_advice_slots(advice: Advice, evidence: EvidenceBundle | None) -> tup
     """
 
     resolver = {}
-    for item in (evidence.items if evidence is not None else ()):
+    for item in evidence.items if evidence is not None else ():
         if item.status != "ok":
             continue
         obs = dict(item.observations)
