@@ -46,6 +46,7 @@ from ..harness.fold import RunState
 from ..llm_text import bounded_observations, clip
 from ..logsupport import event, warn
 from ..slot_render import render_slots, split_artifact_slots
+from .facts_block import render_facts
 
 #: 事实包里最多带几步的兜底（未注入 Budget 时）：预算里是 ``delivery_max_steps``。
 SUMMARY_MAX_STEPS = 12
@@ -247,9 +248,21 @@ def build_run_delivery(
 
     states = run.step_list()
     seqs_by_step = {state.id: tuple(state.evidence_seqs or ()) for state in states}
+    #: 事实块由代码写：输入是 fold 投影，模型碰不到（thin-delivery wave S2）。
+    facts_text = render_facts(
+        run,
+        result,
+        max_steps=int(getattr(budget, "delivery_max_steps", SUMMARY_MAX_STEPS) or SUMMARY_MAX_STEPS),
+        value_chars=int(getattr(budget, "delivery_observation_chars", 2000) or 2000),
+    )
+
+    def _with_facts(delivery: Delivery, interpretation: str = "") -> Delivery:
+        """事实与解读分家：事实永远在，解读可空（模型挂了也不影响事实）。"""
+
+        return dataclasses.replace(delivery, facts=facts_text, interpretation=interpretation)
 
     if summarizer is None:
-        return compose_delivery([_verdict_block(result)])
+        return _with_facts(compose_delivery([_verdict_block(result)]))
 
     facts = summary_facts(run, result, budget=budget)
     try:
@@ -261,24 +274,30 @@ def build_run_delivery(
             reason="model_unavailable",
             error=f"{type(exc).__name__}: {exc}",
         )
-        return dataclasses.replace(
-            compose_delivery([_verdict_block(result)]),
-            fallback={"bool": True, "reason": "model_unavailable"},
+        return _with_facts(
+            dataclasses.replace(
+                compose_delivery([_verdict_block(result)]),
+                fallback={"bool": True, "reason": "model_unavailable"},
+            )
         )
 
     text = draft.strip() if isinstance(draft, str) else ""
     if not text:
         warn("delivery downgraded", run=run.run_id, reason="draft_empty")
-        return dataclasses.replace(
-            compose_delivery([_verdict_block(result)]),
-            fallback={"bool": True, "reason": "draft_empty"},
+        return _with_facts(
+            dataclasses.replace(
+                compose_delivery([_verdict_block(result)]),
+                fallback={"bool": True, "reason": "draft_empty"},
+            )
         )
 
     codes = _directive_codes(text)
     if codes:
         warn("delivery downgraded", run=run.run_id, reason="directive", codes=list(codes))
-        return dataclasses.replace(
-            compose_delivery([_verdict_block(result)]), fallback={"bool": True, "reason": "directive"}
+        return _with_facts(
+            dataclasses.replace(
+                compose_delivery([_verdict_block(result)]), fallback={"bool": True, "reason": "directive"}
+            )
         )
 
     # 格子·解读 + 格子·交付本体：槽位渲染（run.* 判定槽位 + 观测槽位）与制品切分；
@@ -319,7 +338,7 @@ def build_run_delivery(
     delivery = compose_delivery(blocks, checks=checks)
     if soft_reasons:
         delivery = dataclasses.replace(delivery, fallback={"bool": False, "reason": ";".join(soft_reasons)})
-    return delivery
+    return _with_facts(delivery, text)
 
 
 def delivery_dict(delivery: Delivery | None) -> dict[str, Any] | None:
@@ -343,6 +362,8 @@ def delivery_dict(delivery: Delivery | None) -> dict[str, Any] | None:
         "grounds": list(delivery.grounds),
         "fallback": dict(delivery.fallback),
         "artifact_id": delivery.artifact_id,
+        "facts": delivery.facts,
+        "interpretation": delivery.interpretation,
         "blocks": [
             {
                 "kind": block.kind,

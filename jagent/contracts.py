@@ -803,6 +803,10 @@ class Delivery:
     artifact_id: str | None = None
     blocks: tuple[Block, ...] = ()
     claims: tuple[Claim, ...] = ()
+    #: 代码写的事实块（thin-delivery wave）：回答里「发生了什么」的那一半。
+    facts: str = ""
+    #: 模型写的解读（可为空）：不参与判定，也不被逐字检查。
+    interpretation: str = ""
 
 
 #: 档位严格序（D-058）：整条交付的 regime = 各格取最严格。
