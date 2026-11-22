@@ -27,7 +27,6 @@ from jagent.contracts import (
     Step,
     ToolResult,
     ToolSpec,
-    Verify,
 )
 from jagent.agent.propose import ProposeError
 from jagent.wiring import BuildOptions, build_app
@@ -53,7 +52,7 @@ def _read_plan(*, then: str | None = "advice") -> Plan:
                 id="read",
                 tool="fs.read",
                 args={"path": "doc.md"},
-                verify=Verify("len(content) > 0", needs=("content",)),
+                verify=None,
             ),
         ),
         then=then,
@@ -65,9 +64,7 @@ def _app(tmp_path: Path, plan: Plan, advice: Advice):
     propose = FakePropose(advice)
     app = build_app(
         tmp_path,
-        options=BuildOptions(planner=DraftPlanner([plan]),
-        router=FixedRouter(IntentType.GATHER),
-        propose=propose),
+        options=BuildOptions(planner=DraftPlanner([plan]), router=FixedRouter(IntentType.GATHER), propose=propose),
     )
     (app.root / "ws" / "doc.md").write_text("hello\n", encoding="utf-8")
     return app, propose
@@ -104,7 +101,7 @@ def test_missing_required_evidence_is_shown_first_and_advice_still_delivered(tmp
                 id="read",
                 tool="fs.read",
                 args={"path": "nope.md"},
-                verify=Verify("len(content) > 0", needs=("content",)),
+                verify=None,
             ),
         ),
         then="advice",
@@ -132,14 +129,14 @@ def test_non_required_failure_is_visible_in_facts(tmp_path: Path) -> None:
                 id="read",
                 tool="fs.read",
                 args={"path": "doc.md"},
-                verify=Verify("len(content) > 0", needs=("content",)),
+                verify=None,
             ),
             Step(
                 id="optional",
                 tool="fs.read",
                 args={"path": "missing.md"},
                 required=False,
-                verify=Verify("len(content) > 0", needs=("content",)),
+                verify=None,
             ),
         ),
         then="advice",
@@ -178,7 +175,7 @@ def test_pending_gather_is_composed_only_after_resume(tmp_path: Path) -> None:
                 tool="fs.read",
                 args={"path": "doc.md"},
                 gated=True,
-                verify=Verify("len(content) > 0", needs=("content",)),
+                verify=None,
             ),
         ),
         then="advice",
@@ -208,7 +205,7 @@ def test_evidence_bundle_truncates_observations_and_counts_omitted(tmp_path: Pat
                 id=f"s{i}",
                 tool="fs.read",
                 args={"path": "doc.md"},
-                verify=Verify("len(content) > 0", needs=("content",)),
+                verify=None,
             )
             for i in range(count)
         ),
@@ -244,20 +241,20 @@ def test_failed_run_with_pending_downstream_does_not_compose(tmp_path: Path) -> 
     """C4-01 探针：a passed / b failed / c pending -> 不算 settled，不合成。"""
     plan = Plan(
         steps=(
-            Step(id="a", tool="fs.read", args={"path": "doc.md"}, verify=Verify("len(content) > 0", needs=("content",))),
+            Step(id="a", tool="fs.read", args={"path": "doc.md"}, verify=None),
             Step(
                 id="b",
                 tool="fs.read",
                 args={"path": "missing.md"},
                 depends_on=("a",),
-                verify=Verify("len(content) > 0", needs=("content",)),
+                verify=None,
             ),
             Step(
                 id="c",
                 tool="fs.read",
                 args={"path": "doc.md"},
                 depends_on=("b",),
-                verify=Verify("len(content) > 0", needs=("content",)),
+                verify=None,
             ),
         ),
         then="advice",
@@ -304,7 +301,7 @@ def test_gather_shows_nested_mcp_payload_verbatim(tmp_path: Path) -> None:
                 id="step_1",
                 tool="mcp.meta.search",
                 args={"q": "兖矿能源"},
-                verify=Verify("ok", needs=("ok",)),
+                verify=None,
             ),
         ),
         then="advice",
@@ -329,6 +326,7 @@ def test_gather_shows_nested_mcp_payload_verbatim(tmp_path: Path) -> None:
 
     assert "600188.SH" in out.text, "声明字段原样进事实块（嵌套 JSON 不猜结构）"
     assert "查询到目标标的" in out.text
+
 
 class FailingPropose:
     """合成失败（模型输出不合法/不可用）：只能退回事实块，不能什么都不投。"""

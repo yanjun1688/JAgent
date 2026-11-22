@@ -52,11 +52,7 @@ class EvalRig:
     ) -> None:
         """一个走到 completed 的 run：started → frozen → 每步 running→passed
         （gated 步额外带审批三件套）→ verified pass → completed。"""
-        plan = Plan(
-            steps=tuple(
-                Step(id=sid, tool="fs.read", gated=(sid == gated_step)) for sid in steps
-            )
-        )
+        plan = Plan(steps=tuple(Step(id=sid, tool="fs.read", gated=(sid == gated_step)) for sid in steps))
         self.emit(
             EventType.RUN_STARTED,
             {"run_id": run_id, "kind": "execute", "env": ENV},
@@ -112,7 +108,13 @@ class EvalRig:
             )
             self.emit(
                 EventType.STEP_VERIFIED,
-                {"step_id": sid, "result": "pass", "checks": []},
+                {
+                    "step_id": sid,
+                    "result": "pass",
+                    "checks": [],
+                    "verification": "contract",
+                    "postcondition": "observation_present",
+                },
                 run_id=run_id,
                 step_id=sid,
             )
@@ -122,12 +124,8 @@ class EvalRig:
                 run_id=run_id,
                 step_id=sid,
             )
-        self.emit(
-            EventType.REPORT_RENDERED, {"result": {"summary": "ok"}}, run_id=run_id
-        )
-        self.emit(
-            EventType.RUN_COMPLETED, {"result": {"summary": "ok"}}, run_id=run_id
-        )
+        self.emit(EventType.REPORT_RENDERED, {"result": {"summary": "ok"}}, run_id=run_id)
+        self.emit(EventType.RUN_COMPLETED, {"result": {"summary": "ok"}}, run_id=run_id)
 
     def failed_run(self, run_id: str = "r1", *, reason: str = "assert") -> None:
         self.emit(

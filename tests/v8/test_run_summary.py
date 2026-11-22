@@ -36,14 +36,17 @@ class BrokenSummarizer:
         raise self.exc
 
 
-def _plan(*, verify: str = "ok == true") -> Plan:
+def _plan(*, failing: bool = False) -> Plan:
+    # 默认合同通过（content 存在）；failing 用一个 fs.read 没声明的观测，
+    # 让 Verifier 走合同 fail-closed（不靠已被删除的表达式）。
+    verify = Verify("observation_present", {"name": "stderr"}) if failing else Verify("observation_present")
     return Plan(
         steps=(
             Step(
                 id="s1",
                 tool="fs.read",
                 args={"path": "a.txt"},
-                verify=Verify(verify, needs=("ok", "content")),
+                verify=verify,
             ),
         )
     )
@@ -54,10 +57,12 @@ def _app(tmp_path, summarizer, *, plan: Plan | None = None, budget: Budget | Non
     (tmp_path / "ws" / "a.txt").write_text(file_text, encoding="utf-8")
     return build_app(
         tmp_path,
-        options=BuildOptions(planner=DraftPlanner([plan or _plan()]),
-        router=FixedRouter(IntentType.EXECUTE),
-        budget=budget,
-        summarizer=summarizer),
+        options=BuildOptions(
+            planner=DraftPlanner([plan or _plan()]),
+            router=FixedRouter(IntentType.EXECUTE),
+            budget=budget,
+            summarizer=summarizer,
+        ),
     )
 
 
@@ -85,8 +90,12 @@ def test_bubble_is_facts_block_then_interpretation(tmp_path) -> None:
     assert "hello" in out.text, "工具输出要出现在事实块里"
     assert out.text.endswith("读到了 hello。"), "解读接在事实块后面"
     assert "\n\n" in out.text
-    assert out.result is not None and out.result.summary == "1/1 步通过", "Result 仍是模板事实"
-    assert report["result"]["summary"] == "1/1 步通过", "终态记录里没有模型文本（I8）"
+    assert out.result is not None and out.result.summary == "执行完成：1/1 步；1 步有合同证据，0 步仅执行成功。", (
+        "Result 仍是模板事实"
+    )
+    assert report["result"]["summary"] == "执行完成：1/1 步；1 步有合同证据，0 步仅执行成功。", (
+        "终态记录里没有模型文本（I8）"
+    )
     assert delivered["mode"] == "report"
     assert delivered["delivery"]["facts"].startswith("【事实】")
     assert delivered["delivery"]["interpretation"] == "读到了 hello。"
@@ -107,7 +116,7 @@ def test_draft_does_not_change_the_verdict_or_steps(tmp_path) -> None:
 
 def test_failed_run_gets_a_draft_with_the_failure_facts(tmp_path) -> None:
     summarizer = RecordingSummarizer("读取成功，但断言没通过。")
-    app = _app(tmp_path, summarizer, plan=_plan(verify="content == 'other'"))
+    app = _app(tmp_path, summarizer, plan=_plan(failing=True))
     try:
         out = app.session.handle_turn("读一下 a.txt")
     finally:
@@ -124,12 +133,13 @@ def test_failed_run_gets_a_draft_with_the_failure_facts(tmp_path) -> None:
 
 
 def test_repair_budget_note_reaches_the_drafter(tmp_path) -> None:
-    """"转人工"这类运行侧补的说明在模板摘要里，事实包必须带上它。"""
+    """ "转人工"这类运行侧补的说明在模板摘要里，事实包必须带上它。"""
 
     summarizer = RecordingSummarizer("断言失败，已转人工。")
     app = _app(
-        tmp_path, summarizer,
-        plan=_plan(verify="content == 'other'"),
+        tmp_path,
+        summarizer,
+        plan=_plan(failing=True),
         budget=Budget(max_repairs=0),
     )
     try:
@@ -151,9 +161,9 @@ def test_delivery_facts_carry_large_observations(tmp_path) -> None:
 
     app = build_app(
         tmp_path,
-        options=BuildOptions(planner=DraftPlanner([_plan()]),
-        router=FixedRouter(IntentType.EXECUTE),
-        summarizer=summarizer),
+        options=BuildOptions(
+            planner=DraftPlanner([_plan()]), router=FixedRouter(IntentType.EXECUTE), summarizer=summarizer
+        ),
     )
     try:
         out = app.session.handle_turn("读一下 a.txt")

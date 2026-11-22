@@ -56,9 +56,7 @@ def test_compound_request_one_shot() -> None:
     root = Path(tempfile.mkdtemp(prefix="e2e_compound_"))
     app = build_app(
         root,
-        options=BuildOptions(model=model,
-        mcp_servers=servers,
-        budget=Budget(auto_approve_tools=("shell.exec",))),
+        options=BuildOptions(model=model, mcp_servers=servers, budget=Budget(auto_approve_tools=("shell.exec",))),
     )
     started = time.perf_counter()
     try:
@@ -106,17 +104,13 @@ def test_compound_request_one_shot() -> None:
             if event.type is EventType.PLAN_PROPOSED
             for step in event.payload["plan"]["steps"]
         ]
-        delivered = [
-            event.payload for event in app.store.read() if event.type is EventType.ADVICE_DELIVERED
-        ]
+        delivered = [event.payload for event in app.store.read() if event.type is EventType.ADVICE_DELIVERED]
 
         assert outcome.status == "answered", f"status={outcome.status}"
         # 建议路径不返回 result，用事件确认 run 真的跑完了
         completed = [e for e in app.store.read() if e.type is EventType.RUN_COMPLETED]
         assert completed, "run 没有完成（缺 run.completed）"
-        assert any(tool.startswith(("a_share.", "meta.")) for tool in tools), (
-            f"没有调用 MCP 工具：{tools}"
-        )
+        assert any(tool.startswith(("a_share.", "meta.")) for tool in tools), f"没有调用 MCP 工具：{tools}"
         assert delivered, "没有交付最终回复"
         assert delivered[-1].get("advice", {}).get("disclaimer"), "回复缺 disclaimer"
         assert (outcome.text or "").strip(), "最终回复为空"

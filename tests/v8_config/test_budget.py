@@ -12,7 +12,7 @@ from pathlib import Path
 import pytest
 
 from jagent.config import CONFIG_ROOT, ConfigError, load_config
-from jagent.contracts import Budget, EventType, Plan, Step, Verify
+from jagent.contracts import Budget, EventType, Plan, Step
 from jagent.wiring import build_app
 
 
@@ -24,9 +24,7 @@ def test_budget_is_loaded_from_the_toml() -> None:
     assert dataclasses.asdict(config.budget) == dataclasses.asdict(Budget())
 
 
-def test_loader_is_package_relative_not_cwd(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_loader_is_package_relative_not_cwd(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.chdir(tmp_path)
 
     config = load_config()
@@ -130,9 +128,7 @@ def test_evidence_limits_are_required_budget_fields() -> None:
             Budget.from_mapping(partial)
 
 
-def test_toml_evidence_limits_drive_truncation_and_omission(
-    tmp_path: Path, config_copy: Path
-) -> None:
+def test_toml_evidence_limits_drive_truncation_and_omission(tmp_path: Path, config_copy: Path) -> None:
     """改 budget.toml 的两个值，证据包的截断长度与省略步数随之改变。"""
     budget = config_copy / "budget.toml"
     budget.write_text(
@@ -150,7 +146,7 @@ def test_toml_evidence_limits_drive_truncation_and_omission(
                 id=f"s{i}",
                 tool="fs.read",
                 args={"path": "doc.md"},
-                verify=Verify("len(content) > 0", needs=("content",)),
+                verify=None,
             )
             for i in range(3)
         ),

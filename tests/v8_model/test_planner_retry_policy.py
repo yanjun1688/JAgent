@@ -21,9 +21,7 @@ from jagent.wiring import build_app
 class _Model:
     """能构造 app 即可；本文件不跑 turn。"""
 
-    def complete(
-        self, *, system: str = "", prompt: str = "", temperature: float = 0.0
-    ) -> ModelReply:
+    def complete(self, *, system: str = "", prompt: str = "", temperature: float = 0.0) -> ModelReply:
         return ModelReply(text='{"mode":"reply","text":"好"}')
 
 

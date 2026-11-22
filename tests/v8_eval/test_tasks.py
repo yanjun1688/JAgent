@@ -144,9 +144,7 @@ def test_bad_turns_refuse(turns):
 
 
 def test_text_turn_with_or_without_answers():
-    task = tasks_from_mapping(
-        base_data(turns=["第一句", {"text": "第二句"}]), tasks_hash="h"
-    ).tasks[0]
+    task = tasks_from_mapping(base_data(turns=["第一句", {"text": "第二句"}]), tasks_hash="h").tasks[0]
     assert task.turns == (
         {"text": "第一句"},
         {"text": "第二句", "answers": {}},  # 归一化：text turn 统一带 answers 键
@@ -183,9 +181,7 @@ def test_bad_workspace_refuses(ws):
 
 def test_unknown_kind_refuses():
     with pytest.raises(EvalError):
-        tasks_from_mapping(
-            base_data(checks=[{"kind": "star_rating", "stars": 5}]), tasks_hash="h"
-        )
+        tasks_from_mapping(base_data(checks=[{"kind": "star_rating", "stars": 5}]), tasks_hash="h")
 
 
 def test_run_verdict_param_validation():
@@ -219,9 +215,7 @@ def test_budget_within_needs_at_least_one_bound():
     with pytest.raises(EvalError):
         tasks_from_mapping(base_data(checks=[{"kind": "budget_within"}]), tasks_hash="h")
     with pytest.raises(EvalError):
-        tasks_from_mapping(
-            base_data(checks=[{"kind": "budget_within", "tokens_in": -1}]), tasks_hash="h"
-        )
+        tasks_from_mapping(base_data(checks=[{"kind": "budget_within", "tokens_in": -1}]), tasks_hash="h")
 
 
 @pytest.mark.parametrize("kind", ["approvals", "clarify_asked"])
@@ -254,9 +248,7 @@ def test_advice_delivered_param_validation():
 
 def test_replay_consistent_takes_no_params():
     with pytest.raises(EvalError):
-        tasks_from_mapping(
-            base_data(checks=[{"kind": "replay_consistent", "extra": 1}]), tasks_hash="h"
-        )
+        tasks_from_mapping(base_data(checks=[{"kind": "replay_consistent", "extra": 1}]), tasks_hash="h")
 
 
 def test_step_started_max_param_validation():

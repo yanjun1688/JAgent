@@ -23,9 +23,7 @@ class FixedRouter:
         intent: IntentType = IntentType.EXECUTE,
         confidence: float = 0.9,
     ) -> None:
-        self._decision = IntentDecision(
-            type=intent, confidence=confidence, reason="fixed_router"
-        )
+        self._decision = IntentDecision(type=intent, confidence=confidence, reason="fixed_router")
 
     def route(
         self,

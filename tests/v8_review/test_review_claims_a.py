@@ -43,9 +43,7 @@ def test_amend_decision_is_not_executed_as_approve(tmp_path: Path, monkeypatch) 
 
         app.session.resume_run("r_amend", "amend")
 
-        assert resumed == [], (
-            "人选了「修改」，Session 却像「同意」一样直接恢复执行（用原参数）"
-        )
+        assert resumed == [], "人选了「修改」，Session 却像「同意」一样直接恢复执行（用原参数）"
     finally:
         app.close()
 
@@ -66,11 +64,13 @@ def test_approval_payload_binding_distinguishes_large_integers() -> None:
     from jagent.app.runner import _payload_hash
 
     approved = Step(
-        id="s1", tool="transfer",
+        id="s1",
+        tool="transfer",
         args={"to_id": 9223372036854775807, "amount": 9007199254740993},
     )
     executed = Step(
-        id="s1", tool="transfer",
+        id="s1",
+        tool="transfer",
         args={"to_id": 9223372036854775806, "amount": 9007199254740992},
     )
 
@@ -118,12 +118,8 @@ def test_approved_alone_cannot_clear_an_in_doubt_step() -> None:
 
     run = RunState(run_id="r_doubt", kind="execute")
     run.plan = Plan(steps=(Step(id="s1", tool="shell.exec"),))
-    run.steps["s1"] = StepState(
-        id="s1", status="running", started_seq=5, finished_seq=0
-    )
+    run.steps["s1"] = StepState(id="s1", status="running", started_seq=5, finished_seq=0)
 
     asked = reconcile_in_doubt(run, approved=frozenset({"s1"}))
 
-    assert "s1" in asked, (
-        "日志里没有任何 approval.received，仅凭调用方传的 approved 就把悬案当已批准重跑"
-    )
+    assert "s1" in asked, "日志里没有任何 approval.received，仅凭调用方传的 approved 就把悬案当已批准重跑"

@@ -34,7 +34,6 @@ from jagent.contracts import (
     Step,
     ToolResult,
     ToolSpec,
-    Verify,
 )
 from jagent.wiring import build_app
 from tests.support import DraftPlanner, FixedRouter
@@ -45,6 +44,7 @@ from tests.v8_acceptance.support import FakePropose, write_doc
 # 会话级夹具：带一个 gated 写步骤的计划 → handle_turn 停在 waiting_human
 # --------------------------------------------------------------------------- #
 
+
 def _gated_write_plan() -> Plan:
     return Plan(
         steps=(
@@ -52,7 +52,7 @@ def _gated_write_plan() -> Plan:
                 id="write",
                 tool="fs.write",
                 args={"path": "x.txt", "content": "hi"},
-                verify=Verify("ok", needs=("ok",)),
+                verify=None,
                 gated=True,
             ),
         ),
@@ -62,8 +62,7 @@ def _gated_write_plan() -> Plan:
 def _waiting_human_app(tmp_path: Path):
     app = build_app(
         tmp_path,
-        options=BuildOptions(planner=DraftPlanner([_gated_write_plan()]),
-        router=FixedRouter(IntentType.EXECUTE)),
+        options=BuildOptions(planner=DraftPlanner([_gated_write_plan()]), router=FixedRouter(IntentType.EXECUTE)),
     )
     outcome = app.session.handle_turn("写一个 x.txt")
     assert outcome.status == "waiting_human", f"前置失败：{outcome.status}"
@@ -73,6 +72,7 @@ def _waiting_human_app(tmp_path: Path):
 # --------------------------------------------------------------------------- #
 # S3 场景 1：waiting_human 中取消 → run.cancelled + reply 通知，token 作废
 # --------------------------------------------------------------------------- #
+
 
 def test_cancel_waiting_human_run_emits_cancel_and_reply_notice(tmp_path) -> None:
     """Given 一个挂起等人的 run，When cancel_run，
@@ -100,9 +100,7 @@ def test_cancel_waiting_human_run_emits_cancel_and_reply_notice(tmp_path) -> Non
 
     # run 终态；取消之后没有新 turn 事件（取消不是 turn）
     assert app.world.runs[run_id].status == "cancelled"
-    turn_events_after = [
-        e for e in events[turns_before:] if e.type in (EventType.TURN_RECEIVED, EventType.TURN_ENDED)
-    ]
+    turn_events_after = [e for e in events[turns_before:] if e.type in (EventType.TURN_RECEIVED, EventType.TURN_ENDED)]
     assert turn_events_after == []
 
     # token 作废：旧审批再来 approve → 拒绝
@@ -113,6 +111,7 @@ def test_cancel_waiting_human_run_emits_cancel_and_reply_notice(tmp_path) -> Non
 # --------------------------------------------------------------------------- #
 # S3 场景 2：重复取消幂等——返回当前态，事件不翻倍
 # --------------------------------------------------------------------------- #
+
 
 def test_cancel_twice_is_idempotent(tmp_path) -> None:
     """Given 已取消的 run，When 再次 cancel_run，
@@ -133,6 +132,7 @@ def test_cancel_twice_is_idempotent(tmp_path) -> None:
 # S3 场景 3：终态 completed/failed 的 run 不能取消；未知 run 报 KeyError
 # --------------------------------------------------------------------------- #
 
+
 def test_cancel_completed_run_raises(tmp_path) -> None:
     """Given 一个已 completed 的 run，When cancel_run，Then RuntimeError。"""
     plan = Plan(
@@ -141,15 +141,17 @@ def test_cancel_completed_run_raises(tmp_path) -> None:
                 id="write",
                 tool="fs.write",
                 args={"path": "done.txt", "content": "ok"},
-                verify=Verify("ok", needs=("ok",)),
+                verify=None,
             ),
         ),
     )
     app = build_app(
         tmp_path,
-        options=BuildOptions(planner=DraftPlanner([plan]),
-        router=FixedRouter(IntentType.EXECUTE),
-        budget=Budget(auto_approve_tools=("fs.write",))),
+        options=BuildOptions(
+            planner=DraftPlanner([plan]),
+            router=FixedRouter(IntentType.EXECUTE),
+            budget=Budget(auto_approve_tools=("fs.write",)),
+        ),
     )
     outcome = app.session.handle_turn("写 done.txt")
     assert outcome.status == "answered" and outcome.result is not None
@@ -169,6 +171,7 @@ def test_cancel_unknown_run_raises(tmp_path) -> None:
 # S4 场景 4：取消的 gather run 不合成——Propose 零调用，无建议闸事件
 # --------------------------------------------------------------------------- #
 
+
 def test_cancelled_gather_run_never_composes(tmp_path) -> None:
     """Given gather 意图 + then=advice 的 run 停在 waiting_human，When 取消，
     Then Propose 零调用：没有 grounded/insufficient_evidence/fallback 形状的
@@ -179,7 +182,7 @@ def test_cancelled_gather_run_never_composes(tmp_path) -> None:
                 id="read",
                 tool="fs.read",
                 args={"path": "doc.md"},
-                verify=Verify("len(content) > 0", needs=("content",)),
+                verify=None,
                 gated=True,
             ),
         ),
@@ -188,9 +191,9 @@ def test_cancelled_gather_run_never_composes(tmp_path) -> None:
     advice = Advice(body="文件存在。", refs=(Citation("read", "content"),))
     app = build_app(
         tmp_path,
-        options=BuildOptions(planner=DraftPlanner([plan]),
-        router=FixedRouter(IntentType.GATHER),
-        propose=FakePropose(advice)),
+        options=BuildOptions(
+            planner=DraftPlanner([plan]), router=FixedRouter(IntentType.GATHER), propose=FakePropose(advice)
+        ),
     )
     write_doc(app)
     outcome = app.session.handle_turn("先看文件再判断")
@@ -200,9 +203,7 @@ def test_cancelled_gather_run_never_composes(tmp_path) -> None:
 
     assert app.session.propose is not None
     assert _propose_calls(app) == 0, "取消的 run 不合成（U2 / D-028）"
-    delivered = [
-        e.payload for e in app.store.read() if e.type is EventType.ADVICE_DELIVERED
-    ]
+    delivered = [e.payload for e in app.store.read() if e.type is EventType.ADVICE_DELIVERED]
     assert len(delivered) == 1
     assert delivered[0]["mode"] == "reply"
 
@@ -211,22 +212,21 @@ def test_cancelled_gather_run_never_composes(tmp_path) -> None:
 # S4 场景 5：turn 进行中取消（步边界消费）→ 原 turn 以通知收尾，不合成
 # --------------------------------------------------------------------------- #
 
+
 def test_cancel_mid_turn_answers_with_notice_and_skips_compose(tmp_path) -> None:
     """Given 一个执行期请求取消的探针工具，When handle_turn 跑完，
     Then turn 以 reply 通知收尾（status=answered），Propose 零调用，
     run.cancelled 在事件流里。"""
     plan = Plan(
-        steps=(
-            Step(id="probe", tool="probe_cancel", verify=Verify("ok", needs=("ok",))),
-        ),
+        steps=(Step(id="probe", tool="probe_cancel", verify=None),),
         then="advice",
     )
     advice = Advice(body="不应被合成。")
     app = build_app(
         tmp_path,
-        options=BuildOptions(planner=DraftPlanner([plan]),
-        router=FixedRouter(IntentType.EXECUTE),
-        propose=FakePropose(advice)),
+        options=BuildOptions(
+            planner=DraftPlanner([plan]), router=FixedRouter(IntentType.EXECUTE), propose=FakePropose(advice)
+        ),
     )
 
     def cancelling_fn(args, workspace, timeout):
@@ -264,6 +264,7 @@ def test_cancel_mid_turn_answers_with_notice_and_skips_compose(tmp_path) -> None
 # S3 场景 6：HTTP 入口——200 / 幂等 200 / 终态 409 / 未知 404 / 旧 token 409
 # --------------------------------------------------------------------------- #
 
+
 @pytest.fixture()
 def client(tmp_path: Path):
     api = create_app(root=tmp_path)
@@ -287,7 +288,7 @@ def test_cancel_http_endpoint_lifecycle(client: TestClient, tmp_path: Path) -> N
                     id="read",
                     tool="fs.read",
                     args={"path": "note.md"},
-                    verify=Verify("ok", needs=("ok",)),
+                    verify=None,
                 ),
             ),
         )
@@ -303,7 +304,7 @@ def test_cancel_http_endpoint_lifecycle(client: TestClient, tmp_path: Path) -> N
                     id="write",
                     tool="fs.write",
                     args={"path": "x.txt", "content": "hi"},
-                    verify=Verify("ok", needs=("ok",)),
+                    verify=None,
                     gated=True,
                 ),
             ),
@@ -328,6 +329,7 @@ def test_cancel_http_endpoint_lifecycle(client: TestClient, tmp_path: Path) -> N
 # --------------------------------------------------------------------------- #
 # 助手
 # --------------------------------------------------------------------------- #
+
 
 def _propose_calls(app) -> int:
     propose = app.session.propose

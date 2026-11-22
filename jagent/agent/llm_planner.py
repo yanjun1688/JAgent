@@ -9,16 +9,14 @@
 
 模型只负责**起草**，不负责**判定**。合法性全部由代码校验，模型说什么都不采信：
 
-steps 模式：
+steps 模式（D-062：只选合同后置条件，不写表达式）：
 * 工具必须在这次可用的 `tools` 里；
 * step id 唯一、非空；
 * `depends_on` 只能指向已声明的 step，且无环（`Plan.order()` 兜底）；
-* `verify` 必须存在，`expr` 必须能被 `ast.parse(expr, mode="eval")` 解析；
-* `verify.needs` 非空，并且是**该工具声明过的观测名**的子集——
-  这就是 §7.2 的 `needs ⊆ provides`。这里的严格程度是「名字精确匹配」：
-  `observations` 里没有的名字一律拒绝，不给 `ok` 之类的隐式白名单；
-  允许集合取「`tools` 里传进来的 descriptor」与「registry 里该工具的 `ToolSpec`」
-  的并集（descriptor 被裁剪时仍以 registry 声明为准）；
+* 工具合同**声明了后置条件**时，`verify.postcondition` 必须从中选一个；
+  工具没有声明后置条件（MCP 等不透明工具）时，`verify` 必须省略 → execution_only；
+* `verify.params` 只能是该后置条件允许的参数；`verify.needs` 可省，
+  非空时必须是**该工具声明过的观测名**的子集（§7.2 `needs ⊆ provides`）；
 * 步数 ≤ `max_steps`；单步意图只允许 1 步。
 
 clarify 模式：
@@ -44,7 +42,6 @@ steps 模式里 `on_fail` 缺省 `repair`，`gated` 缺省 False，但
 
 from __future__ import annotations
 
-import ast
 import json
 import re
 from collections.abc import Sequence
@@ -64,7 +61,11 @@ from ..contracts import (
     OnFail,
     Plan,
     PlannerDraft,
+    PostconditionSpec,
+    Provenance,
     Question,
+    ReadBackKind,
+    ReadBackSpec,
     ReplyDraft,
     SideEffect,
     Slot,
@@ -80,9 +81,6 @@ from ..ports import ModelPort, ModelUnavailable
 
 #: 代码围栏的标记（解析用，不是 prompt）。
 _FENCE = "```"
-
-#: verify 表达式里可用的函数（与 `harness/verify.py` 的白名单保持一致）。
-_FUNCS = ("len", "str", "int", "float", "abs", "any", "all")
 
 #: 合法的 on_fail 取值。
 _ON_FAIL = frozenset(item.value for item in OnFail)
@@ -195,6 +193,51 @@ def _names(raw: Any) -> list[str]:
     return [item for item in raw if isinstance(item, str) and item]
 
 
+def _spec_from_descriptor(descriptor: dict[str, Any]) -> ToolSpec:
+    """descriptor（被裁剪过的工具声明）→ 只读 ToolSpec，供草稿自检使用。
+
+    生产路径的 descriptor 来自 registry；这里只覆盖测试/裁剪场景，字段按新合同
+    形状原样搬（缺什么就当没声明——不猜、不放宽）。
+    """
+    postconditions: list[PostconditionSpec] = []
+    for item in descriptor.get("postconditions") or ():
+        if not isinstance(item, dict) or not isinstance(item.get("id"), str):
+            continue
+        params = item.get("params")
+        postconditions.append(
+            PostconditionSpec(id=str(item["id"]), params=dict(params) if isinstance(params, dict) else {})
+        )
+    provenance: dict[str, Provenance] = {}
+    raw_provenance = descriptor.get("observation_provenance")
+    if isinstance(raw_provenance, dict):
+        for name, value in raw_provenance.items():
+            try:
+                provenance[str(name)] = Provenance(str(value))
+            except ValueError:
+                continue
+    read_back = None
+    raw_read_back = descriptor.get("read_back")
+    if isinstance(raw_read_back, dict):
+        try:
+            read_back = ReadBackSpec(
+                kind=ReadBackKind(str(raw_read_back.get("kind"))),
+                path_arg=str(raw_read_back.get("path_arg") or ""),
+                expected_arg=str(raw_read_back.get("expected_arg") or ""),
+            )
+        except ValueError:
+            read_back = None
+    return ToolSpec(
+        name=str(descriptor.get("name") or ""),
+        version="1",
+        args_schema={},
+        observations=tuple(descriptor.get("observations") or ("ok",)),
+        observation_provenance=provenance,
+        postconditions=tuple(postconditions),
+        read_back=read_back,
+        opaque=bool(descriptor.get("opaque")),
+    )
+
+
 def _evidence_requirements(raw: Any) -> tuple[EvidenceReq, ...]:
     """把模型给的 ``evidence_requires`` 转成 ``EvidenceReq``，**本层不校验**。
 
@@ -251,6 +294,13 @@ def _compact_tool(tool: dict[str, Any]) -> dict[str, Any]:
             "properties": {key: _property(value) for key, value in properties.items()},
         },
         "observations": list(tool.get("observations") or []),
+        # D-062：后置条件是数据；Planner 只从合同里选 id，不写表达式。
+        "postconditions": [
+            {"id": item.get("id"), "params": item.get("params") or {}}
+            for item in (tool.get("postconditions") or [])
+            if isinstance(item, dict) and isinstance(item.get("id"), str)
+        ],
+        "opaque": bool(tool.get("opaque")),
         "side_effect": tool.get("side_effect"),
         "readonly": tool.get("readonly"),
         "description": str(tool.get("description") or "")[:160],
@@ -355,12 +405,7 @@ class LLMPlanner:
             name = descriptor.get("name")
             if not name or name in specs:
                 continue
-            specs[name] = ToolSpec(
-                name=str(name),
-                version="1",
-                args_schema={},
-                observations=tuple(descriptor.get("observations") or ("ok",)),
-            )
+            specs[name] = _spec_from_descriptor(descriptor)
         return check_plan(plan, specs, max_steps=self._max_steps)
 
     def plan(  # noqa: C901 - 预存复杂度热点（架构审计 §3 P1-1 God Object），待专项重构；门禁仍拦截新增热点
@@ -739,7 +784,7 @@ class LLMPlanner:
             problems.append(f"{name}.gated 必须是布尔值，实际 {gated!r}")
             gated = False
 
-        expr, needs, verify_problems = self._verify(name, item.get("verify"), tool_name, descriptor)
+        verify, verify_problems = self._verify(name, item.get("verify"), tool_name, descriptor)
         problems.extend(verify_problems)
 
         record = {
@@ -747,8 +792,7 @@ class LLMPlanner:
             "tool": tool_name,
             "args": args,
             "depends_on": deps,
-            "expr": expr,
-            "needs": needs,
+            "verify": verify,
             "on_fail": on_fail,
             "gated": gated,
         }
@@ -760,42 +804,63 @@ class LLMPlanner:
         raw: Any,
         tool_name: str,
         descriptor: dict[str, Any] | None,
-    ) -> tuple[str, list[str], list[str]]:
+    ) -> tuple[dict[str, Any] | None, list[str]]:
+        """解析一步的验证声明；"合同里有没有这个后置条件"由 plancheck 统一裁决。"""
+        if raw is None:
+            return None, []
+
         if not isinstance(raw, dict):
-            return "", [], [f'{name} 缺少 verify：每一步都必须有 {{"expr": "...", "needs": ["..."]}}']
+            return None, [f'{name}.verify 必须是对象 {{"postcondition": "...", "params": {{}}, "needs": [...]}}']
 
-        problems: list[str] = []
-        expr = raw.get("expr")
-        if not isinstance(expr, str) or not expr.strip():
-            problems.append(f"{name}.verify.expr 必须是非空字符串，实际 {expr!r}")
-            expr = ""
-        else:
-            try:
-                ast.parse(expr, mode="eval")
-            except SyntaxError as exc:
-                problems.append(f"{name}.verify.expr 语法错误：{expr!r} -> {exc.msg}")
+        postcondition, problems = self._verify_postcondition(name, raw)
+        params, param_problems = self._verify_params(name, raw.get("params", {}))
+        needs, need_problems = self._verify_needs(name, raw.get("needs", []), tool_name, descriptor)
+        problems.extend(param_problems)
+        problems.extend(need_problems)
+        record = {"postcondition": postcondition, "params": params, "needs": needs}
+        return record, problems
 
-        raw_needs = raw.get("needs")
-        needs: list[str] = []
-        if (
-            not isinstance(raw_needs, list)
-            or not raw_needs
-            or any(not isinstance(need, str) or not need.strip() for need in raw_needs)
-        ):
-            problems.append(f"{name}.verify.needs 必须是非空字符串数组，实际 {raw_needs!r}")
-        else:
-            needs = [str(need) for need in raw_needs]
-            if tool_name and descriptor is not None:
-                declared = self._observations(tool_name, descriptor)
-                undeclared = [need for need in needs if need not in declared]
-                if undeclared:
-                    known = ", ".join(sorted(declared)) or "（无）"
-                    problems.append(
-                        f"{name}.verify.needs 引用了工具 {tool_name!r} 未声明的观测 "
-                        f"{', '.join(repr(need) for need in undeclared)}；"
-                        f"{tool_name!r} 声明的观测只有：{known}"
-                    )
-        return expr, needs, problems
+    @staticmethod
+    def _verify_postcondition(name: str, raw: dict[str, Any]) -> tuple[str, list[str]]:
+        postcondition = raw.get("postcondition")
+        if not isinstance(postcondition, str) or not postcondition.strip():
+            return "", [f"{name}.verify.postcondition 必须是非空字符串，实际 {postcondition!r}"]
+        return postcondition, []
+
+    @staticmethod
+    def _verify_params(name: str, raw: Any) -> tuple[dict[str, Any], list[str]]:
+        params: Any = {} if raw is None else raw
+        if not isinstance(params, dict):
+            return {}, [f"{name}.verify.params 必须是 JSON 对象（dict），实际 {type(params).__name__}"]
+        try:
+            canonical_json(params)
+        except (TypeError, ValueError) as exc:
+            return {}, [f"{name}.verify.params 不是 JSON 可编码的 dict：{exc}"]
+        return params, []
+
+    def _verify_needs(
+        self,
+        name: str,
+        raw: Any,
+        tool_name: str,
+        descriptor: dict[str, Any] | None,
+    ) -> tuple[list[str], list[str]]:
+        raw_needs: Any = [] if raw is None else raw
+        if not isinstance(raw_needs, list) or any(not isinstance(need, str) or not need.strip() for need in raw_needs):
+            return [], [f"{name}.verify.needs 必须是字符串数组（可空），实际 {raw_needs!r}"]
+        needs = [str(need) for need in raw_needs]
+        if not tool_name or descriptor is None:
+            return needs, []
+        declared = self._observations(tool_name, descriptor)
+        undeclared = [need for need in needs if need not in declared]
+        if not undeclared:
+            return needs, []
+        known = ", ".join(sorted(declared)) or "（无）"
+        return needs, [
+            f"{name}.verify.needs 引用了工具 {tool_name!r} 未声明的观测 "
+            f"{', '.join(repr(need) for need in undeclared)}；"
+            f"{tool_name!r} 声明的观测只有：{known}"
+        ]
 
     def _dependencies(self, records: list[dict[str, Any]]) -> list[str]:
         """存在性 → 成环 → 声明顺序。三步都过才算合法。"""
@@ -903,7 +968,15 @@ class LLMPlanner:
                     tool=record["tool"],
                     args=record["args"],
                     depends_on=tuple(record["depends_on"]),
-                    verify=Verify(expr=record["expr"], needs=tuple(record["needs"])),
+                    verify=(
+                        None
+                        if record["verify"] is None
+                        else Verify(
+                            postcondition=record["verify"]["postcondition"],
+                            params=dict(record["verify"]["params"]),
+                            needs=tuple(record["verify"]["needs"]),
+                        )
+                    ),
                     on_fail=OnFail(record["on_fail"]),
                     gated=gated,
                 )
@@ -921,11 +994,7 @@ class LLMPlanner:
     def _rules_text(self) -> str:
         """合规硬约束与输出格式来自 config（I6），不在 Python 源码里内联（RVW-19）。"""
 
-        return (
-            self._config.prompts["planner_rules"]
-            .replace("{funcs}", "/".join(_FUNCS))
-            .replace("{max_steps}", str(self._max_steps))
-        )
+        return self._config.prompts["planner_rules"].replace("{max_steps}", str(self._max_steps))
 
     def _prompt(self, *, ctx: PromptContext) -> str:
         # 拆回局部变量：下面的渲染逻辑保持不变，prompt 内容一字不改。

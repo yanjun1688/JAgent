@@ -22,7 +22,6 @@ from jagent.contracts import (
     Plan,
     Question,
     Step,
-    Verify,
     plan_to_dict,
 )
 from jagent.wiring import build_app
@@ -40,19 +39,21 @@ def test_clarify_answer_survives_process_restart(tmp_path) -> None:
                 id="read",
                 tool="fs.read",
                 args={"path": "note.md"},
-                verify=Verify("ok", needs=("ok",)),
+                verify=None,
             ),
         ),
     )
     app = build_app(
         tmp_path,
-        options=BuildOptions(planner=DraftPlanner(
-            [
-                ClarifyDraft(questions=(Question(slot="file_name", text="读哪个文件？"),)),
-                plan,
-            ]
+        options=BuildOptions(
+            planner=DraftPlanner(
+                [
+                    ClarifyDraft(questions=(Question(slot="file_name", text="读哪个文件？"),)),
+                    plan,
+                ]
+            ),
+            router=FixedRouter(IntentType.EXECUTE),
         ),
-        router=FixedRouter(IntentType.EXECUTE)),
     )
     (app.root / "ws" / "note.md").write_text("hello\n", encoding="utf-8")
 
@@ -63,14 +64,11 @@ def test_clarify_answer_survives_process_restart(tmp_path) -> None:
     # 进程重启：同一 events.db 重新装配，全新 Session（内存白名单为空）。
     restarted = build_app(
         tmp_path,
-        options=BuildOptions(planner=DraftPlanner([plan]),
-        router=FixedRouter(IntentType.EXECUTE)),
+        options=BuildOptions(planner=DraftPlanner([plan]), router=FixedRouter(IntentType.EXECUTE)),
     )
     try:
         second = restarted.session.handle_turn("帮我读一下文件", {"file_name": "note.md"})
-        assert second.status == "answered", (
-            f"重启后回答没被接受：{second.status} {second.text[:80]!r}"
-        )
+        assert second.status == "answered", f"重启后回答没被接受：{second.status} {second.text[:80]!r}"
         slot_events = [
             e.payload
             for e in restarted.store.read()
@@ -93,7 +91,7 @@ def test_expired_approval_run_is_cancelled_on_next_turn(tmp_path) -> None:
                 id="write",
                 tool="fs.write",
                 args={"path": "x.txt", "content": "hi"},
-                verify=Verify("ok", needs=("ok",)),
+                verify=None,
             ),
         ),
     )

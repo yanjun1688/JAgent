@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import pytest
 
-from jagent.contracts import EventType, Plan, Step, Verify, plan_to_dict
+from jagent.contracts import EventType, Plan, Step, plan_to_dict
 from jagent.harness.statemachine import (
     IllegalTransitionError,
     RUN_TERMINAL,
@@ -24,11 +24,7 @@ from jagent.harness.statemachine import (
 
 def _run_with_step(harness) -> str:
     run_id = "run_fixed"
-    plan = Plan(
-        steps=(
-            Step(id="s1", tool="probe", verify=Verify("ok", needs=("ok",))),
-        )
-    )
+    plan = Plan(steps=(Step(id="s1", tool="probe", verify=None),))
     harness.writer.emit(
         EventType.RUN_STARTED,
         {"run_id": run_id, "kind": "execute", "env": {"git_commit": "test", "config_hash": "test"}},
@@ -86,11 +82,7 @@ def test_illegal_step_transition_is_recorded(harness) -> None:
     with pytest.raises(IllegalTransitionError):
         harness.writer.step_to(run_id, "s1", "running", "again")
 
-    illegal = [
-        event
-        for event in harness.of_type(EventType.STEP_STATE_CHANGED)
-        if event.payload.get("illegal") is True
-    ]
+    illegal = [event for event in harness.of_type(EventType.STEP_STATE_CHANGED) if event.payload.get("illegal") is True]
     assert len(illegal) == 1
     assert illegal[0].payload["from"] == "passed"
     assert illegal[0].payload["to"] == "running"
@@ -123,11 +115,7 @@ def test_rejected_run_transition_is_recorded(harness) -> None:
     with pytest.raises(IllegalTransitionError):
         harness.writer.run_to(run_id, "failed")
 
-    illegal = [
-        event
-        for event in harness.events()
-        if event.payload.get("illegal") is True and event.run_id == run_id
-    ]
+    illegal = [event for event in harness.events() if event.payload.get("illegal") is True and event.run_id == run_id]
     assert illegal, "run 的非法转移也必须留痕（§2）"
 
 

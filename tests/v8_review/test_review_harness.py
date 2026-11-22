@@ -57,9 +57,7 @@ def test_two_writers_cannot_both_commit_a_terminal_event(harness, monkeypatch) -
 
     def emit_completed() -> None:
         try:
-            harness.writer.emit(
-                EventType.RUN_COMPLETED, {"result": {"summary": "done"}}, run_id="r1"
-            )
+            harness.writer.emit(EventType.RUN_COMPLETED, {"result": {"summary": "done"}}, run_id="r1")
             results.append("ok")
         except Exception as exc:  # noqa: BLE001 - 记录线程 outcome 供断言
             results.append(type(exc).__name__)
@@ -72,9 +70,7 @@ def test_two_writers_cannot_both_commit_a_terminal_event(harness, monkeypatch) -
 
     assert results == ["ok", "ok"], f"两个写者没有都走到 append: {results}"
     completed = harness.of_type(EventType.RUN_COMPLETED, run_id="r1")
-    assert len(completed) == 1, (
-        f"同一终态 run 落了 {len(completed)} 条 RUN_COMPLETED（终态不是吸收态）"
-    )
+    assert len(completed) == 1, f"同一终态 run 落了 {len(completed)} 条 RUN_COMPLETED（终态不是吸收态）"
 
 
 # --------------------------------------------------------------------------- #
@@ -108,9 +104,7 @@ def test_approval_token_is_atomic_one_time(harness, monkeypatch) -> None:
     for thread in threads:
         thread.join()
 
-    assert applied.count(True) == 1, (
-        f"同一个一次性 token 被应用了 {applied.count(True)} 次: {applied}"
-    )
+    assert applied.count(True) == 1, f"同一个一次性 token 被应用了 {applied.count(True)} 次: {applied}"
 
 
 # --------------------------------------------------------------------------- #
@@ -138,8 +132,7 @@ def test_plan_amended_invalidation_is_auditable_as_a_state_change(harness) -> No
 
     state_changes = harness.of_type(EventType.STEP_STATE_CHANGED, run_id="r1")
     assert any(
-        event.payload.get("step_id") == "s1" and event.payload.get("to") == "stale"
-        for event in state_changes
+        event.payload.get("step_id") == "s1" and event.payload.get("to") == "stale" for event in state_changes
     ), "passed→pending 的失效没有任何 step.state_changed 审计痕迹"
 
 
@@ -177,9 +170,7 @@ def test_fingerprint_reflects_recovery_decision_state() -> None:
         run.steps["s1"] = StepState(id="s1", status="passed", end_fp=end_fp)
         world.runs["r1"] = run
 
-    assert first.fingerprint() != second.fingerprint(), (
-        "end_fp 不同却指纹相同——'重放等价'断言给了假保证"
-    )
+    assert first.fingerprint() != second.fingerprint(), "end_fp 不同却指纹相同——'重放等价'断言给了假保证"
 
 
 # --------------------------------------------------------------------------- #

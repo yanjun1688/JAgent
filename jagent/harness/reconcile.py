@@ -341,6 +341,8 @@ def verdict_from_log(state: StepState) -> VerifyOutcome:
         passed=state.verified_result == "pass",
         checks=tuple(state.checks),
         reason=state.verified_reason,
+        verification=state.verification,
+        postcondition=state.postcondition,
     )
 
 

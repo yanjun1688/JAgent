@@ -22,6 +22,7 @@ from ..contracts import (
     RunStatus,
     Slot,
     StepStatus,
+    VerificationKind,
     plan_from_dict,
     result_from_dict,
 )
@@ -67,9 +68,12 @@ class StepState:
     started_seq: int = 0
     finished_seq: int = 0
     verified_seq: int = 0
-    #: 最后一次 `step.verified` 的结论（"pass" / "fail"）。恢复时不必再算一遍断言。
+    #: 最后一次 `step.verified` 的结论（"pass" / "fail"）。恢复时不必再算一遍合同。
     verified_result: str = ""
     verified_reason: str = ""
+    #: D-062：这一步的验证等级与后置条件（contract / execution_only / not_applicable）。
+    verification: str = VerificationKind.NOT_APPLICABLE.value
+    postcondition: str = ""
     #: 步骤**通过时**的整树指纹（缺口 3，`step.fingerprinted`）：恢复对账时
     # 「世界在它结束之后没变」就不算受害者——写文件的步骤不再被自己的写多失效。
     end_fp: str = ""
@@ -186,6 +190,8 @@ class World:
                 s.finished_seq,
                 s.verified_seq,
                 s.verified_result,
+                s.verification,
+                s.postcondition,
                 s.end_fp,
                 s.approved_hash,
                 s.rejected_by_human,
@@ -421,6 +427,9 @@ def _plan_amended(world: World, event: Event) -> None:
             st.result_status = None
             st.error_code = None
             st.verified_result = ""
+            st.verified_reason = ""
+            st.verification = VerificationKind.NOT_APPLICABLE.value
+            st.postcondition = ""
             st.end_fp = ""
 
 
@@ -501,6 +510,8 @@ def _step_verified(world: World, event: Event) -> None:
     step.checks = list(event.payload.get("checks") or [])
     step.verified_result = str(event.payload.get("result") or "")
     step.verified_reason = str(event.payload.get("reason") or "")
+    step.verification = str(event.payload.get("verification") or VerificationKind.EXECUTION_ONLY.value)
+    step.postcondition = str(event.payload.get("postcondition") or "")
     step.verified_seq = event.seq
     step.evidence_seqs.append(event.seq)
 

@@ -24,7 +24,7 @@ def _write_plan() -> Plan:
                 id="write",
                 tool="fs.write",
                 args={"path": "done.txt", "content": "hi"},
-                verify=Verify("ok", needs=("ok",)),
+                verify=None,
             ),
         ),
     )
@@ -36,9 +36,11 @@ def test_completed_run_claims_match_evidence(tmp_path) -> None:
     每步的工具/参数/观测都在视图里可查。"""
     app = build_app(
         tmp_path,
-        options=BuildOptions(planner=DraftPlanner([_write_plan(), ReplyDraft(text="写好了。")]),
-        router=FixedRouter(IntentType.EXECUTE),
-        budget=Budget(auto_approve_tools=("fs.write",))),
+        options=BuildOptions(
+            planner=DraftPlanner([_write_plan(), ReplyDraft(text="写好了。")]),
+            router=FixedRouter(IntentType.EXECUTE),
+            budget=Budget(auto_approve_tools=("fs.write",)),
+        ),
     )
     try:
         out = app.session.handle_turn("写 done.txt")
@@ -62,27 +64,28 @@ def test_completed_run_claims_match_evidence(tmp_path) -> None:
 
 
 def test_failed_run_exposes_the_failure_evidence(tmp_path) -> None:
-    """Given 一个断言失败的 run（文件内容只有 4 字节却断言 >100），
-    When 核对，Then consistent=false 的声称是 failed、失败步骤的分类与
-    error_code 可查——失败原因可追溯，不是一句"没成功"。"""
+    """Given 一个合同失败的 run（命令退出码 3，合同要求 0），
+    When 核对，Then 声称 failed、失败步骤的分类与观测可查——失败原因可追溯。"""
     plan = Plan(
         steps=(
             Step(
-                id="read",
-                tool="fs.read",
-                args={"path": "doc.md"},
-                verify=Verify("len(content) > 100", needs=("content",)),
+                id="run",
+                tool="shell.exec",
+                args={"cmd": 'python -c "import sys; sys.exit(3)"'},
+                verify=Verify("exit_code_zero"),
             ),
         ),
     )
     app = build_app(
         tmp_path,
-        options=BuildOptions(planner=DraftPlanner([plan]),
-        router=FixedRouter(IntentType.EXECUTE)),
+        options=BuildOptions(
+            planner=DraftPlanner([plan]),
+            router=FixedRouter(IntentType.EXECUTE),
+            budget=Budget(auto_approve_tools=("shell.exec",)),
+        ),
     )
-    (app.root / "ws" / "doc.md").write_text("短内容", encoding="utf-8")
     try:
-        app.session.handle_turn("读 doc.md")
+        app.session.handle_turn("跑一个会失败的命令")
         run_id = next(iter(app.world.runs))
         view = run_verification(app.store.read(), run_id)
 
@@ -91,8 +94,9 @@ def test_failed_run_exposes_the_failure_evidence(tmp_path) -> None:
         step = view["steps"][0]
         assert step["status"] == "failed"
         assert step["verified"] == "fail"
+        assert step["verification"] == "contract"
         assert step["failure"] is not None and step["failure"]["class"] == "assertion"
-        assert step["observations"]["content"], "失败步骤的观测也要可查"
+        assert step["observations"]["exit_code"] == 3, "失败步骤的观测也要可查"
     finally:
         app.close()
 
@@ -110,7 +114,7 @@ def test_verification_follows_the_amended_plan(tmp_path) -> None:
                 id="read",
                 tool="fs.read",
                 args={"path": "doc.md"},
-                verify=Verify("len(content) > 0", needs=("content",)),
+                verify=None,
             ),
         ),
     )
@@ -120,7 +124,7 @@ def test_verification_follows_the_amended_plan(tmp_path) -> None:
                 id="read",
                 tool="fs.read",
                 args={"path": "note.md"},
-                verify=Verify("len(content) > 0", needs=("content",)),
+                verify=None,
             ),
         ),
     )
@@ -152,7 +156,8 @@ def test_verification_follows_the_amended_plan(tmp_path) -> None:
         writer.emit(
             EventType.STEP_STARTED,
             {"step_id": "read", "attempt": 1, "idempotency_key": "k1"},
-            run_id=run_id, step_id="read",
+            run_id=run_id,
+            step_id="read",
         )
         writer.emit(
             EventType.STEP_FINISHED,
@@ -163,19 +168,23 @@ def test_verification_follows_the_amended_plan(tmp_path) -> None:
                 "observations": {"content": "world", "ok": True},
                 "attempt": 1,
             },
-            run_id=run_id, step_id="read",
+            run_id=run_id,
+            step_id="read",
         )
         writer.emit(
             EventType.STEP_VERIFIED,
             {
                 "step_id": "read",
                 "result": "pass",
-                "checks": [{"expr": "len(content) > 0", "passed": True}],
+                "checks": [{"postcondition": "observation_present", "passed": True, "detail": "content present"}],
                 "reason": "",
+                "verification": "contract",
+                "postcondition": "observation_present",
             },
-            run_id=run_id, step_id="read",
+            run_id=run_id,
+            step_id="read",
         )
-        writer.step_to(run_id, "read", "passed", "assertions_passed")
+        writer.step_to(run_id, "read", "passed", "verification_passed")
         writer.budget(run_id, "steps")
         result = {"verdict": "completed", "summary": "完成"}
         writer.emit(EventType.REPORT_RENDERED, {"result": result}, run_id=run_id)
@@ -203,13 +212,23 @@ def test_session_model_calls_are_visible(tmp_path) -> None:
         )
         # 生产路径：model.called 只带 purpose，不带 run_id。
         for purpose in ("router", "planner", "reporter"):
-            writer.emit(EventType.MODEL_CALLED, {
-                "purpose": purpose, "model": "stub", "tokens_in": 10, "tokens_out": 5,
-                "duration_ms": 3, "prompt_chars": 100, "reply_chars": 20,
-            })
+            writer.emit(
+                EventType.MODEL_CALLED,
+                {
+                    "purpose": purpose,
+                    "model": "stub",
+                    "tokens_in": 10,
+                    "tokens_out": 5,
+                    "duration_ms": 3,
+                    "prompt_chars": 100,
+                    "reply_chars": 20,
+                },
+            )
         view = run_verification(writer.store.read(), run_id)
         assert {c["purpose"] for c in view["session_model_calls"]} == {
-            "router", "planner", "reporter",
+            "router",
+            "planner",
+            "reporter",
         }
     finally:
         writer.store.close()
@@ -227,12 +246,26 @@ def test_session_model_calls_exclude_foreign_session(tmp_path) -> None:
             {"run_id": run_id, "kind": "execute", "env": {"git_commit": "t", "config_hash": "t"}},
             run_id=run_id,
         )
-        own.emit(EventType.MODEL_CALLED, {
-            "purpose": "router", "model": "stub", "tokens_in": 1, "tokens_out": 1, "duration_ms": 1,
-        })
-        foreign.emit(EventType.MODEL_CALLED, {
-            "purpose": "planner", "model": "stub", "tokens_in": 9, "tokens_out": 9, "duration_ms": 9,
-        })
+        own.emit(
+            EventType.MODEL_CALLED,
+            {
+                "purpose": "router",
+                "model": "stub",
+                "tokens_in": 1,
+                "tokens_out": 1,
+                "duration_ms": 1,
+            },
+        )
+        foreign.emit(
+            EventType.MODEL_CALLED,
+            {
+                "purpose": "planner",
+                "model": "stub",
+                "tokens_in": 9,
+                "tokens_out": 9,
+                "duration_ms": 9,
+            },
+        )
         view = run_verification(store.read(), run_id)
         assert [c["purpose"] for c in view["session_model_calls"]] == ["router"]
     finally:
@@ -249,9 +282,16 @@ def test_original_model_calls_key_stays_empty(tmp_path) -> None:
             {"run_id": run_id, "kind": "execute", "env": {"git_commit": "t", "config_hash": "t"}},
             run_id=run_id,
         )
-        writer.emit(EventType.MODEL_CALLED, {
-            "purpose": "router", "model": "stub", "tokens_in": 1, "tokens_out": 1, "duration_ms": 1,
-        })
+        writer.emit(
+            EventType.MODEL_CALLED,
+            {
+                "purpose": "router",
+                "model": "stub",
+                "tokens_in": 1,
+                "tokens_out": 1,
+                "duration_ms": 1,
+            },
+        )
         view = run_verification(writer.store.read(), run_id)
         assert view["model_calls"] == []
         assert len(view["session_model_calls"]) == 1

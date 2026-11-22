@@ -17,7 +17,7 @@ from __future__ import annotations
 
 import dataclasses
 
-from jagent.contracts import EventType, Plan, Step, ToolResult, Verify, plan_to_dict
+from jagent.contracts import EventType, Plan, Step, ToolResult, plan_to_dict
 from jagent.harness.contract_snapshot import SNAPSHOT_PREFIX, snapshot
 
 from .conftest import Rig
@@ -25,7 +25,7 @@ from .test_runner_cancel import _probe_spec
 
 
 def _probe_plan() -> Plan:
-    return Plan(steps=(Step(id="probe", tool="probe", verify=Verify("ok", needs=("ok",))),))
+    return Plan(steps=(Step(id="probe", tool="probe", verify=None),))
 
 
 def _ok(args, ws, t) -> ToolResult:

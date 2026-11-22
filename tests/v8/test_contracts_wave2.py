@@ -16,7 +16,6 @@ from jagent.contracts import (
     IntentType,
     Plan,
     Step,
-    Verify,
     plan_from_dict,
     plan_to_dict,
 )
@@ -42,7 +41,7 @@ def _item(
 
 def _plan(*requires: EvidenceReq) -> Plan:
     return Plan(
-        steps=(Step(id="s1", tool="fs.read", verify=Verify("ok == true")),),
+        steps=(Step(id="s1", tool="fs.read", verify=None),),
         then="advice",
         evidence_requires=requires,
     )
@@ -51,6 +50,7 @@ def _plan(*requires: EvidenceReq) -> Plan:
 # --------------------------------------------------------------------------- #
 # 1. plan_hash 纳入 evidence_requires（grounding §2.4）
 # --------------------------------------------------------------------------- #
+
 
 def test_plan_hash_changes_when_only_evidence_requires_differs() -> None:
     left = _plan(EvidenceReq(step_id="s1", field="data.pe"))
@@ -80,6 +80,7 @@ def test_plan_serialization_keeps_evidence_requires() -> None:
 # --------------------------------------------------------------------------- #
 # 2. missing() 的四种组合（grounding §2.4）
 # --------------------------------------------------------------------------- #
+
 
 def test_missing_returns_empty_when_all_requirements_are_present() -> None:
     plan = _plan(
@@ -127,6 +128,7 @@ def test_missing_returns_empty_when_plan_has_no_requirements() -> None:
 # 3. Citation 形状（GateVerdict 已随 D-061 退役）
 # --------------------------------------------------------------------------- #
 
+
 def test_citation_seq_defaults_to_none() -> None:
     citation = Citation(step_id="s1", field="data.pe")
 
@@ -146,6 +148,7 @@ def test_advice_refs_default_and_round_trip() -> None:
 # --------------------------------------------------------------------------- #
 # 4. IntentType 成员名集合（D-011）
 # --------------------------------------------------------------------------- #
+
 
 def test_intent_type_has_exactly_the_frozen_members() -> None:
     assert {member.name for member in IntentType} == {"ADVISE", "EXECUTE", "GATHER"}

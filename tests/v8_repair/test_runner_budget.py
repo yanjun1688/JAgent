@@ -20,8 +20,8 @@ def _failing_plan() -> Plan:
             Step(
                 id="s1",
                 tool="probe",
-                args={"value": 1},
-                verify=Verify("value == 2", needs=("value",)),
+                args={"value": 1, "expected": 2},
+                verify=Verify("schema_valid"),
             ),
         )
     )
@@ -45,9 +45,7 @@ def _events_of(app, event_type):
 def test_exhausted_repairs_stop_calling_the_repairer_and_fail_the_run(tmp_path) -> None:
     plan = _failing_plan()
     repairer = _RecordingRepairer()
-    app, calls = build_probe_app(
-        tmp_path / "app", repairer=repairer, budget=Budget(max_repairs=2)
-    )
+    app, calls = build_probe_app(tmp_path / "app", repairer=repairer, budget=Budget(max_repairs=2))
     try:
         outcome = app.runner.start_and_run(plan)
 
@@ -56,7 +54,7 @@ def test_exhausted_repairs_stop_calling_the_repairer_and_fail_the_run(tmp_path) 
         assert len(calls) == 3, "初次 + 两次修复重跑；不许静默重试"
         assert outcome.reason.startswith("repair_budget_exhausted"), outcome.reason
         assert "attempts=3" in outcome.reason
-        assert "assertion_failed" in outcome.reason, "最后一次失败原因必须进失败原因"
+        assert "postcondition_failed" in outcome.reason, "最后一次失败原因必须进失败原因"
 
         run = app.world.runs[outcome.run_id]
         assert run.status == "failed"
@@ -69,7 +67,7 @@ def test_exhausted_repairs_stop_calling_the_repairer_and_fail_the_run(tmp_path) 
         assert "修复预算已用尽" in summary
         assert "2/2" in summary
         assert "尝试 3 次" in summary
-        assert "assertion_failed" in summary
+        assert "postcondition_failed" in summary
         assert "转人工" in summary
 
         # 终态之后不许再发审批事件（否则会被 I1 改写成 rejected）。
@@ -82,9 +80,7 @@ def test_exhausted_repairs_stop_calling_the_repairer_and_fail_the_run(tmp_path) 
 
 def test_zero_repair_budget_never_calls_the_repairer(tmp_path) -> None:
     repairer = _RecordingRepairer()
-    app, calls = build_probe_app(
-        tmp_path / "app", repairer=repairer, budget=Budget(max_repairs=0)
-    )
+    app, calls = build_probe_app(tmp_path / "app", repairer=repairer, budget=Budget(max_repairs=0))
     try:
         outcome = app.runner.start_and_run(_failing_plan())
 
@@ -103,9 +99,7 @@ def test_zero_repair_budget_never_calls_the_repairer(tmp_path) -> None:
 def test_replay_of_an_exhausted_repair_keeps_the_report_facts(tmp_path) -> None:
     """耗尽后的报告事实必须只来自事件；重放两次一致（不重新调修复器）。"""
 
-    app, _calls = build_probe_app(
-        tmp_path / "app", repairer=_RecordingRepairer(), budget=Budget(max_repairs=1)
-    )
+    app, _calls = build_probe_app(tmp_path / "app", repairer=_RecordingRepairer(), budget=Budget(max_repairs=1))
     try:
         outcome = app.runner.start_and_run(_failing_plan())
         assert outcome.status == "failed"

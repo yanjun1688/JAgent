@@ -27,7 +27,6 @@ from jagent.contracts import (
     Plan,
     Question,
     Step,
-    Verify,
 )
 from jagent.wiring import BuildOptions, build_app
 
@@ -75,7 +74,7 @@ class _CapturingModel:
 
 def _read_plan(path: str) -> Plan:
     return Plan(
-        steps=(Step(id="read", tool="fs.read", args={"path": path}, verify=Verify("ok", needs=("ok",))),),
+        steps=(Step(id="read", tool="fs.read", args={"path": path}, verify=None),),
         then="advice",
     )
 

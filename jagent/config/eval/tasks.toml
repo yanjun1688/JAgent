@@ -195,13 +195,18 @@ checks = [
 ]
 
 [task.idempotency_regression]
-description = "幂等回归：断言失败 → 修复改一步 → 未变的上游步按复用键不重跑（D-026/D-027）"
+description = "幂等回归：合同失败 → 修复改一步 → 未变的上游步按复用键不重跑（D-026/D-027/D-062）"
 model = "repair"
 tags = ["system", "repair", "idempotency"]
-workspace = { "a.txt" = "hello\n", "b.txt" = "zzz\n" }
-turns = ["读取 a.txt 和 b.txt，告诉我哪个以 H 开头"]
+turns = [
+  "先跑一条成功命令，再跑一条会失败的命令；失败后修好它",
+  { action = "approve" },
+  { action = "approve" },
+  { action = "approve" },
+]
 checks = [
   { kind = "run_verdict", expect = "completed" },
   { kind = "steps_passed_min", count = 2 },
   { kind = "step_started_max", step_id = "s1", max = 1 },
+  { kind = "verification_steps", verification = "contract", min = 2 },
 ]

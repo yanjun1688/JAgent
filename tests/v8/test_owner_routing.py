@@ -76,10 +76,7 @@ def test_decision_of_foreign_run_is_stamped_with_owner(tmp_path: Path) -> None:
             response = client.post(f"/runs/{run_id}/decision", json={"decision": "approve"})
             assert response.status_code == 200
 
-        resolved = [
-            e for e in app.store.read()
-            if e.type is EventType.APPROVAL_RESOLVED and e.run_id == run_id
-        ]
+        resolved = [e for e in app.store.read() if e.type is EventType.APPROVAL_RESOLVED and e.run_id == run_id]
         assert resolved
         assert resolved[-1].session_id == owner
     finally:

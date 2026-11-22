@@ -49,9 +49,7 @@ def test_missing_eval_corpus_refuses_startup(tmp_path: Path) -> None:
 def test_planner_compliance_rules_are_externalized_into_hashed_config() -> None:
     source = Path(llm_planner.__file__).read_text(encoding="utf-8")
 
-    assert "## 硬约束" not in source, (
-        "合规约束内联在代码里，不在 config_hash 覆盖范围（违反 I6）"
-    )
+    assert "## 硬约束" not in source, "合规约束内联在代码里，不在 config_hash 覆盖范围（违反 I6）"
 
 
 # --------------------------------------------------------------------------- #
@@ -87,9 +85,7 @@ def test_report_mode_delivery_fallback_is_read_from_the_payload() -> None:
 
     result = _check_advice_delivered(attempt, check)
 
-    assert result.passed is True, (
-        "fallback=False 明明在 delivery.fallback 里，检查却读到 None 并误判失败"
-    )
+    assert result.passed is True, "fallback=False 明明在 delivery.fallback 里，检查却读到 None 并误判失败"
 
 
 # --------------------------------------------------------------------------- #
@@ -119,6 +115,4 @@ def test_demo_scenario_four_matches_build_app_and_propose_port() -> None:
             bogus.extend(keyword.arg for keyword in node.keywords if keyword.arg not in params)
     assert bogus == [], f"demo 传了 build_app 不认识的关键字参数: {bogus}"
 
-    assert hasattr(demo.NaiveProposer(), "compose"), (
-        "ProposePort 要求 compose()，替身却只实现了 propose()"
-    )
+    assert hasattr(demo.NaiveProposer(), "compose"), "ProposePort 要求 compose()，替身却只实现了 propose()"

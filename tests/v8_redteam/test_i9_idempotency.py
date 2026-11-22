@@ -19,7 +19,6 @@ from jagent.contracts import (
     Step,
     ToolResult,
     ToolSpec,
-    Verify,
     plan_to_dict,
 )
 from jagent.harness.human import HumanCenter
@@ -27,9 +26,7 @@ from jagent.harness.human import HumanCenter
 
 def _run_with_gated_step(harness, *, plan: Plan | None = None) -> str:
     run_id = "run_gate"
-    plan = plan or Plan(
-        steps=(Step(id="write", tool="probe", verify=Verify("ok", needs=("ok",)), gated=True),)
-    )
+    plan = plan or Plan(steps=(Step(id="write", tool="probe", verify=None, gated=True),))
     harness.writer.emit(
         EventType.RUN_STARTED,
         {"run_id": run_id, "kind": "execute", "env": {"git_commit": "test", "config_hash": "test"}},
@@ -129,9 +126,7 @@ def test_resume_does_not_reexecute_a_passed_step(harness) -> None:
 
     human = HumanCenter(harness.writer)
     runner = make_runner(harness, tools=[(spec, counting)], human=human)
-    plan = Plan(
-        steps=(Step(id="write", tool="probe", verify=Verify("ok", needs=("ok",)), gated=True),)
-    )
+    plan = Plan(steps=(Step(id="write", tool="probe", verify=None, gated=True),))
 
     started = runner.start_and_run(plan)
     assert started.status == "waiting_human"
@@ -164,16 +159,14 @@ def test_approval_request_carries_the_command(harness) -> None:
                 id="danger",
                 tool="shell.exec",
                 args={"cmd": "echo UNIQUE-MARKER-COMMAND"},
-                verify=Verify("exit_code == 0", needs=("exit_code",)),
+                verify=None,
                 gated=True,
             ),
         )
     )
     runner.start_and_run(plan)
 
-    payload = [
-        event for event in harness.events() if event.type is EventType.APPROVAL_REQUESTED
-    ][-1].payload
+    payload = [event for event in harness.events() if event.type is EventType.APPROVAL_REQUESTED][-1].payload
     import json
 
     assert "UNIQUE-MARKER-COMMAND" in json.dumps(payload, ensure_ascii=False)
@@ -198,9 +191,7 @@ def test_rejecting_a_required_step_does_not_reask_forever(harness) -> None:
     )
     human = HumanCenter(harness.writer)
     runner = make_runner(harness, tools=[(spec, effect)], human=human)
-    plan = Plan(
-        steps=(Step(id="danger", tool="probe", verify=Verify("ok", needs=("ok",)), gated=True),)
-    )
+    plan = Plan(steps=(Step(id="danger", tool="probe", verify=None, gated=True),))
 
     started = runner.start_and_run(plan)
     token = harness.world.runs[started.run_id].approval["token"]

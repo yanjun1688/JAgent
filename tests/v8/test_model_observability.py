@@ -92,13 +92,10 @@ def test_wiring_observes_router_calls(tmp_path) -> None:
     """Given build_app 接真实观测视图（ScriptedModel 按脚本回 router JSON），
     When handle_turn，Then model.called 的 purpose=router——
     wiring 的 purpose 视图生效，fold 账本里 token 合计随行。"""
-    model = ScriptedModel(
-        [ModelReply(text=_router_json(), tokens_in=100, tokens_out=20)]
-    )
+    model = ScriptedModel([ModelReply(text=_router_json(), tokens_in=100, tokens_out=20)])
     app = build_app(
         tmp_path,
-        options=BuildOptions(model=model,
-        planner=DraftPlanner([ReplyDraft(text="好的。")])),
+        options=BuildOptions(model=model, planner=DraftPlanner([ReplyDraft(text="好的。")])),
     )
     try:
         out = app.session.handle_turn("给我个分析框架")

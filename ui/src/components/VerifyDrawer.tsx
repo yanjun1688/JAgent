@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { CheckCircle, Warning, X } from '@phosphor-icons/react'
 import { api, ApiError, type VerifyView } from '../lib/api'
-import { stepStatusLabel, stepStatusTone } from '../lib/kernel'
+import { stepStatusLabel, stepStatusTone, verificationLabel } from '../lib/kernel'
 import { cx } from '../lib/cx'
 import { Led } from './Led'
 
@@ -138,7 +138,8 @@ export function VerifyDrawer({ runId, onClose }: VerifyDrawerProps) {
                               step.verified === 'pass' ? 'text-led-ok' : 'text-led-warn',
                             )}
                           >
-                            断言 {step.verified === 'pass' ? '通过' : step.verified || '未执行'}
+                            {verificationLabel(step.verification)}
+                            {step.postcondition ? ` · ${step.postcondition}` : ''}
                           </span>
                           <span className="font-mono text-text-tertiary">
                             检查 {step.checks.length} 条

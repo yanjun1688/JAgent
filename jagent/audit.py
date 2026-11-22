@@ -13,7 +13,15 @@ from __future__ import annotations
 from collections.abc import Iterable
 from typing import Any
 
-from .contracts import Event, EventType, RunStatus, StepStatus, is_legal_transition, plan_from_dict
+from .contracts import (
+    Event,
+    EventType,
+    RunStatus,
+    StepStatus,
+    VerificationKind,
+    is_legal_transition,
+    plan_from_dict,
+)
 from .harness.ownership import owner_session_id
 
 _REQUIRED_STATUSES = (StepStatus.PASSED, StepStatus.SKIPPED)
@@ -22,9 +30,13 @@ _REQUIRED_STATUSES = (StepStatus.PASSED, StepStatus.SKIPPED)
 #: 本视图在 ``model_calls``（run 归属，生产路径恒空）之外另列同会话调用。
 MODEL_CALLS_SCOPE = "session"
 
-#: 诚实作用域声明（草案 v0.2 / D-050）：一致性 ≠ 真相。本视图只核对证据链，
-#: 不声称动作符合用户请求——语义判断归人。UI/CLI 应原样呈现，不得省略。
-DISCLAIMER = "本视图只核对「声称 vs 证据链」的一致性，不代表动作符合你的请求；语义真相需由人对照原始请求裁决。"
+#: 诚实作用域声明（D-062）：一致性 ≠ 真相。本视图只核对证据链，不声称动作符合
+#: 用户请求；`execution_only` 只表示工具执行成功，不代表结果语义正确。
+DISCLAIMER = (
+    "本视图只核对「声称 vs 证据链」的一致性；contract 表示工具合同后置条件为真，"
+    "execution_only 只表示工具执行成功。两者都不代表动作符合你的请求；"
+    "语义真相需由人对照原始请求与工具原始返回裁决。"
+)
 
 
 def run_verification(events: Iterable[Event], run_id: str) -> dict[str, Any]:  # noqa: C901 - 预存复杂度热点（架构审计 §3 P1-1 God Object），待专项重构；门禁仍拦截新增热点
@@ -73,6 +85,8 @@ def run_verification(events: Iterable[Event], run_id: str) -> dict[str, Any]:  #
     checks: dict[str, list[dict[str, Any]]] = {}
     verified_result: dict[str, str] = {}
     verified_reason: dict[str, str] = {}
+    verification_kind: dict[str, str] = {}
+    postcondition: dict[str, str] = {}
     classes: dict[str, dict[str, Any]] = {}
     invalidated: list[dict[str, Any]] = []
     model_calls: list[dict[str, Any]] = []
@@ -92,6 +106,8 @@ def run_verification(events: Iterable[Event], run_id: str) -> dict[str, Any]:  #
             checks[step_id] = list(payload.get("checks") or [])
             verified_result[step_id] = str(payload.get("result") or "")
             verified_reason[step_id] = str(payload.get("reason") or "")
+            verification_kind[step_id] = str(payload.get("verification") or "")
+            postcondition[step_id] = str(payload.get("postcondition") or "")
         elif kind is EventType.FAILURE_CLASSIFIED and event.run_id == run_id:
             step_id = str(payload.get("step_id") or "")
             classes[step_id] = {
@@ -124,6 +140,7 @@ def run_verification(events: Iterable[Event], run_id: str) -> dict[str, Any]:  #
                 and is_legal_transition(event.payload)
             ):
                 status = str(event.payload.get("to") or status)
+        verification_label = verification_kind.get(step_id, VerificationKind.NOT_APPLICABLE.value)
         entry = {
             "step_id": step_id,
             "tool": meta["tool"],
@@ -131,7 +148,8 @@ def run_verification(events: Iterable[Event], run_id: str) -> dict[str, Any]:  #
             "status": status,
             "attempts": attempts.get(step_id, 0),
             "verified": verified_result.get(step_id, ""),
-            "assertion_weak": verified_reason.get(step_id, "").startswith("weak_assertion"),
+            "verification": verification_label,
+            "postcondition": postcondition.get(step_id, ""),
             "checks": checks.get(step_id, []),
             "observations": observations.get(step_id, {}),
             "error_code": error_codes.get(step_id),
@@ -144,8 +162,9 @@ def run_verification(events: Iterable[Event], run_id: str) -> dict[str, Any]:  #
             skipped_required = status == StepStatus.SKIPPED and meta.get("required", True)
             if status not in _REQUIRED_STATUSES or skipped_required:
                 problems.append(f"声称 completed 但步骤 {step_id} 终态是 {status!r}")
-        if claimed_verdict == "completed" and entry["verified"] != "pass":
-            problems.append(f"声称 completed 但步骤 {step_id} 断言结果缺失或未通过")
+            # 执行过的步骤必须有验证事实（execution_only 也算）；没有就是证据链缺口。
+            if status == StepStatus.PASSED and entry["verified"] != "pass":
+                problems.append(f"声称 completed 但步骤 {step_id} 验证结果缺失或未通过")
 
     steps.sort(key=lambda item: item["step_id"])
 
@@ -154,9 +173,22 @@ def run_verification(events: Iterable[Event], run_id: str) -> dict[str, Any]:  #
     if claimed_verdict == "none":
         problems.append("没有终态事件：run 未到 completed/failed/cancelled")
 
+    verification_counts = {
+        VerificationKind.CONTRACT.value: sum(1 for item in steps if item["verification"] == VerificationKind.CONTRACT),
+        VerificationKind.EXECUTION_ONLY.value: sum(
+            1 for item in steps if item["verification"] == VerificationKind.EXECUTION_ONLY
+        ),
+        VerificationKind.NOT_APPLICABLE.value: sum(
+            1 for item in steps if item["verification"] == VerificationKind.NOT_APPLICABLE
+        ),
+    }
     return {
         "run_id": run_id,
         "claimed": {"verdict": claimed_verdict, "fail_reason": fail_reason},
+        "verification": verification_counts,
+        "execution_only_steps": [
+            item["step_id"] for item in steps if item["verification"] == VerificationKind.EXECUTION_ONLY
+        ],
         "steps": steps,
         "model_calls": model_calls,
         "session_model_calls": session_model_calls,

@@ -30,7 +30,7 @@ function FactsCard({ text }: { text: string }) {
   return (
     <div className="w-full max-w-[85%] border border-night-500 bg-black/60 px-3 py-2">
       <div className="mb-1 flex items-center justify-between font-mono text-[10px] uppercase tracking-[0.16em] text-text-tertiary">
-        <span>事实</span>
+        <span>事实（代码写）</span>
         {lines.length > 6 ? (
           <button
             type="button"
@@ -84,6 +84,11 @@ export function ConversationPanel({ messages, pending, busy, onChoice }: Convers
                   </span>
                 </div>
                 {message.facts ? <FactsCard text={message.facts} /> : null}
+                {message.facts && message.text ? (
+                  <span className="font-mono text-[10px] uppercase tracking-[0.14em] text-led-warn">
+                    模型解读（未校验）
+                  </span>
+                ) : null}
                 {message.text ? (
                   <div
                     className={cx(
@@ -96,6 +101,11 @@ export function ConversationPanel({ messages, pending, busy, onChoice }: Convers
                   >
                     {message.text}
                   </div>
+                ) : null}
+                {message.facts && message.text ? (
+                  <p className="max-w-[85%] text-[10px] leading-relaxed text-text-tertiary">
+                    模型解读未经语义校验，可能出错；请对照左栏“工具原始返回”自行核对。
+                  </p>
                 ) : null}
                 {message.meta ? (
                   <span

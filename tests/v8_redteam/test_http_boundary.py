@@ -13,16 +13,16 @@ import pytest
 from fastapi.testclient import TestClient
 
 from jagent.api import create_app
-from jagent.contracts import EventType, Plan, Step, Verify
+from jagent.contracts import EventType, Plan, Step
 from jagent.wiring import build_app
 
 _LEAK_MARKERS = (
     "Traceback",
     "site-packages",
-    "File \"",
+    'File "',
     "jagent/",
     "jagent\\",
-    ".py\", line",
+    '.py", line',
 )
 
 
@@ -50,7 +50,7 @@ def _gated_run(app):
                 id="write",
                 tool="fs.write",
                 args={"path": "x.txt", "content": "hi"},
-                verify=Verify("ok", needs=("ok",)),
+                verify=None,
                 gated=True,
             ),
         )
@@ -61,6 +61,7 @@ def _gated_run(app):
 # --------------------------------------------------------------------------- #
 # 请求体
 # --------------------------------------------------------------------------- #
+
 
 def test_empty_json_body_returns_friendly_400(api, tmp_path) -> None:
     client, _app = api
@@ -131,7 +132,7 @@ def test_waiting_run_shows_the_command_to_approve(api) -> None:
                 id="danger",
                 tool="shell.exec",
                 args={"cmd": "echo UNIQUE-MARKER-COMMAND"},
-                verify=Verify("exit_code == 0", needs=("exit_code",)),
+                verify=None,
                 gated=True,
             ),
         )
@@ -149,6 +150,7 @@ def test_waiting_run_shows_the_command_to_approve(api) -> None:
 # 404 / 409 / 重复决策
 # --------------------------------------------------------------------------- #
 
+
 def test_unknown_run_is_404(api, tmp_path) -> None:
     client, _app = api
 
@@ -161,9 +163,7 @@ def test_unknown_run_is_404(api, tmp_path) -> None:
 def test_unknown_run_decision_is_404(api, tmp_path) -> None:
     client, _app = api
 
-    response = client.post(
-        "/runs/run_does_not_exist/decision", json={"decision": "approve", "comment": ""}
-    )
+    response = client.post("/runs/run_does_not_exist/decision", json={"decision": "approve", "comment": ""})
 
     assert response.status_code == 404
     _assert_no_internal_leak(response.text, tmp_path)
@@ -196,7 +196,7 @@ def test_decision_on_a_run_without_pending_approval_is_409(api) -> None:
                 id="list",
                 tool="fs.list",
                 args={"path": "."},
-                verify=Verify("ok", needs=("ok",)),
+                verify=None,
             ),
         )
     )
@@ -234,9 +234,7 @@ def test_validation_errors_do_not_echo_the_body(api, tmp_path) -> None:
     client, _app = api
     secret = "SUPER-SECRET-MARKER"
 
-    response = client.post(
-        "/chat", content=secret.encode(), headers={"content-type": "application/json"}
-    )
+    response = client.post("/chat", content=secret.encode(), headers={"content-type": "application/json"})
 
     assert response.status_code in (400, 422)
     _assert_no_internal_leak(response.text, tmp_path)

@@ -13,7 +13,7 @@ from fastapi.testclient import TestClient
 
 from jagent.agent.planner import ScriptedPlanner
 from jagent.api import create_app
-from jagent.contracts import Budget, ClarifyDraft, Plan, Question, Step, Verify
+from jagent.contracts import Budget, ClarifyDraft, Plan, Question, Step
 from jagent.wiring import build_app
 from tests.support import DraftPlanner, FixedRouter
 
@@ -39,7 +39,7 @@ def _start_gated_run(client: TestClient):
                 id="write",
                 tool="fs.write",
                 args={"path": "x.txt", "content": "hi"},
-                verify=Verify("ok", needs=("ok",)),
+                verify=None,
                 gated=True,
             ),
         )
@@ -116,29 +116,31 @@ def test_chat_regression_asks_then_runs(tmp_path: Path) -> None:
     ws_tests = tmp_path / "ws" / "tests"
     ws_tests.mkdir(parents=True, exist_ok=True)
     (ws_tests / "test_ok.py").write_text("def test_ok():\n    assert True\n", encoding="utf-8")
-    plan = Plan(steps=(
-        Step(
-            id="find_tests",
-            tool="fs.list",
-            args={"path": "tests"},
-            verify=Verify("len(entries) > 0", needs=("entries",)),
-        ),
-        Step(
-            id="run_tests",
-            tool="shell.exec",
-            args={"cmd": "python -m pytest tests -q"},
-            depends_on=("find_tests",),
-            verify=Verify("exit_code == 0", needs=("exit_code",)),
-        ),
-    ))
-    clarify = ClarifyDraft(
-        questions=(Question(slot="target", text="跑哪个目录的测试？", options=("tests",)),)
+    plan = Plan(
+        steps=(
+            Step(
+                id="find_tests",
+                tool="fs.list",
+                args={"path": "tests"},
+                verify=None,
+            ),
+            Step(
+                id="run_tests",
+                tool="shell.exec",
+                args={"cmd": "python -m pytest tests -q"},
+                depends_on=("find_tests",),
+                verify=None,
+            ),
+        )
     )
+    clarify = ClarifyDraft(questions=(Question(slot="target", text="跑哪个目录的测试？", options=("tests",)),))
     app_obj = build_app(
         tmp_path,
-        options=BuildOptions(planner=DraftPlanner([clarify, plan]),
-        router=FixedRouter(),
-        budget=Budget(auto_approve_tools=("shell.exec",))),
+        options=BuildOptions(
+            planner=DraftPlanner([clarify, plan]),
+            router=FixedRouter(),
+            budget=Budget(auto_approve_tools=("shell.exec",)),
+        ),
     )
     api = create_app(root=tmp_path, app=app_obj)
     try:
@@ -164,11 +166,13 @@ def test_chat_regression_asks_then_runs(tmp_path: Path) -> None:
             assert answered["delivery"]["facts"].startswith("【事实】"), "/chat 必须把事实块也发给前端"
             assert set(answered["delivery"]) == {"facts", "interpretation", "fallback"}
             assert "interpretation" in answered["delivery"]
-            assert answered["result"]["summary"] == "2/2 步通过", "终态记录仍是模板事实"
+            assert answered["result"]["summary"] == ("执行完成：2/2 步；0 步有合同证据，2 步仅执行成功。"), (
+                "终态记录仍是模板事实"
+            )
             assert answered["result"]["verdict"] == "completed"
             assert answered["result"]["steps"] == [
-                {"id": "find_tests", "status": "passed"},
-                {"id": "run_tests", "status": "passed"},
+                {"id": "find_tests", "status": "passed", "verification": "execution_only", "postcondition": ""},
+                {"id": "run_tests", "status": "passed", "verification": "execution_only", "postcondition": ""},
             ]
     finally:
         app_obj.close()
@@ -256,7 +260,11 @@ def test_gated_run_can_be_approved_over_http(client: TestClient) -> None:
     after_body = after.json()
     assert after_body["status"] == "completed"
     assert after_body["needs_human"] is False
-    assert after_body["steps"] == [{"id": "write", "status": "passed"}]
+    assert after_body["steps"] == [
+        {"id": "write", "status": "passed", "verification": "execution_only", "postcondition": ""}
+    ]
+    assert after_body["verification"]["execution_only"] == 1
+    assert after_body["verification"]["contract"] == 0
     assert after_body["summary"]
 
 
@@ -296,7 +304,7 @@ def test_chat_waiting_human_uses_plain_message(tmp_path: Path) -> None:
                 id="write",
                 tool="fs.write",
                 args={"path": "x.txt", "content": "hi"},
-                verify=Verify("ok", needs=("ok",)),
+                verify=None,
                 gated=True,
             ),
         )

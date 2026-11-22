@@ -96,12 +96,7 @@ def test_corpus_aggregate_counts_rates():
         },
         tasks_hash="h",
     )
-    scores = {
-        task.task_id: score_task(
-            [attempt(task.task_id != "c")], task
-        )
-        for task in corpus.tasks
-    }
+    scores = {task.task_id: score_task([attempt(task.task_id != "c")], task) for task in corpus.tasks}
     block = corpus_aggregate(scores)
     assert block["tasks_total"] == 3
     assert block["tasks_passed"] == 2

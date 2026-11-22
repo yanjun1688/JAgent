@@ -28,18 +28,20 @@ from .conftest import start_run
 
 def _runner(harness) -> Runner:
     return Runner(
-        deps=RunnerDeps(writer=harness.writer,
-        executor=Executor(
-            ToolRegistry(),
-            ArtifactStore(harness.root / "artifacts"),
-            harness.writer,
-            workspace=harness.ws,
+        deps=RunnerDeps(
+            writer=harness.writer,
+            executor=Executor(
+                ToolRegistry(),
+                ArtifactStore(harness.root / "artifacts"),
+                harness.writer,
+                workspace=harness.ws,
+            ),
+            verifier=Verifier(),
+            repairer=HeuristicRepairer(),
+            reporter=Reporter(),
+            human=HumanCenter(harness.writer),
+            budget=Budget(),
         ),
-        verifier=Verifier(),
-        repairer=HeuristicRepairer(),
-        reporter=Reporter(),
-        human=HumanCenter(harness.writer),
-        budget=Budget()),
     )
 
 
@@ -56,21 +58,15 @@ def test_cancel_of_another_sessions_run_keeps_the_owner_session_id(tmp_path: Pat
         owner = app.create_session()
         owner_writer = Writer(app.store, app.world, owner)
         start_run(owner_writer, "r_foreign")
-        app.writer.emit(
-            EventType.RUN_SUSPENDED, {"at_step": "s1"}, run_id="r_foreign"
-        )
+        app.writer.emit(EventType.RUN_SUSPENDED, {"at_step": "s1"}, run_id="r_foreign")
         assert app.world.runs["r_foreign"].status == "waiting_human"
 
         app.session.cancel_run("r_foreign", reason="test")
 
         cancelled = [
-            event
-            for event in app.store.read()
-            if event.type is EventType.RUN_CANCELLED and event.run_id == "r_foreign"
+            event for event in app.store.read() if event.type is EventType.RUN_CANCELLED and event.run_id == "r_foreign"
         ]
-        assert cancelled and cancelled[-1].session_id == owner, (
-            "取消别人的 run，取消事件却盖上了默认会话的 session_id"
-        )
+        assert cancelled and cancelled[-1].session_id == owner, "取消别人的 run，取消事件却盖上了默认会话的 session_id"
     finally:
         app.close()
 
@@ -122,6 +118,4 @@ def test_run_completes_when_only_a_non_required_step_was_skipped(harness) -> Non
 
     outcome = _runner(harness)._finish("r_skip")
 
-    assert outcome.status == "completed", (
-        "非必需步骤已被合法跳过，run 却因 'unfinished:s_optional' 被判失败"
-    )
+    assert outcome.status == "completed", "非必需步骤已被合法跳过，run 却因 'unfinished:s_optional' 被判失败"

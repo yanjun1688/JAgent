@@ -17,7 +17,6 @@ from jagent.contracts import (
     Step,
     ToolResult,
     ToolSpec,
-    Verify,
     plan_to_dict,
 )
 from jagent.harness.artifacts import ArtifactStore
@@ -48,17 +47,21 @@ def _probe_runner(harness, *, ok: bool, error_code: str | None = None) -> Runner
     registry = ToolRegistry()
     registry.add(spec, run_step)
     return Runner(
-        deps=RunnerDeps(writer=harness.writer,
-        executor=Executor(
-            registry, ArtifactStore(harness.root / "artifacts"), harness.writer,
-            workspace=harness.ws,
+        deps=RunnerDeps(
+            writer=harness.writer,
+            executor=Executor(
+                registry,
+                ArtifactStore(harness.root / "artifacts"),
+                harness.writer,
+                workspace=harness.ws,
+            ),
+            verifier=Verifier(),
+            repairer=HeuristicRepairer(),
+            reporter=Reporter(),
+            human=HumanCenter(harness.writer),
+            budget=Budget(),
+            registry=registry,
         ),
-        verifier=Verifier(),
-        repairer=HeuristicRepairer(),
-        reporter=Reporter(),
-        human=HumanCenter(harness.writer),
-        budget=Budget(),
-        registry=registry),
     )
 
 
@@ -69,7 +72,7 @@ def _probe_runner(harness, *, ok: bool, error_code: str | None = None) -> Runner
 
 def test_drive_on_terminal_run_does_not_mutate_fail_reason(harness) -> None:
     runner = _probe_runner(harness, ok=False, error_code="not_found")
-    plan = Plan(steps=(Step(id="s1", tool="probe", verify=Verify("ok == True", needs=("ok",))),))
+    plan = Plan(steps=(Step(id="s1", tool="probe", verify=None),))
 
     first = runner.start_and_run(plan)
     assert first.status == "failed"
@@ -80,9 +83,7 @@ def test_drive_on_terminal_run_does_not_mutate_fail_reason(harness) -> None:
 
     live = harness.world.runs[run_id].fail_reason
     replayed_after = fold(harness.events()).runs[run_id].fail_reason
-    assert live == replayed_after == replayed_before, (
-        f"内存 fail_reason={live!r} 与重放 {replayed_after!r} 分叉"
-    )
+    assert live == replayed_after == replayed_before, f"内存 fail_reason={live!r} 与重放 {replayed_after!r} 分叉"
 
 
 # --------------------------------------------------------------------------- #
@@ -95,32 +96,44 @@ def test_invalidated_step_drops_its_old_evidence(harness) -> None:
     start_run(harness.writer, "r_stale", plan=plan)
     emit = harness.writer.emit
 
-    emit(EventType.STEP_STATE_CHANGED,
-         {"step_id": "s1", "from": "pending", "to": "running", "reason": "start"},
-         run_id="r_stale", step_id="s1")
-    emit(EventType.STEP_STARTED,
-         {"step_id": "s1", "attempt": 1, "idempotency_key": "k1"},
-         run_id="r_stale", step_id="s1")
-    emit(EventType.STEP_FINISHED,
-         {"step_id": "s1", "status": "ok", "artifact_refs": ("a1",)},
-         run_id="r_stale", step_id="s1")
-    emit(EventType.STEP_VERIFIED,
-         {"step_id": "s1", "result": "fail", "checks": ()},
-         run_id="r_stale", step_id="s1")
+    emit(
+        EventType.STEP_STATE_CHANGED,
+        {"step_id": "s1", "from": "pending", "to": "running", "reason": "start"},
+        run_id="r_stale",
+        step_id="s1",
+    )
+    emit(
+        EventType.STEP_STARTED, {"step_id": "s1", "attempt": 1, "idempotency_key": "k1"}, run_id="r_stale", step_id="s1"
+    )
+    emit(
+        EventType.STEP_FINISHED,
+        {"step_id": "s1", "status": "ok", "artifact_refs": ("a1",)},
+        run_id="r_stale",
+        step_id="s1",
+    )
+    emit(
+        EventType.STEP_VERIFIED,
+        {"step_id": "s1", "result": "fail", "checks": (), "verification": "execution_only"},
+        run_id="r_stale",
+        step_id="s1",
+    )
 
     stale = harness.world.runs["r_stale"].steps["s1"]
 
     assert stale.evidence_seqs, "前置条件：这一步本来有证据"
 
-    emit(EventType.PLAN_AMENDED,
-         {
-             "plan": plan_to_dict(plan),
-             "plan_hash": "amended",
-             "version": 2,
-             "reason": "assertion_repair",
-             "invalidated": ["s1"],
-         },
-         run_id="r_stale", step_id="s1")
+    emit(
+        EventType.PLAN_AMENDED,
+        {
+            "plan": plan_to_dict(plan),
+            "plan_hash": "amended",
+            "version": 2,
+            "reason": "assertion_repair",
+            "invalidated": ["s1"],
+        },
+        run_id="r_stale",
+        step_id="s1",
+    )
 
     assert stale.evidence_seqs == (), (
         f"步骤被作废后仍带着旧证据序号 {stale.evidence_seqs}，会进入 Result.steps 与 delivery.grounds"

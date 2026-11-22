@@ -14,7 +14,7 @@ from jagent.wiring import BuildOptions
 from pathlib import Path
 
 from jagent.agent.llm_planner import PlanDraftError
-from jagent.contracts import IntentType, Plan, Step, Verify
+from jagent.contracts import IntentType, Plan, Step
 from jagent.harness.plancheck import PlanIssue
 from jagent.wiring import build_app
 from tests.support import FixedRouter
@@ -27,7 +27,7 @@ def _one_step_plan() -> Plan:
                 id="read",
                 tool="fs.read",
                 args={"path": "doc.md"},
-                verify=Verify("len(content) > 0", needs=("content",)),
+                verify=None,
             ),
         )
     )
@@ -70,8 +70,7 @@ def test_outage_costs_exactly_one_planner_call_and_no_plan_rejected(tmp_path: Pa
     planner = OutagePlanner()
     app = build_app(
         tmp_path,
-        options=BuildOptions(planner=planner,
-        router=FixedRouter(IntentType.EXECUTE)),
+        options=BuildOptions(planner=planner, router=FixedRouter(IntentType.EXECUTE)),
     )
     try:
         out = app.session.handle_turn("读一下 doc.md")
@@ -94,8 +93,7 @@ def test_outage_is_the_flag_not_the_message(tmp_path: Path) -> None:
     planner = MessageOnlyPlanner()
     app = build_app(
         tmp_path,
-        options=BuildOptions(planner=planner,
-        router=FixedRouter(IntentType.EXECUTE)),
+        options=BuildOptions(planner=planner, router=FixedRouter(IntentType.EXECUTE)),
     )
     try:
         out = app.session.handle_turn("读一下 doc.md")
@@ -114,8 +112,7 @@ def test_first_round_issues_appear_in_the_next_planner_feedback(tmp_path: Path) 
     planner = MessageOnlyPlanner()
     app = build_app(
         tmp_path,
-        options=BuildOptions(planner=planner,
-        router=FixedRouter(IntentType.EXECUTE)),
+        options=BuildOptions(planner=planner, router=FixedRouter(IntentType.EXECUTE)),
     )
     try:
         app.session.handle_turn("读一下 doc.md")

@@ -36,9 +36,7 @@ class RecordingRouter:
 
 
 def _decision() -> IntentDecision:
-    return IntentDecision(
-        type=IntentType.ADVISE, confidence=0.9, missing_params=(), reason="recording"
-    )
+    return IntentDecision(type=IntentType.ADVISE, confidence=0.9, missing_params=(), reason="recording")
 
 
 def test_router_sees_real_conversation_history(tmp_path) -> None:
@@ -48,8 +46,9 @@ def test_router_sees_real_conversation_history(tmp_path) -> None:
     router = RecordingRouter(_decision())
     app = build_app(
         tmp_path,
-        options=BuildOptions(planner=DraftPlanner([ReplyDraft("好的，记住了你的偏好。"), ReplyDraft("这次先不记。")]),
-        router=router),
+        options=BuildOptions(
+            planner=DraftPlanner([ReplyDraft("好的，记住了你的偏好。"), ReplyDraft("这次先不记。")]), router=router
+        ),
     )
 
     app.session.handle_turn("我叫张三，做保守投资的。")

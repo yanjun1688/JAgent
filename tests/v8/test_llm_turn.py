@@ -37,6 +37,7 @@ def _execute_slots() -> dict[str, Slot]:
 # Router
 # --------------------------------------------------------------------------- #
 
+
 def test_router_reads_valid_json_execute() -> None:
     model = FakeModel('{"type": "execute", "confidence": 0.9, "reason": "有退出码可断言"}')
 
@@ -98,9 +99,7 @@ def test_router_url_sets_single_step_only_for_execute() -> None:
     execute = LLMRouter(FakeModel('{"type": "execute", "confidence": 0.8, "reason": "看状态码"}')).route(
         text=text, slots=_execute_slots(), turns=[]
     )
-    advise = LLMRouter(FakeModel('{"type": "advise", "confidence": 0.9}')).route(
-        text=text, slots={}, turns=[]
-    )
+    advise = LLMRouter(FakeModel('{"type": "advise", "confidence": 0.9}')).route(text=text, slots={}, turns=[])
 
     assert execute.single_step is True
     assert "single_step" in execute.reason

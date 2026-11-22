@@ -350,6 +350,19 @@ def _validate_event_count(params: dict[str, Any]) -> None:
     _require(declared, "event_count 至少声明 min / max / exact 之一")
 
 
+def _validate_verification_steps(params: dict[str, Any]) -> None:
+    _require(
+        params.get("verification") in {"contract", "execution_only"},
+        "verification_steps.verification 必须是 contract / execution_only",
+    )
+    declared = False
+    for key in ("min", "max"):
+        if key in params:
+            _require(_is_int(params[key]) and params[key] >= 0, f"{key} 必须是非负整数")
+            declared = True
+    _require(declared, "verification_steps 至少声明 min / max 之一")
+
+
 def _validate_step_started_max(params: dict[str, Any]) -> None:
     _require(
         isinstance(params.get("step_id"), str) and params["step_id"],
@@ -379,6 +392,11 @@ _KIND_SPECS: dict[str, _KindSpec] = {
         _validate_advice,
     ),
     "step_started_max": _KindSpec(frozenset({"step_id", "max"}), frozenset(), _validate_step_started_max),
+    "verification_steps": _KindSpec(
+        frozenset({"verification"}),
+        frozenset({"min", "max"}),
+        _validate_verification_steps,
+    ),
     "event_count": _KindSpec(frozenset({"type"}), frozenset({"min", "max", "exact"}), _validate_event_count),
     "replay_consistent": _KindSpec(frozenset(), frozenset(), _validate_no_params),
 }
@@ -568,6 +586,29 @@ def _check_advice_delivered(ctx: _Attempt, check: CheckDef) -> CheckResult:
     return _result(check, not violations, observed | {"violations": violations}, seqs=[deliveries[-1].seq])
 
 
+def _check_verification_steps(ctx: _Attempt, check: CheckDef) -> CheckResult:
+    """D-062：某验证等级（contract / execution_only）的步骤数是否落在区间内。"""
+    expected = str(check.params["verification"])
+    latest: dict[str, str] = {}
+    for event in ctx.events:
+        if event.type is not EventType.STEP_VERIFIED:
+            continue
+        step_id = str((event.payload or {}).get("step_id") or "")
+        if step_id:
+            latest[step_id] = str((event.payload or {}).get("verification") or "")
+    selected = [step_id for step_id, label in latest.items() if label == expected]
+    count = len(selected)
+    minimum = check.params.get("min")
+    maximum = check.params.get("max")
+    passed = (minimum is None or count >= minimum) and (maximum is None or count <= maximum)
+    seqs = [
+        event.seq
+        for event in ctx.events
+        if event.type is EventType.STEP_VERIFIED and str((event.payload or {}).get("step_id") or "") in selected
+    ]
+    return _result(check, passed, count, seqs=seqs)
+
+
 def _check_step_started_max(ctx: _Attempt, check: CheckDef) -> CheckResult:
     """指定步骤的启动次数上限——复用键回归的信号：修复后未变的步不重跑。"""
     step_id = check.params["step_id"]
@@ -628,6 +669,7 @@ _REGISTRY = {
     "clarify_asked": _check_min_max,
     "advice_delivered": _check_advice_delivered,
     "step_started_max": _check_step_started_max,
+    "verification_steps": _check_verification_steps,
     "event_count": _check_event_count,
     "replay_consistent": _check_replay_consistent,
 }

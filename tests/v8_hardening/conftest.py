@@ -80,9 +80,7 @@ class Bench:
             if len(calls) > 30:  # 恢复逻辑真死循环时让测试失败，而不是挂住
                 raise AssertionError(f"tool {name!r} called {len(calls)} times; recovery loops")
             if len(calls) <= fail_times:
-                return ToolResult(
-                    ok=False, error_code=error_code, error_message="injected failure"
-                )
+                return ToolResult(ok=False, error_code=error_code, error_message="injected failure")
             return ToolResult(ok=True, data=dict(payload))
 
         self.registry.add(
@@ -140,6 +138,7 @@ def shell_bench(tmp_path: Path):
 # Runner 工厂
 # --------------------------------------------------------------------------- #
 
+
 def make_runner(
     bench: Bench,
     *,
@@ -149,21 +148,24 @@ def make_runner(
     verifier: Any = None,
 ) -> Runner:
     return Runner(
-        deps=RunnerDeps(writer=bench.writer,
-        executor=bench.executor,
-        verifier=verifier or Verifier(),
-        repairer=repairer or NoopRepairer(),
-        reporter=Reporter(),
-        human=bench.human,
-        budget=budget or Budget(),
-        registry=bench.registry,
-        auto_approve=frozenset(auto_approve)),
+        deps=RunnerDeps(
+            writer=bench.writer,
+            executor=bench.executor,
+            verifier=verifier or Verifier(),
+            repairer=repairer or NoopRepairer(),
+            reporter=Reporter(),
+            human=bench.human,
+            budget=budget or Budget(),
+            registry=bench.registry,
+            auto_approve=frozenset(auto_approve),
+        ),
     )
 
 
 # --------------------------------------------------------------------------- #
 # 事件级辅助
 # --------------------------------------------------------------------------- #
+
 
 def start_run(bench: Bench, run_id: str, plan: Plan) -> None:
     """写 RUN_STARTED + PLAN_FROZEN，不驱动执行（崩溃态需要手工搭建）。

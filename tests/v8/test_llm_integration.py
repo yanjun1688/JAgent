@@ -30,10 +30,12 @@ POOL = {
 class DispatchModel:
     """按 prompt 里出现的 JSON 键分发，避免依赖中文提示词。"""
 
-    def __init__(self, *, router: str = "", planner: str = "", proposer: str = "",
-                 reporter: str = "已完成读取。"):
+    def __init__(self, *, router: str = "", planner: str = "", proposer: str = "", reporter: str = "已完成读取。"):
         self.replies = {
-            "router": router, "planner": planner, "proposer": proposer, "reporter": reporter,
+            "router": router,
+            "planner": planner,
+            "proposer": proposer,
+            "reporter": reporter,
         }
         self.calls: list[str] = []
 
@@ -70,7 +72,7 @@ ROUTER_EXECUTE = '{"type":"execute","confidence":0.92,"reason":"读文件"}'
 ROUTER_ADVISE = '{"type":"advise","confidence":0.9,"reason":"价值判断"}'
 PLANNER_READ = (
     '{"steps":[{"id":"read_doc","tool":"fs.read","args":{"path":"doc.md"},'
-    '"depends_on":[],"verify":{"expr":"len(content) > 0","needs":["content"]},'
+    '"depends_on":[],"verify":{"postcondition":"observation_present","params":{},"needs":["content"]},'
     '"on_fail":"repair","gated":false}]}'
 )
 
@@ -85,7 +87,8 @@ def root(tmp_path: Path) -> Path:
 def test_llm_planner_end_to_end_completes(root):
     model = DispatchModel(router=ROUTER_EXECUTE, planner=PLANNER_READ)
     app = build_app(
-        root, options=BuildOptions(model=model, budget=Budget(auto_approve_tools=("shell.exec",))),
+        root,
+        options=BuildOptions(model=model, budget=Budget(auto_approve_tools=("shell.exec",))),
     )
     out = run_turn(app, "读一下 doc.md")
     assert out.result is not None
@@ -100,7 +103,7 @@ def test_llm_planner_end_to_end_completes(root):
     # D-042 / I8：复述是投递文本，不再改写 Result.summary（终态记录只装模板事实）。
     assert out.text.startswith("【事实】"), "气泡 = 事实块 + 解读"
     assert out.text.endswith("已完成读取。")
-    assert out.result.summary == "1/1 步通过", "Result.summary 是模板事实"
+    assert out.result.summary == "执行完成：1/1 步；1 步有合同证据，0 步仅执行成功。", "Result.summary 是模板事实"
     app.close()
 
 
@@ -191,7 +194,8 @@ def test_llm_planner_clarify_mode_asks_model_questions(root):
         steps=PLANNER_READ,
     )
     app = build_app(
-        root, options=BuildOptions(model=model, budget=Budget(auto_approve_tools=("shell.exec",))),
+        root,
+        options=BuildOptions(model=model, budget=Budget(auto_approve_tools=("shell.exec",))),
     )
     out = app.session.handle_turn("帮我看下那个文件")
     assert out.status == "needs_input"
@@ -241,12 +245,12 @@ def test_llm_planner_reply_mode_is_delivered_verbatim(root):
 def test_bad_planner_output_gives_human_message_not_crash(root):
     model = DispatchModel(
         router=ROUTER_EXECUTE,
-        planner='{"steps":[]}',   # 空计划，必被拒
+        planner='{"steps":[]}',  # 空计划，必被拒
     )
     app = build_app(root, options=BuildOptions(model=model))
     out = run_turn(app, "读一下 doc.md")
     assert out.status == "answered"
-    assert out.result is None                    # 没建 run
+    assert out.result is None  # 没建 run
     assert "计划" in out.text or "换个说法" in out.text
     assert not [e for e in app.store.read() if e.type.value == "run.started"]
     app.close()
@@ -262,7 +266,7 @@ def test_no_model_asks_then_admits_it_cannot_decompose(root):
     out2 = app.session.handle_turn("读一下 doc.md", {PATH_SLOT: "要执行"})
     assert out2.status == "answered"
     assert out2.result is None
-    assert "拆" in out2.text            # 诚实承认这次拆不了，不给模板话术
+    assert "拆" in out2.text  # 诚实承认这次拆不了，不给模板话术
     assert not [e for e in app.store.read() if e.type.value == "run.started"]
     app.close()
 
@@ -273,7 +277,7 @@ def test_model_quota_failure_degrades_to_honest_message(root):
 
     class QuotaModel:
         def complete(self, *, system: str = "", prompt: str = "", temperature: float = 0.0):
-            raise ModelCallFailed('model endpoint returned an error (HTTP 403): insufficient_quota')
+            raise ModelCallFailed("model endpoint returned an error (HTTP 403): insufficient_quota")
 
     app = build_app(root, options=BuildOptions(model=QuotaModel()))
     out = app.session.handle_turn("读一下 doc.md")
@@ -296,7 +300,7 @@ def test_llm_planner_rejects_undeclared_observation(root):
         router=ROUTER_EXECUTE,
         planner=(
             '{"steps":[{"id":"x","tool":"fs.read","args":{"path":"doc.md"},'
-            '"verify":{"expr":"len(entries) > 0","needs":["entries"]}}]}'
+            '"verify":{"postcondition":"observation_present","params":{},"needs":["entries"]}}]}'
         ),
     )
     app = build_app(root, options=BuildOptions(model=model))

@@ -29,6 +29,7 @@ def store(tmp_path):
 # BUG2-06：读取校验 sha256
 # --------------------------------------------------------------------------- #
 
+
 def test_get_bytes_verifies_sha256_and_rejects_tampered_content(store) -> None:
     """Given 落盘一个产物、文件内容被原地篡改，When get_bytes，
     Then ArtifactIntegrityError——被替换的内容不能冒充原产物。"""
@@ -61,6 +62,7 @@ def test_text_and_json_read_paths_verify_too(store) -> None:
 # --------------------------------------------------------------------------- #
 # BUG2-05：并发同内容写不再共享 .tmp 固定名
 # --------------------------------------------------------------------------- #
+
 
 def test_concurrent_same_content_writes_all_succeed(store) -> None:
     """Given 多线程并发写同一内容（同 sha），When put_bytes，
@@ -100,9 +102,7 @@ def test_concurrent_different_content_writes_isolated(store) -> None:
         except Exception as exc:  # noqa: BLE001
             errors.append(exc)
 
-    threads = [
-        threading.Thread(target=worker, args=(i,)) for i in range(6)
-    ]
+    threads = [threading.Thread(target=worker, args=(i,)) for i in range(6)]
     for thread in threads:
         thread.start()
     for thread in threads:

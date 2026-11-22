@@ -25,7 +25,6 @@ from jagent.contracts import (
     Plan,
     ReplyDraft,
     Step,
-    Verify,
 )
 from jagent.wiring import build_app
 from tests.support import DraftPlanner, FixedRouter
@@ -38,7 +37,7 @@ def _write_plan() -> Plan:
                 id="write",
                 tool="fs.write",
                 args={"path": "done.txt", "content": "hi"},
-                verify=Verify("ok", needs=("ok",)),
+                verify=None,
             ),
         ),
     )
@@ -49,10 +48,10 @@ def test_two_sessions_have_isolated_histories_and_correct_stamps(tmp_path) -> No
     Then 事件按所属会话打戳、history/slots 互不可见——A 的名字不进 B 的历史。"""
     app = build_app(
         tmp_path,
-        options=BuildOptions(planner=DraftPlanner(
-            [ReplyDraft(text="好的。"), ReplyDraft(text="好的。"), ReplyDraft(text="好的。")]
+        options=BuildOptions(
+            planner=DraftPlanner([ReplyDraft(text="好的。"), ReplyDraft(text="好的。"), ReplyDraft(text="好的。")]),
+            router=FixedRouter(IntentType.EXECUTE),
         ),
-        router=FixedRouter(IntentType.EXECUTE)),
     )
     try:
         sid_a = app.create_session()
@@ -86,22 +85,24 @@ def test_runs_are_stamped_with_their_session(tmp_path) -> None:
     run 永远归属触发它的对话。"""
     app = build_app(
         tmp_path,
-        options=BuildOptions(planner=DraftPlanner(
-            [
-                Plan(
-                    steps=(
-                        Step(
-                            id="read",
-                            tool="fs.read",
-                            args={"path": "note.md"},
-                            verify=Verify("ok", needs=("ok",)),
+        options=BuildOptions(
+            planner=DraftPlanner(
+                [
+                    Plan(
+                        steps=(
+                            Step(
+                                id="read",
+                                tool="fs.read",
+                                args={"path": "note.md"},
+                                verify=None,
+                            ),
                         ),
-                    ),
-                )
-            ]
+                    )
+                ]
+            ),
+            router=FixedRouter(IntentType.EXECUTE),
+            budget=Budget(auto_approve_tools=("fs.read",)),
         ),
-        router=FixedRouter(IntentType.EXECUTE),
-        budget=Budget(auto_approve_tools=("fs.read",))),
     )
     (tmp_path / "ws" / "note.md").write_text("x\n", encoding="utf-8")
     sid_b = app.create_session()
@@ -165,13 +166,15 @@ def test_memory_pending_is_per_session(tmp_path) -> None:
     长期记忆文件 memory.md 是全局共享的，但**待确认队列**是每会话的。"""
     app = build_app(
         tmp_path,
-        options=BuildOptions(planner=DraftPlanner(
-            [
-                MemoryDraft(entries=(MemoryEntry(category="user", content="偏好保守"),)),
-                ReplyDraft(text="B 正常回答。"),
-            ]
+        options=BuildOptions(
+            planner=DraftPlanner(
+                [
+                    MemoryDraft(entries=(MemoryEntry(category="user", content="偏好保守"),)),
+                    ReplyDraft(text="B 正常回答。"),
+                ]
+            ),
+            router=FixedRouter(IntentType.EXECUTE),
         ),
-        router=FixedRouter(IntentType.EXECUTE)),
     )
     try:
         sid_a = app.create_session()
@@ -182,9 +185,7 @@ def test_memory_pending_is_per_session(tmp_path) -> None:
         out_b = app.session_for(sid_b).handle_turn("确认")
 
         assert app.session_for(sid_a).state.pending_memory, "A 的待确认不该被 B 消费"
-        resolved = [
-            e.payload for e in app.store.read() if e.type.value == "memory.resolved"
-        ]
+        resolved = [e.payload for e in app.store.read() if e.type.value == "memory.resolved"]
         assert resolved == [], "B 的「确认」没有可确认的 pending，不落 resolved"
         assert "已记下" not in out_b.text
     finally:

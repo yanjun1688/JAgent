@@ -33,8 +33,8 @@ def test_repaired_run_replays_twice_with_zero_model_calls(tmp_path, monkeypatch)
             Step(
                 id="s1",
                 tool="probe",
-                args={"value": 1},
-                verify=Verify("value == 2", needs=("value",)),
+                args={"value": 1, "expected": 2},
+                verify=Verify("schema_valid"),
             ),
         ),
         then="advice",
@@ -45,17 +45,15 @@ def test_repaired_run_replays_twice_with_zero_model_calls(tmp_path, monkeypatch)
             Step(
                 id="s1",
                 tool="probe",
-                args={"value": 2},
-                verify=Verify("value == 2", needs=("value",)),
+                args={"value": 2, "expected": 2},
+                verify=Verify("schema_valid"),
             ),
         ),
         then="advice",
         evidence_requires=(EvidenceReq(step_id="s1", field="value"),),
     )
     model = ScriptedModel([plan_to_dict(fixed)])
-    app, calls = build_probe_app(
-        tmp_path / "app", repairer=LLMRepairer(model), budget=Budget(max_repairs=2)
-    )
+    app, calls = build_probe_app(tmp_path / "app", repairer=LLMRepairer(model), budget=Budget(max_repairs=2))
     try:
         outcome = app.runner.start_and_run(failing)
         assert outcome.status == "completed", outcome.reason
@@ -119,8 +117,6 @@ def test_repaired_run_replays_twice_with_zero_model_calls(tmp_path, monkeypatch)
         assert amended[0].payload["plan"] == plan_to_dict(live.plan)
         assert amended[0].payload["invalidated"] == ["s1"]
         assert amended[0].payload["plan"]["then"] == "advice"
-        assert amended[0].payload["plan"]["evidence_requires"] == [
-            {"step_id": "s1", "field": "value"}
-        ]
+        assert amended[0].payload["plan"]["evidence_requires"] == [{"step_id": "s1", "field": "value"}]
     finally:
         app.close()

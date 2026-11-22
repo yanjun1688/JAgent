@@ -19,7 +19,13 @@ import pathlib
 import re
 
 
-from jagent.contracts import REQUIRED_FIELDS, EventType
+from jagent.contracts import (
+    POSTCONDITION_PARAMS,
+    REQUIRED_FIELDS,
+    EventType,
+    Verify,
+)
+from jagent.harness.registry import build_default_registry
 
 JAGENT = pathlib.Path(__file__).resolve().parents[2] / "jagent"
 
@@ -101,9 +107,9 @@ def _emit_sites(et: EventType) -> list[str]:
 # 1. 组件齐全
 # --------------------------------------------------------------------------- #
 
+
 def test_seventeen_components_each_have_a_home() -> None:
-    missing = [f"{name} -> jagent/{rel}" for name, rel in COMPONENTS.items()
-               if not (JAGENT / rel).is_file()]
+    missing = [f"{name} -> jagent/{rel}" for name, rel in COMPONENTS.items() if not (JAGENT / rel).is_file()]
     assert not missing, f"规格里的组件没有实现文件：{missing}"
     assert len(COMPONENTS) == 16, "15 个框 + Session = 16，不多不少"
 
@@ -111,6 +117,7 @@ def test_seventeen_components_each_have_a_home() -> None:
 # --------------------------------------------------------------------------- #
 # 2. 分层边界
 # --------------------------------------------------------------------------- #
+
 
 def test_harness_never_imports_agent_or_a_model_client() -> None:
     """`harness/` 是确定性内核：不认模型、不认 agent、不直连网络（§0 分层）。
@@ -138,14 +145,16 @@ def test_harness_never_imports_agent_or_a_model_client() -> None:
 
 def test_agent_layer_never_writes_events() -> None:
     """`agent/` 只产出判定与文本，落盘由 Session/Writer 负责（§3.2「谁写」列）。"""
-    offenders = [p.name for p, t in _sources().items()
-                 if p.parent.name == "agent" and ("EventType" in t or "writer.emit" in t)]
+    offenders = [
+        p.name for p, t in _sources().items() if p.parent.name == "agent" and ("EventType" in t or "writer.emit" in t)
+    ]
     assert not offenders, f"agent 层直接写事件：{offenders}"
 
 
 # --------------------------------------------------------------------------- #
 # 3. 事件词表
 # --------------------------------------------------------------------------- #
+
 
 def test_every_spec_event_exists_in_contracts() -> None:
     implementation = {event.value for event in EventType}
@@ -168,6 +177,43 @@ def test_removed_delivery_machinery_is_gone() -> None:
     assert "gate.checked" not in {event.value for event in EventType}
     for rel in ("gate", "grounding.py", "slot_render.py"):
         assert not (JAGENT / rel).exists(), f"jagent/{rel} 已退役，别再复活"
+
+
+def test_d062_verify_has_no_expression_surface() -> None:
+    """D-062：Verify 只有 postcondition/params/needs；expr 已彻底删除。"""
+    from dataclasses import fields
+
+    assert {item.name for item in fields(Verify)} == {"postcondition", "params", "needs"}
+
+
+def test_d062_builtin_tool_contracts_are_data_with_provenance() -> None:
+    """每个内置工具：观测都有来源声明；后置条件 id 都在 v1 库里且实现数据齐全。"""
+    registry = build_default_registry(pathlib.Path("."))
+    offenders: list[str] = []
+    for spec in registry.specs():
+        missing = set(spec.observations) - set(spec.observation_provenance)
+        if missing:
+            offenders.append(f"{spec.name}: observations without provenance {sorted(missing)}")
+        for item in spec.postconditions:
+            if item.id not in POSTCONDITION_PARAMS:
+                offenders.append(f"{spec.name}: unknown postcondition {item.id!r}")
+            if item.id == "read_back_matches" and spec.read_back is None:
+                offenders.append(f"{spec.name}: read_back_matches without ReadBackSpec")
+            if item.id == "schema_valid" and not isinstance(spec.observations_schema, dict):
+                offenders.append(f"{spec.name}: schema_valid without observations_schema")
+    assert not offenders, offenders
+
+
+def test_d062_step_verified_carries_the_verification_kind() -> None:
+    assert "verification" in REQUIRED_FIELDS[EventType.STEP_VERIFIED]
+
+
+def test_d062_executor_has_no_per_tool_verification_hooks() -> None:
+    """读回只按 ReadBackKind 实现；executor 不得出现工具名分派表。"""
+    text = (JAGENT / "harness" / "executor.py").read_text(encoding="utf-8")
+    assert "_COMPLETION_CHECKS" not in text
+    for tool in ("fs.write", "fs.delete", "shell.exec"):
+        assert tool not in text, f"executor 里残留 per-tool 分支：{tool}"
 
 
 def test_no_unwired_extension_ports_inside_harness() -> None:
@@ -224,29 +270,27 @@ LOCAL_ONLY_TOP_DIRS: frozenset[str] = frozenset({"docs", "scripts", "data"})
 LOCAL_ONLY_REFERENCE_ALLOWLIST: frozenset[tuple[str, str]] = frozenset(
     {
         (".pre-commit-config.yaml", "scripts"),  # 项目 AST 守卫：本地工具脚本（gitignored）
-        ("AGENTS.md", "docs"),      # 语义权威指针：规格本地维护（D-034）
-        ("AGENTS.md", "scripts"),   # 门禁与仓库地图：本地脚本（CI 不含）
-        ("AGENTS.md", "data"),      # 仓库地图：运行时数据
+        ("AGENTS.md", "docs"),  # 语义权威指针：规格本地维护（D-034）
+        ("AGENTS.md", "scripts"),  # 门禁与仓库地图：本地脚本（CI 不含）
+        ("AGENTS.md", "data"),  # 仓库地图：运行时数据
         ("tests/README.md", "scripts"),  # 夹具说明提及（历史）
-        ("jagent/config/eval/tasks.toml", "docs"),      # 语料头注释：规格溯源标注
-        ("jagent/config/eval/tasks.toml", "scripts"),   # 语料头注释：runner 溯源标注
-        ("jagent/config/protect.toml", ".env"),         # 高危清单引用的保护目标名（D-054）——清单里写明保护 .env 才是登记本身
-        ("ui/README.md", "ui/dist"),                    # 构建说明：产物目录
-        ("README.md", ".env"),                          # 运行时产物说明：用户自建（非仓库路径）
-        ("README.md", "data"),                          # 运行时产物说明：JAGENT_DATA_DIR 默认值（自动生成）
-        ("CONTRIBUTING.md", "docs"),                    # 本地私有内容说明（规格/台账）
-        ("CONTRIBUTING.md", ".env"),                    # 环境配置指引（用户自建）
-        ("CONTRIBUTING.md", "data"),                    # 并行协议：每会话独立数据根
-        ("CONTRIBUTING.md", "scripts"),                 # 本地私有工具指引（ci_check/hygiene，D-034）
-        ("CONTRIBUTING.md", "ui/dist"),                 # 前端构建说明
-        ("deploy/README.md", ".env"),                   # 部署配置指引（--env-file / EnvironmentFile）
-        ("deploy/README.md", "ui/dist"),                # 面板构建产物挂载说明
+        ("jagent/config/eval/tasks.toml", "docs"),  # 语料头注释：规格溯源标注
+        ("jagent/config/eval/tasks.toml", "scripts"),  # 语料头注释：runner 溯源标注
+        ("jagent/config/protect.toml", ".env"),  # 高危清单引用的保护目标名（D-054）——清单里写明保护 .env 才是登记本身
+        ("ui/README.md", "ui/dist"),  # 构建说明：产物目录
+        ("README.md", ".env"),  # 运行时产物说明：用户自建（非仓库路径）
+        ("README.md", "data"),  # 运行时产物说明：JAGENT_DATA_DIR 默认值（自动生成）
+        ("CONTRIBUTING.md", "docs"),  # 本地私有内容说明（规格/台账）
+        ("CONTRIBUTING.md", ".env"),  # 环境配置指引（用户自建）
+        ("CONTRIBUTING.md", "data"),  # 并行协议：每会话独立数据根
+        ("CONTRIBUTING.md", "scripts"),  # 本地私有工具指引（ci_check/hygiene，D-034）
+        ("CONTRIBUTING.md", "ui/dist"),  # 前端构建说明
+        ("deploy/README.md", ".env"),  # 部署配置指引（--env-file / EnvironmentFile）
+        ("deploy/README.md", "ui/dist"),  # 面板构建产物挂载说明
     }
 )
 
-_REF_RE = re.compile(
-    r"(?<![\w./-])((?:docs|scripts|data)/[\w\-./]+|\.env\b|ui/dist)"
-)
+_REF_RE = re.compile(r"(?<![\w./-])((?:docs|scripts|data)/[\w\-./]+|\.env\b|ui/dist)")
 _SCAN_SUFFIXES = (".md", ".yml", ".yaml", ".toml")
 
 
@@ -254,14 +298,8 @@ def _committed_files() -> list[str]:
     """公开树的文件清单（git ls-files）：本地私有文件天然不在扫描面。"""
     import subprocess
 
-    completed = subprocess.run(
-        ["git", "ls-files"], cwd=REPO_ROOT, capture_output=True, text=True, check=True
-    )
-    return [
-        line
-        for line in completed.stdout.splitlines()
-        if line.endswith(_SCAN_SUFFIXES)
-    ]
+    completed = subprocess.run(["git", "ls-files"], cwd=REPO_ROOT, capture_output=True, text=True, check=True)
+    return [line for line in completed.stdout.splitlines() if line.endswith(_SCAN_SUFFIXES)]
 
 
 def _committed_env_references() -> dict[str, set[str]]:

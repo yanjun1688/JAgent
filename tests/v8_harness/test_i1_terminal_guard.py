@@ -17,7 +17,7 @@ import copy
 
 import pytest
 
-from jagent.contracts import EventDraft, EventType, Plan, Step, Verify, plan_to_dict, result_from_dict
+from jagent.contracts import EventDraft, EventType, Plan, Step, plan_to_dict, result_from_dict
 from jagent.harness.fold import fold
 from jagent.harness.statemachine import IllegalTransitionError
 from jagent.harness.store import EventStore
@@ -42,10 +42,11 @@ _PREFIX_TYPES = [
 # 复现序列（复刻 docs/v8-wave2-bug2-01-repro.md §2.1 的 seq 1–10）
 # --------------------------------------------------------------------------- #
 
+
 def _seed_prefix(harness: Harness) -> tuple[Plan, dict]:
     """写到 `report.rendered` 为止（seq 1–9），返回 plan 与 result 快照。"""
     writer = harness.writer
-    plan = Plan(steps=(Step(id=STEP_ID, tool="probe", verify=Verify("value == 'v1'")),))
+    plan = Plan(steps=(Step(id=STEP_ID, tool="probe", verify=None),))
     result = {"verdict": "completed"}
 
     writer.emit(
@@ -87,13 +88,15 @@ def _seed_prefix(harness: Harness) -> tuple[Plan, dict]:
         {
             "step_id": STEP_ID,
             "result": "pass",
-            "checks": [{"expr": "value == 'v1'", "passed": True}],
+            "checks": [{"postcondition": "observation_present", "passed": True, "detail": "value present"}],
             "reason": "",
+            "verification": "contract",
+            "postcondition": "observation_present",
         },
         run_id=RUN_ID,
         step_id=STEP_ID,
     )
-    writer.step_to(RUN_ID, STEP_ID, "passed", "assertions_passed")
+    writer.step_to(RUN_ID, STEP_ID, "passed", "verification_passed")
     writer.budget(RUN_ID, "steps")
     writer.emit(EventType.REPORT_RENDERED, {"result": result}, run_id=RUN_ID)
     return plan, result
@@ -104,9 +107,7 @@ def _seed_terminal(harness: Harness, *, outcome: str = "completed") -> None:
     if outcome == "completed":
         harness.writer.emit(EventType.RUN_COMPLETED, {"result": result}, run_id=RUN_ID)
     elif outcome == "failed":
-        harness.writer.emit(
-            EventType.RUN_FAILED, {"reason": "seed_failed", "result": result}, run_id=RUN_ID
-        )
+        harness.writer.emit(EventType.RUN_FAILED, {"reason": "seed_failed", "result": result}, run_id=RUN_ID)
     else:  # pragma: no cover - 参数保护
         raise ValueError(outcome)
 
@@ -138,6 +139,7 @@ def _rejected(harness: Harness) -> list:
 # --------------------------------------------------------------------------- #
 # 1. 复现的 11 步：completed 之后 step.finished 被拒绝，投影与产物引用不变
 # --------------------------------------------------------------------------- #
+
 
 def test_step_finished_after_completed_is_rejected_and_keeps_artifact_refs(harness) -> None:
     _seed_terminal(harness)
@@ -184,6 +186,7 @@ def test_step_finished_after_completed_is_rejected_and_keeps_artifact_refs(harne
 # 2. completed 之后 plan.amended 被拒绝：passed 不能变回 pending
 # --------------------------------------------------------------------------- #
 
+
 def test_plan_amended_after_completed_cannot_reopen_a_passed_step(harness) -> None:
     _seed_terminal(harness)
     before = _snapshot(harness)
@@ -207,12 +210,22 @@ def test_plan_amended_after_completed_cannot_reopen_a_passed_step(harness) -> No
 # 3. 守卫是通用的：step.verified / artifact.written / run.failed 都过同一入口
 # --------------------------------------------------------------------------- #
 
+
 def test_guard_covers_every_event_type_carrying_the_terminal_run_id(harness) -> None:
     _seed_terminal(harness)
     before = _snapshot(harness)
 
     late_events = [
-        (EventType.STEP_VERIFIED, {"step_id": STEP_ID, "result": "fail", "checks": [], "reason": "late"}),
+        (
+            EventType.STEP_VERIFIED,
+            {
+                "step_id": STEP_ID,
+                "result": "fail",
+                "checks": [],
+                "reason": "late",
+                "verification": "execution_only",
+            },
+        ),
         (EventType.ARTIFACT_WRITTEN, {"artifact_id": "b" * 64, "sha256": "b" * 64, "bytes": 1, "mime": "text/plain"}),
         (EventType.RUN_FAILED, {"reason": "forged"}),
     ]
@@ -233,6 +246,7 @@ def test_guard_covers_every_event_type_carrying_the_terminal_run_id(harness) -> 
 # --------------------------------------------------------------------------- #
 # 4. failed 也是终态（不只 completed）
 # --------------------------------------------------------------------------- #
+
 
 def test_failed_run_is_terminal_too(harness) -> None:
     _seed_terminal(harness, outcome="failed")
@@ -256,6 +270,7 @@ def test_failed_run_is_terminal_too(harness) -> None:
 # 5. 不误伤：report.rendered 在 run.completed 之前仍必须落盘
 # --------------------------------------------------------------------------- #
 
+
 def test_report_rendered_before_run_completed_is_still_accepted(harness) -> None:
     _plan, result = _seed_prefix(harness)
 
@@ -273,6 +288,7 @@ def test_report_rendered_before_run_completed_is_still_accepted(harness) -> None
 # --------------------------------------------------------------------------- #
 # 6. 拒绝事件本身可重放、不递归；run_to 的拒绝照旧只有一条
 # --------------------------------------------------------------------------- #
+
 
 def test_transition_rejected_is_allowed_on_a_terminal_run_and_does_not_recurse(harness) -> None:
     _seed_terminal(harness)
@@ -307,6 +323,7 @@ def test_run_to_on_a_terminal_run_records_one_rejection_then_raises(harness) -> 
 # 7. 没有 run_id 的事件不受影响
 # --------------------------------------------------------------------------- #
 
+
 def test_events_without_run_id_are_unaffected(harness) -> None:
     _seed_terminal(harness)
     before_count = len(harness.events())
@@ -323,8 +340,9 @@ def test_events_without_run_id_are_unaffected(harness) -> None:
 # 8. 同一批里 [run.completed, step.finished]：第二条按落完后的终态判断
 # --------------------------------------------------------------------------- #
 
+
 def test_same_batch_terminal_then_step_event_is_rejected(harness) -> None:
-    plan = Plan(steps=(Step(id=STEP_ID, tool="probe", verify=Verify("value == 'v1'")),))
+    plan = Plan(steps=(Step(id=STEP_ID, tool="probe", verify=None),))
     harness.writer.emit(
         EventType.RUN_STARTED,
         {"run_id": RUN_ID, "kind": "execute", "env": {"git_commit": "test", "config_hash": "test"}},
@@ -361,6 +379,7 @@ def test_same_batch_terminal_then_step_event_is_rejected(harness) -> None:
 # --------------------------------------------------------------------------- #
 # 9. 重放两次一致；run.transition_rejected 可重放（不记 unknown event type）
 # --------------------------------------------------------------------------- #
+
 
 def test_replay_twice_is_identical_and_transition_rejected_is_known(harness) -> None:
     _seed_terminal(harness)
@@ -401,13 +420,14 @@ def test_replay_twice_is_identical_and_transition_rejected_is_known(harness) -> 
 # 10. fold 双保险：重放“旧 writer 写下的”被污染历史日志，也必须保持未被改写
 # --------------------------------------------------------------------------- #
 
+
 def test_replay_ignores_late_events_in_a_historical_log(harness) -> None:
     _seed_terminal(harness)
     clean_events = harness.store.read()
 
     # 旧 writer 没有这条守卫：迟到事件会被直接 append。用 store 绕过新 writer
     # 造一份“历史日志”，验证 fold 自己也不接受终态后的改写。
-    plan = Plan(steps=(Step(id=STEP_ID, tool="probe", verify=Verify("value == 'v1'")),))
+    plan = Plan(steps=(Step(id=STEP_ID, tool="probe", verify=None),))
     harness.store.append(
         [
             EventDraft(

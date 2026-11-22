@@ -12,14 +12,14 @@ import copy
 
 import pytest
 
-from jagent.contracts import EventType, Plan, Step, Verify, plan_to_dict
+from jagent.contracts import EventType, Plan, Step, plan_to_dict
 
 from .conftest import RUN_ID, STEP_ID, Harness
 
 
 @pytest.fixture()
 def running(harness: Harness):
-    plan = Plan(steps=(Step(id=STEP_ID, tool="probe", verify=Verify("True", needs=())),))
+    plan = Plan(steps=(Step(id=STEP_ID, tool="probe", verify=None),))
     harness.writer.emit(
         EventType.RUN_STARTED,
         {"run_id": RUN_ID, "kind": "execute", "env": {"git_commit": "t", "config_hash": "t"}},
@@ -90,9 +90,7 @@ def test_run_started_on_planning_run_is_rejected_as_duplicate(harness: Harness) 
 def test_legal_transitions_still_pass_the_guard(harness: Harness, running) -> None:
     """Given running 的 run，When 发合法的 run 状态事件（run.cancelled），
     Then 照常接受——守卫只拦非法，不误伤合法路径。"""
-    recorded = harness.writer.emit(
-        EventType.RUN_CANCELLED, {"reason": "legal"}, run_id=RUN_ID
-    )
+    recorded = harness.writer.emit(EventType.RUN_CANCELLED, {"reason": "legal"}, run_id=RUN_ID)
     assert recorded.type is EventType.RUN_CANCELLED
     assert harness.world.runs[RUN_ID].status == "cancelled"
     assert harness.of_type(EventType.RUN_TRANSITION_REJECTED) == []

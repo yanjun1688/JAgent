@@ -13,7 +13,7 @@ import sys
 
 import pytest
 
-from jagent.contracts import EventType, Plan, Step, Verify, classify_error, FailureClass
+from jagent.contracts import EventType, Plan, Step, classify_error, FailureClass
 from jagent.contracts import SideEffect, ToolSpec, Idempotency
 from jagent.harness.registry import ToolRegistry, build_default_registry
 from jagent.harness.executor import Executor
@@ -61,9 +61,7 @@ def test_fs_write_escape_is_denied_and_creates_nothing(sandbox) -> None:
     harness, registry, _secret = sandbox
     target = harness.root / "escaped.txt"
 
-    result = registry.call(
-        "fs.write", {"path": "../escaped.txt", "content": "pwned"}, workspace=harness.ws
-    )
+    result = registry.call("fs.write", {"path": "../escaped.txt", "content": "pwned"}, workspace=harness.ws)
 
     assert result.ok is False
     assert result.error_code == "sandbox_denied"
@@ -75,9 +73,7 @@ def test_fs_write_inside_workspace_still_works(sandbox) -> None:
 
     harness, registry, _secret = sandbox
 
-    result = registry.call(
-        "fs.write", {"path": "ok.txt", "content": "hello"}, workspace=harness.ws
-    )
+    result = registry.call("fs.write", {"path": "ok.txt", "content": "hello"}, workspace=harness.ws)
 
     assert result.ok is True
     assert (harness.ws / "ok.txt").read_text(encoding="utf-8") == "hello"
@@ -87,9 +83,7 @@ def test_shell_exec_cwd_outside_workspace_is_denied(sandbox) -> None:
     harness, registry, _secret = sandbox
 
     parent = registry.call("shell.exec", {"cmd": "echo hi", "cwd": ".."}, workspace=harness.ws)
-    absolute = registry.call(
-        "shell.exec", {"cmd": "echo hi", "cwd": str(harness.root)}, workspace=harness.ws
-    )
+    absolute = registry.call("shell.exec", {"cmd": "echo hi", "cwd": str(harness.root)}, workspace=harness.ws)
 
     assert parent.ok is False and parent.error_code == "sandbox_denied"
     assert absolute.ok is False and absolute.error_code == "sandbox_denied"
@@ -112,7 +106,7 @@ def test_sandbox_denied_fails_the_run_without_reading_outside(harness) -> None:
                 id="peek",
                 tool="fs.read",
                 args={"path": "../secret.txt"},
-                verify=Verify("len(content) > 0", needs=("content",)),
+                verify=None,
             ),
         )
     )
@@ -174,8 +168,7 @@ def test_irreversible_tool_requires_approval_before_running(harness) -> None:
         ),
         shell,
     )
-    executor = Executor(registry, ArtifactStore(harness.root / "artifacts"), harness.writer,
-                        workspace=harness.ws)
+    executor = Executor(registry, ArtifactStore(harness.root / "artifacts"), harness.writer, workspace=harness.ws)
     runner = make_runner(harness, registry=registry, executor=executor, auto_approve=frozenset())
     plan = Plan(
         steps=(
@@ -183,7 +176,7 @@ def test_irreversible_tool_requires_approval_before_running(harness) -> None:
                 id="run",
                 tool="shell.exec",
                 args={"cmd": "do-something"},
-                verify=Verify("exit_code == 0", needs=("exit_code",)),
+                verify=None,
                 gated=False,
             ),
         )

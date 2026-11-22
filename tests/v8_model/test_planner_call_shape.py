@@ -76,7 +76,6 @@ def _plan_json(tool: str) -> str:
                     "tool": tool,
                     "args": {"q": "x"},
                     "depends_on": [],
-                    "verify": {"expr": "ok == true", "needs": ["ok"]},
                 }
             ],
         },

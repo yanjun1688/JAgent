@@ -47,7 +47,8 @@ def _illegal_transition_events(harness):
     harness.writer.emit(
         EventType.STEP_STATE_CHANGED,
         {"step_id": "s1", "from": "pending", "to": "passed", "reason": "forged", "illegal": True},
-        run_id="r_illegal", step_id="s1",
+        run_id="r_illegal",
+        step_id="s1",
     )
     return harness.events()
 
@@ -55,9 +56,7 @@ def _illegal_transition_events(harness):
 def test_audit_ignores_illegal_step_transitions(harness) -> None:
     view = run_verification(_illegal_transition_events(harness), "r_illegal")
 
-    assert view["steps"][0]["status"] != "passed", (
-        "一条 illegal=True 的 pending→passed 被审计当成真实终态"
-    )
+    assert view["steps"][0]["status"] != "passed", "一条 illegal=True 的 pending→passed 被审计当成真实终态"
 
 
 def test_run_metrics_ignore_illegal_step_transitions(harness) -> None:
@@ -77,16 +76,16 @@ def test_audit_flags_skipped_step_in_a_completed_run(harness) -> None:
     harness.writer.emit(
         EventType.STEP_STATE_CHANGED,
         {"step_id": "s1", "from": "pending", "to": "skipped", "reason": "rejected_by_human"},
-        run_id="r_skip", step_id="s1",
+        run_id="r_skip",
+        step_id="s1",
     )
     harness.writer.emit(
         EventType.STEP_VERIFIED,
-        {"step_id": "s1", "result": "pass", "checks": ()},
-        run_id="r_skip", step_id="s1",
+        {"step_id": "s1", "result": "pass", "checks": (), "verification": "execution_only"},
+        run_id="r_skip",
+        step_id="s1",
     )
-    harness.writer.emit(
-        EventType.RUN_COMPLETED, {"result": {"summary": "ok"}}, run_id="r_skip"
-    )
+    harness.writer.emit(EventType.RUN_COMPLETED, {"result": {"summary": "ok"}}, run_id="r_skip")
 
     view = run_verification(harness.events(), "r_skip")
 
@@ -105,7 +104,9 @@ def test_audit_model_calls_are_scoped_to_the_run(harness) -> None:
     foreign = raw_event(
         event_type=EventType.MODEL_CALLED,
         payload={
-            "purpose": "planner", "tokens_in": 10, "tokens_out": 5,
+            "purpose": "planner",
+            "tokens_in": 10,
+            "tokens_out": 5,
             "duration_ms": 1,
         },
         run_id="r_other",
@@ -130,9 +131,7 @@ def test_the_duplicate_classifier_module_is_wired() -> None:
         tree = ast.parse(path.read_text(encoding="utf-8-sig", errors="replace"))
         for node in ast.walk(tree):
             is_from = isinstance(node, ast.ImportFrom) and node.module and node.module.endswith("classify")
-            is_import = isinstance(node, ast.Import) and any(
-                alias.name.endswith("classify") for alias in node.names
-            )
+            is_import = isinstance(node, ast.Import) and any(alias.name.endswith("classify") for alias in node.names)
             if is_from or is_import:
                 importers.append(path.relative_to(root).as_posix())
 
@@ -203,10 +202,16 @@ def test_empty_observations_are_reported_as_missing(value) -> None:
     plan = Plan(steps=(Step(id="s1", tool="probe"),), evidence_requires=(requirement,))
     bundle = EvidenceBundle(
         run_id="r",
-        items=(EvidenceItem(
-            step_id="s1", seq=1, status="ok",
-            observations={"x": value}, truncated=(), artifact_ids=(),
-        ),),
+        items=(
+            EvidenceItem(
+                step_id="s1",
+                seq=1,
+                status="ok",
+                observations={"x": value},
+                truncated=(),
+                artifact_ids=(),
+            ),
+        ),
     )
 
     assert missing(plan, bundle) == (requirement,), f"观测值 {value!r} 不是非空证据"
@@ -219,15 +224,18 @@ def test_empty_observations_are_reported_as_missing(value) -> None:
 
 def test_run_metrics_excludes_the_human_wait_interval() -> None:
     events = [
-        raw_event(event_type=EventType.RUN_STARTED,
-                  payload={"run_id": "r", "kind": "execute", "env": {}},
-                  run_id="r", seq=1, at=0.0),
-        raw_event(event_type=EventType.RUN_SUSPENDED,
-                  payload={"at_step": "s1"}, run_id="r", seq=2, at=10.0),
-        raw_event(event_type=EventType.RUN_RESUMED,
-                  payload={"from_seq": 1}, run_id="r", seq=3, at=20.0),
-        raw_event(event_type=EventType.RUN_COMPLETED,
-                  payload={"result": {"summary": "ok"}}, run_id="r", seq=4, at=30.0),
+        raw_event(
+            event_type=EventType.RUN_STARTED,
+            payload={"run_id": "r", "kind": "execute", "env": {}},
+            run_id="r",
+            seq=1,
+            at=0.0,
+        ),
+        raw_event(event_type=EventType.RUN_SUSPENDED, payload={"at_step": "s1"}, run_id="r", seq=2, at=10.0),
+        raw_event(event_type=EventType.RUN_RESUMED, payload={"from_seq": 1}, run_id="r", seq=3, at=20.0),
+        raw_event(
+            event_type=EventType.RUN_COMPLETED, payload={"result": {"summary": "ok"}}, run_id="r", seq=4, at=30.0
+        ),
     ]
 
     assert run_metrics(events, "r")["wall_s"] == 10.0, "10 秒人工等待被算进了墙钟指标"
@@ -246,9 +254,7 @@ def test_model_prompt_secrets_are_not_persisted(harness, tmp_path: Path) -> None
             return ModelReply(text="ok")
 
     artifacts = ArtifactStore(tmp_path / "artifacts")
-    observed = ObservationModel(
-        EchoModel(), purpose="planner", writer=harness.writer, artifacts=artifacts
-    )
+    observed = ObservationModel(EchoModel(), purpose="planner", writer=harness.writer, artifacts=artifacts)
 
     observed.complete(system="系统指令", prompt="请处理 API_KEY=sk-secret-12345 的数据")
 

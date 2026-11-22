@@ -1,1 +1,1 @@
-﻿"""JAgent v8 package."""
+"""JAgent v8 package."""

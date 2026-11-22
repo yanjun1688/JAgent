@@ -178,7 +178,7 @@ def test_chat_turn_lifecycle_is_logged(tmp_path: Path) -> None:
                 id="write",
                 tool="fs.write",
                 args={"path": "x.txt", "content": "hi"},
-                verify=Verify("ok", needs=("ok",)),
+                verify=None,
                 gated=True,
             ),
         )
@@ -254,7 +254,7 @@ def test_approval_token_never_reaches_logs(tmp_path: Path) -> None:
                         id="write",
                         tool="fs.write",
                         args={"path": "x.txt", "content": "hi"},
-                        verify=Verify("ok", needs=("ok",)),
+                        verify=None,
                         gated=True,
                     ),
                 )
@@ -277,7 +277,7 @@ def test_decision_and_cancel_are_logged(tmp_path: Path) -> None:
                 id="write",
                 tool="fs.write",
                 args={"path": "x.txt", "content": "hi"},
-                verify=Verify("ok", needs=("ok",)),
+                verify=None,
                 gated=True,
             ),
         )
@@ -296,9 +296,7 @@ def test_decision_and_cancel_are_logged(tmp_path: Path) -> None:
             assert first.status_code == 200
             run_id = first.json()["run_id"]
             assert run_id
-            response = test_client.post(
-                f"/runs/{run_id}/cancel", json={"reason": "测试取消"}
-            )
+            response = test_client.post(f"/runs/{run_id}/cancel", json={"reason": "测试取消"})
             assert response.status_code == 200
     finally:
         detach()
@@ -341,7 +339,7 @@ def test_failed_run_produces_call_chain_logs(tmp_path: Path) -> None:
                 id="list_dir",
                 tool="fs.list",
                 args={"path": "."},
-                verify=Verify("len(entries) > 999", needs=("entries",)),
+                verify=Verify("observation_present", {"name": "entries_absent"}),
             ),
         )
     )
@@ -411,11 +409,11 @@ def test_sse_stream_replays_backlog_and_pushes_live(tmp_path: Path) -> None:
     data_lines = [line for line in lines if line.startswith("data: ")]
     assert len(data_lines) == 2, "回放 1 条 + 实时 1 条 = 2 条"
 
-    replayed = json.loads(data_lines[0][len("data: "):])
+    replayed = json.loads(data_lines[0][len("data: ") :])
     assert replayed["id"] == first
     assert replayed["message"] == "backlog line"
 
-    live = json.loads(data_lines[1][len("data: "):])
+    live = json.loads(data_lines[1][len("data: ") :])
     assert live["message"] == "live line"
     assert live["id"] > replayed["id"]
 
@@ -443,9 +441,7 @@ def test_model_call_logs_prompt_and_reply(tmp_path: Path) -> None:
             def emit(self, *_args, **_kwargs) -> None:
                 pass
 
-        view = ObservationModel(
-            FakeModel(), purpose="router", writer=SilentWriter(), artifacts=None
-        )
+        view = ObservationModel(FakeModel(), purpose="router", writer=SilentWriter(), artifacts=None)
         view.complete(system="你是路由器", prompt="用户想看目录", temperature=0.0)
     finally:
         detach()

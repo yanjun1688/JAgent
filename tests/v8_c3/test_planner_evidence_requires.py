@@ -69,7 +69,6 @@ def _plan_json(evidence_requires: object = _MISSING) -> str:
                 "tool": "fs.list",
                 "args": {"path": "."},
                 "depends_on": [],
-                "verify": {"expr": "len(entries) > 0", "needs": ["entries"]},
             }
         ],
     }
@@ -93,6 +92,7 @@ def _plan(model: FakeModel, registry: ToolRegistry) -> Plan:
 # 1. 模型给出 evidence_requires -> Plan.evidence_requires
 # --------------------------------------------------------------------------- #
 
+
 def test_model_supplied_evidence_requires_is_built_into_the_plan() -> None:
     model = FakeModel(_plan_json([{"step_id": "s1", "field": "entries"}]))
 
@@ -109,6 +109,7 @@ def test_model_supplied_evidence_requires_is_built_into_the_plan() -> None:
 # 2. plan_hash 纳入 evidence_requires
 # --------------------------------------------------------------------------- #
 
+
 def test_plan_hash_changes_when_only_evidence_requires_differs() -> None:
     registry = _registry()
     without = _plan(FakeModel(_plan_json()), registry)
@@ -121,6 +122,7 @@ def test_plan_hash_changes_when_only_evidence_requires_differs() -> None:
 # --------------------------------------------------------------------------- #
 # 3. 未知 step / 未声明 field -> plancheck issue（不是 _build 报错）
 # --------------------------------------------------------------------------- #
+
 
 def test_unknown_step_flows_to_plancheck() -> None:
     model = FakeModel(_plan_json([{"step_id": "s9", "field": "entries"}]))
@@ -148,6 +150,7 @@ def test_undeclared_field_flows_to_plancheck() -> None:
 # 4. 形状坏掉也不在 _build 里抛新错：一律交给 plancheck
 # --------------------------------------------------------------------------- #
 
+
 @pytest.mark.parametrize(
     ("raw", "expected_code"),
     [
@@ -157,9 +160,7 @@ def test_undeclared_field_flows_to_plancheck() -> None:
         ([{"step_id": "", "field": ""}], "EVIDENCE_STEP_UNKNOWN"),  # 空值
     ],
 )
-def test_malformed_entries_flow_to_plancheck_instead_of_a_build_error(
-    raw: object, expected_code: str
-) -> None:
+def test_malformed_entries_flow_to_plancheck_instead_of_a_build_error(raw: object, expected_code: str) -> None:
     model = FakeModel(_plan_json(raw))
 
     with pytest.raises(PlanDraftError) as caught:

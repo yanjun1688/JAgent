@@ -16,7 +16,7 @@ const RUN_STATUS_LABEL: Record<string, string> = {
   running: '执行中',
   needs_input: '等你补充',
   waiting_human: '等待你确认',
-  completed: '已完成',
+  completed: '执行完成',
   failed: '失败',
   cancelled: '已取消',
 }
@@ -67,6 +67,18 @@ export function stepStatusLabel(status: string | null | undefined): string {
 export function stepStatusTone(status: string | null | undefined): Tone {
   if (!status) return 'off'
   return STEP_STATUS_TONE[status] ?? 'off'
+}
+
+/** D-062: neutral evidence labels — never "verified/未核验" semantic tiers. */
+const VERIFICATION_LABEL: Record<string, string> = {
+  contract: '合同证据',
+  execution_only: '仅执行成功',
+  not_applicable: '未执行',
+}
+
+export function verificationLabel(value: string | null | undefined): string {
+  if (!value) return '未执行'
+  return VERIFICATION_LABEL[value] ?? value
 }
 
 /** 进程日志（L1）：级别 → 灯色。 */

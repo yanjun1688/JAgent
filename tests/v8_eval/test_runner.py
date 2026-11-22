@@ -54,7 +54,10 @@ def test_purpose_model_dispatches_by_system_anchor(runner):
     )
     reply = model.complete(system="你是 JAgent 的意图路由器。", prompt="x")
     assert reply.text.startswith('{"type"')
-    assert model.complete(system="你是 JAgent 的建议合成器。", prompt="x").text == '{"info":[],"risks":[],"framework":[],"body":"框架建议"}'
+    assert (
+        model.complete(system="你是 JAgent 的建议合成器。", prompt="x").text
+        == '{"info":[],"risks":[],"framework":[],"body":"框架建议"}'
+    )
     assert model.calls == ["router", "propose"]
 
 
@@ -147,11 +150,7 @@ def test_report_verdicts_deterministic(runner, corpus):
     a = runner.run_corpus(corpus)
     b = runner.run_corpus(corpus)
     assert a["fingerprint"]["eval_tasks_hash"] == b["fingerprint"]["eval_tasks_hash"]
-    assert {
-        tid: e["verdict"] for tid, e in a["tasks"].items()
-    } == {
-        tid: e["verdict"] for tid, e in b["tasks"].items()
-    }
+    assert {tid: e["verdict"] for tid, e in a["tasks"].items()} == {tid: e["verdict"] for tid, e in b["tasks"].items()}
 
 
 # ------------------------------------------------------------------ manifest --

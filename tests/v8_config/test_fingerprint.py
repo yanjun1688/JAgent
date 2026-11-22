@@ -70,9 +70,7 @@ def test_injected_config_hash_is_recorded(tmp_path: Path, config_copy: Path) -> 
 def test_run_started_requires_env() -> None:
     """env 是 run.started 的必填字段：手工事件少它就写不进去。"""
     with pytest.raises(ValueError, match="env"):
-        validate_draft(
-            EventDraft(EventType.RUN_STARTED, {"run_id": "run_x", "kind": "execute"}, "s_main")
-        )
+        validate_draft(EventDraft(EventType.RUN_STARTED, {"run_id": "run_x", "kind": "execute"}, "s_main"))
 
 
 def test_git_commit_is_cached(monkeypatch: pytest.MonkeyPatch) -> None:

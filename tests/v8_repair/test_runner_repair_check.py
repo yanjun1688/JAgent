@@ -47,6 +47,7 @@ def _run_events(app, run_id: str) -> list:
 # 1. 修订计划被应用：替换失败步、重跑、run 继续
 # --------------------------------------------------------------------------- #
 
+
 def test_amended_plan_replaces_the_failed_step_and_run_continues(tmp_path) -> None:
     fixed = fixed_plan()
     model = ScriptedModel([plan_to_dict(fixed)])
@@ -57,7 +58,7 @@ def test_amended_plan_replaces_the_failed_step_and_run_continues(tmp_path) -> No
         assert outcome.status == "completed", outcome.reason
         run = app.world.runs[outcome.run_id]
         assert run.plan is not None
-        assert run.plan.by_id()["s1"].args == {"value": 2}, "失败步没有被修订计划替换"
+        assert run.plan.by_id()["s1"].args == {"value": 2, "expected": 2}, "失败步没有被修订计划替换"
         assert run.steps["s1"].attempts == 2, "修订后只应重跑失败步一次"
         assert run.steps["s1"].status == "passed"
         assert run.version == 2
@@ -66,7 +67,7 @@ def test_amended_plan_replaces_the_failed_step_and_run_continues(tmp_path) -> No
         assert len(amended) == 1
         assert amended[0].payload["invalidated"] == ["s1"]
         # 落的是完整计划（不是只落变更的那一步）。
-        assert amended[0].payload["plan"]["steps"][0]["args"] == {"value": 2}
+        assert amended[0].payload["plan"]["steps"][0]["args"] == {"value": 2, "expected": 2}
         assert len(model.calls) == 1
     finally:
         app.close()
@@ -81,7 +82,7 @@ _UNKNOWN_TOOL = {
     "tool": "ghost",
     "args": {},
     "depends_on": [],
-    "verify": {"expr": "ok == true", "needs": ["ok"]},
+    "verify": {"postcondition": "schema_valid", "params": {}, "needs": []},
 }
 _MISSING_VERIFY = {
     "id": "s1",
@@ -93,11 +94,9 @@ _MISSING_VERIFY = {
 
 @pytest.mark.parametrize(
     ("bad_step", "expected_code"),
-    [(_UNKNOWN_TOOL, "UNKNOWN_TOOL"), (_MISSING_VERIFY, "MISSING_VERIFY")],
+    [(_UNKNOWN_TOOL, "UNKNOWN_TOOL"), (_MISSING_VERIFY, "POSTCONDITION_REQUIRED")],
 )
-def test_invalid_plan_is_rejected_before_apply_without_retry(
-    tmp_path, bad_step: dict, expected_code: str
-) -> None:
+def test_invalid_plan_is_rejected_before_apply_without_retry(tmp_path, bad_step: dict, expected_code: str) -> None:
     model = ScriptedModel([{"steps": [bad_step]}])
     app, calls = build_probe_app(tmp_path / "app", repairer=LLMRepairer(model))
     try:
@@ -110,7 +109,7 @@ def test_invalid_plan_is_rejected_before_apply_without_retry(
 
         run = app.world.runs[outcome.run_id]
         assert run.plan is not None
-        assert run.plan.by_id()["s1"].args == {"value": 1}, "非法计划不能被执行"
+        assert run.plan.by_id()["s1"].args == {"value": 1, "expected": 2}, "非法计划不能被执行"
         assert run.steps["s1"].attempts == 1
         assert run.budget["repairs"] == 0, "复核不过不能记一次修复"
         assert not _amended_events(app)
@@ -118,10 +117,7 @@ def test_invalid_plan_is_rejected_before_apply_without_retry(
 
         # 证明拒绝确实来自 check_plan，而不是别处的形状检查。
         specs = {name: app.registry.get(name) for name in app.registry.names()}
-        codes = {
-            issue.code
-            for issue in check_plan(plan_from_dict({"steps": [bad_step]}), specs)
-        }
+        codes = {issue.code for issue in check_plan(plan_from_dict({"steps": [bad_step]}), specs)}
         assert expected_code in codes
     finally:
         app.close()
@@ -153,6 +149,7 @@ def test_non_plan_repair_output_is_never_applied(tmp_path) -> None:
 # 3. ModelUnavailable：None，行为与 P1a 之前一致
 # --------------------------------------------------------------------------- #
 
+
 def test_model_unavailable_keeps_the_pre_p1_failure_path(tmp_path) -> None:
     plan = probe_plan()
     model = _UnavailableModel()
@@ -171,9 +168,7 @@ def test_model_unavailable_keeps_the_pre_p1_failure_path(tmp_path) -> None:
         app.close()
 
     # P1a 之前：断言失败 + 启发式修复器 = 同样的 run.failed，没有 plan.amended。
-    baseline, baseline_calls = build_probe_app(
-        tmp_path / "baseline", repairer=HeuristicRepairer()
-    )
+    baseline, baseline_calls = build_probe_app(tmp_path / "baseline", repairer=HeuristicRepairer())
     try:
         expected = baseline.runner.start_and_run(plan)
         assert expected.status == outcome.status
@@ -188,13 +183,12 @@ def test_model_unavailable_keeps_the_pre_p1_failure_path(tmp_path) -> None:
 # 4. 修复预算：max_repairs=2 → 最多两次模型调用
 # --------------------------------------------------------------------------- #
 
+
 def test_third_repair_request_does_not_call_the_model(tmp_path) -> None:
     plan = probe_plan()
     # 模型两次都给"同样会失败"的计划：修复会被应用，但 run 仍然失败。
     model = ScriptedModel([plan_to_dict(plan), plan_to_dict(plan)])
-    app, calls = build_probe_app(
-        tmp_path / "app", repairer=LLMRepairer(model), budget=Budget(max_repairs=2)
-    )
+    app, calls = build_probe_app(tmp_path / "app", repairer=LLMRepairer(model), budget=Budget(max_repairs=2))
     try:
         outcome = app.runner.start_and_run(plan)
 
@@ -213,6 +207,7 @@ def test_third_repair_request_does_not_call_the_model(tmp_path) -> None:
 # 5. 只喂有界失败事实
 # --------------------------------------------------------------------------- #
 
+
 class _RecordingRepairer:
     def __init__(self) -> None:
         self.failure: dict | None = None
@@ -228,9 +223,7 @@ class _RecordingRepairer:
 
 def test_repair_call_receives_only_bounded_failure_facts(tmp_path) -> None:
     recorder = _RecordingRepairer()
-    app, calls = build_probe_app(
-        tmp_path / "app", repairer=recorder, stderr="boom" + "s" * 5000
-    )
+    app, calls = build_probe_app(tmp_path / "app", repairer=recorder, stderr="boom" + "s" * 5000)
     try:
         outcome = app.runner.start_and_run(probe_plan())
 
@@ -249,7 +242,7 @@ def test_repair_call_receives_only_bounded_failure_facts(tmp_path) -> None:
 
         assert failure["class"] == "assertion"
         assert failure["error_code"] is None
-        assert "value == 2" in failure["reason"]
+        assert "schema_valid" in failure["reason"]
         assert failure["checks"]
 
         observations = failure["observations"]

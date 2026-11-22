@@ -23,7 +23,6 @@ from jagent.contracts import (
     MemoryEntry,
     Plan,
     Step,
-    Verify,
 )
 from jagent.wiring import build_app
 from tests.support import DraftPlanner, FixedRouter
@@ -32,9 +31,7 @@ from .test_memory_l1 import RecordingRouter
 
 
 def _decision() -> IntentDecision:
-    return IntentDecision(
-        type=IntentType.EXECUTE, confidence=0.9, missing_params=(), reason="test"
-    )
+    return IntentDecision(type=IntentType.EXECUTE, confidence=0.9, missing_params=(), reason="test")
 
 
 def _memory_app(tmp_path):
@@ -48,9 +45,7 @@ def test_proposed_entries_wait_for_confirmation(tmp_path) -> None:
     """Given planner 起草一条 user 记忆，When handle_turn，
     Then answered + 列出条目等确认；memory.proposed 落盘；文件还不存在。"""
     app, _router = _memory_app(tmp_path)
-    app.session.planner = DraftPlanner(
-        [MemoryDraft(entries=(MemoryEntry(category="user", content="投资风格保守"),))]
-    )
+    app.session.planner = DraftPlanner([MemoryDraft(entries=(MemoryEntry(category="user", content="投资风格保守"),))])
     out = app.session.handle_turn("记住：我投资风格保守")
 
     assert out.status == "answered"
@@ -66,9 +61,7 @@ def test_confirmation_writes_memory_file_and_injects(tmp_path) -> None:
     （category section + 日期 + 来源轮次）、resolved 落盘；
     之后每轮 router 注入该条目（M7-A）。"""
     app, router = _memory_app(tmp_path)
-    app.session.planner = DraftPlanner(
-        [MemoryDraft(entries=(MemoryEntry(category="user", content="投资风格保守"),))]
-    )
+    app.session.planner = DraftPlanner([MemoryDraft(entries=(MemoryEntry(category="user", content="投资风格保守"),))])
     app.session.handle_turn("记住：我投资风格保守")
     app.session.handle_turn("确认")
 
@@ -84,18 +77,14 @@ def test_confirmation_writes_memory_file_and_injects(tmp_path) -> None:
     # 注入（M7-A）：下一轮 router 收到 memory 行。
     (tmp_path / "ws" / "note.md").write_text("x\n", encoding="utf-8")
     app.session.handle_turn("随便看看 note.md")
-    assert any("投资风格保守" in line for line in router.seen_memory[-1]), (
-        "确认过的记忆没有注入 router"
-    )
+    assert any("投资风格保守" in line for line in router.seen_memory[-1]), "确认过的记忆没有注入 router"
 
 
 def test_rejection_discards_without_writing(tmp_path) -> None:
     """Given 待确认记忆，When 用户回复「取消」，Then resolved(applied:false)
     落盘、文件不动、待确认清空。"""
     app, _router = _memory_app(tmp_path)
-    app.session.planner = DraftPlanner(
-        [MemoryDraft(entries=(MemoryEntry(category="project", content="报表按周出"),))]
-    )
+    app.session.planner = DraftPlanner([MemoryDraft(entries=(MemoryEntry(category="project", content="报表按周出"),))])
     app.session.handle_turn("记住：报表按周出")
     app.session.handle_turn("取消")
 
@@ -110,32 +99,34 @@ def test_pending_memory_survives_restart(tmp_path) -> None:
     Then 确认流仍然成立——待确认状态随事件持久，不靠内存。"""
     app = build_app(
         tmp_path,
-        options=BuildOptions(planner=DraftPlanner(
-            [MemoryDraft(entries=(MemoryEntry(category="project", content="代号 v8"),))]
+        options=BuildOptions(
+            planner=DraftPlanner([MemoryDraft(entries=(MemoryEntry(category="project", content="代号 v8"),))]),
+            router=FixedRouter(IntentType.EXECUTE),
         ),
-        router=FixedRouter(IntentType.EXECUTE)),
     )
     app.session.handle_turn("记住：代号 v8")
     app.close()
 
     restarted = build_app(
         tmp_path,
-        options=BuildOptions(planner=DraftPlanner(
-            [
-                Plan(
-                    steps=(
-                        Step(
-                            id="r",
-                            tool="fs.read",
-                            args={"path": "note.md"},
-                            verify=Verify("ok", needs=("ok",)),
+        options=BuildOptions(
+            planner=DraftPlanner(
+                [
+                    Plan(
+                        steps=(
+                            Step(
+                                id="r",
+                                tool="fs.read",
+                                args={"path": "note.md"},
+                                verify=None,
+                            ),
                         ),
-                    ),
-                )
-            ]
+                    )
+                ]
+            ),
+            router=FixedRouter(IntentType.EXECUTE),
+            budget=Budget(auto_approve_tools=("fs.read",)),
         ),
-        router=FixedRouter(IntentType.EXECUTE),
-        budget=Budget(auto_approve_tools=("fs.read",))),
     )
     try:
         (tmp_path / "ws" / "note.md").write_text("x\n", encoding="utf-8")

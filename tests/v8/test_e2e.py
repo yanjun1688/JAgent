@@ -63,23 +63,30 @@ def app(tmp_path: Path):
 # 1. 确定性任务完成
 # --------------------------------------------------------------------------- #
 
+
 def test_two_step_task_completes(tmp_path: Path):
     # 模板规划层已删除：这里用 ScriptedPlanner 固定「找测试 → 跑测试」两步，
     # 验证的是 Session → Runner → Executor → Verifier 的完整链路。
     tests = tmp_path / "ws" / "tests"
     tests.mkdir(parents=True, exist_ok=True)
     (tests / "test_ok.py").write_text("def test_ok():\n    assert 1 + 1 == 2\n", encoding="utf-8")
-    plan = Plan(steps=(
-        Step(id="find_tests", tool="fs.list", args={"path": "tests"},
-             verify=Verify("len(entries) > 0", needs=("entries",))),
-        Step(id="run_tests", tool="shell.exec", args={"cmd": "python -m pytest tests -q"},
-             depends_on=("find_tests",), verify=Verify("exit_code == 0", needs=("exit_code",))),
-    ))
+    plan = Plan(
+        steps=(
+            Step(id="find_tests", tool="fs.list", args={"path": "tests"}, verify=None),
+            Step(
+                id="run_tests",
+                tool="shell.exec",
+                args={"cmd": "python -m pytest tests -q"},
+                depends_on=("find_tests",),
+                verify=None,
+            ),
+        )
+    )
     app = build_app(
         tmp_path,
-        options=BuildOptions(planner=ScriptedPlanner([plan]),
-        router=FixedRouter(),
-        budget=Budget(auto_approve_tools=("shell.exec",))),
+        options=BuildOptions(
+            planner=ScriptedPlanner([plan]), router=FixedRouter(), budget=Budget(auto_approve_tools=("shell.exec",))
+        ),
     )
     try:
         out = run_turn(app, "找一下 tests 然后跑回归测试")
@@ -96,21 +103,24 @@ def test_two_step_task_completes(tmp_path: Path):
 # 2. 断言失败 → FAILED
 # --------------------------------------------------------------------------- #
 
+
 def test_assertion_failure_is_failed_not_completed(tmp_path: Path):
-    probe = (
-        'python -c "import urllib.request,sys;'
-        'print(urllib.request.urlopen(sys.argv[1],timeout=2).status)"'
+    probe = 'python -c "import urllib.request,sys;print(urllib.request.urlopen(sys.argv[1],timeout=2).status)"'
+    plan = Plan(
+        steps=(
+            Step(
+                id="probe_endpoint",
+                tool="shell.exec",
+                args={"cmd": f"{probe} http://127.0.0.1:1/nope"},
+                verify=Verify("exit_code_zero"),
+            ),
+        )
     )
-    plan = Plan(steps=(
-        Step(id="probe_endpoint", tool="shell.exec",
-             args={"cmd": f"{probe} http://127.0.0.1:1/nope"},
-             verify=Verify("exit_code == 0", needs=("exit_code",))),
-    ))
     app = build_app(
         tmp_path,
-        options=BuildOptions(planner=ScriptedPlanner([plan]),
-        router=FixedRouter(),
-        budget=Budget(auto_approve_tools=("shell.exec",))),
+        options=BuildOptions(
+            planner=ScriptedPlanner([plan]), router=FixedRouter(), budget=Budget(auto_approve_tools=("shell.exec",))
+        ),
     )
     try:
         out = run_turn(app, "这个端点返回 code 200 吗 http://127.0.0.1:1/nope")
@@ -125,22 +135,36 @@ def test_assertion_failure_is_failed_not_completed(tmp_path: Path):
 # 3. 修复只重跑本步 + 下游
 # --------------------------------------------------------------------------- #
 
+
 def test_repair_reruns_only_affected_branch(tmp_path):
-    failing = Plan(steps=(
-        Step(id="s1", tool="shell.exec", args={"cmd": 'python -c "print(1)"'},
-             verify=Verify("exit_code == 0", needs=("exit_code",))),
-        Step(id="s2", tool="shell.exec", args={"cmd": 'python -c "import sys;sys.exit(3)"'},
-             depends_on=("s1",), verify=Verify("exit_code == 0", needs=("exit_code",))),
-    ))
-    fixed = Plan(steps=(
-        failing.steps[0],
-        Step(id="s2", tool="shell.exec", args={"cmd": 'python -c "print(2)"'},
-             depends_on=("s1",), verify=Verify("exit_code == 0", needs=("exit_code",))),
-    ))
+    failing = Plan(
+        steps=(
+            Step(id="s1", tool="shell.exec", args={"cmd": 'python -c "print(1)"'}, verify=Verify("exit_code_zero")),
+            Step(
+                id="s2",
+                tool="shell.exec",
+                args={"cmd": 'python -c "import sys;sys.exit(3)"'},
+                depends_on=("s1",),
+                verify=Verify("exit_code_zero"),
+            ),
+        )
+    )
+    fixed = Plan(
+        steps=(
+            failing.steps[0],
+            Step(
+                id="s2",
+                tool="shell.exec",
+                args={"cmd": 'python -c "print(2)"'},
+                depends_on=("s1",),
+                verify=Verify("exit_code_zero"),
+            ),
+        )
+    )
     repairer = CallableRepairer(lambda **kw: fixed)
     app = build_app(
-        tmp_path, options=BuildOptions(repairer=repairer,
-        budget=Budget(max_repairs=2, auto_approve_tools=("shell.exec",))),
+        tmp_path,
+        options=BuildOptions(repairer=repairer, budget=Budget(max_repairs=2, auto_approve_tools=("shell.exec",))),
     )
     out = app.runner.start_and_run(failing)
     assert out.status == "completed"
@@ -154,6 +178,7 @@ def test_repair_reruns_only_affected_branch(tmp_path):
 # --------------------------------------------------------------------------- #
 # 5. 重放一致
 # --------------------------------------------------------------------------- #
+
 
 def test_replay_is_deterministic(app):
     run_turn(app, "跑回归测试")
@@ -169,12 +194,12 @@ def test_replay_is_deterministic(app):
 # 6. 挂起 → 恢复
 # --------------------------------------------------------------------------- #
 
+
 def test_gated_step_suspends_and_resumes(tmp_path):
     app = build_app(tmp_path)
-    plan = Plan(steps=(
-        Step(id="write", tool="fs.write", args={"path": "x.txt", "content": "hi"},
-             verify=Verify("ok", needs=("ok",)), gated=True),
-    ))
+    plan = Plan(
+        steps=(Step(id="write", tool="fs.write", args={"path": "x.txt", "content": "hi"}, verify=None, gated=True),)
+    )
     out = app.runner.start_and_run(plan)
     assert out.status == "waiting_human"
     run = app.world.runs[out.run_id]
@@ -190,10 +215,9 @@ def test_gated_step_suspends_and_resumes(tmp_path):
 def test_rejected_step_does_not_ask_again(tmp_path):
     """拒绝之后必须停，不能回到"再问一次确认"的死循环。"""
     app = build_app(tmp_path)
-    plan = Plan(steps=(
-        Step(id="write", tool="fs.write", args={"path": "x.txt", "content": "hi"},
-             verify=Verify("ok", needs=("ok",)), gated=True),
-    ))
+    plan = Plan(
+        steps=(Step(id="write", tool="fs.write", args={"path": "x.txt", "content": "hi"}, verify=None, gated=True),)
+    )
     out = app.runner.start_and_run(plan)
     assert out.status == "waiting_human"
 
@@ -210,6 +234,7 @@ def test_rejected_step_does_not_ask_again(tmp_path):
 # 7. 瞬时故障重试
 # --------------------------------------------------------------------------- #
 
+
 def test_transient_retry_succeeds_within_budget(tmp_path):
     app = build_app(tmp_path, options=BuildOptions(budget=Budget(transient_per_step=3)))
     calls = {"n": 0}
@@ -223,13 +248,12 @@ def test_transient_retry_succeeds_within_budget(tmp_path):
     from jagent.contracts import Idempotency, SideEffect, ToolSpec
 
     app.registry.add(
-        ToolSpec(name="flaky", version="1", args_schema={}, side_effect=SideEffect.NONE,
-                 idempotency=Idempotency.NATURAL),
+        ToolSpec(
+            name="flaky", version="1", args_schema={}, side_effect=SideEffect.NONE, idempotency=Idempotency.NATURAL
+        ),
         flaky,
     )
-    plan = Plan(steps=(
-        Step(id="f", tool="flaky", args={}, verify=Verify("exit_code == 0", needs=("exit_code",))),
-    ))
+    plan = Plan(steps=(Step(id="f", tool="flaky", args={}, verify=None),))
     out = app.runner.start_and_run(plan)
     assert out.status == "completed"
     assert calls["n"] == 3

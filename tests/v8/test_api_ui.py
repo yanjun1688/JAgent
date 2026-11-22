@@ -12,7 +12,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from jagent.api import create_app
-from jagent.contracts import Plan, Step, Verify
+from jagent.contracts import Plan, Step
 from jagent.wiring import build_app
 
 
@@ -33,7 +33,7 @@ def _gated_run(app_obj, step_id: str = "write"):
                 id=step_id,
                 tool="fs.write",
                 args={"path": f"{step_id}.txt", "content": "hi"},
-                verify=Verify("ok", needs=("ok",)),
+                verify=None,
                 gated=True,
             ),
         )

@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import dataclasses
 
-from jagent.contracts import Budget, EventType, Plan, Step, ToolResult, Verify
+from jagent.contracts import Budget, EventType, Plan, Step, ToolResult
 
 from .conftest import Rig
 
@@ -41,13 +41,13 @@ def _write_then_gate_plan() -> Plan:
                 id="write",
                 tool="fs.write",
                 args={"path": "out.txt", "content": "x"},
-                verify=Verify("ok", needs=("ok",)),
+                verify=None,
             ),
             Step(
                 id="gate",
                 tool="fs.write",
                 args={"path": "gate.txt", "content": "y"},
-                verify=Verify("ok", needs=("ok",)),
+                verify=None,
                 gated=True,
             ),
         ),
@@ -71,22 +71,14 @@ def test_writer_step_is_not_invalidated_by_its_own_write(rig: Rig) -> None:
     resumed = runner.resume(first.run_id, approved_steps=frozenset({"gate"}))
 
     assert resumed.status == "completed", f"恢复后没能完成：{resumed.reason}"
-    assert calls == ["out.txt", "gate.txt"], (
-        f"写步骤被自己的写多失效了一次：{calls}"
-    )
+    assert calls == ["out.txt", "gate.txt"], f"写步骤被自己的写多失效了一次：{calls}"
     invalidated = [
-        e.payload
-        for e in rig.events()
-        if e.type is EventType.STEP_INVALIDATED and e.payload.get("step_id") == "write"
+        e.payload for e in rig.events() if e.type is EventType.STEP_INVALIDATED and e.payload.get("step_id") == "write"
     ]
     assert invalidated == [], "write 步骤不应被自己的写作废"
 
     # 新事件落盘：每个 passed 步骤都有结束指纹，重放可恢复。
-    fingerprints = [
-        e.payload
-        for e in rig.events()
-        if e.type is EventType.STEP_FINGERPRINTED
-    ]
+    fingerprints = [e.payload for e in rig.events() if e.type is EventType.STEP_FINGERPRINTED]
     assert {f["step_id"] for f in fingerprints} == {"write", "gate"}
     assert all(f["fp_hash"] for f in fingerprints)
 
@@ -103,13 +95,13 @@ def test_unrelated_change_still_invalidates_coupled_steps(rig: Rig) -> None:
                 id="write",
                 tool="fs.write",
                 args={"path": "out.txt", "content": "x"},
-                verify=Verify("ok", needs=("ok",)),
+                verify=None,
             ),
             Step(
                 id="gate",
                 tool="fs.write",
                 args={"path": "gate.txt", "content": "y"},
-                verify=Verify("ok", needs=("ok",)),
+                verify=None,
                 gated=True,
             ),
         ),
@@ -127,8 +119,6 @@ def test_unrelated_change_still_invalidates_coupled_steps(rig: Rig) -> None:
     assert resumed.status == "completed"
     assert calls.count("out.txt") == 2, "世界在步骤结束之后变了：必须重跑"
     invalidated = [
-        e.payload
-        for e in rig.events()
-        if e.type is EventType.STEP_INVALIDATED and e.payload.get("step_id") == "write"
+        e.payload for e in rig.events() if e.type is EventType.STEP_INVALIDATED and e.payload.get("step_id") == "write"
     ]
     assert invalidated, "真实变化必须留作废痕迹"

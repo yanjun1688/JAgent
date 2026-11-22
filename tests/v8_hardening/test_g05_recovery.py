@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import dataclasses
 
-from jagent.contracts import EventType, Idempotency, Plan, SideEffect, Step, Verify, plan_to_dict
+from jagent.contracts import EventType, Idempotency, Plan, SideEffect, Step, plan_to_dict
 
 from .conftest import (
     env_fingerprint,
@@ -25,6 +25,7 @@ from .conftest import (
 # --------------------------------------------------------------------------- #
 # 1 · 计划冻结时记录环境指纹
 # --------------------------------------------------------------------------- #
+
 
 def test_g05_01_plan_frozen_records_env_fingerprint(bench):
     """冻结必须留下"当时的环境长什么样"，否则恢复时无从判断变没变。
@@ -57,10 +58,7 @@ def test_g05_01_plan_frozen_records_env_fingerprint(bench):
     c = runner.start_and_run(plan)
     stable = env_fingerprint(bench, c.run_id)
 
-    hashes = {
-        frozen_event(bench, run_id).payload["plan_hash"]
-        for run_id in (a.run_id, b.run_id, c.run_id)
-    }
+    hashes = {frozen_event(bench, run_id).payload["plan_hash"] for run_id in (a.run_id, b.run_id, c.run_id)}
     assert len(hashes) == 1, "计划本身没变，plan_hash 不该跟着环境一起变"
 
     assert first != after_change, "环境内容变了，冻结记录的环境指纹没有跟着变"
@@ -71,31 +69,29 @@ def test_g05_01_plan_frozen_records_env_fingerprint(bench):
 # 2 · 失效是局部的
 # --------------------------------------------------------------------------- #
 
+
 def test_g05_02_env_change_reruns_only_affected_steps(bench):
     """挂起期间环境变了：受影响的步骤（和下游）重跑，无关的已通过步骤一次都不许再跑。"""
     (bench.ws / "input.txt").write_text("v1", encoding="utf-8")
-    calls = {
-        name: bench.add_tool(name)
-        for name in ("probe_a", "probe_b", "probe_c", "probe_gate")
-    }
+    calls = {name: bench.add_tool(name) for name in ("probe_a", "probe_b", "probe_c", "probe_gate")}
     plan = Plan(
         steps=(
-            Step(id="c", tool="probe_c", args={}, verify=Verify("ok == true")),
+            Step(id="c", tool="probe_c", args={}, verify=None),
             Step(
                 id="a",
                 tool="probe_a",
                 args={"path": "input.txt"},
                 env_probes=("input.txt",),
-                verify=Verify("ok == true"),
+                verify=None,
             ),
-            Step(id="b", tool="probe_b", args={}, depends_on=("a",), verify=Verify("ok == true")),
+            Step(id="b", tool="probe_b", args={}, depends_on=("a",), verify=None),
             Step(
                 id="gate",
                 tool="probe_gate",
                 args={},
                 depends_on=("b",),
                 gated=True,
-                verify=Verify("ok == true"),
+                verify=None,
             ),
         )
     )
@@ -105,7 +101,10 @@ def test_g05_02_env_change_reruns_only_affected_steps(bench):
 
     assert first.status == "waiting_human"
     assert {name: len(c) for name, c in calls.items()} == {
-        "probe_a": 1, "probe_b": 1, "probe_c": 1, "probe_gate": 0,
+        "probe_a": 1,
+        "probe_b": 1,
+        "probe_c": 1,
+        "probe_gate": 0,
     }
 
     # 人还在看审批单的时候，被探测的输入变了。
@@ -126,10 +125,7 @@ def test_g05_02b_drift_is_scoped_to_the_step_whose_probe_changed(bench):
     """两个步骤探测不同文件：只改一个文件时，另一个步骤没受影响，不许重跑。"""
     (bench.ws / "input.txt").write_text("v1", encoding="utf-8")
     (bench.ws / "other.txt").write_text("v1", encoding="utf-8")
-    calls = {
-        name: bench.add_tool(name)
-        for name in ("probe_x", "probe_y", "probe_gate")
-    }
+    calls = {name: bench.add_tool(name) for name in ("probe_x", "probe_y", "probe_gate")}
     plan = Plan(
         steps=(
             Step(
@@ -137,14 +133,14 @@ def test_g05_02b_drift_is_scoped_to_the_step_whose_probe_changed(bench):
                 tool="probe_x",
                 args={"path": "input.txt"},
                 env_probes=("input.txt",),
-                verify=Verify("ok == true"),
+                verify=None,
             ),
             Step(
                 id="y",
                 tool="probe_y",
                 args={"path": "other.txt"},
                 env_probes=("other.txt",),
-                verify=Verify("ok == true"),
+                verify=None,
             ),
             Step(
                 id="gate",
@@ -152,7 +148,7 @@ def test_g05_02b_drift_is_scoped_to_the_step_whose_probe_changed(bench):
                 args={},
                 depends_on=("x", "y"),
                 gated=True,
-                verify=Verify("ok == true"),
+                verify=None,
             ),
         )
     )
@@ -181,9 +177,7 @@ def test_g05_02b_drift_is_scoped_to_the_step_whose_probe_changed(bench):
 def test_g05_03_payload_change_after_approval_forces_new_approval(bench):
     """人批准的是"当时那份参数"；参数被改过就必须重新问，不能拿旧批准跑新命令。"""
     calls = bench.add_tool("probe_deploy")
-    plan = Plan(
-        steps=(Step(id="deploy", tool="probe_deploy", args={"target": "staging"}, gated=True),)
-    )
+    plan = Plan(steps=(Step(id="deploy", tool="probe_deploy", args={"target": "staging"}, gated=True),))
     runner = make_runner(bench)
 
     first = runner.start_and_run(plan)
@@ -223,6 +217,7 @@ def test_g05_03_payload_change_after_approval_forces_new_approval(bench):
 # 4 · 崩溃在 step.started 之后
 # --------------------------------------------------------------------------- #
 
+
 def test_g05_04a_crashed_idempotent_read_is_rerun(bench):
     """读类工具天然幂等：日志说"开始了但没结束"时可以安全重跑，不该把 run 判死。"""
     calls = bench.add_tool("probe_read")
@@ -232,7 +227,7 @@ def test_g05_04a_crashed_idempotent_read_is_rerun(bench):
                 id="read",
                 tool="probe_read",
                 args={"path": "input.txt"},
-                verify=Verify("ok == true"),
+                verify=None,
             ),
         )
     )
@@ -287,9 +282,10 @@ def test_g05_04b_crashed_shell_step_escalates_to_human(bench):
 # 5 · 重试同一步时 idempotency_key 不变
 # --------------------------------------------------------------------------- #
 
+
 def test_g05_05_idempotency_key_stable_across_retries(bench):
     calls = bench.add_tool("flaky", fail_times=1, error_code="timeout")
-    plan = Plan(steps=(Step(id="flaky", tool="flaky", args={"k": "v"}, verify=Verify("ok == true")),))
+    plan = Plan(steps=(Step(id="flaky", tool="flaky", args={"k": "v"}, verify=None),))
 
     outcome = make_runner(bench).start_and_run(plan)
 
@@ -305,9 +301,10 @@ def test_g05_05_idempotency_key_stable_across_retries(bench):
 # 6 · 重复 resume 幂等
 # --------------------------------------------------------------------------- #
 
+
 def test_g05_06a_resume_after_completion_executes_nothing(bench):
     calls = bench.add_tool("probe_once")
-    plan = Plan(steps=(Step(id="once", tool="probe_once", args={}, verify=Verify("ok == true")),))
+    plan = Plan(steps=(Step(id="once", tool="probe_once", args={}, verify=None),))
     runner = make_runner(bench)
 
     first = runner.start_and_run(plan)
@@ -324,9 +321,7 @@ def test_g05_06a_resume_after_completion_executes_nothing(bench):
 
 def test_g05_06b_repeated_resume_while_waiting_does_not_issue_new_token(bench):
     calls = bench.add_tool("probe_deploy")
-    plan = Plan(
-        steps=(Step(id="deploy", tool="probe_deploy", args={"target": "prod"}, gated=True),)
-    )
+    plan = Plan(steps=(Step(id="deploy", tool="probe_deploy", args={"target": "prod"}, gated=True),))
     runner = make_runner(bench)
 
     first = runner.start_and_run(plan)

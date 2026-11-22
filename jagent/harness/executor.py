@@ -9,9 +9,11 @@ Executor 的职责只有一个：把「一次工具调用」变成「一条可�
   让失败分类器去判是不是可以重试——抛穿会让一次坏调用毁掉整个 run 的账。
 * **全量进 artifact，截断进观测。** 事件要小（stdout/stderr 截到 4000 字符），
   证据要全（artifact 里是原文，按 sha256 寻址）。
-* **非零退出码不是错误。** 它和 stdout/stderr 一样只是观测，判不判由断言决定。
+* **非零退出码不是错误。** 它和 stdout/stderr 一样只是观测，判不判由合同决定。
+* **读回是执行事实，不是验证。** 工具合同声明 `ReadBackSpec` 时，执行器按固定
+  策略读回一次并把结果写进观测；合同后置条件是否通过由 Verifier 判（D-062）。
 
-Executor 不判 pass/fail，也不读 `step.verify`。断言属于 verifier。
+Executor 不判 pass/fail，也不读 `step.verify`。判定属于 verifier。
 """
 
 from __future__ import annotations
@@ -21,14 +23,16 @@ import math
 import re
 import time
 from pathlib import Path
-from typing import Any, Callable, cast
+from typing import Any, cast
 
 from .. import logsupport
 from ..contracts import (
     EventType,
+    ReadBackKind,
     Step,
     StepOutcome,
     ToolResult,
+    ToolSpec,
     canonical_json,
     digest_of,
 )
@@ -93,35 +97,21 @@ def _observations(result: ToolResult, data: dict[str, Any]) -> dict[str, Any]:
     return observations
 
 
-#: per-tool 完成钩子（草案 v0.2 / D-050）：代码能严格证明的唯一一件事是
-#: 「工具是否照 plan 的 args 做了」。expected value 就在冻结的 step.args 里；
-#: 读回世界状态跟它对账，结果写进观测。它**不证明 plan 符合用户请求**（语义归人）。
-#: 只有 fs.write 一个 PoC：读回文件内容 == args["content"]。其余工具观测本就是读回值。
-_CompletionCheck = Callable[[Path, dict[str, Any]], bool | None]
+#: 读回观测名：由执行器按合同策略写入，不是工具自报（来源固定 read_back）。
+READ_BACK_OBSERVATION = "completion_matched"
 
 
-def _fs_write_matched(workspace: Path, args: dict[str, Any]) -> bool | None:
-    """写后读回：文件内容是否等于 step.args 里的期望内容。
-    路径按 workspace 做 containment 校验，读失败/不可信路径 → None（无法判定，不伪造结论）。"""
-    path = args.get("path")
-    expected = args.get("content")
-    if not isinstance(path, str) or not isinstance(expected, str):
+def _read_back(spec: ToolSpec, args: dict[str, Any], workspace: Path) -> bool | None:
+    """按工具合同执行固定读回策略；无法判定 → None（不伪造结论）。
+
+    D-062：执行器只认识 ``ReadBackKind`` 的两种固定实现，不认识任何工具名。
+    新工具要读回对账，只加 ``ReadBackSpec`` 数据，不在这里加分支。
+    路径一律按冻结的 step.args 做 workspace containment 校验。
+    """
+    read_back = spec.read_back
+    if read_back is None:
         return None
-    root = workspace.resolve()
-    target = (root / path).resolve()
-    if target != root and root not in target.parents:
-        return None
-    try:
-        return target.read_text(encoding="utf-8") == expected
-    except (OSError, UnicodeDecodeError):
-        return None
-
-
-def _fs_delete_matched(workspace: Path, args: dict[str, Any]) -> bool | None:
-    """删后读回：目标是否确实不存在（D-054）。
-    路径按 workspace 做 containment 校验，读失败/不可信路径 → None（无法判定，不伪造结论）。
-    目标本来就不存在时工具会先报 not_found（ok=False），到不了这里。"""
-    path = args.get("path")
+    path = args.get(read_back.path_arg)
     if not isinstance(path, str):
         return None
     root = workspace.resolve()
@@ -129,24 +119,26 @@ def _fs_delete_matched(workspace: Path, args: dict[str, Any]) -> bool | None:
     if target != root and root not in target.parents:
         return None
     try:
-        return not target.exists()
-    except OSError:
+        if read_back.kind is ReadBackKind.FILE_CONTENT:
+            expected = args.get(read_back.expected_arg)
+            if not isinstance(expected, str):
+                return None
+            return target.read_text(encoding="utf-8") == expected
+        if read_back.kind is ReadBackKind.PATH_ABSENT:
+            return not target.exists()
+    except (OSError, UnicodeDecodeError):
         return None
+    return None
 
 
-_COMPLETION_CHECKS: dict[str, _CompletionCheck] = {
-    "fs.write": _fs_write_matched,
-    "fs.delete": _fs_delete_matched,
-}
-
-
-def _completion_observation(tool: str, args: dict[str, Any], result: ToolResult, workspace: Path) -> dict[str, Any]:
-    """运行 per-tool 完成对账；结果在 `_observations` 之后写入，覆盖工具自报同名字段。"""
-    check = _COMPLETION_CHECKS.get(tool)
-    if check is None or not result.ok:
+def _read_back_observation(
+    spec: ToolSpec | None, args: dict[str, Any], result: ToolResult, workspace: Path
+) -> dict[str, Any]:
+    """工具成功且有读回合同时记一条观测；结果在 `_observations` 之后写入，覆盖自报同名字段。"""
+    if spec is None or not result.ok or spec.read_back is None:
         return {}
-    matched = check(workspace, args)
-    return {} if matched is None else {"completion_matched": matched}
+    matched = _read_back(spec, args, workspace)
+    return {} if matched is None else {READ_BACK_OBSERVATION: matched}
 
 
 def _contains_binding(value: Any) -> bool:
@@ -261,8 +253,12 @@ class Executor:
         data = _jsonable(result.data or {})
         artifact_refs = self._write_artifacts(run_id, step.id, result, data)
         observations = _observations(result, data)
-        # 完成对账：在 _observations 之后写，覆盖工具自报的同名字段——不可伪造。
-        observations.update(_completion_observation(step.tool, bound_args, result, self.workspace))
+        # 读回对账：在 _observations 之后写，覆盖工具自报的同名字段——不可伪造。
+        try:
+            spec = self.registry.get(step.tool)
+        except KeyError:  # 契约快照/注册表已拒；这里只影响读回观测
+            spec = None
+        observations.update(_read_back_observation(spec, bound_args, result, self.workspace))
         duration_ms = int((time.perf_counter() - step_started) * 1000)
 
         self.writer.emit(

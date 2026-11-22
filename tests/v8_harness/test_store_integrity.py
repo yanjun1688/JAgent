@@ -19,7 +19,7 @@ import sqlite3
 
 import pytest
 
-from jagent.contracts import EventType, Plan, Step, Verify, plan_to_dict
+from jagent.contracts import EventType, Plan, Step, plan_to_dict
 from jagent.harness.executor import _jsonable
 
 from .conftest import RUN_ID, STEP_ID, Harness
@@ -30,7 +30,7 @@ OTHER_RUN = "run_other"
 @pytest.fixture()
 def two_runs(harness: Harness) -> None:
     """Given 两个 run 各有一条事件（跨 run 的链）。"""
-    plan = Plan(steps=(Step(id=STEP_ID, tool="probe", verify=Verify("True", needs=())),))
+    plan = Plan(steps=(Step(id=STEP_ID, tool="probe", verify=None),))
     for run_id in (RUN_ID, OTHER_RUN):
         harness.writer.emit(
             EventType.RUN_STARTED,
@@ -47,6 +47,7 @@ def two_runs(harness: Harness) -> None:
 # --------------------------------------------------------------------------- #
 # BUG2-10：非法载荷在日志边界被拒
 # --------------------------------------------------------------------------- #
+
 
 @pytest.mark.parametrize("bad", [float("nan"), float("inf")])
 def test_non_finite_payload_is_rejected_at_the_log_boundary(harness: Harness, bad: float) -> None:
@@ -76,6 +77,7 @@ def test_executor_maps_non_finite_observations_to_null() -> None:
 # --------------------------------------------------------------------------- #
 # BUG2-07：过滤读也校验整条链
 # --------------------------------------------------------------------------- #
+
 
 def _tamper_one_payload(db_path, seq: int) -> None:
     conn = sqlite3.connect(db_path)

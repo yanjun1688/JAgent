@@ -25,8 +25,16 @@ from dataclasses import dataclass
 from typing import Any, cast
 
 import httpx
+import jsonschema
 
-from ..contracts import Idempotency, SideEffect, ToolResult, ToolSpec
+from ..contracts import (
+    Idempotency,
+    PostconditionSpec,
+    Provenance,
+    SideEffect,
+    ToolResult,
+    ToolSpec,
+)
 from ..harness.registry import ToolFn, ToolRegistry
 
 logger = logging.getLogger(__name__)
@@ -228,6 +236,33 @@ def _tool_capability(tool: Mapping[str, Any]) -> tuple[SideEffect, Idempotency, 
     return side, idempotency, readonly
 
 
+#: MCP 是外部不可信输入：outputSchema 只做**可选**的 schema_valid 依据，
+#: 超过这个体积或本身非法的 schema 一律忽略（不把它变成新的攻击面）。
+_MAX_OUTPUT_SCHEMA_CHARS = 20_000
+
+
+def _observations_schema(tool: Mapping[str, Any]) -> dict[str, Any] | None:
+    """把 MCP outputSchema 映射成 observations 的 schema（``data`` 键下）。
+
+    MCP 不要求声明 outputSchema；没有就返回 None（= 只能 execution_only）。
+    非法/过大的 schema 直接丢弃，不让远端决定我们验证什么。
+    """
+    raw = tool.get("outputSchema")
+    if not isinstance(raw, dict) or not raw:
+        return None
+    try:
+        if len(json.dumps(raw, ensure_ascii=False)) > _MAX_OUTPUT_SCHEMA_CHARS:
+            return None
+        jsonschema.Draft202012Validator.check_schema(raw)
+    except (TypeError, ValueError, jsonschema.exceptions.SchemaError):
+        return None
+    return {
+        "type": "object",
+        "required": ["data"],
+        "properties": {"data": raw},
+    }
+
+
 def _build_tool(client: MCPClient, server_name: str, tool: Mapping[str, Any]) -> tuple[ToolSpec, ToolFn]:
     raw_name = str(tool.get("name") or "")
     if not raw_name:
@@ -238,6 +273,7 @@ def _build_tool(client: MCPClient, server_name: str, tool: Mapping[str, Any]) ->
         schema = {"type": "object", "properties": {}}
 
     side, idempotency, readonly = _tool_capability(tool)
+    output_schema = _observations_schema(tool)
     spec = ToolSpec(
         name=qualified,
         version=str(tool.get("version") or "1"),
@@ -255,8 +291,13 @@ def _build_tool(client: MCPClient, server_name: str, tool: Mapping[str, Any]) ->
         timeout_s=60.0,
         readonly=readonly,
         description=str(tool.get("description") or raw_name),
-        # 载荷统一放在 `data` 观测里，断言可以引用 `data`。
+        # 载荷统一放在 `data` 观测里；它不是合同证据，只是给前端/用户看的原始返回。
         observations=("ok", "data"),
+        observation_provenance={"ok": Provenance.SELF_REPORTED, "data": Provenance.DATA},
+        # 默认不透明：没有 outputSchema 就没有后置条件，只能 execution_only。
+        observations_schema=output_schema,
+        postconditions=(PostconditionSpec("schema_valid"),) if output_schema is not None else (),
+        opaque=True,
     )
 
     def run(args: dict[str, Any], workspace: Any, timeout: float) -> ToolResult:

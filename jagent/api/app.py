@@ -26,7 +26,13 @@ from ..app.outcome import TurnOutcome
 from ..audit import run_verification
 from ..contracts import Result, RunStateError, RunStatus
 from ..metrics import run_metrics, session_metrics, session_summaries
-from ..timeline import build_timeline, run_verdict_label, step_statuses, timeline_nodes
+from ..timeline import (
+    build_timeline,
+    run_verdict_label,
+    step_statuses,
+    timeline_nodes,
+    verification_summary,
+)
 from .bootstrap import build_app_for_http
 from .logsink import LogEntry, LogSink
 
@@ -243,7 +249,16 @@ def create_app(  # noqa: C901 - 15 个路由闭包在此注册（装配已移出
             {
                 "status": run.status,
                 "summary": result.summary if result is not None else "",
-                "steps": [{"id": step.id, "status": step.status} for step in run.steps.values()],
+                "steps": [
+                    {
+                        "id": step.id,
+                        "status": step.status,
+                        "verification": step.verification,
+                        "postcondition": step.postcondition,
+                    }
+                    for step in run.steps.values()
+                ],
+                "verification": _verification_payload(run),
                 "needs_human": needs_human,
                 "question": question,
                 "approval": (
@@ -328,6 +343,7 @@ def create_app(  # noqa: C901 - 15 个路由闭包在此注册（装配已移出
             {
                 "run_id": run_id,
                 "verdict": run_verdict_label(events, run_id),
+                "verification": verification_summary(events, run_id),
                 "step_statuses": step_statuses(events, run_id),
                 "items": items,
                 "nodes": timeline_nodes(items),
@@ -453,8 +469,33 @@ def _result_payload(result: Result) -> dict[str, Any]:
     return {
         "verdict": result.verdict.value,
         "summary": result.summary,
-        "steps": [{"id": step.id, "status": step.status} for step in result.steps],
+        "verification": {
+            "contract": sum(1 for step in result.steps if step.verification == "contract"),
+            "execution_only": sum(1 for step in result.steps if step.verification == "execution_only"),
+            "not_applicable": sum(1 for step in result.steps if step.verification == "not_applicable"),
+            "verified_steps": result.verified_steps,
+            "execution_only_steps": result.execution_only_steps,
+        },
+        "steps": [
+            {
+                "id": step.id,
+                "status": step.status,
+                "verification": step.verification,
+                "postcondition": step.postcondition,
+            }
+            for step in result.steps
+        ],
     }
+
+
+def _verification_payload(run: Any) -> dict[str, int]:
+    """运行中的验证等级计数（来自 fold 投影；未执行的步骤记 not_applicable）。"""
+    counts = {"contract": 0, "execution_only": 0, "not_applicable": 0}
+    for step in run.steps.values():
+        label = step.verification or "not_applicable"
+        if label in counts:
+            counts[label] += 1
+    return counts
 
 
 def _pending_question(app_obj: App, run_id: str) -> dict[str, Any] | None:

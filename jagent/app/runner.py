@@ -92,9 +92,13 @@ def _plan_detail(plan: Plan) -> str:
         lines.append(head)
         lines.append(f"      args={json.dumps(step.args or {}, ensure_ascii=False)}")
         if step.verify is not None:
-            lines.append(f"      verify: {step.verify.expr}  needs={list(step.verify.needs)}")
+            lines.append(
+                f"      verify: postcondition={step.verify.postcondition}"
+                f"  params={json.dumps(step.verify.params, ensure_ascii=False)}"
+                f"  needs={list(step.verify.needs)}"
+            )
         else:
-            lines.append("      verify: (none)")
+            lines.append("      verify: (none → execution_only)")
     return "\n".join(lines)
 
 
@@ -344,7 +348,7 @@ class Runner:
 
         if verdict is not None:
             return verdict
-        verdict = self.verifier.verify(step, outcome)
+        verdict = self.verifier.verify(step, outcome, self._contract_of(step))
         passed_all = outcome.ok and verdict.passed
         self.writer.emit(
             EventType.STEP_VERIFIED,
@@ -353,29 +357,44 @@ class Runner:
                 "result": "pass" if passed_all else "fail",
                 "checks": list(verdict.checks),
                 "reason": verdict.reason,
+                "verification": verdict.verification,
+                "postcondition": verdict.postcondition,
             },
             run_id=run_id,
             step_id=step.id,
         )
         if passed_all:
-            event("verify pass", run=run_id, step=step.id, checks=len(verdict.checks))
+            event(
+                "verify pass",
+                run=run_id,
+                step=step.id,
+                verification=verdict.verification,
+                postcondition=verdict.postcondition or "-",
+            )
         else:
-            failed = [
-                str(check.get("detail") or check.get("expr") or "?")
-                for check in verdict.checks
-                if not check.get("passed")
-            ]
+            failed = [str(check.get("detail") or "?") for check in verdict.checks if not check.get("passed")]
             warn(
                 "verify FAIL",
                 run=run_id,
                 step=step.id,
+                verification=verdict.verification,
+                postcondition=verdict.postcondition or "-",
                 checks=failed or verdict.reason,
                 reason=verdict.reason,
             )
         return verdict
 
+    def _contract_of(self, step: Step) -> Any:
+        """取这一步的工具合同；没有 registry / 工具不存在时返回 None（fail-closed）。"""
+        if self.registry is None:
+            return None
+        try:
+            return self.registry.get(step.tool)
+        except KeyError:
+            return None
+
     def _on_passed(self, run_id: str, step: Step) -> str:
-        self.writer.step_to(run_id, step.id, StepStatus.PASSED, "assertions_passed")
+        self.writer.step_to(run_id, step.id, StepStatus.PASSED, "verification_passed")
         self.writer.budget(run_id, "steps")
         # 缺口 3：步骤通过时的整树指纹——恢复对账时「世界在它结束之后没变」
         # 就不算受害者，写文件的步骤不再被自己的写多失效一次（D-029）。
@@ -917,6 +936,8 @@ def _result_dict(result: Result) -> dict[str, Any]:
             {
                 "id": s.id,
                 "status": s.status,
+                "verification": s.verification,
+                "postcondition": s.postcondition,
                 "artifact_refs": list(s.artifact_refs),
                 "checks": list(s.checks),
                 "evidence_seqs": list(s.evidence_seqs),
@@ -927,4 +948,6 @@ def _result_dict(result: Result) -> dict[str, Any]:
         "remaining_plan": list(result.remaining_plan),
         "budget_used": dict(result.budget_used),
         "generated_by": result.generated_by,
+        "verified_steps": result.verified_steps,
+        "execution_only_steps": result.execution_only_steps,
     }

@@ -44,15 +44,20 @@ function resultMeta(reply: ChatReply): { text: string; tone: Tone } | null {
   const passed = reply.result.steps.filter((step) => step.status === 'passed').length
   const verdict =
     reply.result.verdict === 'completed'
-      ? '已完成'
+      ? '执行完成'
       : reply.result.verdict === 'failed'
         ? '失败'
         : reply.result.verdict === 'cancelled'
           ? '已取消'
           : reply.result.verdict
   const steps = total > 0 ? ` · ${passed}/${total} 步通过` : ''
+  // D-062: execution completion is not semantic success; show the evidence split.
+  const verification = reply.result.verification
+  const evidence = verification
+    ? ` · 合同证据 ${verification.contract} · 仅执行 ${verification.execution_only}`
+    : ''
   return {
-    text: `${verdict}${steps}`,
+    text: `${verdict}${steps}${evidence}`,
     tone: reply.result.verdict === 'failed' ? 'bad' : 'ok',
   }
 }

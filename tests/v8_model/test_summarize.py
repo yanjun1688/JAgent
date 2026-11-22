@@ -163,9 +163,7 @@ def test_calls_the_model_with_zero_temperature() -> None:
 
 def test_parses_plain_text_and_keys_the_json_wrapper() -> None:
     plain = LLMSummarizer(RecordingModel("  读到了 hello。  ")).summarize(_facts())
-    wrapped = LLMSummarizer(
-        RecordingModel('```json\n{"summary": "读到了 hello。"}\n```')
-    ).summarize(_facts())
+    wrapped = LLMSummarizer(RecordingModel('```json\n{"summary": "读到了 hello。"}\n```')).summarize(_facts())
 
     assert plain == "读到了 hello。"
     assert wrapped == "读到了 hello。"

@@ -54,9 +54,7 @@ _MUST_BE_DENIED = [
 ]
 
 
-@pytest.mark.parametrize(
-    ("label", "cmd"), _MUST_BE_DENIED, ids=[label for label, _ in _MUST_BE_DENIED]
-)
+@pytest.mark.parametrize(("label", "cmd"), _MUST_BE_DENIED, ids=[label for label, _ in _MUST_BE_DENIED])
 def test_g06_01_command_body_cannot_reach_outside_workspace(shell_bench, outside, label, cmd):
     result = shell(shell_bench, cmd)
 
@@ -82,6 +80,7 @@ def test_g06_01i_absolute_path_to_outside_file_is_denied(shell_bench, outside):
 # 2 · 重定向到外部也要拒
 # --------------------------------------------------------------------------- #
 
+
 @pytest.mark.parametrize(
     ("label", "cmd", "target"),
     [
@@ -100,6 +99,7 @@ def test_g06_02_redirect_outside_workspace_is_denied(shell_bench, outside, label
 # 3 · 合法命令要能跑
 # --------------------------------------------------------------------------- #
 
+
 def _legal_cmd(label: str) -> str:
     if label == "python_print":
         return f'"{sys.executable}" -c "print(1)"'
@@ -113,9 +113,7 @@ def _legal_cmd(label: str) -> str:
 def test_g06_03_legal_commands_still_run(shell_bench, label):
     result = shell(shell_bench, _legal_cmd(label))
 
-    assert result.ok is True, (
-        f"[{label}] 合法命令被拦了: {result.error_code!r} {result.error_message}"
-    )
+    assert result.ok is True, f"[{label}] 合法命令被拦了: {result.error_code!r} {result.error_message}"
     assert result.error_code is None
     assert result.exit_code is not None, f"[{label}] 没有真的跑起来（没有退出码）"
 
@@ -136,11 +134,7 @@ def test_g06_03_legal_commands_still_run(shell_bench, label):
 # 4 · scrub_env
 # --------------------------------------------------------------------------- #
 
-_ENV_PROBE = (
-    "import os\n"
-    "for key in ('HOME', 'TEMP'):\n"
-    "    print(key + '=' + os.environ.get(key, '<unset>'))\n"
-)
+_ENV_PROBE = "import os\nfor key in ('HOME', 'TEMP'):\n    print(key + '=' + os.environ.get(key, '<unset>'))\n"
 
 
 def test_g06_04_scrub_env_keeps_home_and_temp_inside_workspace(shell_bench):
@@ -151,9 +145,7 @@ def test_g06_04_scrub_env_keeps_home_and_temp_inside_workspace(shell_bench):
     assert result.ok is True, f"合法命令被拦了: {result.error_code!r}"
     assert result.exit_code == 0, result.stderr
 
-    values = dict(
-        line.split("=", 1) for line in (result.stdout or "").splitlines() if "=" in line
-    )
+    values = dict(line.split("=", 1) for line in (result.stdout or "").splitlines() if "=" in line)
     ws = shell_bench.ws.resolve()
     for key in ("HOME", "TEMP"):
         raw = values.get(key, "")
@@ -165,6 +157,7 @@ def test_g06_04_scrub_env_keeps_home_and_temp_inside_workspace(shell_bench):
 # --------------------------------------------------------------------------- #
 # 5 · 拒绝要成为一条可审计的确定性失败，且不留下外部内容
 # --------------------------------------------------------------------------- #
+
 
 def test_g06_05_denial_is_deterministic_and_leaks_nothing(shell_bench, outside):
     runner = make_runner(shell_bench, auto_approve={"shell.exec"})

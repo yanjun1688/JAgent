@@ -33,17 +33,38 @@ def task_entry(verdict: str, metrics: dict) -> dict:
         "tags": (),
         "k": 1,
         "verdict": verdict,
-        "attempts": [{"index": 0, "verdict": "pass" if verdict == "passed" else "fail", "checks": [], "metrics": metrics, "problems": ()}],
+        "attempts": [
+            {
+                "index": 0,
+                "verdict": "pass" if verdict == "passed" else "fail",
+                "checks": [],
+                "metrics": metrics,
+                "problems": (),
+            }
+        ],
     }
 
 
-M_OK = {"tokens_in": 100, "tokens_out": 50, "model_calls": 2, "turns": 1, "runs": 1, "steps_passed": 2, "wall_s": 1.0, "approvals": 0}
+M_OK = {
+    "tokens_in": 100,
+    "tokens_out": 50,
+    "model_calls": 2,
+    "turns": 1,
+    "runs": 1,
+    "steps_passed": 2,
+    "wall_s": 1.0,
+    "approvals": 0,
+}
 M_SLOW = M_OK | {"tokens_in": 180, "steps_passed": 1, "wall_s": 2.5}
 
 
 def test_compare_aligns_tasks_and_lists_changes():
     a = report(FP_BASE, {"t1": task_entry("passed", M_OK), "t2": task_entry("failed", M_OK)})
-    b_fp = FP_BASE | {"git_commit": "bbb222", "config_hash": "cfg-2", "config_files": {"config/prompts/router.md": "h2", "config/eval/tasks.toml": "t1"}}
+    b_fp = FP_BASE | {
+        "git_commit": "bbb222",
+        "config_hash": "cfg-2",
+        "config_files": {"config/prompts/router.md": "h2", "config/eval/tasks.toml": "t1"},
+    }
     b = report(b_fp, {"t1": task_entry("passed", M_SLOW), "t2": task_entry("passed", M_OK)})
     out = compare_reports(a, b)
     assert out["regressions"] == []

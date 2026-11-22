@@ -14,7 +14,7 @@ from __future__ import annotations
 import time
 
 
-from jagent.contracts import Budget, EventType, Plan, Step, ToolResult, Verify
+from jagent.contracts import Budget, EventType, Plan, Step, ToolResult
 
 from .conftest import Rig
 from .test_runner_cancel import _probe_spec
@@ -33,12 +33,13 @@ def _sleepy_probe(rig: Rig, seconds: float) -> list[str]:
 
 
 def _sleep_plan() -> Plan:
-    return Plan(steps=(Step(id="sleeper", tool="sleeper", verify=Verify("ok", needs=("ok",))),))
+    return Plan(steps=(Step(id="sleeper", tool="sleeper", verify=None),))
 
 
 # --------------------------------------------------------------------------- #
 # BUG2-09：半写 run fail-closed
 # --------------------------------------------------------------------------- #
+
 
 def test_half_written_run_fails_loudly_not_completed(rig: Rig) -> None:
     """Given 只落了 run.started（崩溃在 frozen 之前）的 run，When drive，
@@ -63,6 +64,7 @@ def test_half_written_run_fails_loudly_not_completed(rig: Rig) -> None:
 # BUG2-12：墙钟记账
 # --------------------------------------------------------------------------- #
 
+
 def test_wall_clock_exceed_records_budget(rig: Rig) -> None:
     """Given max_wall_s=0.01 且工具睡 50ms，When 第二个循环边界超时，
     Then run 失败于 wall_clock_exceeded，且 budget.consumed{wall_s} 已落盘。"""
@@ -74,9 +76,7 @@ def test_wall_clock_exceed_records_budget(rig: Rig) -> None:
     assert outcome.status == "failed"
     assert rig.world.runs[outcome.run_id].fail_reason == "wall_clock_exceeded"
     wall_budgets = [
-        e.payload
-        for e in rig.events()
-        if e.type is EventType.BUDGET_CONSUMED and e.payload.get("kind") == "wall_s"
+        e.payload for e in rig.events() if e.type is EventType.BUDGET_CONSUMED and e.payload.get("kind") == "wall_s"
     ]
     assert wall_budgets and wall_budgets[-1]["total"] > 0, "墙钟超时必须记账"
 

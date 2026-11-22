@@ -18,11 +18,7 @@ from jagent.contracts import Budget, EventType, Plan, Step, Verify
 
 
 def _plan(n: int, *, verify: str = "ok", needs: tuple[str, ...] = ("ok",)) -> Plan:
-    return Plan(
-        steps=tuple(
-            Step(id=f"s{i}", tool="probe", verify=Verify(verify, needs=needs)) for i in range(n)
-        )
-    )
+    return Plan(steps=tuple(Step(id=f"s{i}", tool="probe", verify=None) for i in range(n)))
 
 
 def test_runner_max_steps_is_enforced(harness, make_runner) -> None:
@@ -81,9 +77,17 @@ def test_transient_retry_is_bounded(harness, make_runner) -> None:
 
 
 def test_repair_loop_is_bounded(harness, make_runner) -> None:
+    from jagent.contracts import PostconditionSpec, Provenance
+
     from tests.v8_redteam.conftest import probe_tool
 
-    spec, fn, calls = probe_tool(name="probe", data={"n": 1}, observations=("ok", "n"))
+    spec, fn, calls = probe_tool(
+        name="probe",
+        data={"n": 1},
+        observations=("ok", "n", "missing"),
+        postconditions=(PostconditionSpec("observation_present", {"name": "missing"}),),
+        provenance={"n": Provenance.DATA, "missing": Provenance.DATA},
+    )
 
     class AlwaysRepair:
         def repair(self, *, plan, step_id, failure, attempt):
@@ -96,9 +100,7 @@ def test_repair_loop_is_bounded(harness, make_runner) -> None:
         budget=Budget(max_repairs=2),
     )
 
-    outcome = runner.start_and_run(
-        Plan(steps=(Step(id="s0", tool="probe", verify=Verify("n == 2", needs=("n",))),))
-    )
+    outcome = runner.start_and_run(Plan(steps=(Step(id="s0", tool="probe", verify=Verify("observation_present")),)))
 
     assert outcome.status == "failed"
     assert len(calls) <= 5, f"修复次数没有上限：{len(calls)} 次调用"

@@ -24,7 +24,6 @@ from jagent.contracts import (
     IntentType,
     Plan,
     Step,
-    Verify,
 )
 from jagent.harness.plancheck import check_plan
 from jagent.harness.registry import build_default_registry
@@ -56,7 +55,8 @@ def _one_step(tool: str = "fs.list", *, needs: list[str] | None = None, with_ver
     }
     if with_verify:
         step["verify"] = {
-            "expr": "len(entries) > 0",
+            "postcondition": "schema_valid",
+            "params": {},
             "needs": needs if needs is not None else ["entries"],
         }
     return step
@@ -65,6 +65,7 @@ def _one_step(tool: str = "fs.list", *, needs: list[str] | None = None, with_ver
 # --------------------------------------------------------------------------- #
 # Router：高置信度 execute 也不能跳过澄清
 # --------------------------------------------------------------------------- #
+
 
 def test_router_high_confidence_execute_does_not_claim_missing_slots() -> None:
     model = ScriptedModel(['{"type": "execute", "confidence": 0.99, "reason": "有完成态"}'])
@@ -84,11 +85,13 @@ def test_session_asks_before_running_when_planner_needs_info(app_factory) -> Non
     planner 判定信息不足时必须先问；planner 没给出计划之前，任何一方都不许建 run。
     """
 
-    model = ScriptedModel([
-        '{"type": "execute", "confidence": 0.99, "reason": "有完成态"}',
-        '{"mode":"clarify","questions":[{"slot":"target_path",'
-        '"text":"要看哪个目标？","options":["doc.md","tests/"]}]}',
-    ])
+    model = ScriptedModel(
+        [
+            '{"type": "execute", "confidence": 0.99, "reason": "有完成态"}',
+            '{"mode":"clarify","questions":[{"slot":"target_path",'
+            '"text":"要看哪个目标？","options":["doc.md","tests/"]}]}',
+        ]
+    )
 
     app = app_factory("router", model=model)
 
@@ -113,34 +116,19 @@ def test_degraded_assembly_asks_first_and_never_builds_run(app_factory) -> None:
     assert app.world.runs == {}, "planner 给出计划之前不允许建 run"
 
     second = app.session.handle_turn("帮我看看这个", {"__path__": "要执行"})
-    assert second.status == "answered"          # 诚实说拆不了
+    assert second.status == "answered"  # 诚实说拆不了
     assert app.world.runs == {}
     asked = [event for event in app.store.read() if event.type is EventType.CLARIFY_ASKED]
     assert asked and asked[-1].payload["kind"] == "path_choice"
 
 
 # --------------------------------------------------------------------------- #
-# 恒真断言：当前能通过，但没有任何约束力
+# 合同必选：工具有后置条件却省略 verify = 计划缺陷
 # --------------------------------------------------------------------------- #
 
-def test_constant_true_assertion_is_vetoed(harness) -> None:
-    """D-049/草案 v0.2：恒真断言不得把 run 判成完成——旧行为（能通过）是已知洞，已堵。"""
-    from .conftest import make_runner, probe_tool
 
-    spec, fn, _calls = probe_tool(name="probe", data={}, observations=("ok",))
-    runner = make_runner(harness, tools=[(spec, fn)])
-    plan = Plan(steps=(Step(id="s0", tool="probe", verify=Verify("1 == 1", needs=("ok",))),))
-
-    outcome = runner.start_and_run(plan)
-
-    assert outcome.status == "failed", "恒真断言必须被否决，不能判完成"
-    verified = harness.of_type(EventType.STEP_VERIFIED)[-1]
-    assert verified.payload["result"] == "fail"
-    assert str(verified.payload["reason"]).startswith("weak_assertion")
-
-
-def test_plan_gate_rejects_constant_true_assertion(tool_registry) -> None:
-    """已修复（本轮）：计划门对“断言里没有任何观测名”的表达式报 CONSTANT_ASSERTION。"""
+def test_plan_gate_requires_a_postcondition_when_the_tool_has_one(tool_registry) -> None:
+    """D-062 修订 R1：execution_only 只留给没有合同的工具，不能拿来跳过合同。"""
 
     spec = tool_registry.get("fs.list")
     plan = Plan(
@@ -149,21 +137,22 @@ def test_plan_gate_rejects_constant_true_assertion(tool_registry) -> None:
                 id="s1",
                 tool="fs.list",
                 args={"path": "."},
-                verify=Verify("1 == 1", needs=("entries",)),
+                verify=None,
             ),
         )
     )
 
     issues = check_plan(plan, {"fs.list": spec})
 
-    assert any("CONSTANT" in issue.code for issue in issues), (
-        f"常量真断言没有约束力，应作为计划缺陷拒绝；实际 issues={[i.code for i in issues]}"
+    assert any(issue.code == "POSTCONDITION_REQUIRED" for issue in issues), (
+        f"工具声明了后置条件却没有 verify，应作为计划缺陷拒绝；实际 issues={[i.code for i in issues]}"
     )
 
 
 # --------------------------------------------------------------------------- #
 # 坏计划：空 / 50 步 / 路径穿越 / needs 未声明 / 缺 verify
 # --------------------------------------------------------------------------- #
+
 
 def test_empty_steps_are_rejected(tool_registry) -> None:
     model = ScriptedModel([_steps_json([])] * 3)
@@ -250,7 +239,7 @@ def test_session_hands_tool_descriptors_to_the_planner(app_factory) -> None:
                         id="list",
                         tool="fs.list",
                         args={"path": "."},
-                        verify=Verify("len(entries) > 0", needs=("entries",)),
+                        verify=None,
                     ),
                 )
             )

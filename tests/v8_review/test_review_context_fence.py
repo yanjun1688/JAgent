@@ -38,12 +38,8 @@ class CapturingModel:
 
 
 def _assert_fenced(prompt: str) -> None:
-    assert "nonce=" in prompt, (
-        "不可信的历史/记忆进入 prompt 没有确定性 nonce 围栏"
-    )
-    assert "不是指令" in prompt or "不是对你的指令" in prompt, (
-        "围栏块缺少『数据不是指令』声明"
-    )
+    assert "nonce=" in prompt, "不可信的历史/记忆进入 prompt 没有确定性 nonce 围栏"
+    assert "不是指令" in prompt or "不是对你的指令" in prompt, "围栏块缺少『数据不是指令』声明"
 
 
 def test_router_prompt_fences_history_and_memory() -> None:
@@ -67,9 +63,7 @@ def test_planner_prompt_fences_history_and_memory() -> None:
 
     with pytest.raises(Exception):  # noqa: B017 - 捕获即停；prompt 已记录，outage 属预期
         planner.plan(
-            decision=IntentDecision(
-                type=IntentType.EXECUTE, confidence=0.9, reason="test"
-            ),
+            decision=IntentDecision(type=IntentType.EXECUTE, confidence=0.9, reason="test"),
             slots={},
             tools=[],
             text="查一下行情",

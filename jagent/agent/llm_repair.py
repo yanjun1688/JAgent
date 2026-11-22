@@ -3,7 +3,7 @@
 断言失败后，模型提出一份**完整的新计划**；本文件只负责把失败事实渲染成 prompt、
 解析模型输出，**不做判定**：
 
-* 只喂失败事实：失败步的 args、期望的 verify 表达式、实际观测摘要、stderr、
+* 只喂失败事实：失败步的 args、期望的合同后置条件、实际观测摘要、stderr、
   失败类别 / 原因。不给全量历史（控制注入面与 token）。
 * 失败事实是**不可信工具输出**（与 C3 ``Propose`` 同一套围栏构造）：用确定性
   nonce（``sha256(plan_hash + step_id)[:8]``，无随机）围栏
@@ -49,7 +49,7 @@ MAX_PROMPT_CHARS = 8000
 MAX_PLAN_CHARS = 2400
 #: 失败步 args 的上限。
 MAX_ARGS_CHARS = 600
-#: 期望值（verify.expr）的上限。
+#: 期望值（合同后置条件）的上限。
 MAX_EXPECTED_CHARS = 300
 #: 实际观测摘要的上限。
 MAX_ACTUAL_CHARS = 1000
@@ -84,7 +84,10 @@ def _failure_lines(plan: Plan, step_id: str, failure: dict[str, Any], fence: Fen
 
     step = plan.by_id().get(step_id)
     args = {} if step is None else step.args
-    expected = "（这一步没有 verify）" if step is None or step.verify is None else step.verify.expr
+    if step is None or step.verify is None:
+        expected = "（这一步只要求执行成功：execution_only）"
+    else:
+        expected = f"{step.verify.postcondition} {dump(step.verify.params)}"
 
     actual = failure.get("observations")
     if actual is None:
@@ -182,8 +185,9 @@ class LLMRepairer:
             "",
             "## 修复要求",
             "1. 输出一份**完整的新计划**：包含全部步骤（未受影响的步骤原样保留），不是只给失败那一步。",
-            "2. 只改必要的地方：失败步的 args / verify / 依赖，或该分支的步骤；不要降低断言强度来让 run 通过。",
-            "3. 每一步都必须有 verify：expr 是单个表达式，needs 是该工具 observations 里声明过的名字；不能写恒真断言。",
+            "2. 只改必要的地方：失败步的 args / verify / 依赖，或该分支的步骤；不要削弱后置条件来让 run 通过。",
+            "3. verify 只能从该工具合同声明的 postconditions 里选一个 id（不要写表达式）；"
+            "工具没有后置条件时省略 verify。",
             "4. 工具必须是已注册的工具；depends_on 只能引用计划里的步骤且不能成环。",
             "5. then / evidence_requires 若当前计划有，原样带过。",
             "",
@@ -232,7 +236,9 @@ class LLMRepairer:
             if not isinstance(step.args, dict):
                 return None
             if step.verify is not None:
-                if not isinstance(step.verify.expr, str):
+                if not isinstance(step.verify.postcondition, str) or not step.verify.postcondition:
+                    return None
+                if not isinstance(step.verify.params, dict):
                     return None
                 if any(not isinstance(need, str) for need in step.verify.needs):
                     return None
@@ -241,6 +247,6 @@ class LLMRepairer:
 
 _OUTPUT_EXAMPLE = (
     '{"steps":[{"id":"s1","tool":"shell.exec","args":{"cmd":"python -m pytest -q"},'
-    '"depends_on":[],"verify":{"expr":"exit_code == 0","needs":["exit_code"]},'
+    '"depends_on":[],"verify":{"postcondition":"exit_code_zero","params":{},"needs":[]},'
     '"on_fail":"repair","gated":false}],"then":null,"evidence_requires":[]}'
 )

@@ -130,11 +130,18 @@ def test_registry_declares_five_tools(tmp_path: Path) -> None:
         "readonly",
         "error_codes",
         "observations",
+        "observation_provenance",
+        "postconditions",
+        "read_back",
+        "opaque",
         "description",
     }
     # Planner 的 needs ⊆ provides 就靠这个字段：每个工具必须声明自己产出哪些观测
     for spec in (registry.get(n) for n in registry.names()):
         assert spec.observations, f"{spec.name} 没声明观测名"
+        assert set(spec.observations) <= set(spec.observation_provenance), (
+            f"{spec.name} 有观测没声明来源；缺来源的观测不能当合同证据"
+        )
 
     with pytest.raises(KeyError):
         registry.get("fs.remove")
@@ -310,7 +317,7 @@ def test_shell_exec_nonzero_exit_is_an_observation(make_env) -> None:
                 id="s1",
                 tool="shell.exec",
                 args={"cmd": _py("import sys; sys.exit(3)")},
-                verify=Verify(expr="exit_code == 3"),
+                verify=None,
             ),
         )
     )
@@ -318,16 +325,20 @@ def test_shell_exec_nonzero_exit_is_an_observation(make_env) -> None:
 
     outcome = env.executor.run_step(env.run_id, step)
 
-    # 非零退出不是工具失败：工具成功，观测里是 3
+    # 非零退出不是工具失败：工具成功，观测里是 3；没有合同时只算执行成功。
     assert outcome.ok is True
     assert outcome.observations["exit_code"] == 3
-    assert Verifier().verify(step, outcome).passed is True
-    assert classify(outcome, Verifier().verify(step, outcome)) is None
+    no_contract = Verifier().verify(step, outcome, env.executor.registry.get("shell.exec"))
+    assert no_contract.passed is True
+    assert no_contract.verification == "execution_only"
+    assert classify(outcome, no_contract) is None
 
-    # 换一条断言同样的执行就不过 —— 判不判由断言决定，不由退出码决定
-    strict = Step(id="s1", tool="shell.exec", args=step.args, verify=Verify(expr="exit_code == 0"))
-    verdict = Verifier().verify(strict, outcome)
+    # 合同 exit_code_zero 对同一个执行判 fail —— 判不判由合同决定，不由退出码决定。
+    spec = env.executor.registry.get("shell.exec")
+    strict = Step(id="s1", tool="shell.exec", args=step.args, verify=Verify("exit_code_zero"))
+    verdict = Verifier().verify(strict, outcome, spec)
     assert verdict.passed is False
+    assert verdict.verification == "contract"
     assert classify(outcome, verdict) is FailureClass.ASSERTION
 
 
@@ -371,115 +382,68 @@ def _outcome(**observations) -> StepOutcome:
     return StepOutcome(ok=True, observations=dict(observations))
 
 
-def test_verify_passes_and_fails_on_observations() -> None:
+def test_verify_contract_passes_and_fails_on_observations() -> None:
     verifier = Verifier()
-    step = Step(
-        id="s1",
-        tool="shell.exec",
-        verify=Verify(expr='ok and exit_code == 0 and "hello" in stdout'),
-    )
+    spec = build_default_registry(Path(".")).get("shell.exec")
+    step = Step(id="s1", tool="shell.exec", verify=Verify("exit_code_zero"))
 
-    good = verifier.verify(step, _outcome(ok=True, exit_code=0, stdout="hello world", stderr=""))
+    good = verifier.verify(step, _outcome(ok=True, exit_code=0, stdout="hello world", stderr=""), spec)
     assert good.passed is True
     assert good.reason == ""
+    assert good.verification == "contract"
+    assert good.postcondition == "exit_code_zero"
     assert len(good.checks) == 1
-    assert good.checks[0]["expr"] == step.verify.expr
+    assert good.checks[0]["postcondition"] == "exit_code_zero"
     assert good.checks[0]["passed"] is True
 
-    bad = verifier.verify(step, _outcome(ok=True, exit_code=2, stdout="", stderr="boom"))
+    bad = verifier.verify(step, _outcome(ok=True, exit_code=2, stdout="", stderr="boom"), spec)
     assert bad.passed is False
     assert bad.checks[0]["passed"] is False
-    assert bad.reason.startswith("assertion_failed")
+    assert bad.reason.startswith("postcondition_failed: exit_code_zero")
 
 
-def test_verify_supports_len_in_and_or_not() -> None:
+def test_verify_unknown_postcondition_fails_closed() -> None:
+    """后置条件不在合同里 → fail，不猜。"""
     verifier = Verifier()
-    step = Step(
-        id="s1",
-        tool="fs.read",
-        verify=Verify(
-            expr='len(content) > 3 and ("hello" in content or "hi" in content) '
-            'and not ("fatal" in content) and abs(exit_code - 0) == 0',
-            needs=("content", "exit_code"),
-        ),
-    )
-
-    verdict = verifier.verify(step, _outcome(content="hello v8", exit_code=0))
-
-    assert verdict.passed is True, verdict.reason
-
-
-def test_verify_accepts_json_style_literals() -> None:
-    """Planner 在 JSON 语境里写 `ok == true` / `x == null` 必须能求值。
-
-    回归：按 Python 语法 `true` 是名字，曾被判成「观测缺失」而假失败
-    （真实 E2E 里 fs.read 读成功、run 却被判 failed）。
-    """
-    verifier = Verifier()
-
-    step = Step(
-        id="s1",
-        tool="fs.read",
-        verify=Verify(expr="ok == true and len(content) > 0", needs=("ok", "content")),
-    )
-    assert verifier.verify(step, _outcome(ok=True, content="hello")).passed is True
-
-    # 字符串字面量里的 true 不受影响
-    quoted = Step(
-        id="s2",
-        tool="shell.exec",
-        verify=Verify(expr='"true" in stdout', needs=("stdout",)),
-    )
-    assert verifier.verify(quoted, _outcome(stdout="value is true")).passed is True
-
-    null_check = Step(
-        id="s3",
-        tool="fs.read",
-        verify=Verify(expr="stderr == null", needs=("stderr",)),
-    )
-    assert verifier.verify(null_check, _outcome(stderr=None)).passed is True
+    spec = build_default_registry(Path(".")).get("fs.read")
+    step = Step(id="s1", tool="fs.read", verify=Verify("read_back_matches"))
+    verdict = verifier.verify(step, _outcome(content="abc"), spec)
+    assert verdict.passed is False
+    assert verdict.reason.startswith("unknown_postcondition")
 
 
 def test_verify_missing_evidence_fails() -> None:
     verifier = Verifier()
-    # 引用了一个观测里没有的名字
-    step = Step(id="s1", tool="fs.read", verify=Verify(expr="len(stdout) > 0"))
+    spec = build_default_registry(Path(".")).get("fs.read")
+    step = Step(id="s1", tool="fs.read", verify=Verify("observation_present"))
 
-    verdict = verifier.verify(step, _outcome(content="hello"))
+    verdict = verifier.verify(step, _outcome(ok=True), spec)
 
     assert verdict.passed is False
-    assert verdict.reason.startswith("evidence_missing")
-    assert "stdout" in verdict.reason
+    assert "evidence_missing" in verdict.reason
+    assert "content" in verdict.reason
     assert verdict.checks[0]["passed"] is False
 
 
-def test_verify_declared_needs_are_enforced() -> None:
+def test_verify_marks_a_failed_tool_call() -> None:
+    """工具没成功时不求值后置条件；等级仍是 contract，原因写清工具失败。"""
     verifier = Verifier()
-    # 表达式本身不引用 stderr，但 needs 声明了要读它 —— 读不到就是证据缺失
-    step = Step(
-        id="s1",
-        tool="shell.exec",
-        verify=Verify(expr="ok and exit_code == 0", needs=("stderr",)),
-    )
-
-    verdict = verifier.verify(step, _outcome(ok=True, exit_code=0))
-
+    spec = build_default_registry(Path(".")).get("shell.exec")
+    step = Step(id="s1", tool="shell.exec", verify=Verify("exit_code_zero"))
+    verdict = verifier.verify(step, StepOutcome(ok=False, error_code="timeout"), spec)
     assert verdict.passed is False
-    assert verdict.reason.startswith("evidence_missing")
-    assert "stderr" in verdict.reason
+    assert verdict.verification == "contract"
+    assert verdict.reason.startswith("tool_failed: timeout")
 
 
-def test_verify_rejects_unsafe_or_broken_expressions() -> None:
-    verifier = Verifier()
-
-    for expr in ("ok and", "ok.__class__", "open('x')", "content[0] == 'a'", "lambda: 1"):
-        verdict = verifier.verify(
-            Step(id="s1", tool="fs.read", verify=Verify(expr=expr)),
-            _outcome(ok=True, content="abc"),
-        )
-        assert verdict.passed is False, expr
-        assert verdict.reason.startswith("eval_error"), (expr, verdict.reason)
-        assert verdict.checks[0]["passed"] is False
+def test_execution_only_without_postcondition() -> None:
+    """没有合同后置条件时只确认执行成功，不造检查。"""
+    spec = build_default_registry(Path(".")).get("fs.read")
+    step = Step(id="s1", tool="fs.read")
+    verdict = Verifier().verify(step, _outcome(ok=True, content="hello"), spec)
+    assert verdict.passed is True
+    assert verdict.verification == "execution_only"
+    assert verdict.checks == ()
 
 
 # --------------------------------------------------------------------------- #
@@ -509,15 +473,13 @@ def test_classify_three_branches() -> None:
 def test_executor_binds_previous_step_observations(make_env) -> None:
     env = make_env(
         (
-            Step(
-                id="s1", tool="fs.read", args={"path": "a.txt"}, verify=Verify("len(content) > 0", needs=("content",))
-            ),
+            Step(id="s1", tool="fs.read", args={"path": "a.txt"}, verify=None),
             Step(
                 id="s2",
                 tool="fs.write",
                 args={"path": "b.txt", "content": "{{s1.content}}"},
                 depends_on=("s1",),
-                verify=Verify("ok", needs=("ok",)),
+                verify=None,
             ),
         )
     )

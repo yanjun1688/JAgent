@@ -15,7 +15,7 @@ import sqlite3
 
 import pytest
 
-from jagent.contracts import Event, EventType, Plan, Step, Verify
+from jagent.contracts import Event, EventType, Plan, Step
 from jagent.harness.fold import fold
 from jagent.harness.store import EventStore, TamperedHistoryError, replay_digest
 from jagent.wiring import build_app
@@ -46,9 +46,16 @@ def _raw_read(db_path) -> list[Event]:
         rows = conn.execute(sql).fetchall()
     return [
         Event(
-            event_id=r[1], seq=r[0], type=EventType(r[2]), payload=json.loads(r[3]),
-            session_id=r[4], run_id=r[5], step_id=r[6], at=r[7],
-            schema_version=r[8], digest=r[9],
+            event_id=r[1],
+            seq=r[0],
+            type=EventType(r[2]),
+            payload=json.loads(r[3]),
+            session_id=r[4],
+            run_id=r[5],
+            step_id=r[6],
+            at=r[7],
+            schema_version=r[8],
+            digest=r[9],
         )
         for r in rows
     ]
@@ -145,7 +152,7 @@ def test_report_evidence_points_to_real_events(app_factory) -> None:
                 id="read",
                 tool="fs.read",
                 args={"path": "notes.txt"},
-                verify=Verify("len(content) > 0", needs=("content",)),
+                verify=None,
             ),
         )
     )
@@ -174,7 +181,7 @@ def test_crash_mid_step_is_reconciled_on_resume(harness) -> None:
 
         return ToolResult(ok=True)
 
-    plan = Plan(steps=(Step(id="s1", tool="probe", verify=Verify("ok", needs=("ok",))),))
+    plan = Plan(steps=(Step(id="s1", tool="probe", verify=None),))
     run_id = "run_crash"
     harness.writer.emit(
         EventType.RUN_STARTED,
@@ -215,7 +222,7 @@ def test_replay_reproduces_the_completed_run(app_factory) -> None:
                 id="read",
                 tool="fs.read",
                 args={"path": "notes.txt"},
-                verify=Verify("len(content) > 0", needs=("content",)),
+                verify=None,
             ),
         )
     )

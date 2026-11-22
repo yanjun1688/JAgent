@@ -21,12 +21,25 @@ export interface Choice {
 export interface StepView {
   id: string
   status: string
+  /** D-062: contract / execution_only / not_applicable. */
+  verification?: string
+  postcondition?: string
+}
+
+/** D-062 verification counts. They describe evidence, not semantic truth. */
+export interface VerificationView {
+  contract: number
+  execution_only: number
+  not_applicable: number
+  verified_steps?: number
+  execution_only_steps?: number
 }
 
 export interface ResultView {
   verdict: string
   summary: string
   steps: StepView[]
+  verification?: VerificationView
 }
 
 /** What the human is about to approve. `what` must be shown verbatim. */
@@ -67,6 +80,7 @@ export interface RunView {
   status: string
   summary: string
   steps: StepView[]
+  verification?: VerificationView
   needs_human: boolean
   question: PendingQuestion | null
   approval: ApprovalView | null
@@ -104,11 +118,17 @@ export interface TimelineItem {
   step_id: string | null
   node: boolean
   index?: number
+  /** Raw tool observations for `step.finished` items; rendered by ToolOutputCard. */
+  raw_outputs?: Record<string, string> | null
+  raw_truncated?: boolean
+  /** D-062 verification kind for `step.verified` items. */
+  verification?: string
 }
 
 export interface TimelineView {
   run_id: string
   verdict: string
+  verification?: VerificationView
   step_statuses: Record<string, string>
   items: TimelineItem[]
   nodes: TimelineItem[]
@@ -179,6 +199,8 @@ export interface VerifyStep {
   status: string
   attempts: number
   verified: string
+  verification: string
+  postcondition: string
   checks: VerifyCheck[]
   observations: Record<string, unknown>
   error_code: string | null
@@ -189,6 +211,8 @@ export interface VerifyStep {
 export interface VerifyView {
   run_id: string
   claimed: { verdict: string; fail_reason: string }
+  verification: VerificationView
+  execution_only_steps: string[]
   steps: VerifyStep[]
   model_calls: Array<Record<string, unknown>>
   invalidations: Array<{ step_id?: unknown; reason?: unknown }>

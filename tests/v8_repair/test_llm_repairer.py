@@ -38,14 +38,14 @@ _PLAN = Plan(
             id="s1",
             tool="fs.list",
             args={"path": "tests"},
-            verify=Verify("len(entries) > 0", needs=("entries",)),
+            verify=Verify("schema_valid"),
         ),
         Step(
             id="s2",
             tool="fs.read",
             args={"path": "tests/test_ok.py"},
             depends_on=("s1",),
-            verify=Verify("len(content) > 100", needs=("content",)),
+            verify=Verify("observation_present"),
         ),
     ),
     then="advice",
@@ -53,9 +53,9 @@ _PLAN = Plan(
 
 _FAILURE = {
     "class": "assertion",
-    "reason": "assertion failed: len(content) > 100",
+    "reason": "postcondition_failed: observation_present: content missing",
     "error_code": None,
-    "checks": [{"expr": "len(content) > 100", "passed": False}],
+    "checks": [{"postcondition": "observation_present", "passed": False, "detail": "content missing"}],
     "observations": '{"ok":true,"content":"short","stderr":"boom"}',
     "error_message": "boom",
 }
@@ -68,7 +68,7 @@ _FIXED = Plan(
             tool="fs.read",
             args={"path": "tests/test_ok.py", "max_lines": 200},
             depends_on=("s1",),
-            verify=Verify("len(content) > 0", needs=("content",)),
+            verify=Verify("observation_present"),
         ),
     ),
     then="advice",
@@ -103,6 +103,7 @@ def _prompt_for(model: ScriptedModel, failure: dict | None = None) -> str:
 # 1. 完整计划 + 文件里的 system prompt
 # --------------------------------------------------------------------------- #
 
+
 def test_parses_all_steps_not_just_the_failed_one() -> None:
     model = ScriptedModel([plan_to_dict(_FIXED)])
     repairer = LLMRepairer(model)
@@ -120,9 +121,7 @@ def test_system_prompt_comes_from_the_config_file() -> None:
     config = load_config()
     model = ScriptedModel([plan_to_dict(_PLAN)])
 
-    LLMRepairer(model, config=config).repair(
-        plan=_PLAN, step_id="s2", failure=_FAILURE, attempt=1
-    )
+    LLMRepairer(model, config=config).repair(plan=_PLAN, step_id="s2", failure=_FAILURE, attempt=1)
 
     assert model.calls[0][0] == config.prompts["repair"]
     assert "修复器" in model.calls[0][0]
@@ -131,6 +130,7 @@ def test_system_prompt_comes_from_the_config_file() -> None:
 # --------------------------------------------------------------------------- #
 # 2. 失败事实围栏：确定性 nonce、声明、行前缀、不可提前闭合
 # --------------------------------------------------------------------------- #
+
 
 def test_prompt_wraps_failure_facts_in_a_deterministic_fenced_block() -> None:
     model = ScriptedModel([plan_to_dict(_PLAN), plan_to_dict(_PLAN)])
@@ -155,7 +155,7 @@ def test_prompt_wraps_failure_facts_in_a_deterministic_fenced_block() -> None:
     assert all(line.startswith("| ") for line in data_lines), "块内每条物理行都必须是数据行"
     assert "| step: s2" in block
     assert "| failure_class: assertion" in block
-    assert "| expected_verify: len(content) > 100" in block
+    assert "| expected_verify: observation_present" in block
     assert "| failed_step_args:" in block
     assert "| actual_observations:" in block
     assert "| stderr: boom" in block
@@ -182,6 +182,7 @@ def test_closing_tag_with_the_run_nonce_cannot_close_the_fence() -> None:
 # 3. 字符上限：每类事实 + 总 prompt
 # --------------------------------------------------------------------------- #
 
+
 def test_prompt_and_each_fact_are_bounded() -> None:
     assert (
         MAX_PROMPT_CHARS,
@@ -200,7 +201,7 @@ def test_prompt_and_each_fact_are_bounded() -> None:
                 id="s1",
                 tool="fs.write",
                 args={"path": "a.txt", "content": huge},
-                verify=Verify("ok == true", needs=("ok",)),
+                verify=None,
             ),
         )
     )
@@ -222,9 +223,7 @@ def test_prompt_and_each_fact_are_bounded() -> None:
 
     nonce = repair_nonce(plan, "s1")
     block = _block(prompt, nonce)
-    args_line = next(
-        line for line in block.splitlines() if line.startswith("| failed_step_args:")
-    )
+    args_line = next(line for line in block.splitlines() if line.startswith("| failed_step_args:"))
     assert "x" * (MAX_ARGS_CHARS + 1) not in args_line
     assert args_line.endswith("…（已截断）")
 
@@ -232,6 +231,7 @@ def test_prompt_and_each_fact_are_bounded() -> None:
 # --------------------------------------------------------------------------- #
 # 4. 模型不可用 / 解析失败 → None，不重试
 # --------------------------------------------------------------------------- #
+
 
 class _UnavailableModel:
     def __init__(self) -> None:
@@ -254,18 +254,14 @@ class _BrokenModel:
 def test_model_unavailable_returns_none_without_retry() -> None:
     model = _UnavailableModel()
 
-    assert LLMRepairer(model).repair(
-        plan=_PLAN, step_id="s2", failure=_FAILURE, attempt=1
-    ) is None
+    assert LLMRepairer(model).repair(plan=_PLAN, step_id="s2", failure=_FAILURE, attempt=1) is None
     assert model.calls == 1
 
 
 def test_model_call_failure_returns_none_without_retry() -> None:
     model = _BrokenModel()
 
-    assert LLMRepairer(model).repair(
-        plan=_PLAN, step_id="s2", failure=_FAILURE, attempt=1
-    ) is None
+    assert LLMRepairer(model).repair(plan=_PLAN, step_id="s2", failure=_FAILURE, attempt=1) is None
     assert model.calls == 1
 
 
@@ -279,15 +275,13 @@ def test_model_call_failure_returns_none_without_retry() -> None:
         '{"steps":[{"id":"s1"}]}',
         '{"steps":{"id":"s1"}}',
         '{"steps":[["not","a","step"]]}',
-        '{"steps":[{"id":"s1","tool":"probe","args":{},"verify":{"expr":"ok","needs":["ok"]}}],"then":"execute"}',
+        '{"steps":[{"id":"s1","tool":"probe","args":{},"verify":{"postcondition":"","params":{}}}],"then":"execute"}',
     ],
 )
 def test_invalid_output_returns_none_without_retry(reply: str) -> None:
     model = ScriptedModel([reply])
 
-    assert LLMRepairer(model).repair(
-        plan=_PLAN, step_id="s2", failure=_FAILURE, attempt=1
-    ) is None
+    assert LLMRepairer(model).repair(plan=_PLAN, step_id="s2", failure=_FAILURE, attempt=1) is None
     assert len(model.calls) == 1
 
 
@@ -295,9 +289,7 @@ def test_model_json_fence_is_tolerated() -> None:
     body = json.dumps(plan_to_dict(_FIXED), ensure_ascii=False)
     model = ScriptedModel([f"```json\n{body}\n```"])
 
-    repaired = LLMRepairer(model).repair(
-        plan=_PLAN, step_id="s2", failure=_FAILURE, attempt=1
-    )
+    repaired = LLMRepairer(model).repair(plan=_PLAN, step_id="s2", failure=_FAILURE, attempt=1)
 
     assert repaired is not None
     assert [step.id for step in repaired.steps] == ["s1", "s2"]

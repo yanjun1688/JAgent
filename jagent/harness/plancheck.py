@@ -1,22 +1,27 @@
-"""JAgent v8 · Planner 草稿校验（不是组件之间的门）。
+"""JAgent v8 · Planner 草稿校验（D-062：只认工具合同，不认表达式）。
 
 只在 Planner 成稿前检查它自己的草稿；不合格就丢弃重试，不返回半成品。
 它只做确定性检查，不调模型、不改计划。
 
-最重要的一条是 `needs ⊆ provides`：断言要读的观测，必须是该工具真的会产出的。
-少了这一条，草稿可以冻结成功、执行成功、然后在 Verifier 那里判"没有证据"——
-那时报错已经晚了，用户拿到的是一次莫名其妙的失败。
+D-062 之后没有 `verify.expr`。一条验证声明只能是：
 
-`evidence_requires` 同理：`step_id` 必须存在于计划里，`field` 必须是该步工具
-声明过的观测名。否则只有执行到收尾时才报"证据不齐"，同样太晚。
+* ``None`` —— 该工具**没有**声明任何后置条件（MCP/不透明工具），只能 execution_only；
+* ``Verify(postcondition=...)`` —— id 必须是该工具合同里声明过的，参数必须是该
+  后置条件允许的，且后置条件读到的观测必须由工具声明且来源可采信。
+
+工具声明了后置条件却选 ``None`` 也拒：否则 execution_only 就成了"跳过合同"的
+默认逃生门（见 D-062 评审修订 R1）。执行仍可不带合同——但那是工具没有合同，
+不是 Planner 主动绕过。
+
+`needs ⊆ provides` 仍保留：断言/步骤想读的观测，必须是该工具真的会产出的。
+`evidence_requires` 同理：`step_id` 必须存在，`field` 必须是该步工具声明过的观测名。
 """
 
 from __future__ import annotations
 
-import ast
 from dataclasses import dataclass
 
-from ..contracts import Plan, ToolSpec
+from ..contracts import POSTCONDITION_PARAMS, Plan, PostconditionSpec, ToolSpec, Verify
 
 
 @dataclass(frozen=True)
@@ -29,30 +34,79 @@ class PlanIssue:
         return {"code": self.code, "step_id": self.step_id, "detail": self.detail}
 
 
-def _parse_expr(expr: str) -> str | None:
-    try:
-        ast.parse(expr, mode="eval")
-    except SyntaxError as exc:
-        return f"syntax error at {exc.offset}: {exc.msg}"
+def _declared(spec: ToolSpec, postcondition: str) -> PostconditionSpec | None:
+    for item in spec.postconditions:
+        if item.id == postcondition:
+            return item
     return None
 
 
-#: 白名单函数名不算"引用了观测"——它们只是函数（草案 v0.2 / D-050）。
-#: 与 verify._ALLOWED_FUNCS 同源；这里只列名字，避免 plancheck 依赖 verifier。
-_FUNCTION_NAMES = frozenset({"len", "str", "int", "float", "abs", "any", "all"})
+def _check_params(
+    step_id: str,
+    spec: ToolSpec,
+    verify: Verify,
+    declared: PostconditionSpec,
+) -> list[PlanIssue]:
+    """参数只接受后置条件合同允许的键；observation_present 还要看观测声明与来源。"""
+    allowed = POSTCONDITION_PARAMS.get(declared.id, frozenset())
+    raw = dict(verify.params or {})
+    issues: list[PlanIssue] = []
+    unknown = sorted(set(raw) - allowed)
+    if unknown:
+        issues.append(
+            PlanIssue(
+                "POSTCONDITION_BAD_PARAMS",
+                step_id,
+                f"{declared.id} 不接受参数 {unknown}；允许：{sorted(allowed)}",
+            )
+        )
+        return issues
 
-
-def _names_anything(expr: str) -> bool:
-    """断言里至少要引用一个**观测字段**名，否则它是常量真。
-
-    `abs(0) >= 0` 里的 `abs` 是函数名，不是观测；旧实现把它当名字，
-    恒真断言得以通过。这里排除白名单函数名，堵住该绕过。
-    """
-    try:
-        tree = ast.parse(expr, mode="eval")
-    except SyntaxError:
-        return True  # 语法错由 _parse_expr 报，不在这里重复
-    return any(isinstance(node, ast.Name) and node.id not in _FUNCTION_NAMES for node in ast.walk(tree))
+    params = {**declared.params, **raw}
+    if declared.id == "observation_present":
+        name = params.get("name")
+        if not isinstance(name, str) or not name:
+            issues.append(PlanIssue("POSTCONDITION_BAD_PARAMS", step_id, "observation_present 需要 name"))
+        elif name not in spec.observations:
+            issues.append(
+                PlanIssue(
+                    "OBSERVATION_UNDECLARED",
+                    step_id,
+                    f"observation_present 引用 {name!r}，但 {spec.name} 只产出 {list(spec.observations)}",
+                )
+            )
+        elif spec.observation_provenance.get(name) is None:
+            issues.append(
+                PlanIssue(
+                    "OBSERVATION_UNPROVENANCED",
+                    step_id,
+                    f"观测 {name!r} 没有声明 observation_provenance，不能当合同证据",
+                )
+            )
+    elif declared.id == "exit_code_zero":
+        if "exit_code" not in spec.observations:
+            issues.append(PlanIssue("OBSERVATION_UNDECLARED", step_id, "exit_code_zero 需要观测 exit_code"))
+        elif spec.observation_provenance.get("exit_code") is None:
+            issues.append(
+                PlanIssue(
+                    "OBSERVATION_UNPROVENANCED",
+                    step_id,
+                    "观测 'exit_code' 没有声明 observation_provenance，不能当合同证据",
+                )
+            )
+    elif declared.id == "read_back_matches" and spec.read_back is None:
+        issues.append(
+            PlanIssue(
+                "POSTCONDITION_UNAVAILABLE",
+                step_id,
+                "工具没有声明 read_back，read_back_matches 不可用",
+            )
+        )
+    elif declared.id == "schema_valid" and not isinstance(spec.observations_schema, dict):
+        issues.append(
+            PlanIssue("POSTCONDITION_UNAVAILABLE", step_id, "工具没有声明 observations_schema，schema_valid 不可用")
+        )
+    return issues
 
 
 def check_plan(  # noqa: C901 - 预存复杂度热点（架构审计 §3 P1-1 God Object），待专项重构；门禁仍拦截新增热点
@@ -87,25 +141,42 @@ def check_plan(  # noqa: C901 - 预存复杂度热点（架构审计 §3 P1-1 Go
                 issues.append(PlanIssue("UNKNOWN_DEPENDENCY", step.id, f"依赖 {dep!r} 不存在"))
 
         if step.verify is None:
-            issues.append(PlanIssue("MISSING_VERIFY", step.id, "每一步都必须带断言"))
+            if spec.postconditions:
+                available = ", ".join(item.id for item in spec.postconditions)
+                issues.append(
+                    PlanIssue(
+                        "POSTCONDITION_REQUIRED",
+                        step.id,
+                        f"{spec.name} 声明了后置条件（{available}）；要执行就把其中一个写进 verify",
+                    )
+                )
             continue
 
-        err = _parse_expr(step.verify.expr)
-        if err is not None:
-            issues.append(PlanIssue("BAD_EXPR", step.id, err))
-        elif not _names_anything(step.verify.expr):
-            # 恒真断言（`1 == 1` / `True`）没有任何约束力，却能把 run 判成完成（红队 RT-L1）。
-            issues.append(PlanIssue("CONSTANT_ASSERTION", step.id, "断言没有引用任何观测值"))
-        if not step.verify.needs:
-            issues.append(PlanIssue("EMPTY_NEEDS", step.id, "断言没声明要读哪些观测"))
-        else:
+        postcondition = step.verify.postcondition
+        if not isinstance(postcondition, str) or not postcondition:
+            issues.append(PlanIssue("BAD_POSTCONDITION", step.id, "postcondition 必须是非空字符串"))
+            continue
+        declared = _declared(spec, postcondition)
+        if declared is None:
+            available = ", ".join(item.id for item in spec.postconditions) or "（无）"
+            issues.append(
+                PlanIssue(
+                    "POSTCONDITION_UNDECLARED",
+                    step.id,
+                    f"后置条件 {postcondition!r} 不在 {spec.name} 的合同里；可用：{available}",
+                )
+            )
+            continue
+        issues.extend(_check_params(step.id, spec, step.verify, declared))
+
+        if step.verify.needs:
             missing = [n for n in step.verify.needs if n not in spec.observations]
             if missing:
                 issues.append(
                     PlanIssue(
                         "NEEDS_NOT_PROVIDED",
                         step.id,
-                        f"断言要读 {missing}，但 {spec.name} 只产出 {list(spec.observations)}",
+                        f"要读 {missing}，但 {spec.name} 只产出 {list(spec.observations)}",
                     )
                 )
 

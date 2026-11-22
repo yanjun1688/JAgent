@@ -19,7 +19,6 @@ from jagent.contracts import (
     Step,
     ToolResult,
     ToolSpec,
-    Verify,
 )
 from jagent.wiring import build_app
 
@@ -58,7 +57,7 @@ def test_policy_rejection_escalation_context_warns_rerun_is_futile(tmp_path: Pat
                 id="s1",
                 tool="fragile.op",
                 args={"path": "x.bin"},
-                verify=Verify(expr="ok", needs=("ok",)),
+                verify=None,
                 gated=True,
                 on_fail=OnFail.ASK_USER,
             ),
@@ -90,7 +89,7 @@ def test_environment_failure_escalation_has_no_futile_rerun_warning(tmp_path: Pa
                 id="s1",
                 tool="fragile.op",
                 args={"path": "locked.bin"},
-                verify=Verify(expr="ok", needs=("ok",)),
+                verify=None,
                 gated=True,
                 on_fail=OnFail.ASK_USER,
             ),

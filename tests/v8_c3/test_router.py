@@ -39,6 +39,7 @@ def _reply(type_value: str, confidence: float = 0.9) -> str:
 # 1. 每个类一条
 # --------------------------------------------------------------------------- #
 
+
 @pytest.mark.parametrize(
     ("raw_type", "expected"),
     [
@@ -48,9 +49,7 @@ def _reply(type_value: str, confidence: float = 0.9) -> str:
     ],
 )
 def test_each_class_is_accepted(raw_type: str, expected: IntentType) -> None:
-    decision = LLMRouter(FakeModel(_reply(raw_type))).route(
-        text="随便问问", slots={}, turns=[]
-    )
+    decision = LLMRouter(FakeModel(_reply(raw_type))).route(text="随便问问", slots={}, turns=[])
 
     assert decision.type is expected
     assert decision.confidence == pytest.approx(0.9)
@@ -60,7 +59,7 @@ def test_system_prompt_states_the_three_judgements() -> None:
     # 判据写在 prompt 里，而不是藏在本地关键词表。
     assert "gather" in SYSTEM_PROMPT
     assert "先取数再判断" in SYSTEM_PROMPT
-    assert "有可机器验证的完成态" in SYSTEM_PROMPT
+    assert "可核对的执行终态" in SYSTEM_PROMPT
     assert "不需要外部事实" in SYSTEM_PROMPT
 
 
@@ -68,10 +67,9 @@ def test_system_prompt_states_the_three_judgements() -> None:
 # 2. 枚举外的值仍按原行为降级
 # --------------------------------------------------------------------------- #
 
+
 def test_unknown_type_keeps_the_existing_downgrade() -> None:
-    decision = LLMRouter(FakeModel(_reply("chitchat", confidence=0.99))).route(
-        text="今天天气不错", slots={}, turns=[]
-    )
+    decision = LLMRouter(FakeModel(_reply("chitchat", confidence=0.99))).route(text="今天天气不错", slots={}, turns=[])
 
     # 原行为：不猜、不抛，降级成 confidence=0 的 ADVISE，理由里留痕。
     assert decision.type is IntentType.ADVISE
@@ -84,16 +82,13 @@ def test_unknown_type_keeps_the_existing_downgrade() -> None:
 # 3. 低置信度：保留结论，但要求上层先问路径
 # --------------------------------------------------------------------------- #
 
+
 def test_low_confidence_still_asks_advice_or_execute() -> None:
-    decision = LLMRouter(FakeModel(_reply("gather", confidence=0.4))).route(
-        text="这票能不能买", slots={}, turns=[]
-    )
+    decision = LLMRouter(FakeModel(_reply("gather", confidence=0.4))).route(text="这票能不能买", slots={}, turns=[])
 
     assert decision.type is IntentType.GATHER
     assert decision.confidence == pytest.approx(0.4)
     # needs_path_choice 是"先问要建议还是要执行"的开关，阈值 0.7 不变。
     assert decision.needs_path_choice is True
-    high = LLMRouter(FakeModel(_reply("gather", confidence=0.8))).route(
-        text="这票能不能买", slots={}, turns=[]
-    )
+    high = LLMRouter(FakeModel(_reply("gather", confidence=0.8))).route(text="这票能不能买", slots={}, turns=[])
     assert high.needs_path_choice is False

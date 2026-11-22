@@ -34,7 +34,11 @@ from ..contracts import (
     DEFAULT_PROTECT_RULES,
     ERROR_CLASS,
     Idempotency,
+    PostconditionSpec,
     ProtectRule,
+    Provenance,
+    ReadBackKind,
+    ReadBackSpec,
     SideEffect,
     ToolResult,
     ToolSpec,
@@ -521,6 +525,9 @@ _FS_READ_SPEC = ToolSpec(
     readonly=True,
     description="Read a UTF-8 text file inside the workspace.",
     observations=("ok", "content"),
+    observation_provenance={"ok": Provenance.SELF_REPORTED, "content": Provenance.DATA},
+    # 空文件也算"读到了内容"（content=""）：存在性合同，不是语义检查。
+    postconditions=(PostconditionSpec("observation_present", {"name": "content"}),),
 )
 
 _FS_LIST_SPEC = ToolSpec(
@@ -539,6 +546,31 @@ _FS_LIST_SPEC = ToolSpec(
     readonly=True,
     description="List a directory inside the workspace (name, kind, size).",
     observations=("ok", "entries", "truncated"),
+    observation_provenance={
+        "ok": Provenance.SELF_REPORTED,
+        "entries": Provenance.DATA,
+        "truncated": Provenance.DATA,
+    },
+    observations_schema={
+        "type": "object",
+        "required": ["entries"],
+        "properties": {
+            "entries": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "required": ["name", "kind"],
+                    "properties": {
+                        "name": {"type": "string"},
+                        "kind": {"type": "string", "enum": ["file", "dir"]},
+                        "size": {"type": ["integer", "null"]},
+                    },
+                },
+            },
+            "truncated": {"type": "boolean"},
+        },
+    },
+    postconditions=(PostconditionSpec("schema_valid"),),
 )
 
 _FS_WRITE_SPEC = ToolSpec(
@@ -560,6 +592,14 @@ _FS_WRITE_SPEC = ToolSpec(
     readonly=False,
     description="Write a UTF-8 text file inside the workspace (creates it when absent).",
     observations=("ok", "path", "bytes"),
+    observation_provenance={
+        "ok": Provenance.SELF_REPORTED,
+        "path": Provenance.READ_BACK,
+        "bytes": Provenance.READ_BACK,
+    },
+    # 写后读回：文件内容必须等于冻结的 step.args["content"]；不一致 = 合同失败。
+    read_back=ReadBackSpec(ReadBackKind.FILE_CONTENT, path_arg="path", expected_arg="content"),
+    postconditions=(PostconditionSpec("read_back_matches"),),
 )
 
 _SHELL_EXEC_SPEC = ToolSpec(
@@ -598,6 +638,13 @@ _SHELL_EXEC_SPEC = ToolSpec(
         "and deliberate multi-step escapes are handled by container isolation (D-047)."
     ),
     observations=("ok", "exit_code", "stdout", "stderr"),
+    observation_provenance={
+        "ok": Provenance.SELF_REPORTED,
+        "exit_code": Provenance.PROCESS,
+        "stdout": Provenance.DATA,
+        "stderr": Provenance.DATA,
+    },
+    postconditions=(PostconditionSpec("exit_code_zero"),),
 )
 
 _FS_DELETE_SPEC = ToolSpec(
@@ -635,6 +682,10 @@ _FS_DELETE_SPEC = ToolSpec(
         "deletion is verified by a read-back check (the target must be gone)."
     ),
     observations=("ok", "path"),
+    observation_provenance={"ok": Provenance.SELF_REPORTED, "path": Provenance.READ_BACK},
+    # 删后读回：目标必须真的不存在；工具谎报 ok 无效。
+    read_back=ReadBackSpec(ReadBackKind.PATH_ABSENT, path_arg="path"),
+    postconditions=(PostconditionSpec("read_back_matches"),),
 )
 
 

@@ -78,9 +78,11 @@ def _step(
     tool: str,
     *,
     args: dict[str, object] | None = None,
-    expr: str = "ok",
+    postcondition: str = "schema_valid",
+    params: dict[str, object] | None = None,
     needs: list[str] | None = None,
     depends_on: list[str] | None = None,
+    with_verify: bool = True,
     **extra: object,
 ) -> dict[str, object]:
     step: dict[str, object] = {
@@ -88,8 +90,13 @@ def _step(
         "tool": tool,
         "args": {} if args is None else args,
         "depends_on": [] if depends_on is None else depends_on,
-        "verify": {"expr": expr, "needs": ["ok"] if needs is None else needs},
     }
+    if with_verify:
+        step["verify"] = {
+            "postcondition": postcondition,
+            "params": {} if params is None else params,
+            "needs": [] if needs is None else needs,
+        }
     step.update(extra)
     return step
 
@@ -98,6 +105,7 @@ def _step(
 # 合法路径
 # --------------------------------------------------------------------------- #
 
+
 def test_valid_two_step_plan_parses_and_hashes(registry: ToolRegistry) -> None:
     model = FakeModel(
         _plan_json(
@@ -105,7 +113,7 @@ def test_valid_two_step_plan_parses_and_hashes(registry: ToolRegistry) -> None:
                 "list",
                 "fs.list",
                 args={"path": "tests"},
-                expr="len(entries) > 0",
+                postcondition="schema_valid",
                 needs=["entries"],
             ),
             _step(
@@ -113,7 +121,7 @@ def test_valid_two_step_plan_parses_and_hashes(registry: ToolRegistry) -> None:
                 "shell.exec",
                 args={"cmd": "python -m pytest -q"},
                 depends_on=["list"],
-                expr="exit_code == 0",
+                postcondition="exit_code_zero",
                 needs=["exit_code"],
             ),
         )
@@ -127,7 +135,8 @@ def test_valid_two_step_plan_parses_and_hashes(registry: ToolRegistry) -> None:
     )
 
     assert [step.id for step in plan.steps] == ["list", "run"]
-    assert plan.steps[0].verify == Verify(expr="len(entries) > 0", needs=("entries",))
+    assert plan.steps[0].verify == Verify("schema_valid", needs=("entries",))
+    assert plan.steps[1].verify == Verify("exit_code_zero", needs=("exit_code",))
     assert plan.steps[1].depends_on == ("list",)
     assert plan.steps[1].on_fail is OnFail.REPAIR
     assert plan.steps[0].gated is False
@@ -151,15 +160,13 @@ def test_defaults_and_args_are_preserved(registry: ToolRegistry) -> None:
                 "read",
                 "fs.read",
                 args=args,
-                expr="len(content) > 0",
+                postcondition="observation_present",
                 needs=["content"],
             )
         )
     )
 
-    plan = LLMPlanner(model, registry).plan(
-        decision=_decision(), slots={}, tools=registry.descriptors()
-    )
+    plan = LLMPlanner(model, registry).plan(decision=_decision(), slots={}, tools=registry.descriptors())
 
     assert plan.steps[0].args == args
     assert plan.steps[0].args is not args  # 原样保留，但不是同一个对象
@@ -172,26 +179,20 @@ def test_defaults_and_args_are_preserved(registry: ToolRegistry) -> None:
 
 def test_fenced_json_is_accepted(registry: ToolRegistry) -> None:
     body = _plan_json(
-        _step("read", "fs.read", args={"path": "a.txt"}, expr="len(content) > 0", needs=["content"])
+        _step("read", "fs.read", args={"path": "a.txt"}, postcondition="observation_present", needs=["content"])
     )
     model = FakeModel("```json\n" + body + "\n```")
 
-    plan = LLMPlanner(model, registry).plan(
-        decision=_decision(), slots={}, tools=registry.descriptors()
-    )
+    plan = LLMPlanner(model, registry).plan(decision=_decision(), slots={}, tools=registry.descriptors())
 
     assert [step.id for step in plan.steps] == ["read"]
     assert model.calls == 1
 
 
 def test_replan_carries_previous_plan_and_failure(registry: ToolRegistry) -> None:
-    previous = Plan(
-        steps=(Step(id="old_step", tool="fs.list", verify=Verify(expr="ok", needs=("ok",))),)
-    )
+    previous = Plan(steps=(Step(id="old_step", tool="fs.list", verify=None),))
     model = FakeModel(
-        _plan_json(
-            _step("new_step", "fs.list", args={"path": "."}, expr="len(entries) > 0", needs=["entries"])
-        )
+        _plan_json(_step("new_step", "fs.list", args={"path": "."}, postcondition="schema_valid", needs=["entries"]))
     )
 
     plan = LLMPlanner(model, registry).plan(
@@ -211,13 +212,12 @@ def test_replan_carries_previous_plan_and_failure(registry: ToolRegistry) -> Non
 # 本地校验：工具 / id / 依赖 / 断言 / 步数 / 空计划
 # --------------------------------------------------------------------------- #
 
+
 def test_unknown_tool_is_rejected_in_one_model_call(registry: ToolRegistry) -> None:
     model = FakeModel(_plan_json(_step("nuke", "fs.rm", args={"path": "x"})))
 
     with pytest.raises(PlanDraftError) as info:
-        LLMPlanner(model, registry).plan(
-            decision=_decision(), slots={}, tools=registry.descriptors()
-        )
+        LLMPlanner(model, registry).plan(decision=_decision(), slots={}, tools=registry.descriptors())
 
     assert model.calls == 1, "一次模型调用就够：重试在 Session，不在 Planner"
     assert len(model.prompts) == 1
@@ -231,15 +231,17 @@ def test_unknown_tool_is_rejected_in_one_model_call(registry: ToolRegistry) -> N
 def test_dependency_cycle_is_rejected(registry: ToolRegistry) -> None:
     model = FakeModel(
         _plan_json(
-            _step("a", "fs.list", args={"path": "."}, expr="len(entries) > 0", needs=["entries"], depends_on=["b"]),
-            _step("b", "fs.list", args={"path": "."}, expr="len(entries) > 0", needs=["entries"], depends_on=["a"]),
+            _step(
+                "a", "fs.list", args={"path": "."}, postcondition="schema_valid", needs=["entries"], depends_on=["b"]
+            ),
+            _step(
+                "b", "fs.list", args={"path": "."}, postcondition="schema_valid", needs=["entries"], depends_on=["a"]
+            ),
         )
     )
 
     with pytest.raises(PlanDraftError) as info:
-        LLMPlanner(model, registry).plan(
-            decision=_decision(), slots={}, tools=registry.descriptors()
-        )
+        LLMPlanner(model, registry).plan(decision=_decision(), slots={}, tools=registry.descriptors())
 
     assert "成环" in info.value.reason
 
@@ -247,57 +249,55 @@ def test_dependency_cycle_is_rejected(registry: ToolRegistry) -> None:
 def test_dependency_on_missing_step_is_rejected(registry: ToolRegistry) -> None:
     model = FakeModel(
         _plan_json(
-            _step("run", "shell.exec", args={"cmd": "echo hi"}, expr="exit_code == 0", needs=["exit_code"], depends_on=["ghost"])
+            _step(
+                "run",
+                "shell.exec",
+                args={"cmd": "echo hi"},
+                postcondition="exit_code_zero",
+                needs=["exit_code"],
+                depends_on=["ghost"],
+            )
         )
     )
 
     with pytest.raises(PlanDraftError) as info:
-        LLMPlanner(model, registry).plan(
-            decision=_decision(), slots={}, tools=registry.descriptors()
-        )
+        LLMPlanner(model, registry).plan(decision=_decision(), slots={}, tools=registry.descriptors())
 
     assert "不存在的 step 'ghost'" in info.value.reason
 
 
-def test_broken_verify_expression_is_rejected(registry: ToolRegistry) -> None:
+def test_undeclared_postcondition_is_rejected(registry: ToolRegistry) -> None:
     model = FakeModel(
-        _plan_json(_step("run", "shell.exec", args={"cmd": "echo hi"}, expr="exit_code ==", needs=["exit_code"]))
+        _plan_json(
+            _step("run", "shell.exec", args={"cmd": "echo hi"}, postcondition="not_a_contract", needs=["exit_code"])
+        )
     )
 
     with pytest.raises(PlanDraftError) as info:
-        LLMPlanner(model, registry).plan(
-            decision=_decision(), slots={}, tools=registry.descriptors()
-        )
+        LLMPlanner(model, registry).plan(decision=_decision(), slots={}, tools=registry.descriptors())
 
-    assert "语法错误" in info.value.reason
+    assert "的合同里" in info.value.reason
+    assert any(issue.code == "POSTCONDITION_UNDECLARED" for issue in info.value.issues)
 
 
-def test_constant_assertion_draft_is_rejected_by_own_check(registry: ToolRegistry) -> None:
-    """恒真断言在草稿自检阶段就被拒，不靠执行后的 Verifier 才发现。"""
-    model = FakeModel(
-        _plan_json(_step("read", "fs.read", args={"path": "x.txt"}, expr="1 == 1", needs=["ok"]))
-    )
+def test_omitting_a_declared_postcondition_is_rejected(registry: ToolRegistry) -> None:
+    """工具合同有后置条件时，省略 verify 不能当成 execution_only（D-062 R1）。"""
+    model = FakeModel(_plan_json(_step("read", "fs.read", args={"path": "x.txt"}, with_verify=False)))
 
     with pytest.raises(PlanDraftError) as info:
-        LLMPlanner(model, registry).plan(
-            decision=_decision(), slots={}, tools=registry.descriptors()
-        )
+        LLMPlanner(model, registry).plan(decision=_decision(), slots={}, tools=registry.descriptors())
 
-    assert [issue.code for issue in info.value.issues] == ["CONSTANT_ASSERTION"]
+    assert [issue.code for issue in info.value.issues] == ["POSTCONDITION_REQUIRED"]
 
 
 def test_undeclared_observation_is_rejected(registry: ToolRegistry) -> None:
     # fs.read 只声明 ok/content，entries 是 fs.list 的观测。
     model = FakeModel(
-        _plan_json(
-            _step("read", "fs.read", args={"path": "a.txt"}, expr="len(entries) > 0", needs=["entries"])
-        )
+        _plan_json(_step("read", "fs.read", args={"path": "a.txt"}, postcondition="schema_valid", needs=["entries"]))
     )
 
     with pytest.raises(PlanDraftError) as info:
-        LLMPlanner(model, registry).plan(
-            decision=_decision(), slots={}, tools=registry.descriptors()
-        )
+        LLMPlanner(model, registry).plan(decision=_decision(), slots={}, tools=registry.descriptors())
 
     assert "未声明的观测" in info.value.reason
     assert "entries" in info.value.reason
@@ -308,9 +308,7 @@ def test_invalid_json_is_rejected_in_one_model_call(registry: ToolRegistry) -> N
     model = FakeModel("这不是 JSON")
 
     with pytest.raises(PlanDraftError) as info:
-        LLMPlanner(model, registry).plan(
-            decision=_decision(), slots={}, tools=registry.descriptors()
-        )
+        LLMPlanner(model, registry).plan(decision=_decision(), slots={}, tools=registry.descriptors())
 
     assert model.calls == 1
     assert len(model.prompts) == 1
@@ -321,7 +319,7 @@ def test_invalid_json_is_rejected_in_one_model_call(registry: ToolRegistry) -> N
 
 def test_feedback_is_fed_back_into_the_next_prompt(registry: ToolRegistry) -> None:
     fixed = _plan_json(
-        _step("read", "fs.read", args={"path": "a.txt"}, expr="len(content) > 0", needs=["content"])
+        _step("read", "fs.read", args={"path": "a.txt"}, postcondition="observation_present", needs=["content"])
     )
     model = FakeModel(fixed)
 
@@ -343,15 +341,13 @@ def test_feedback_is_fed_back_into_the_next_prompt(registry: ToolRegistry) -> No
 
 def test_too_many_steps_is_rejected(registry: ToolRegistry) -> None:
     steps = [
-        _step(f"s{index}", "fs.list", args={"path": "."}, expr="len(entries) > 0", needs=["entries"])
+        _step(f"s{index}", "fs.list", args={"path": "."}, postcondition="schema_valid", needs=["entries"])
         for index in range(3)
     ]
     model = FakeModel(_plan_json(*steps))
 
     with pytest.raises(PlanDraftError) as info:
-        LLMPlanner(model, registry, max_steps=2).plan(
-            decision=_decision(), slots={}, tools=registry.descriptors()
-        )
+        LLMPlanner(model, registry, max_steps=2).plan(decision=_decision(), slots={}, tools=registry.descriptors())
 
     assert "超过上限 2" in info.value.reason
     assert model.calls == 1
@@ -362,9 +358,7 @@ def test_empty_steps_is_rejected(registry: ToolRegistry) -> None:
     model = FakeModel(json.dumps({"steps": []}))
 
     with pytest.raises(PlanDraftError) as info:
-        LLMPlanner(model, registry).plan(
-            decision=_decision(), slots={}, tools=registry.descriptors()
-        )
+        LLMPlanner(model, registry).plan(decision=_decision(), slots={}, tools=registry.descriptors())
 
     assert "steps 不能为空" in info.value.reason
     assert model.calls == 1
@@ -375,9 +369,7 @@ def test_non_dict_args_is_rejected(registry: ToolRegistry) -> None:
     model = FakeModel(_plan_json(_step("read", "fs.read", args=["a.txt"], needs=["content"])))
 
     with pytest.raises(PlanDraftError) as info:
-        LLMPlanner(model, registry).plan(
-            decision=_decision(), slots={}, tools=registry.descriptors()
-        )
+        LLMPlanner(model, registry).plan(decision=_decision(), slots={}, tools=registry.descriptors())
 
     assert "args 必须是 JSON 对象" in info.value.reason
 
@@ -386,6 +378,7 @@ def test_non_dict_args_is_rejected(registry: ToolRegistry) -> None:
 # 本地强制：irreversible → gated
 # --------------------------------------------------------------------------- #
 
+
 def test_irreversible_tool_is_forced_gated(registry: ToolRegistry) -> None:
     model = FakeModel(
         _plan_json(
@@ -393,7 +386,7 @@ def test_irreversible_tool_is_forced_gated(registry: ToolRegistry) -> None:
                 "run",
                 "shell.exec",
                 args={"cmd": "echo hi"},
-                expr="exit_code == 0",
+                postcondition="exit_code_zero",
                 needs=["exit_code"],
                 on_fail="retry",
                 gated=False,  # 模型说不要 gate；本地必须改成 True
@@ -401,9 +394,7 @@ def test_irreversible_tool_is_forced_gated(registry: ToolRegistry) -> None:
         )
     )
 
-    plan = LLMPlanner(model, registry).plan(
-        decision=_decision(), slots={}, tools=registry.descriptors()
-    )
+    plan = LLMPlanner(model, registry).plan(decision=_decision(), slots={}, tools=registry.descriptors())
 
     assert plan.steps[0].gated is True
     assert plan.steps[0].on_fail is OnFail.RETRY
@@ -412,13 +403,17 @@ def test_irreversible_tool_is_forced_gated(registry: ToolRegistry) -> None:
 def test_reversible_tool_keeps_gate_from_draft(registry: ToolRegistry) -> None:
     model = FakeModel(
         _plan_json(
-            _step("write", "fs.write", args={"path": "a.txt", "content": "x"}, gated=True)
+            _step(
+                "write",
+                "fs.write",
+                args={"path": "a.txt", "content": "x"},
+                postcondition="read_back_matches",
+                gated=True,
+            )
         )
     )
 
-    plan = LLMPlanner(model, registry).plan(
-        decision=_decision(), slots={}, tools=registry.descriptors()
-    )
+    plan = LLMPlanner(model, registry).plan(decision=_decision(), slots={}, tools=registry.descriptors())
 
     assert plan.steps[0].gated is True
 
@@ -427,9 +422,12 @@ def test_reversible_tool_keeps_gate_from_draft(registry: ToolRegistry) -> None:
 # 单步意图
 # --------------------------------------------------------------------------- #
 
+
 def test_single_step_intent_asks_for_one_step(registry: ToolRegistry) -> None:
     model = FakeModel(
-        _plan_json(_step("read", "fs.read", args={"path": "a.txt"}, expr="len(content) > 0", needs=["content"]))
+        _plan_json(
+            _step("read", "fs.read", args={"path": "a.txt"}, postcondition="observation_present", needs=["content"])
+        )
     )
 
     plan = LLMPlanner(model, registry).plan(
@@ -444,15 +442,15 @@ def test_single_step_intent_asks_for_one_step(registry: ToolRegistry) -> None:
 def test_single_step_intent_rejects_multi_step_draft(registry: ToolRegistry) -> None:
     model = FakeModel(
         _plan_json(
-            _step("a", "fs.list", args={"path": "."}, expr="len(entries) > 0", needs=["entries"]),
-            _step("b", "fs.list", args={"path": "."}, expr="len(entries) > 0", needs=["entries"], depends_on=["a"]),
+            _step("a", "fs.list", args={"path": "."}, postcondition="schema_valid", needs=["entries"]),
+            _step(
+                "b", "fs.list", args={"path": "."}, postcondition="schema_valid", needs=["entries"], depends_on=["a"]
+            ),
         )
     )
 
     with pytest.raises(PlanDraftError) as info:
-        LLMPlanner(model, registry).plan(
-            decision=_decision(single_step=True), slots={}, tools=registry.descriptors()
-        )
+        LLMPlanner(model, registry).plan(decision=_decision(single_step=True), slots={}, tools=registry.descriptors())
 
     assert "只能输出 1 步" in info.value.reason
 
@@ -461,13 +459,12 @@ def test_single_step_intent_rejects_multi_step_draft(registry: ToolRegistry) -> 
 # 模型不可用：转成 PlanDraftError(outage=True)，保留原因
 # --------------------------------------------------------------------------- #
 
+
 def test_model_unavailable_becomes_plan_draft_error(registry: ToolRegistry) -> None:
     model = _DownModel()
 
     with pytest.raises(PlanDraftError) as info:
-        LLMPlanner(model, registry).plan(
-            decision=_decision(), slots={}, tools=registry.descriptors()
-        )
+        LLMPlanner(model, registry).plan(decision=_decision(), slots={}, tools=registry.descriptors())
 
     assert not isinstance(info.value, ModelUnavailable)
     assert isinstance(info.value.__cause__, ModelUnavailable), "原始异常不能被吞掉"
@@ -481,6 +478,7 @@ def test_model_unavailable_becomes_plan_draft_error(registry: ToolRegistry) -> N
 # --------------------------------------------------------------------------- #
 # 两段式：先选工具（只看名字 + 描述），再起草（只带选中工具的 schema）
 # --------------------------------------------------------------------------- #
+
 
 def _many_tools(count: int = 10) -> list[dict]:
     from jagent.contracts import ToolSpec
@@ -501,7 +499,7 @@ def test_tool_selection_narrows_the_planner_prompt(registry: ToolRegistry) -> No
     tools = _many_tools(10)
     model = FakeModel(
         '{"tools":["tool_3"]}',
-        _plan_json(_step("s1", "tool_3", args={"q": "x"})),
+        _plan_json(_step("s1", "tool_3", args={"q": "x"}, with_verify=False)),
     )
     planner = LLMPlanner(model, registry, select_threshold=8)
 
@@ -520,7 +518,7 @@ def test_tool_selection_falls_back_to_all_when_names_do_not_match(registry: Tool
     tools = _many_tools(10)
     model = FakeModel(
         '{"tools":["does_not_exist"]}',
-        _plan_json(_step("s1", "tool_7", args={"q": "x"})),
+        _plan_json(_step("s1", "tool_7", args={"q": "x"}, with_verify=False)),
     )
     planner = LLMPlanner(model, registry, select_threshold=8)
 
@@ -532,7 +530,7 @@ def test_tool_selection_falls_back_to_all_when_names_do_not_match(registry: Tool
 
 def test_tool_selection_is_skipped_for_small_tool_sets(registry: ToolRegistry) -> None:
     tools = _many_tools(3)
-    model = FakeModel(_plan_json(_step("s1", "tool_1", args={"q": "x"})))
+    model = FakeModel(_plan_json(_step("s1", "tool_1", args={"q": "x"}, with_verify=False)))
     planner = LLMPlanner(model, registry, select_threshold=8)
 
     planner.plan(decision=_decision(), slots={}, tools=tools, text="查")

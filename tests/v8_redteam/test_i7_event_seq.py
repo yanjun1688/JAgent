@@ -29,10 +29,7 @@ def test_three_hundred_events_have_no_gaps_and_unique_ids(harness) -> None:
     for index in range(200):
         harness.writer.emit(EventType.TURN_RECEIVED, {"text_hash": f"a{index}"})
     harness.store.append(
-        [
-            EventDraft(EventType.TURN_RECEIVED, {"text_hash": f"b{index}"}, "s_redteam")
-            for index in range(100)
-        ]
+        [EventDraft(EventType.TURN_RECEIVED, {"text_hash": f"b{index}"}, "s_redteam") for index in range(100)]
     )
 
     events = harness.store.read()

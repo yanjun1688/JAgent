@@ -49,14 +49,16 @@ class Rig:
 
     def runner(self, *, budget: Budget | None = None) -> Runner:
         return Runner(
-            deps=RunnerDeps(writer=self.writer,
-            executor=self.executor,
-            verifier=Verifier(),
-            repairer=HeuristicRepairer(),
-            reporter=Reporter(),
-            human=self.human,
-            budget=budget or Budget(),
-            registry=self.registry),
+            deps=RunnerDeps(
+                writer=self.writer,
+                executor=self.executor,
+                verifier=Verifier(),
+                repairer=HeuristicRepairer(),
+                reporter=Reporter(),
+                human=self.human,
+                budget=budget or Budget(),
+                registry=self.registry,
+            ),
         )
 
     def events(self) -> list:

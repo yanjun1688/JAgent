@@ -7,7 +7,7 @@
 
 from __future__ import annotations
 
-from jagent.contracts import EvidenceReq, Plan, Step, ToolSpec, Verify
+from jagent.contracts import EvidenceReq, Plan, Step, ToolSpec
 from jagent.harness.plancheck import check_plan
 
 
@@ -27,7 +27,7 @@ def _plan(*requires: EvidenceReq) -> Plan:
                 id="s1",
                 tool="fs.list",
                 args={"path": "."},
-                verify=Verify("ok == true", needs=("ok",)),
+                verify=None,
             ),
         ),
         evidence_requires=tuple(requires),
@@ -42,6 +42,7 @@ def _codes(plan: Plan) -> list[str]:
 # 1. 合法的 evidence_requires 不产生 issue
 # --------------------------------------------------------------------------- #
 
+
 def test_declared_step_and_field_are_accepted() -> None:
     plan = _plan(EvidenceReq(step_id="s1", field="ok"))
 
@@ -51,6 +52,7 @@ def test_declared_step_and_field_are_accepted() -> None:
 # --------------------------------------------------------------------------- #
 # 2. step_id 不存在：一条 issue
 # --------------------------------------------------------------------------- #
+
 
 def test_unknown_step_id_is_one_issue() -> None:
     plan = _plan(EvidenceReq(step_id="s9", field="ok"))
@@ -66,6 +68,7 @@ def test_unknown_step_id_is_one_issue() -> None:
 # 3. field 未被该步工具声明：一条 issue
 # --------------------------------------------------------------------------- #
 
+
 def test_undeclared_field_is_one_issue() -> None:
     plan = _plan(EvidenceReq(step_id="s1", field="data.pe"))
 
@@ -80,6 +83,7 @@ def test_undeclared_field_is_one_issue() -> None:
 # --------------------------------------------------------------------------- #
 # 4. 多处不合规：每项各报一条，不去重也不合并
 # --------------------------------------------------------------------------- #
+
 
 def test_each_bad_requirement_gets_its_own_issue() -> None:
     plan = _plan(

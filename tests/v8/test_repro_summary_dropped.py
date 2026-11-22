@@ -27,7 +27,7 @@ PLAN_READ_PRICE = json.dumps(
                 "tool": "fs.read",
                 "args": {"path": "quote.txt"},
                 "depends_on": [],
-                "verify": {"expr": "len(content) > 0", "needs": ["content"]},
+                "verify": {"postcondition": "observation_present", "params": {}, "needs": ["content"]},
                 "on_fail": "repair",
                 "gated": False,
             }

@@ -21,7 +21,6 @@ from jagent.contracts import (
     Plan,
     ReplyDraft,
     Step,
-    Verify,
 )
 from jagent.wiring import build_app
 from tests.support import DraftPlanner, FixedRouter
@@ -35,7 +34,7 @@ def _read() -> Step:
         tool="fs.read",
         args={"path": "doc.md"},
         required=True,
-        verify=Verify("len(content) > 0", needs=("content",)),
+        verify=None,
     )
 
 
@@ -46,8 +45,7 @@ def test_reply_summary_keeps_run_verdict(tmp_path) -> None:
     planner = DraftPlanner([plan, ReplyDraft(text="文件读取完成，内容已确认存在。")])
     app = build_app(
         tmp_path,
-        options=BuildOptions(planner=planner,
-        router=FixedRouter(IntentType.EXECUTE)),
+        options=BuildOptions(planner=planner, router=FixedRouter(IntentType.EXECUTE)),
     )
     write_doc(app)
     try:
@@ -72,9 +70,9 @@ def test_e19_compose_keeps_run_verdict(tmp_path) -> None:
     advice = Advice(body="文件存在，内容非空。", refs=(Citation("read", "content"),))
     app = build_app(
         tmp_path,
-        options=BuildOptions(planner=DraftPlanner([plan]),
-        router=FixedRouter(IntentType.GATHER),
-        propose=FakePropose(advice)),
+        options=BuildOptions(
+            planner=DraftPlanner([plan]), router=FixedRouter(IntentType.GATHER), propose=FakePropose(advice)
+        ),
     )
     write_doc(app)
     try:

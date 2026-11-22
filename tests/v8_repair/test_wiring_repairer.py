@@ -39,9 +39,7 @@ def test_nomodel_sentinel_is_not_a_model(tmp_path) -> None:
 
 def test_explicit_repairer_wins_over_the_model(tmp_path) -> None:
     explicit = HeuristicRepairer()
-    app = build_app(
-        tmp_path / "app", options=BuildOptions(model=ScriptedModel([]), repairer=explicit)
-    )
+    app = build_app(tmp_path / "app", options=BuildOptions(model=ScriptedModel([]), repairer=explicit))
     try:
         assert app.repairer is explicit
     finally:

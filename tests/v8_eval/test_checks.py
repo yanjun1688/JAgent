@@ -91,9 +91,7 @@ def test_steps_passed_min(rig):
 def test_budget_within_tokens_and_calls(rig):
     rig.model_call(purpose="planner", tokens_in=100, tokens_out=50)
     rig.model_call(purpose="router", tokens_in=10, tokens_out=5)
-    ok = [
-        {"kind": "budget_within", "tokens_in": 200, "tokens_out": 100, "model_calls": 2}
-    ]
+    ok = [{"kind": "budget_within", "tokens_in": 200, "tokens_out": 100, "model_calls": 2}]
     for result in [run_check(rig, c) for c in ok]:
         assert result.passed
     fail = [

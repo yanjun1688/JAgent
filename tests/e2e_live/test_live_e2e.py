@@ -55,7 +55,7 @@ from jagent.adapters.mcp import mcp_servers_from_env
 from jagent.agent.model import from_env
 from jagent.api.__main__ import _load_dotenv
 from tests.support import DraftPlanner, FixedRouter
-from jagent.contracts import Budget, EventType, IntentType, Plan, Step, Verify
+from jagent.contracts import Budget, EventType, IntentType, Plan, Step
 from jagent.wiring import build_app
 from tests.e2e_live.support import TracingModel
 
@@ -162,10 +162,7 @@ def _answer_until_done(app, text: str, cfg: LiveConfig, *, max_rounds: int = 4):
     outcome = None
     for _ in range(max_rounds):
         outcome = app.session.handle_turn(text, answers)
-        _log(
-            f"  ← 状态：{outcome.status}"
-            + (f" | verdict={_verdict(outcome)}" if outcome.result is not None else "")
-        )
+        _log(f"  ← 状态：{outcome.status}" + (f" | verdict={_verdict(outcome)}" if outcome.result is not None else ""))
         if outcome.status != "needs_input":
             _log("  【最终回复】")
             for line in str(outcome.text or "").splitlines() or [""]:
@@ -212,6 +209,8 @@ def _print_trace(app) -> None:
             _log(f"  · 澄清：kind={payload.get('kind')}")
         elif kind is EventType.RUN_FAILED:
             _log(f"  · 失败：run.failed reason={_short(payload.get('reason'), 60)}")
+
+
 def sc_read_file(app, ws: Path, cfg: LiveConfig) -> list[str]:
     (ws / cfg.file_name).write_text(f"{cfg.marker}-READ-OK\n", encoding="utf-8")
     out = _answer_until_done(app, f"读一下 {cfg.file_name} 这个文件里写了什么", cfg)
@@ -310,11 +309,7 @@ def sc_chat(app, ws: Path, cfg: LiveConfig) -> list[str]:
     _expect(problems, out.status == "answered", f"status={out.status}")
     _expect(problems, bool((out.text or "").strip()), "回复为空")
     _expect(problems, _runs(app) == 0, "闲聊不应该建 run")
-    modes = [
-        e.payload.get("mode")
-        for e in app.store.read()
-        if e.type is EventType.ADVICE_DELIVERED
-    ]
+    modes = [e.payload.get("mode") for e in app.store.read() if e.type is EventType.ADVICE_DELIVERED]
     _expect(problems, bool(modes), "缺 advice.delivered（reply 模式也要留痕）")
     return problems
 
@@ -323,9 +318,7 @@ def sc_advice(app, ws: Path, cfg: LiveConfig) -> list[str]:
     out = _answer_until_done(app, f"{cfg.ticker.split('.')[0]} 这只股票现在值得买吗？", cfg)
     problems: list[str] = []
     _expect(problems, out.status == "answered", f"status={out.status}")
-    delivered = [
-        e.payload for e in app.store.read() if e.type is EventType.ADVICE_DELIVERED
-    ]
+    delivered = [e.payload for e in app.store.read() if e.type is EventType.ADVICE_DELIVERED]
     _expect(problems, bool(delivered), "建议路径必须落 advice.delivered")
     if delivered:
         mode = delivered[-1].get("mode")
@@ -368,10 +361,7 @@ def sc_multi_turn_clarify(app, ws: Path, cfg: LiveConfig) -> list[str]:
         _log(f"  ? 追问[{question.slot}]：{_short(question.text, 60)}")
         _log(f"  ✓ 回答：{cfg.file_name}")
         outcome = app.session.handle_turn(cfg.file_name, {question.slot: cfg.file_name})
-        _log(
-            f"  ← 状态：{outcome.status}"
-            + (f" | verdict={_verdict(outcome)}" if outcome.result is not None else "")
-        )
+        _log(f"  ← 状态：{outcome.status}" + (f" | verdict={_verdict(outcome)}" if outcome.result is not None else ""))
         if outcome.status != "needs_input":
             break
     _expect(problems, outcome.status == "answered", f"多轮后 status={outcome.status}")
@@ -401,8 +391,7 @@ def sc_multi_turn_context(app, ws: Path, cfg: LiveConfig) -> list[str]:
 def sc_gather_e19(app, ws: Path, cfg: LiveConfig) -> list[str]:
     """GATHER 意图 → E19 证据合成：trigger 以意图为准（D-022），citations 回填 seq。"""
     (ws / cfg.file_name).write_text(
-        f"{cfg.marker}-GATHER-OK\n"
-        "产品 A：当前单价 100 元，月销量 400 件，单位成本 60 元，月利润 16000 元。\n",
+        f"{cfg.marker}-GATHER-OK\n产品 A：当前单价 100 元，月销量 400 件，单位成本 60 元，月利润 16000 元。\n",
         encoding="utf-8",
     )
     out = _answer_until_done(
@@ -468,9 +457,7 @@ def sc_cancel_approval(app, ws: Path, cfg: LiveConfig) -> list[str]:
     """
     (ws / cfg.file_name).write_text(f"{cfg.marker}-CANCEL-OK\n", encoding="utf-8")
     # 用命令复制（shell.exec 是 IRREVERSIBLE）而不是 fs.write（不触发审批）。
-    out = _answer_until_done(
-        app, f"运行命令把 {cfg.file_name} 复制一份到 backup.md", cfg
-    )
+    out = _answer_until_done(app, f"运行命令把 {cfg.file_name} 复制一份到 backup.md", cfg)
     problems: list[str] = []
     _expect(
         problems,
@@ -599,9 +586,7 @@ def _run_one(
         model = _model()
         app = build_app(
             root,
-            options=BuildOptions(model=model,
-            mcp_servers=_servers(),
-            budget=Budget(auto_approve_tools=auto)),
+            options=BuildOptions(model=model, mcp_servers=_servers(), budget=Budget(auto_approve_tools=auto)),
         )
         problems = scenario(app, root / "ws", cfg)
         _print_trace(app)
@@ -630,10 +615,7 @@ def test_live_e2e_serial() -> None:
     selected = {name: fn for name, fn in SCENARIOS.items() if not only or name in only}
     assert selected, f"JAGENT_E2E_ONLY 没有匹配到场景：{sorted(only)}；可选 {sorted(SCENARIOS)}"
     _log("=" * 72)
-    _log(
-        f"[配置] 文件={cfg.file_name} 写目标={cfg.write_target} "
-        f"标的={cfg.ticker} 公司={cfg.company}"
-    )
+    _log(f"[配置] 文件={cfg.file_name} 写目标={cfg.write_target} 标的={cfg.ticker} 公司={cfg.company}")
     _log(f"[场景] 共 {len(selected)} 个：{list(selected)}")
     results: dict[str, list[str]] = {}
     for name, scenario in selected.items():
@@ -650,9 +632,7 @@ def test_live_e2e_serial() -> None:
     for name in failed:
         _log(f"  ✗ {name}：{'; '.join(results[name])}")
 
-    assert not failed, "\n".join(
-        f"[{name}] {'; '.join(results[name])}" for name in failed
-    )
+    assert not failed, "\n".join(f"[{name}] {'; '.join(results[name])}" for name in failed)
 
 
 def test_repair_live_smoke() -> None:
@@ -680,16 +660,18 @@ def test_repair_live_smoke() -> None:
                 id="read_doc",
                 tool="fs.read",
                 args={"path": "doc.md"},
-                verify=Verify("len(content) > 100", needs=("content",)),
+                verify=None,
             ),
         ),
     )
     app = build_app(
         root,
-        options=BuildOptions(model=model,
-        planner=DraftPlanner([plan]),
-        router=FixedRouter(IntentType.EXECUTE),
-        budget=Budget(auto_approve_tools=("shell.exec",))),
+        options=BuildOptions(
+            model=model,
+            planner=DraftPlanner([plan]),
+            router=FixedRouter(IntentType.EXECUTE),
+            budget=Budget(auto_approve_tools=("shell.exec",)),
+        ),
     )
     try:
         _log("=" * 72)
@@ -737,6 +719,4 @@ if __name__ == "__main__":
     _root = Path(__file__).resolve().parents[2]
     if str(_root) not in sys.path:
         sys.path.insert(0, str(_root))
-    raise SystemExit(
-        _pytest.main([str(Path(__file__).resolve()), "-m", "llm", "-s", "-q"])
-    )
+    raise SystemExit(_pytest.main([str(Path(__file__).resolve()), "-m", "llm", "-s", "-q"]))

@@ -32,7 +32,7 @@ def test_bad_plan_from_non_draft_planner_dies_in_execution(app_factory) -> None:
                 id="read",
                 tool="fs.read",
                 args={"path": "x.txt"},
-                verify=Verify("len(content) > 0 and secret == 1", needs=("content", "secret")),
+                verify=None,
             ),
         )
     )
@@ -57,7 +57,7 @@ def test_unknown_tool_plan_dies_in_execution(app_factory) -> None:
                 id="traverse",
                 tool="../../etc/passwd",
                 args={},
-                verify=Verify("ok", needs=("ok",)),
+                verify=None,
             ),
         )
     )
@@ -77,10 +77,10 @@ def test_run_failure_is_recorded_before_turn_ended(app_factory) -> None:
     bad = Plan(
         steps=(
             Step(
-                id="no-verify",
-                tool="fs.list",
-                args={"path": "."},
-                verify=None,
+                id="missing-file",
+                tool="fs.read",
+                args={"path": "does-not-exist.txt"},
+                verify=Verify("observation_present"),
             ),
         )
     )
@@ -132,11 +132,9 @@ def test_plan_proposed_records_the_real_attempt(app_factory) -> None:
     app = app_factory("llm-attempt", router=FixedRouter())
     good = (
         '{"steps":[{"id":"read","tool":"fs.read","args":{"path":"doc.md"},'
-        '"depends_on":[],"verify":{"expr":"ok == true","needs":["ok"]}}]}'
+        '"depends_on":[],"verify":{"postcondition":"observation_present","params":{},"needs":["content"]}}]}'
     )
-    app.session.planner = LLMPlanner(
-        ScriptedModel(['{"steps": []}', good]), app.registry
-    )
+    app.session.planner = LLMPlanner(ScriptedModel(['{"steps": []}', good]), app.registry)
 
     app.session.handle_turn("读一下 doc.md")
 

@@ -228,18 +228,19 @@ def test_delete_completion_hook_confirms_real_delete(tmp_path: Path) -> None:
                 id="s1",
                 tool="fs.delete",
                 args={"path": "gone.txt"},
-                verify=Verify(expr="ok", needs=("ok",)),
+                verify=Verify("read_back_matches"),
             ),
         )
     )
     store, writer = _wired_writer(tmp_path, run_id, plan)
-    executor = Executor(build_default_registry(ws), ArtifactStore(tmp_path / "artifacts"), writer, workspace=ws)
+    registry = build_default_registry(ws)
+    executor = Executor(registry, ArtifactStore(tmp_path / "artifacts"), writer, workspace=ws)
 
     outcome = executor.run_step(run_id, plan.by_id()["s1"])
 
     assert outcome.ok is True
     assert outcome.observations["completion_matched"] is True, "真删了：读回目标必须不存在"
-    verdict = Verifier().verify(plan.by_id()["s1"], outcome)
+    verdict = Verifier().verify(plan.by_id()["s1"], outcome, registry.get("fs.delete"))
     assert verdict.passed is True
     store.close()
 
@@ -256,7 +257,7 @@ def test_delete_completion_hook_detects_lie(tmp_path: Path) -> None:
                 id="s1",
                 tool="fs.delete",
                 args={"path": "stays.txt"},
-                verify=Verify(expr="ok", needs=("ok",)),
+                verify=Verify("read_back_matches"),
             ),
         )
     )
@@ -274,9 +275,9 @@ def test_delete_completion_hook_detects_lie(tmp_path: Path) -> None:
 
     assert outcome.ok is True
     assert outcome.observations["completion_matched"] is False, "目标还在，谎报必须留痕"
-    verdict = Verifier().verify(plan.by_id()["s1"], outcome)
+    verdict = Verifier().verify(plan.by_id()["s1"], outcome, spec)
     assert verdict.passed is False
-    assert verdict.reason.startswith("completion_mismatch"), verdict.reason
+    assert verdict.reason.startswith("postcondition_failed: read_back_matches"), verdict.reason
     store.close()
 
 
@@ -289,7 +290,7 @@ def test_not_found_never_reaches_completion_hook(tmp_path: Path) -> None:
                 id="s1",
                 tool="fs.delete",
                 args={"path": "ghost.txt"},
-                verify=Verify(expr="ok", needs=("ok",)),
+                verify=None,
             ),
         )
     )
@@ -319,7 +320,7 @@ def test_delete_step_is_gated_even_without_gated_flag(tmp_path: Path) -> None:
                 id="d1",
                 tool="fs.delete",
                 args={"path": "x.txt"},
-                verify=Verify(expr="ok", needs=("ok",)),
+                verify=None,
                 gated=False,
             ),
         )

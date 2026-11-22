@@ -31,9 +31,7 @@ def test_win32_prefers_the_bash_next_to_git(monkeypatch, tmp_path: Path) -> None
     wsl.write_text("", encoding="utf-8")
 
     monkeypatch.setattr(registry.sys, "platform", "win32")
-    monkeypatch.setattr(
-        registry.shutil, "which", lambda name: {"git": str(git), "bash": str(wsl)}.get(name)
-    )
+    monkeypatch.setattr(registry.shutil, "which", lambda name: {"git": str(git), "bash": str(wsl)}.get(name))
 
     assert registry._locate_bash() == str(git.parent.parent / "bin" / "bash.exe")
     assert registry._locate_bash() != str(wsl), "WSL 启动器不是 D-037 的执行底座"
@@ -49,8 +47,6 @@ def test_win32_falls_back_to_path_when_git_has_no_sibling(monkeypatch, tmp_path:
 
     monkeypatch.setattr(registry.sys, "platform", "win32")
     monkeypatch.setenv("ProgramFiles", str(tmp_path / "missing"))
-    monkeypatch.setattr(
-        registry.shutil, "which", lambda name: {"git": str(git), "bash": str(other)}.get(name)
-    )
+    monkeypatch.setattr(registry.shutil, "which", lambda name: {"git": str(git), "bash": str(other)}.get(name))
 
     assert registry._locate_bash() == str(other)

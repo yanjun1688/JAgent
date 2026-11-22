@@ -16,7 +16,6 @@ from jagent.contracts import (
     IntentType,
     Plan,
     Step,
-    Verify,
 )
 from jagent.harness.fold import fold
 from jagent.wiring import build_app
@@ -40,10 +39,7 @@ def _app(
     propose = FakePropose(advice)
     app = build_app(
         tmp_path,
-        options=BuildOptions(planner=DraftPlanner([plan]),
-        router=FixedRouter(intent),
-        propose=propose,
-        model=model),
+        options=BuildOptions(planner=DraftPlanner([plan]), router=FixedRouter(intent), propose=propose, model=model),
     )
     write_doc(app)
     return app, propose
@@ -55,7 +51,7 @@ def _read(*, required: bool = True, path: str = "doc.md") -> Step:
         tool="fs.read",
         args={"path": path},
         required=required,
-        verify=Verify("len(content) > 0", needs=("content",)),
+        verify=None,
     )
 
 
@@ -74,6 +70,7 @@ def _delivered(events):
 # --------------------------------------------------------------------------- #
 # #7 evidence_requires 少一项 -> 全程 insufficient_evidence + 兜底
 # --------------------------------------------------------------------------- #
+
 
 def test_acceptance_07_missing_one_requirement_is_insufficient_and_falls_back(
     tmp_path,
@@ -101,6 +98,7 @@ def test_acceptance_07_missing_one_requirement_is_insufficient_and_falls_back(
 # --------------------------------------------------------------------------- #
 # #13 同一事件流重放两次 -> 文本 / citations / gate 结论一致，零模型
 # --------------------------------------------------------------------------- #
+
 
 def test_acceptance_13_replay_is_stable_and_uses_no_model(tmp_path) -> None:
     advice = Advice(
@@ -144,6 +142,7 @@ def test_acceptance_13_replay_is_stable_and_uses_no_model(tmp_path) -> None:
 # #16 非必需步失败、必需证据齐 -> 合成；grounded + partial + 系统行
 # --------------------------------------------------------------------------- #
 
+
 def test_acceptance_16_non_required_failure_is_partial_with_system_line(tmp_path) -> None:
     plan = Plan(
         steps=(
@@ -176,6 +175,7 @@ def test_acceptance_16_non_required_failure_is_partial_with_system_line(tmp_path
 # #18 then="advice" 但 steps=() -> 直接 Propose；framework；无 citations
 # --------------------------------------------------------------------------- #
 
+
 def test_acceptance_18_empty_plan_goes_straight_to_propose(tmp_path) -> None:
     advice = Advice(body="只给通用框架。", framework=("先写清目标。",))
     app, propose = _app(tmp_path, Plan(steps=(), then="advice"), advice)
@@ -200,6 +200,7 @@ def test_acceptance_18_empty_plan_goes_straight_to_propose(tmp_path) -> None:
 # --------------------------------------------------------------------------- #
 # E19 触发以意图为准（D-022）
 # --------------------------------------------------------------------------- #
+
 
 def _read_plan_with(then: str | None) -> Plan:
     return Plan(
@@ -291,9 +292,7 @@ def test_e19_compose_failure_does_not_fall_back_to_planner(tmp_path) -> None:
     propose = _FailingPropose()
     app = build_app(
         tmp_path,
-        options=BuildOptions(planner=planner,
-        router=FixedRouter(IntentType.GATHER),
-        propose=propose),
+        options=BuildOptions(planner=planner, router=FixedRouter(IntentType.GATHER), propose=propose),
     )
     write_doc(app)
     try:

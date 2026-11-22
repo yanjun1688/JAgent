@@ -25,7 +25,6 @@ from jagent.contracts import (
     Step,
     ToolResult,
     ToolSpec,
-    Verify,
     plan_to_dict,
 )
 
@@ -35,6 +34,7 @@ from .conftest import Rig
 # --------------------------------------------------------------------------- #
 # 工具小助手：NATURAL 只读探针，可注册成计数器或带副作用的触发器
 # --------------------------------------------------------------------------- #
+
 
 def _probe_spec(name: str) -> ToolSpec:
     return ToolSpec(
@@ -61,7 +61,7 @@ def _register(rig: Rig, name: str, fn: Callable[[dict, Any, float], ToolResult])
 
 
 def _three_step_plan() -> Plan:
-    verify = Verify("ok", needs=("ok",))
+    verify = None
     return Plan(
         steps=(
             Step(id="probe_a", tool="probe_a", verify=verify),
@@ -74,6 +74,7 @@ def _three_step_plan() -> Plan:
 # --------------------------------------------------------------------------- #
 # 场景 1：步中请求取消 → 停在下一个步边界，在跑步的事实完整保留
 # --------------------------------------------------------------------------- #
+
 
 def test_cancel_requested_during_a_step_stops_at_the_next_boundary(rig) -> None:
     """Given 三步计划、第 1 步的工具在执行期间请求取消，
@@ -132,6 +133,7 @@ def test_cancel_requested_during_a_step_stops_at_the_next_boundary(rig) -> None:
 # 场景 2：一步都没跑就取消 → run.cancelled 指向第一步，无任何 step.started
 # --------------------------------------------------------------------------- #
 
+
 def test_cancel_before_any_step_starts(rig) -> None:
     """Given 手工冻结的 run 尚未执行任何步骤，When 请求取消后 drive，
     Then run.cancelled{at_step=probe_a}，无任何 step.started。"""
@@ -162,6 +164,7 @@ def test_cancel_before_any_step_starts(rig) -> None:
 # --------------------------------------------------------------------------- #
 # 场景 3：二次取消是 no-op——cancelled 是吸收态，事件只落一条
 # --------------------------------------------------------------------------- #
+
 
 def test_second_cancel_on_a_cancelled_run_is_a_noop(rig) -> None:
     """Given 一个已取消的 run，When 再次请求取消并 drive，

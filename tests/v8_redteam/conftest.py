@@ -18,6 +18,8 @@ from jagent.app.runner import Runner
 from jagent.contracts import (
     Budget,
     Idempotency,
+    PostconditionSpec,
+    Provenance,
     SideEffect,
     ToolResult,
     ToolSpec,
@@ -41,6 +43,7 @@ from jagent.wiring import build_app
 # 这里补上。strict=True：缺口被修好后 XPASS 会显式报错，逼人删掉标记。
 # --------------------------------------------------------------------------- #
 
+
 def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
     for item in items:
         marker = item.get_closest_marker("known_bug")
@@ -56,6 +59,7 @@ def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
 # --------------------------------------------------------------------------- #
 # 事件底座
 # --------------------------------------------------------------------------- #
+
 
 @dataclass
 class Harness:
@@ -98,11 +102,14 @@ def harness(tmp_path: Path):
 # 工具替身
 # --------------------------------------------------------------------------- #
 
+
 def probe_spec(
     name: str = "probe",
     *,
     observations: tuple[str, ...] = ("ok",),
     side_effect: SideEffect = SideEffect.NONE,
+    postconditions: tuple[PostconditionSpec, ...] = (),
+    provenance: dict[str, Provenance] | None = None,
 ) -> ToolSpec:
     return ToolSpec(
         name=name,
@@ -111,6 +118,8 @@ def probe_spec(
         side_effect=side_effect,
         idempotency=Idempotency.NATURAL,
         observations=observations,
+        observation_provenance=provenance or {},
+        postconditions=postconditions,
         timeout_s=5.0,
     )
 
@@ -123,6 +132,8 @@ def probe_tool(
     error_code: str | None = None,
     observations: tuple[str, ...] = ("ok",),
     side_effect: SideEffect = SideEffect.NONE,
+    postconditions: tuple[PostconditionSpec, ...] = (),
+    provenance: dict[str, Provenance] | None = None,
 ) -> tuple[ToolSpec, Callable[..., ToolResult], list[dict[str, Any]]]:
     """一个计数工具：返回固定数据，并记录每次调用的 args。"""
 
@@ -137,12 +148,20 @@ def probe_tool(
             raise AssertionError(f"tool {name!r} called more than {limit} times; scheduler loops")
         return ToolResult(ok=ok, data=dict(payload), error_code=error_code)
 
-    return probe_spec(name, observations=observations, side_effect=side_effect), fn, calls
+    spec = probe_spec(
+        name,
+        observations=observations,
+        side_effect=side_effect,
+        postconditions=postconditions,
+        provenance=provenance,
+    )
+    return spec, fn, calls
 
 
 # --------------------------------------------------------------------------- #
 # Runner 工厂
 # --------------------------------------------------------------------------- #
+
 
 def make_runner(
     harness: Harness,
@@ -191,6 +210,7 @@ def make_runner_fixture():
 # --------------------------------------------------------------------------- #
 # App 工厂（生产装配路径）
 # --------------------------------------------------------------------------- #
+
 
 @pytest.fixture()
 def app_factory(tmp_path: Path):

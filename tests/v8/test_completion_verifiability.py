@@ -1,31 +1,32 @@
-"""完成可核对标准（草案 v0.2）的回归测试 · 先红后绿。
+"""D-062 · 合同证据与执行等级的回归测试（取代 D-050 的弱断言剧场）。
 
-覆盖三条已裁决的约束：
-1. per-tool 完成钩子：fs.write 写后读回，跟 step.args 的期望值对账——
-   工具自报 ok 或 data 都不足为凭（读回值在 observations.update(data) 之后写，不可伪造）。
-2. 弱断言否决：恒等式 / 恒真表达式（x == x、len(x) >= 0、abs(0) >= 0）不得把
-   run 判成完成——代码只能证明一致性，不能证明真相；这类断言一律否决降级。
-3. 诚实披露：audit 视图标注弱断言，并声明"只核对证据链一致性，不代表符合请求"。
+覆盖三件事：
 
-这些断言全部落在公开面（Verifier.verify / Executor.run_step / run_verification），
-用真 store + 真 fold + 真文件系统，不 mock 内核。
+1. **读回对账**：fs.write 写后读回，跟冻结的 step.args 对账——工具自报 ok
+   不足以证明它照 plan 做了；`read_back_matches` 合同必须失败。
+2. **合同是数据**：后置条件只能从工具合同里选；工具声明了后置条件却省略
+   verify（想降级成 execution_only）会被 plancheck 拒绝；没有后置条件的
+   opaque 工具才允许 execution_only。
+3. **审计诚实**：视图必须显示每步的 contract / execution_only 等级，并声明
+   两种等级都不代表语义正确。表达式求值与弱断言探测器已随 D-062 删除。
 """
 
 from __future__ import annotations
 
 from pathlib import Path
 
-import pytest
-
 from jagent.audit import run_verification
 from jagent.contracts import (
     EventType,
     Plan,
+    PostconditionSpec,
+    Provenance,
     Result,
     RunVerdict,
     Step,
     StepOutcome,
     ToolResult,
+    ToolSpec,
     Verify,
     plan_to_dict,
 )
@@ -59,22 +60,26 @@ def _wired_writer(root: Path, run_id: str, plan: Plan) -> tuple[EventStore, Writ
 
 
 # --------------------------------------------------------------------------- #
-# 1. per-tool 完成钩子：fs.write 读回对账
+# 1. 读回对账
 # --------------------------------------------------------------------------- #
 
 
 def test_fs_write_readback_mismatch_is_recorded_and_fails_step(tmp_path: Path) -> None:
     """工具谎报 ok=True，但磁盘内容与 step.args['content'] 不符 →
-    completion_matched=False 必须写进观测，且这一步不能被判 pass。"""
+    read_back_matches 合同必须失败（completion_matched=False 是硬证据）。"""
     ws = tmp_path / "ws"
     ws.mkdir()
     run_id = "run_write"
-    plan = Plan(steps=(Step(
-        id="s1",
-        tool="fs.write",
-        args={"path": "notes.md", "content": "用户要的内容"},
-        verify=Verify(expr="ok", needs=("ok",)),
-    ),))
+    plan = Plan(
+        steps=(
+            Step(
+                id="s1",
+                tool="fs.write",
+                args={"path": "notes.md", "content": "用户要的内容"},
+                verify=Verify("read_back_matches"),
+            ),
+        )
+    )
     store, writer = _wired_writer(tmp_path, run_id, plan)
 
     registry = build_default_registry(ws)
@@ -95,9 +100,9 @@ def test_fs_write_readback_mismatch_is_recorded_and_fails_step(tmp_path: Path) -
     assert outcome.observations["completion_matched"] is False, (
         "读回内容与 step.args['content'] 不符，必须留下 completion_matched=False 的硬证据"
     )
-    verdict = Verifier().verify(step, outcome)
-    assert verdict.passed is False, "完成对账不过时，即使工具报 ok、断言为真，也不得判 pass"
-    assert verdict.reason.startswith("completion_mismatch"), verdict.reason  # noqa: E501
+    verdict = Verifier().verify(step, outcome, spec)
+    assert verdict.passed is False, "读回对账不过时，即使工具报 ok 也不得判 pass"
+    assert verdict.reason.startswith("postcondition_failed: read_back_matches"), verdict.reason
     store.close()
 
 
@@ -107,11 +112,16 @@ def test_completion_field_cannot_be_forged_by_tool_data(tmp_path: Path) -> None:
     ws = tmp_path / "ws"
     ws.mkdir()
     run_id = "run_forge"
-    plan = Plan(steps=(Step(
-        id="s1", tool="fs.write",
-        args={"path": "notes.md", "content": "真实期望"},
-        verify=Verify(expr="ok", needs=("ok",)),
-    ),))
+    plan = Plan(
+        steps=(
+            Step(
+                id="s1",
+                tool="fs.write",
+                args={"path": "notes.md", "content": "真实期望"},
+                verify=Verify("read_back_matches"),
+            ),
+        )
+    )
     store, writer = _wired_writer(tmp_path, run_id, plan)
 
     registry = build_default_registry(ws)
@@ -131,69 +141,97 @@ def test_completion_field_cannot_be_forged_by_tool_data(tmp_path: Path) -> None:
 
 
 def test_fs_write_readback_match_passes(tmp_path: Path) -> None:
-    """内容确实写对了 → completion_matched=True，强断言通过。"""
+    """内容确实写对了 → completion_matched=True，合同通过。"""
     ws = tmp_path / "ws"
     ws.mkdir()
     run_id = "run_ok"
-    plan = Plan(steps=(Step(
-        id="s1", tool="fs.write",
-        args={"path": "notes.md", "content": "正确内容"},
-        verify=Verify(expr="completion_matched", needs=("completion_matched",)),
-    ),))
+    plan = Plan(
+        steps=(
+            Step(
+                id="s1",
+                tool="fs.write",
+                args={"path": "notes.md", "content": "正确内容"},
+                verify=Verify("read_back_matches"),
+            ),
+        )
+    )
     store, writer = _wired_writer(tmp_path, run_id, plan)
-    executor = Executor(build_default_registry(ws), ArtifactStore(tmp_path / "artifacts"), writer, workspace=ws)
-    outcome = executor.run_step(run_id, plan.by_id()["s1"])
+    registry = build_default_registry(ws)
+    executor = Executor(registry, ArtifactStore(tmp_path / "artifacts"), writer, workspace=ws)
+    step = plan.by_id()["s1"]
+    outcome = executor.run_step(run_id, step)
 
     assert outcome.observations["completion_matched"] is True
-    assert Verifier().verify(plan.by_id()["s1"], outcome).passed is True
+    verdict = Verifier().verify(step, outcome, registry.get("fs.write"))
+    assert verdict.passed is True
+    assert verdict.verification == "contract"
     store.close()
 
 
 # --------------------------------------------------------------------------- #
-# 2. 弱断言否决
+# 2. 合同是数据：后置条件可选集 + 必选性
 # --------------------------------------------------------------------------- #
 
-@pytest.mark.parametrize("expr", [
-    "sha256 == sha256",
-    "len(content) >= 0",
-    "exit_code == exit_code",
-    "abs(0) >= 0",
-    "1 == 1",
-])
-def test_tautological_assertions_are_vetoed(expr: str) -> None:
-    """恒等式 / 恒真表达式不得把 run 判成完成——这是"换了更花观测的剧场"。"""
-    step = Step(id="s1", tool="fs.read", verify=Verify(expr=expr))
-    outcome = StepOutcome(ok=True, observations={
-        "sha256": "deadbeef", "content": "abc", "exit_code": 0, "bytes": 3,
-    })
-    verdict = Verifier().verify(step, outcome)
-    assert verdict.passed is False, f"恒真断言 {expr!r} 不得判 pass"
-    assert verdict.reason.startswith("weak_assertion"), verdict.reason  # noqa: E501
 
-
-@pytest.mark.parametrize("expr,obs", [
-    ("len(content) > 3", {"content": "hello v8"}),
-    ("exit_code == 0", {"exit_code": 0}),
-    ("content == 'hello'", {"content": "hello"}),
-])
-def test_meaningful_assertions_are_not_vetoed(expr: str, obs: dict) -> None:
-    """真正有判别力的断言不能被误杀。"""
-    step = Step(id="s1", tool="fs.read", verify=Verify(expr=expr))
-    verdict = Verifier().verify(step, StepOutcome(ok=True, observations=dict(obs)))
-    assert verdict.passed is True, f"有意义的断言 {expr!r} 被误杀：{verdict.reason}"
-
-
-def test_plancheck_flags_hidden_constant_assertion() -> None:
-    """plancheck 的 _names_anything 不能把 abs(0) 当成"引用了观测"——
-    反对者实测 abs(0) >= 0 连零观测都能过，这个洞必须堵。"""
+def test_plancheck_requires_a_postcondition_when_the_tool_declares_one() -> None:
+    """工具声明了后置条件却省略 verify = 想降级成 execution_only，必须被拒。"""
     spec = build_default_registry(Path(".")).get("fs.read")
-    plan = Plan(steps=(Step(
-        id="s1", tool="fs.read",
-        verify=Verify(expr="abs(0) >= 0", needs=("content",)),
-    ),))
+    plan = Plan(steps=(Step(id="s1", tool="fs.read", args={"path": "a.txt"}),))
     issues = check_plan(plan, {"fs.read": spec})
     codes = {i.code for i in issues}
-    assert "CONSTANT_ASSERTION" in codes, f"隐藏恒真断言未被 plancheck 拦截：{codes}"
+    assert "POSTCONDITION_REQUIRED" in codes, f"省略合同未被 plancheck 拦截：{codes}"
+
+
+def test_plancheck_rejects_an_undeclared_postcondition() -> None:
+    spec = build_default_registry(Path(".")).get("fs.read")
+    plan = Plan(
+        steps=(
+            Step(
+                id="s1",
+                tool="fs.read",
+                args={"path": "a.txt"},
+                verify=Verify("read_back_matches"),
+            ),
+        )
+    )
+    issues = check_plan(plan, {"fs.read": spec})
+    codes = {i.code for i in issues}
+    assert "POSTCONDITION_UNDECLARED" in codes, f"未声明的后置条件被放行：{codes}"
+
+
+def test_execution_only_is_allowed_for_a_tool_without_postconditions() -> None:
+    """MCP 等 opaque 工具没有合同后置条件：execution_only 是唯一合法形态。"""
+    spec = ToolSpec(
+        name="opaque",
+        version="1",
+        args_schema={},
+        observations=("ok", "data"),
+        observation_provenance={"ok": Provenance.SELF_REPORTED, "data": Provenance.DATA},
+        opaque=True,
+    )
+    plan = Plan(steps=(Step(id="s1", tool="opaque"),))
+    assert check_plan(plan, {"opaque": spec}) == []
+
+    step = plan.by_id()["s1"]
+    verdict = Verifier().verify(step, StepOutcome(ok=True, observations={"ok": True}), spec)
+    assert verdict.passed is True
+    assert verdict.verification == "execution_only"
+    assert verdict.checks == ()
+
+
+def test_observation_present_requires_declared_trusted_provenance() -> None:
+    """没有 provenance 声明的观测不能当合同证据（fail-closed）。"""
+    spec = ToolSpec(
+        name="probe",
+        version="1",
+        args_schema={},
+        observations=("value",),
+        postconditions=(PostconditionSpec("observation_present", {"name": "value"}),),
+    )
+    step = Step(id="s1", tool="probe", verify=Verify("observation_present"))
+    verdict = Verifier().verify(step, StepOutcome(ok=True, observations={"value": 1}), spec)
+    assert verdict.passed is False
+    assert "evidence_missing" in verdict.reason, verdict.reason
 
 
 # --------------------------------------------------------------------------- #
@@ -201,55 +239,81 @@ def test_plancheck_flags_hidden_constant_assertion() -> None:
 # --------------------------------------------------------------------------- #
 
 
-def _audit_events(run_id: str, *, weak: bool) -> list:
-    store = EventStore  # 仅为类型提示，下面用真 store
-    del store
+def _audit_events(run_id: str, *, verification: str) -> list:
     import tempfile
+
     root = Path(tempfile.mkdtemp())
     s = EventStore(root / "events.db")
     w = Writer(s, World(), SESSION)
-    plan = Plan(steps=(Step(
-        id="s1", tool="fs.read", args={"path": "doc.md"},
-        verify=Verify(expr="sha256 == sha256" if weak else "len(content) > 1", needs=("content",)),
-    ),))
-    w.emit(EventType.PLAN_FROZEN,
-           {"plan": plan_to_dict(plan), "plan_hash": plan.hash(), "version": plan.version}, run_id=run_id)
-    w.emit(EventType.STEP_STATE_CHANGED,
-           {"step_id": "s1", "from": "pending", "to": "passed", "reason": "verify"}, run_id=run_id, step_id="s1")
-    w.emit(EventType.STEP_FINISHED,
-           {"step_id": "s1", "status": "ok", "artifact_refs": [], "observations": {"content": "正文内容"}},
-           run_id=run_id, step_id="s1")
-    reason = "weak_assertion: tautology" if weak else ""
-    w.emit(EventType.STEP_VERIFIED,
-           {"step_id": "s1", "result": "fail" if weak else "pass",
-            "checks": [{"expr": "x", "passed": not weak}], "reason": reason},
-           run_id=run_id, step_id="s1")
-    w.emit(EventType.RUN_COMPLETED,
-           {"result": Result(run_id=run_id, verdict=RunVerdict.COMPLETED, summary="ok").__dict__},
-           run_id=run_id)
+    plan = Plan(steps=(Step(id="s1", tool="fs.read", args={"path": "doc.md"}),))
+    w.emit(
+        EventType.PLAN_FROZEN,
+        {"plan": plan_to_dict(plan), "plan_hash": plan.hash(), "version": plan.version},
+        run_id=run_id,
+    )
+    w.emit(
+        EventType.STEP_STATE_CHANGED,
+        {"step_id": "s1", "from": "pending", "to": "passed", "reason": "verify"},
+        run_id=run_id,
+        step_id="s1",
+    )
+    w.emit(
+        EventType.STEP_FINISHED,
+        {"step_id": "s1", "status": "ok", "artifact_refs": [], "observations": {"content": "正文内容"}},
+        run_id=run_id,
+        step_id="s1",
+    )
+    w.emit(
+        EventType.STEP_VERIFIED,
+        {
+            "step_id": "s1",
+            "result": "pass",
+            "checks": [],
+            "reason": "",
+            "verification": verification,
+            "postcondition": "observation_present" if verification == "contract" else "",
+        },
+        run_id=run_id,
+        step_id="s1",
+    )
+    w.emit(
+        EventType.RUN_COMPLETED,
+        {"result": Result(run_id=run_id, verdict=RunVerdict.COMPLETED, summary="ok").__dict__},
+        run_id=run_id,
+    )
     events = s.read()
     s.close()
     return events
 
 
-def test_audit_discloses_weak_assertion_and_scope() -> None:
-    """审计视图必须标出弱断言，并声明"只核对一致性，不代表符合请求"。"""
-    view = run_verification(_audit_events("run_weak", weak=True), "run_weak")
+def test_audit_discloses_verification_kind_and_scope() -> None:
+    """审计视图必须显示 execution_only，并声明它不代表语义正确。"""
+    view = run_verification(_audit_events("run_exec", verification="execution_only"), "run_exec")
     step = view["steps"][0]
-    assert step["assertion_weak"] is True, "弱断言必须在审计里可见"
+    assert step["verification"] == "execution_only"
+    assert view["execution_only_steps"] == ["s1"]
     assert "disclaimer" in view, "审计视图必须显式声明作用域，不能让人误以为验证过真相"
-    assert "一致性" in view["disclaimer"]
+    assert "execution_only" in view["disclaimer"]
+
+
+def test_audit_marks_contract_steps() -> None:
+    view = run_verification(_audit_events("run_contract", verification="contract"), "run_contract")
+    assert view["steps"][0]["verification"] == "contract"
+    assert view["verification"]["contract"] == 1
 
 
 def test_audit_no_tool_task_still_works() -> None:
-    """无工具任务不被完成钩子/弱断言检查误伤。"""
+    """无工具任务不被合同检查误伤。"""
     import tempfile
+
     root = Path(tempfile.mkdtemp())
     s = EventStore(root / "events.db")
     w = Writer(s, World(), SESSION)
-    w.emit(EventType.RUN_COMPLETED,
-           {"result": Result(run_id="run_chat", verdict=RunVerdict.COMPLETED, summary="你好").__dict__},
-           run_id="run_chat")
+    w.emit(
+        EventType.RUN_COMPLETED,
+        {"result": Result(run_id="run_chat", verdict=RunVerdict.COMPLETED, summary="你好").__dict__},
+        run_id="run_chat",
+    )
     view = run_verification(s.read(), "run_chat")
     assert view["steps"] == []
     assert "disclaimer" in view

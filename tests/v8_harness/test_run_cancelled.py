@@ -17,7 +17,7 @@ import copy
 
 import pytest
 
-from jagent.contracts import EventDraft, EventType, Plan, Step, Verify, plan_to_dict
+from jagent.contracts import EventDraft, EventType, Plan, Step, plan_to_dict
 from jagent.harness.fold import fold
 from jagent.harness.store import EventStore
 
@@ -28,7 +28,7 @@ from .conftest import RUN_ID, SESSION_ID, STEP_ID, Harness
 
 def _seed_running(harness: Harness, plan: Plan | None = None) -> None:
     """Given 一个已冻结计划、处于 running 的 run。"""
-    plan = plan or Plan(steps=(Step(id=STEP_ID, tool="probe", verify=Verify("True", needs=())),))
+    plan = plan or Plan(steps=(Step(id=STEP_ID, tool="probe", verify=None),))
     harness.writer.emit(
         EventType.RUN_STARTED,
         {"run_id": RUN_ID, "kind": "execute", "env": {"git_commit": "test", "config_hash": "test"}},
@@ -80,6 +80,7 @@ def _rejected(harness: Harness) -> list:
 # 场景 1：running 的 run 被取消——事件落盘、投影到终态、cancel_reason 可查
 # --------------------------------------------------------------------------- #
 
+
 def test_running_run_transitions_to_cancelled(harness) -> None:
     """Given 一个 running 的 run，When 取消入口写 run.cancelled{reason}，
     Then run 投影到 cancelled 终态，cancel_reason 随事件可查，事件只落一条。"""
@@ -104,6 +105,7 @@ def test_running_run_transitions_to_cancelled(harness) -> None:
 # 场景 2：waiting_human 的 run 可以直接取消（人工确认中心是取消来源之一）
 # --------------------------------------------------------------------------- #
 
+
 def test_waiting_human_run_can_be_cancelled(harness) -> None:
     """Given 一个挂起等人的 run，When 写 run.cancelled，
     Then waiting_human → cancelled 是合法转移，run 落终态。"""
@@ -123,6 +125,7 @@ def test_waiting_human_run_can_be_cancelled(harness) -> None:
 # --------------------------------------------------------------------------- #
 # 场景 3：cancelled 是吸收态——后续任何带 run_id 的事件都被拒且留痕
 # --------------------------------------------------------------------------- #
+
 
 def test_cancelled_run_is_absorbing(harness) -> None:
     """Given 一个已取消的 run，When 迟到的 step.finished / 二次取消 / 伪造
@@ -157,6 +160,7 @@ def test_cancelled_run_is_absorbing(harness) -> None:
 # --------------------------------------------------------------------------- #
 # 场景 4：含取消的流可重放——指纹一致、无未知事件诊断、换句柄仍一致
 # --------------------------------------------------------------------------- #
+
 
 def test_cancelled_stream_replays_identically(harness) -> None:
     """Given 一条含 run.cancelled 与迟到拒绝事件的流，When 折叠两次并换
@@ -195,6 +199,7 @@ def test_cancelled_stream_replays_identically(harness) -> None:
 # 场景 5：reason 必填——validate_draft 是唯一必填字段闸门（conformance 契约）
 # --------------------------------------------------------------------------- #
 
+
 def test_cancelled_without_reason_is_rejected_by_validate_draft(harness) -> None:
     """Given 取消事件缺 reason，When 走 store.append，
     Then validate_draft 拒绝——没有理由的取消不允许落账本。"""
@@ -216,6 +221,7 @@ def test_cancelled_without_reason_is_rejected_by_validate_draft(harness) -> None
 # --------------------------------------------------------------------------- #
 # 场景 7（S5）：预算账本在取消时闭合——记账制，没有"回收"动作（D-028）
 # --------------------------------------------------------------------------- #
+
 
 def test_budget_ledger_closes_at_cancel(harness) -> None:
     """Given 取消前已有一笔 steps 计账，When 取消后迟到的一笔记账到达，
@@ -244,6 +250,7 @@ def test_budget_ledger_closes_at_cancel(harness) -> None:
 # --------------------------------------------------------------------------- #
 # 场景 6：取消前的步骤事实保留——已 passed 的步骤不因取消回退
 # --------------------------------------------------------------------------- #
+
 
 def test_completed_step_facts_survive_cancellation(harness) -> None:
     """Given 一个 step 已 passed 的 running run，When 取消，

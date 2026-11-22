@@ -155,6 +155,7 @@ def run_metrics(events: Iterable[Event], run_id: str) -> dict[str, Any]:
     steps: dict[str, int] = {}
     budget: dict[str, float] = {}
     invalidated = 0
+    verification: dict[str, int] = {"contract": 0, "execution_only": 0, "not_applicable": 0}
     for event in in_run:
         kind = event.type
         if kind is EventType.RUN_COMPLETED:
@@ -169,6 +170,10 @@ def run_metrics(events: Iterable[Event], run_id: str) -> dict[str, Any]:
             steps[to] = steps.get(to, 0) + 1
         elif kind is EventType.STEP_INVALIDATED:
             invalidated += 1
+        elif kind is EventType.STEP_VERIFIED:
+            label = str(event.payload.get("verification") or "execution_only")
+            if label in verification:
+                verification[label] += 1
         elif kind is EventType.BUDGET_CONSUMED:
             kind_name = str(event.payload.get("kind") or "")
             budget[kind_name] = budget.get(kind_name, 0.0) + float(event.payload.get("delta") or 0.0)
@@ -178,6 +183,7 @@ def run_metrics(events: Iterable[Event], run_id: str) -> dict[str, Any]:
         "verdict": verdict,
         "fail_reason": fail_reason,
         "steps": steps,
+        "verification": verification,
         "budget": budget,
         "invalidations": invalidated,
         "wall_s": round(active_wall_s(in_run), 3),

@@ -15,7 +15,7 @@
 
 from __future__ import annotations
 
-from jagent.contracts import EventType, Plan, Step, Verify
+from jagent.contracts import EventType, Plan, Step
 from jagent.wiring import build_app
 
 
@@ -26,7 +26,7 @@ def _gated_plan() -> Plan:
                 id="write",
                 tool="fs.write",
                 args={"path": "out.txt", "content": "hi"},
-                verify=Verify("ok", needs=("ok",)),
+                verify=None,
                 gated=True,
             ),
         )

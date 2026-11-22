@@ -45,7 +45,7 @@ def _frozen_plan() -> Plan:
                 id=STEP_ID,
                 tool="probe",
                 args={"query": "v1"},
-                verify=Verify("ok == true", needs=("ok",)),
+                verify=None,
             ),
         ),
         version=1,
@@ -152,25 +152,26 @@ def test_steps_only_amendment_is_rejected_by_fold(harness: Harness) -> None:
 # 4. Runner 的修复载荷：version 由生产方 +1，plan / hash / version 自洽且可重放
 # --------------------------------------------------------------------------- #
 
+
 def test_runner_repair_bumps_version_and_replays_identically(tmp_path: Path) -> None:
     failing = Plan(
         steps=(
             Step(
                 id="s1",
                 tool="shell.exec",
-                args={"cmd": 'python -c "print(1)"'},
-                verify=Verify("exit_code == 7", needs=("exit_code",)),
+                args={"cmd": 'python -c "import sys; sys.exit(3)"'},
+                verify=Verify("exit_code_zero"),
             ),
         ),
     )
-    fixed_step = dataclasses.replace(
-        failing.steps[0], verify=Verify("exit_code == 0", needs=("exit_code",))
-    )
+    fixed_step = dataclasses.replace(failing.steps[0], args={"cmd": 'python -c "print(1)"'})
     fixed = dataclasses.replace(failing, steps=(fixed_step,))
     app = build_app(
         tmp_path,
-        options=BuildOptions(repairer=CallableRepairer(lambda **_: fixed),
-        budget=Budget(max_repairs=1, auto_approve_tools=("shell.exec",))),
+        options=BuildOptions(
+            repairer=CallableRepairer(lambda **_: fixed),
+            budget=Budget(max_repairs=1, auto_approve_tools=("shell.exec",)),
+        ),
     )
     try:
         outcome = app.runner.start_and_run(failing)

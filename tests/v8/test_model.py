@@ -33,6 +33,7 @@ from jagent.ports import ModelReply, ModelUnavailable
 # ScriptedModel
 # --------------------------------------------------------------------------- #
 
+
 def test_scripted_model_returns_replies_in_order() -> None:
     scripted = ModelReply(text="第二", tokens_in=7, tokens_out=3)
     model = ScriptedModel(["第一", scripted, {"ok": True}])
@@ -82,6 +83,7 @@ def test_call_digest_is_stable_and_order_sensitive() -> None:
 # ReplayModel / CountingModel
 # --------------------------------------------------------------------------- #
 
+
 def test_replay_model_is_zero_model() -> None:
     with pytest.raises(ModelUnavailable):
         ReplayModel().complete(system="s", prompt="p")
@@ -123,6 +125,7 @@ def test_counting_model_fail_after_zero_fails_immediately() -> None:
 # --------------------------------------------------------------------------- #
 # parse_json_object
 # --------------------------------------------------------------------------- #
+
 
 def test_parse_json_object_plain() -> None:
     assert parse_json_object('{"a": 1, "b": {"c": 2}}') == {"a": 1, "b": {"c": 2}}
@@ -246,9 +249,7 @@ def test_openai_model_server_error_carries_status_and_truncated_body() -> None:
         base_url="http://llm.test/v1",
         api_key="secret",
         model="m",
-        transport=httpx.MockTransport(
-            lambda request: httpx.Response(500, text="x" * (MAX_BODY_CHARS * 2))
-        ),
+        transport=httpx.MockTransport(lambda request: httpx.Response(500, text="x" * (MAX_BODY_CHARS * 2))),
     )
 
     with pytest.raises(ModelCallFailed) as excinfo:
@@ -294,6 +295,7 @@ def test_openai_model_transport_error_becomes_model_call_failed() -> None:
 # --------------------------------------------------------------------------- #
 # from_env：两套命名
 # --------------------------------------------------------------------------- #
+
 
 def test_from_env_reads_jagent_names() -> None:
     model = from_env(

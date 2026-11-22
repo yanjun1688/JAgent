@@ -34,9 +34,7 @@ class Harness:
 
     def of_type(self, event_type: EventType, run_id: str | None = None) -> list[Event]:
         return [
-            event
-            for event in self.events()
-            if event.type is event_type and (run_id is None or event.run_id == run_id)
+            event for event in self.events() if event.type is event_type and (run_id is None or event.run_id == run_id)
         ]
 
 
@@ -68,8 +66,9 @@ def start_run(writer: Writer, run_id: str = "r1", plan: Plan | None = None) -> N
     writer.emit(
         EventType.PLAN_FROZEN,
         {
-            "plan": plan_to_dict(plan) if plan is not None else
-                {"steps": [], "version": 1, "then": None, "evidence_requires": []},
+            "plan": plan_to_dict(plan)
+            if plan is not None
+            else {"steps": [], "version": 1, "then": None, "evidence_requires": []},
             "plan_hash": "frozen",
             "version": 1,
         },

@@ -11,7 +11,7 @@
 
 from __future__ import annotations
 
-from ..contracts import Result, RunVerdict, StepStatus
+from ..contracts import Result, RunVerdict, StepStatus, VerificationKind
 from ..harness.fold import RunState, StepState
 
 #: 步骤状态 → 人话。缺省值不在这里编造：未知状态原样显示。
@@ -25,9 +25,16 @@ _STATUS_LABELS: dict[str, str] = {
 }
 
 _VERDICT_LABELS: dict[RunVerdict, str] = {
-    RunVerdict.COMPLETED: "已完成",
+    RunVerdict.COMPLETED: "执行完成",
     RunVerdict.FAILED: "失败",
     RunVerdict.CANCELLED: "已取消",
+}
+
+#: D-062：每一步的验证等级标签（中性、不冒充语义正确）。
+_VERIFICATION_LABELS: dict[str, str] = {
+    VerificationKind.CONTRACT.value: "合同证据",
+    VerificationKind.EXECUTION_ONLY.value: "仅执行成功",
+    VerificationKind.NOT_APPLICABLE.value: "未执行",
 }
 
 #: 观测里优先展示的键（顺序即优先级）：这些是"用户想看的输出"。
@@ -74,6 +81,9 @@ def _step_lines(index: int, state: StepState, tool: str, limit: int) -> list[str
     if tool:
         head += f" · {tool}"
     head += f" · {status}"
+    label = _VERIFICATION_LABELS.get(state.verification or VerificationKind.NOT_APPLICABLE)
+    if label:
+        head += f" · {label}"
     head += f"（第 {state.attempts} 次尝试）" if state.attempts > 1 else ""
     lines = [head]
 
@@ -117,8 +127,13 @@ def render_facts(
         lines.append(f"…（还有 {hidden} 步未显示）")
 
     passed = sum(1 for state in states if state.status == StepStatus.PASSED)
+    contract = sum(1 for state in states if state.verification == VerificationKind.CONTRACT)
+    execution_only = sum(1 for state in states if state.verification == VerificationKind.EXECUTION_ONLY)
     verdict = _VERDICT_LABELS.get(result.verdict, str(result.verdict.value))
-    lines.append(f"结论：{passed}/{len(states)} 步通过 · {verdict}（{result.verdict.value}）")
+    lines.append(
+        f"结论：{passed}/{len(states)} 步通过 · {verdict}（{result.verdict.value}）"
+        f"；{contract} 步有合同证据，{execution_only} 步仅执行成功"
+    )
     if run.fail_reason:
         lines.append(f"失败原因：{_clip(run.fail_reason, value_chars)}")
     return "\n".join(lines)

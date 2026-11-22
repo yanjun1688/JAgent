@@ -15,13 +15,13 @@ def _step(
     step_id: str = "s1",
     *,
     args: dict | None = None,
-    verify: str = "value == 1",
+    verify: str = "schema_valid",
 ) -> Step:
     return Step(
         id=step_id,
         tool="probe",
         args={"value": 1} if args is None else args,
-        verify=Verify(verify, needs=("value",)),
+        verify=Verify(verify),
     )
 
 
@@ -60,7 +60,7 @@ def test_reuse_key_ignores_verify_text_on_purpose() -> None:
     这条是"改一步就把整条链重跑"的正面理由，不是遗漏——见 D-027。
     """
 
-    relaxed = _step(verify="value >= 1")
-    strict = _step(verify="value == 1")
+    relaxed = _step(verify="observation_present")
+    strict = _step(verify="schema_valid")
 
     assert reuse_key(relaxed, ("artifact-a",)) == reuse_key(strict, ("artifact-a",))

@@ -13,9 +13,12 @@ import httpx
 
 from jagent.adapters.mcp import (
     McpServer,
+    _build_tool,
     mcp_servers_from_env,
     register_mcp_tools,
 )
+from jagent.contracts import Plan, Provenance, Step
+from jagent.harness.plancheck import check_plan
 from jagent.harness.registry import ToolRegistry
 
 TOOL = {
@@ -83,6 +86,45 @@ def test_discovery_registers_prefixed_tool(monkeypatch):
     assert spec.side_effect.value == "none"
     assert spec.observations == ("ok", "data")
     assert spec.args_schema["required"] == ["q"]
+
+
+def test_mcp_tool_is_opaque_and_execution_only_by_default() -> None:
+    """D-062：MCP 不要求声明 schema/postconditions；默认不透明、没有合同。"""
+    spec, _fn = _build_tool(object(), "fake", TOOL)
+
+    assert spec.opaque is True
+    assert spec.postconditions == ()
+    assert spec.observations_schema is None
+    assert spec.observation_provenance == {
+        "ok": Provenance.SELF_REPORTED,
+        "data": Provenance.DATA,
+    }
+    # 没有合同：计划只能省略 verify（execution_only）。
+    assert check_plan(Plan(steps=(Step(id="s1", tool="fake.echo"),)), {"fake.echo": spec}) == []
+
+
+def test_output_schema_enables_optional_schema_valid() -> None:
+    tool = {
+        **TOOL,
+        "outputSchema": {
+            "type": "object",
+            "properties": {"echo": {"type": "string"}},
+            "required": ["echo"],
+        },
+    }
+    spec, _fn = _build_tool(object(), "fake", tool)
+
+    assert spec.opaque is True
+    assert spec.observations_schema is not None
+    assert [item.id for item in spec.postconditions] == ["schema_valid"]
+
+
+def test_invalid_output_schema_is_ignored_not_a_new_attack_surface() -> None:
+    tool = {**TOOL, "outputSchema": {"type": "not-a-json-type"}}
+    spec, _fn = _build_tool(object(), "fake", tool)
+
+    assert spec.observations_schema is None
+    assert spec.postconditions == ()
 
 
 def test_successful_call_returns_payload_under_data(monkeypatch):

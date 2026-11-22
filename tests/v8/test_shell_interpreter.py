@@ -39,7 +39,7 @@ def test_shell_python_is_the_service_python(tmp_path: Path) -> None:
 
     result = registry.call(
         "shell.exec",
-        {"cmd": 'python -c "print(__import__(\'sys\').executable)"'},
+        {"cmd": "python -c \"print(__import__('sys').executable)\""},
         workspace=tmp_path,
     )
 

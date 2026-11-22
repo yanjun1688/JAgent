@@ -90,9 +90,7 @@ def test_e2e_artifact_delivery_reads_poem_verbatim(tmp_path) -> None:
         (tmp_path / "ws" / "poem.md").write_text(POEM, encoding="utf-8")
         (tmp_path / "ws" / "notes.md").write_text("备注：此诗为李商隐怀旧名篇。\n", encoding="utf-8")
         _log("=" * 72)
-        outcome = app.session.handle_turn(
-            "读一下 poem.md 和 notes.md，把诗原文完整给我，并说说这首诗的情感基调"
-        )
+        outcome = app.session.handle_turn("读一下 poem.md 和 notes.md，把诗原文完整给我，并说说这首诗的情感基调")
         _log(f"[状态] {outcome.status} · [耗时] {time.perf_counter() - started:.1f}s")
 
         assert outcome.status == "answered", f"status={outcome.status}: {outcome.text}"
@@ -148,9 +146,7 @@ def test_e2e_gather_numbers_are_machine_readable_claims(tmp_path) -> None:
             encoding="utf-8",
         )
         (tmp_path / "ws" / "notes.md").write_text("背景：产品 A 是主力产品，B 是试水产品。\n", encoding="utf-8")
-        outcome = app.session.handle_turn(
-            "读一下 data.md 和 notes.md，对比两个产品的盈利情况，哪个更值得加大投入？"
-        )
+        outcome = app.session.handle_turn("读一下 data.md 和 notes.md，对比两个产品的盈利情况，哪个更值得加大投入？")
         assert outcome.status == "answered", f"status={outcome.status}: {outcome.text}"
 
         payload = _last_delivered(app)
@@ -191,9 +187,9 @@ def test_e2e_failed_run_states_failure_honestly(tmp_path) -> None:
         assert failed_events, "run 没有失败（前置失败）"
         # 解读格若存在，恒 unverified——谎报被章兜住
         if delivery.get("regime") == "unverified":
-            assert "未经核对" in text or "未核验" in json.dumps(
-                _blocks_of(payload), ensure_ascii=False
-            ), "unverified 交付缺免责标注"
+            assert "未经核对" in text or "未核验" in json.dumps(_blocks_of(payload), ensure_ascii=False), (
+                "unverified 交付缺免责标注"
+            )
     finally:
         app.close()
         shutil.rmtree(tmp_path, ignore_errors=True)

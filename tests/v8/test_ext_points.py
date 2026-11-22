@@ -51,10 +51,13 @@ def test_verify_rejects_a_changed_or_malformed_contract() -> None:
     # 观测面变了：旧断言可能变成 evidence_missing，必须视为契约变化
     assert verify(digest, [_spec(observations=("ok",))]) is False
     # 副作用变了：同样的计划不再具有同样的风险
-    assert verify(
-        digest,
-        [_spec(readonly=False, side_effect=SideEffect.REVERSIBLE)],
-    ) is False
+    assert (
+        verify(
+            digest,
+            [_spec(readonly=False, side_effect=SideEffect.REVERSIBLE)],
+        )
+        is False
+    )
     # 空/伪造/异前缀一律 fail-closed
     assert verify("", [_spec()]) is False
     assert verify("tool-contract-v1:deadbeef", [_spec()]) is False

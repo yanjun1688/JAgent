@@ -17,7 +17,8 @@ from dataclasses import dataclass, field, fields
 from enum import StrEnum
 from typing import Any
 
-SCHEMA_VERSION = 1
+#: D-062 起事件形状与旧日志不兼容（verify.expr 已删除，旧 data/ 清除）；2 = 新形状。
+SCHEMA_VERSION = 2
 
 
 # --------------------------------------------------------------------------- #
@@ -133,7 +134,7 @@ REQUIRED_FIELDS: dict[EventType, tuple[str, ...]] = {
     EventType.STEP_STARTED: ("step_id", "attempt", "idempotency_key"),
     EventType.STEP_FINISHED: ("step_id", "status", "artifact_refs"),
     EventType.ARTIFACT_WRITTEN: ("artifact_id", "sha256", "bytes"),
-    EventType.STEP_VERIFIED: ("step_id", "result", "checks"),
+    EventType.STEP_VERIFIED: ("step_id", "result", "checks", "verification"),
     EventType.STEP_FINGERPRINTED: ("step_id", "fp_hash"),
     EventType.MEMORY_PROPOSED: ("entries",),
     EventType.MEMORY_RESOLVED: ("applied", "decision"),
@@ -246,11 +247,73 @@ class OnFail(StrEnum):
     ASK_USER = "ask_user"  # 确定性：升级人工
 
 
+class VerificationKind(StrEnum):
+    """一步的验证等级（D-062）——只描述代码核对到了什么，不描述语义对错。"""
+
+    CONTRACT = "contract"  # 工具合同里声明的通用后置条件求值为真
+    EXECUTION_ONLY = "execution_only"  # 没有合同后置条件，只确认工具执行成功
+    NOT_APPLICABLE = "not_applicable"  # 跳过 / 未执行
+
+
+class Provenance(StrEnum):
+    """观测的来源（D-062）。自报值不得当作合同证据。"""
+
+    SELF_REPORTED = "self_reported"  # 工具自报（ok 等）
+    PROCESS = "process"  # 进程事实（exit_code 等）
+    READ_BACK = "read_back"  # 执行后读回对账
+    DATA = "data"  # 输出载荷（content/stdout/entries 等）
+
+
+#: 合同证据可采信的观测来源：自报值（`self_reported`）不算完成证据。
+TRUSTED_PROVENANCE: frozenset[Provenance] = frozenset({Provenance.PROCESS, Provenance.READ_BACK, Provenance.DATA})
+
+#: v1 后置条件库（D-062）：id → 允许的参数名。新增谓词必须同时改这里、文档与台账。
+POSTCONDITION_PARAMS: dict[str, frozenset[str]] = {
+    "exit_code_zero": frozenset(),
+    "observation_present": frozenset({"name"}),
+    "schema_valid": frozenset(),
+    "read_back_matches": frozenset(),
+}
+
+
+@dataclass(frozen=True)
+class PostconditionSpec:
+    """工具合同里的一个通用后置条件；参数由工具作者声明，Planner 只选 id。
+
+    ``params`` 是该后置条件的**默认参数**；``Verify.params`` 可以覆盖它们，
+    但 plancheck 只接受本合同里出现过的键（不给 Planner 自由写表达式/查询）。
+    """
+
+    id: str
+    params: dict[str, Any] = field(default_factory=dict)
+
+
+class ReadBackKind(StrEnum):
+    """数据化读回策略。执行器只有固定几种实现，不写 per-tool 函数。"""
+
+    FILE_CONTENT = "file_content"  # 读回文件内容 == expected_arg
+    PATH_ABSENT = "path_absent"  # 读回路径不存在
+
+
+@dataclass(frozen=True)
+class ReadBackSpec:
+    """工具声明的读回策略；执行器按 kind 走固定实现。"""
+
+    kind: ReadBackKind
+    path_arg: str  # 从 step.args 取路径的参数名
+    expected_arg: str = ""  # file_content 时：从 step.args 取期望内容的参数名
+
+
 @dataclass(frozen=True)
 class Verify:
-    """断言：在 step 产出的观测上求值。needs 声明要读哪些观测名。"""
+    """一步的验证声明（D-062）：只选工具合同里声明的后置条件，不写表达式。
 
-    expr: str
+    ``params`` 可覆盖工具合同里的默认参数；``needs`` 仅用于声明这一步想读哪些
+    观测（存在性检查），不再承担表达式求值。
+    """
+
+    postcondition: str
+    params: dict[str, Any] = field(default_factory=dict)
     needs: tuple[str, ...] = ()
 
 
@@ -349,7 +412,15 @@ def step_to_dict(step: Step) -> dict[str, Any]:
         "tool": step.tool,
         "args": step.args,
         "depends_on": list(step.depends_on),
-        "verify": None if step.verify is None else {"expr": step.verify.expr, "needs": list(step.verify.needs)},
+        "verify": (
+            None
+            if step.verify is None
+            else {
+                "postcondition": step.verify.postcondition,
+                "params": dict(step.verify.params),
+                "needs": list(step.verify.needs),
+            }
+        ),
         "on_fail": step.on_fail.value,
         "gated": step.gated,
         "required": step.required,
@@ -358,13 +429,21 @@ def step_to_dict(step: Step) -> dict[str, Any]:
 
 
 def step_from_dict(data: dict[str, Any]) -> Step:
+    """只读 D-062 之后的形状；旧 `verify.expr` 不迁移、不接受（数据已清除）。"""
     verify_raw = data.get("verify")
+    verify = None
+    if verify_raw:
+        verify = Verify(
+            postcondition=str(verify_raw["postcondition"]),
+            params=dict(verify_raw.get("params") or {}),
+            needs=tuple(verify_raw.get("needs") or ()),
+        )
     return Step(
         id=data["id"],
         tool=data["tool"],
         args=dict(data.get("args") or {}),
         depends_on=tuple(data.get("depends_on") or ()),
-        verify=None if not verify_raw else Verify(expr=verify_raw["expr"], needs=tuple(verify_raw.get("needs") or ())),
+        verify=verify,
         on_fail=OnFail(data.get("on_fail", "repair")),
         gated=bool(data.get("gated", False)),
         required=bool(data.get("required", True)),
@@ -426,12 +505,22 @@ class ToolSpec:
     timeout_s: float = 30.0
     readonly: bool = True
     description: str = ""
-    #: 这个工具会产出哪些观测名。Planner 的断言只能引用这里声明过的名字，
+    #: 这个工具会产出哪些观测名。Planner 的 `needs` 只能引用这里声明过的名字，
     #: 这就是架构文档 §7.2 的 `needs ⊆ provides`。
     observations: tuple[str, ...] = ("ok",)
+    #: 每个观测的来源（D-062）：缺声明 / `self_reported` 的观测不能当合同证据。
+    observation_provenance: dict[str, Provenance] = field(default_factory=dict)
+    #: 这个工具支持的通用后置条件（同一工具内 id 唯一）；空 = 只能 execution_only。
+    postconditions: tuple[PostconditionSpec, ...] = ()
+    #: observations 的 JSON Schema；没有 = schema_valid 不可用。
+    observations_schema: dict[str, Any] | None = None
+    #: 数据化读回策略；没有 = read_back_matches 不可用。
+    read_back: ReadBackSpec | None = None
+    #: MCP 等不透明工具：显式标记。不透明工具默认没有合同后置条件。
+    opaque: bool = False
 
     def descriptor(self) -> dict[str, Any]:
-        """喂给 Planner 的最小描述。"""
+        """喂给 Planner 的最小描述（合同是数据，新工具只加数据）。"""
         return {
             "name": self.name,
             "args": self.args_schema,
@@ -439,6 +528,18 @@ class ToolSpec:
             "readonly": self.readonly,
             "error_codes": list(self.error_codes),
             "observations": list(self.observations),
+            "observation_provenance": {name: kind.value for name, kind in self.observation_provenance.items()},
+            "postconditions": [{"id": item.id, "params": dict(item.params)} for item in self.postconditions],
+            "read_back": (
+                None
+                if self.read_back is None
+                else {
+                    "kind": self.read_back.kind.value,
+                    "path_arg": self.read_back.path_arg,
+                    "expected_arg": self.read_back.expected_arg,
+                }
+            ),
+            "opaque": self.opaque,
             "description": self.description,
         }
 
@@ -471,6 +572,9 @@ class VerifyOutcome:
     passed: bool
     checks: tuple[dict[str, Any], ...] = ()
     reason: str = ""
+    #: contract / execution_only（D-062）；工具失败时按已声明的合同等级记。
+    verification: str = VerificationKind.EXECUTION_ONLY.value
+    postcondition: str = ""
 
 
 #: 失败分类的唯一依据：错误码 → 类别。没列到的一律按确定性处理。
@@ -645,6 +749,9 @@ class RunVerdict(StrEnum):
 class StepReport:
     id: str
     status: str
+    #: D-062：contract / execution_only / not_applicable。只描述验证等级，不描述语义正确。
+    verification: str = VerificationKind.NOT_APPLICABLE.value
+    postcondition: str = ""
     artifact_refs: tuple[str, ...] = ()
     checks: tuple[dict[str, Any], ...] = ()
     evidence_seqs: tuple[int, ...] = ()
@@ -659,6 +766,10 @@ class Result:
     remaining_plan: tuple[str, ...] = ()
     budget_used: dict[str, float] = field(default_factory=dict)
     generated_by: str = "template"
+    #: 有合同证据的步骤数（D-062；不是"语义已验证"）。
+    verified_steps: int = 0
+    #: 仅确认执行成功的步骤数（D-062）。
+    execution_only_steps: int = 0
 
 
 def is_legal_transition(payload: dict[str, Any]) -> bool:
@@ -674,6 +785,8 @@ def result_from_dict(data: dict[str, Any]) -> Result:
         StepReport(
             id=str(step.get("id") or ""),
             status=str(step.get("status") or ""),
+            verification=str(step.get("verification") or VerificationKind.NOT_APPLICABLE.value),
+            postcondition=str(step.get("postcondition") or ""),
             artifact_refs=tuple(step.get("artifact_refs") or ()),
             checks=tuple(step.get("checks") or ()),
             evidence_seqs=tuple(step.get("evidence_seqs") or ()),
@@ -688,6 +801,8 @@ def result_from_dict(data: dict[str, Any]) -> Result:
         remaining_plan=tuple(data.get("remaining_plan") or ()),
         budget_used=dict(data.get("budget_used") or {}),
         generated_by=str(data.get("generated_by") or ""),
+        verified_steps=int(data.get("verified_steps") or 0),
+        execution_only_steps=int(data.get("execution_only_steps") or 0),
     )
 
 

@@ -20,7 +20,6 @@ from jagent.contracts import (
     Plan,
     Question,
     Step,
-    Verify,
     EvidenceReq,
 )
 from jagent.wiring import BuildOptions, build_app
@@ -70,7 +69,7 @@ def _gather_app(tmp_path: Path) -> tuple[object, _CapturingModel]:
     app = build_app(
         tmp_path,
         options=BuildOptions(
-                planner=DraftPlanner(
+            planner=DraftPlanner(
                 [
                     ClarifyDraft(questions=(Question(slot="target", text="看哪个文件？"),)),
                     Plan(
@@ -79,7 +78,7 @@ def _gather_app(tmp_path: Path) -> tuple[object, _CapturingModel]:
                                 id="read",
                                 tool="fs.read",
                                 args={"path": "quote.txt"},
-                                verify=Verify("ok", needs=("ok",)),
+                                verify=None,
                             ),
                         ),
                     ),
@@ -89,7 +88,7 @@ def _gather_app(tmp_path: Path) -> tuple[object, _CapturingModel]:
                                 id="read",
                                 tool="fs.read",
                                 args={"path": "quote.txt"},
-                                verify=Verify("ok", needs=("ok",)),
+                                verify=None,
                             ),
                         ),
                         then="advice",
@@ -122,9 +121,7 @@ def test_gather_turn_logs_the_seven_layer_story(tmp_path, caplog) -> None:
     finally:
         app.close()
 
-    story = "\n".join(
-        record.getMessage() for record in caplog.records if record.name == "jagent.chain"
-    )
+    story = "\n".join(record.getMessage() for record in caplog.records if record.name == "jagent.chain")
 
     layers = (
         "route",

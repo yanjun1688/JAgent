@@ -8,9 +8,10 @@
 
 from __future__ import annotations
 
+import json
 from typing import Any, Iterable
 
-from .contracts import Event, EventType, RunStatus, StepStatus, is_legal_transition
+from .contracts import Event, EventType, RunStatus, StepStatus, VerificationKind, is_legal_transition
 
 #: 五段分区（左侧星图的背景区域）。
 PHASES = ("intake", "plan", "execute", "verify", "deliver")
@@ -33,11 +34,42 @@ _STATUS_TONE: dict[str, str] = {
 }
 
 _MAX_DETAIL = 600
+#: 原始返回在时间线里的单值上限。完整内容仍在事件流/产物库；这里只给默认展示。
+_MAX_RAW_VALUE = 4000
+_MAX_RAW_FIELDS = 16
 
 
 def _clip(value: Any, limit: int = _MAX_DETAIL) -> str:
     text = " ".join(str(value or "").split())
     return text if len(text) <= limit else text[:limit].rstrip() + "…（截断）"
+
+
+def _raw_text(value: Any) -> str:
+    if isinstance(value, str):
+        return value
+    try:
+        return json.dumps(value, ensure_ascii=False, default=str)
+    except (TypeError, ValueError):
+        return str(value)
+
+
+def _raw_outputs(observations: Any) -> tuple[dict[str, str], bool]:
+    """工具原始返回 → 通用展示载荷（默认截断；完整内容留在事件/产物）。"""
+    if not isinstance(observations, dict):
+        return {}, False
+    outputs: dict[str, str] = {}
+    truncated = False
+    for name, value in list(observations.items())[:_MAX_RAW_FIELDS]:
+        if value is None:
+            continue
+        text = _raw_text(value)
+        if not text:
+            continue
+        if len(text) > _MAX_RAW_VALUE:
+            text = text[:_MAX_RAW_VALUE] + "…（截断）"
+            truncated = True
+        outputs[str(name)] = text
+    return outputs, truncated
 
 
 def _item(
@@ -60,6 +92,10 @@ def _item(
         "status": status,
         "step_id": step_id,
         "node": node,
+        #: 工具原始返回（通用组件用）；非 step.finished 条目为 None。
+        "raw_outputs": None,
+        "raw_truncated": False,
+        "verification": "",
     }
 
 
@@ -132,30 +168,40 @@ def build_timeline(events: Iterable[Event], run_id: str) -> list[dict[str, Any]]
         elif kind is EventType.STEP_FINISHED:
             step_id = str(payload.get("step_id") or "?")
             ok = str(payload.get("status") or "") == "ok"
-            items.append(
-                _item(
-                    event,
-                    phase="execute",
-                    title=f"{step_id} {'完成' if ok else '失败'}",
-                    detail=_step_line(payload),
-                    status="ok" if ok else "bad",
-                    step_id=step_id,
-                )
+            raw_outputs, raw_truncated = _raw_outputs(payload.get("observations"))
+            item = _item(
+                event,
+                phase="execute",
+                title=f"{step_id} {'完成' if ok else '失败'}",
+                detail=_step_line(payload),
+                status="ok" if ok else "bad",
+                step_id=step_id,
             )
+            item["raw_outputs"] = raw_outputs
+            item["raw_truncated"] = raw_truncated
+            items.append(item)
         elif kind is EventType.STEP_VERIFIED:
             step_id = str(payload.get("step_id") or "?")
             passed = str(payload.get("result") or "") == "pass"
-            items.append(
-                _item(
-                    event,
-                    phase="verify",
-                    title=f"{step_id} 断言{'通过' if passed else '未通过'}",
-                    detail=str(payload.get("reason") or ""),
-                    status="ok" if passed else "bad",
-                    step_id=step_id,
-                    node=True,
-                )
+            verification = str(payload.get("verification") or VerificationKind.EXECUTION_ONLY.value)
+            postcondition = str(payload.get("postcondition") or "")
+            if verification == VerificationKind.CONTRACT:
+                title = f"{step_id} 合同证据{'通过' if passed else '未通过'}"
+                detail = postcondition or str(payload.get("reason") or "")
+            else:
+                title = f"{step_id} 仅执行成功" if passed else f"{step_id} 执行未通过"
+                detail = str(payload.get("reason") or "")
+            item = _item(
+                event,
+                phase="verify",
+                title=title,
+                detail=detail,
+                status="ok" if passed else "bad",
+                step_id=step_id,
+                node=True,
             )
+            item["verification"] = verification
+            items.append(item)
         elif kind is EventType.FAILURE_CLASSIFIED:
             items.append(
                 _item(
@@ -213,7 +259,7 @@ def build_timeline(events: Iterable[Event], run_id: str) -> list[dict[str, Any]]
                 _item(
                     event,
                     phase="deliver",
-                    title="已完成",
+                    title="执行完成",
                     detail=str((payload.get("result") or {}).get("summary") or ""),
                     node=True,
                 )
@@ -281,6 +327,37 @@ def step_statuses(events: Iterable[Event], run_id: str) -> dict[str, str]:
         if step_id and to:
             states[step_id] = _STATUS_TONE.get(to, "pending")
     return states
+
+
+def verification_summary(events: Iterable[Event], run_id: str) -> dict[str, int]:
+    """D-062：run 级验证等级计数（contract / execution_only / not_applicable）。
+
+    只数最后一次 `step.verified`（同一步重试/修复后以最新一次为准）；从未判定的
+    步骤记 not_applicable。这是展示事实，不是语义结论。
+    """
+    per_step: dict[str, str] = {}
+    for event in events:
+        if event.run_id != run_id or event.type is not EventType.STEP_VERIFIED:
+            continue
+        step_id = str((event.payload or {}).get("step_id") or "")
+        if step_id:
+            per_step[step_id] = str((event.payload or {}).get("verification") or VerificationKind.EXECUTION_ONLY.value)
+
+    counts = {
+        VerificationKind.CONTRACT.value: 0,
+        VerificationKind.EXECUTION_ONLY.value: 0,
+        VerificationKind.NOT_APPLICABLE.value: 0,
+    }
+    for label in per_step.values():
+        if label in counts:
+            counts[label] += 1
+    plan_steps = 0
+    for event in events:
+        if event.run_id != run_id or event.type not in (EventType.PLAN_FROZEN, EventType.PLAN_AMENDED):
+            continue
+        plan_steps = len(((event.payload or {}).get("plan") or {}).get("steps") or [])
+    counts[VerificationKind.NOT_APPLICABLE.value] += max(0, plan_steps - len(per_step))
+    return counts
 
 
 def run_verdict_label(events: Iterable[Event], run_id: str) -> str:

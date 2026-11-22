@@ -32,6 +32,8 @@ from jagent.contracts import (
     EventType,
     Idempotency,
     Plan,
+    PostconditionSpec,
+    Provenance,
     SideEffect,
     Step,
     ToolResult,
@@ -74,6 +76,7 @@ class Crash(BaseException):
 # 夹具：真 store + 真 fold + 真 Writer + 自己的 workspace
 # --------------------------------------------------------------------------- #
 
+
 @dataclass
 class Rig:
     root: Path
@@ -96,15 +99,17 @@ class Rig:
     def runner(self, *, auto_approve: frozenset[str] = frozenset()) -> Runner:
         """新 Runner（同一个 writer，除非调用方先 reload）。"""
         return Runner(
-            deps=RunnerDeps(writer=self.writer,
-            executor=self.executor,
-            verifier=Verifier(),
-            repairer=HeuristicRepairer(),
-            reporter=Reporter(),
-            human=self.human,
-            budget=Budget(),
-            registry=self.registry,
-            auto_approve=frozenset(auto_approve)),
+            deps=RunnerDeps(
+                writer=self.writer,
+                executor=self.executor,
+                verifier=Verifier(),
+                repairer=HeuristicRepairer(),
+                reporter=Reporter(),
+                human=self.human,
+                budget=Budget(),
+                registry=self.registry,
+                auto_approve=frozenset(auto_approve),
+            ),
         )
 
     def events(self, run_id: str | None = None) -> list:
@@ -138,6 +143,7 @@ def rig(tmp_path: Path):
 # --------------------------------------------------------------------------- #
 # 工具与计划的小工具
 # --------------------------------------------------------------------------- #
+
 
 def _probe_spec(
     name: str = "probe",
@@ -207,9 +213,7 @@ def _freeze(rig: Rig, plan: Plan, *, run_id: str = "run-recovery") -> str:
             "version": 1,
             "env_fp": snapshot_workspace(rig.ws).fp_hash,
             "probe_fps": {
-                step.id: probe_fingerprints(rig.ws, step.env_probes)
-                for step in plan.steps
-                if step.env_probes
+                step.id: probe_fingerprints(rig.ws, step.env_probes) for step in plan.steps if step.env_probes
             },
         },
         run_id=run_id,
@@ -240,18 +244,27 @@ def _attempts(rig: Rig, run_id: str, step_id: str) -> int:
 # 1. 冻结 → 跑一半 → 不 resume，直接重放，状态一致
 # --------------------------------------------------------------------------- #
 
+
 def test_replay_after_half_run_matches_the_live_world(rig):
     (rig.ws / "notes.txt").write_text("hello", encoding="utf-8")
-    plan = Plan(steps=(
-        Step(
-            id="read", tool="fs.read", args={"path": "notes.txt"},
-            verify=Verify("len(content) > 0", needs=("content",)),
-        ),
-        Step(
-            id="deploy", tool="fs.write", args={"path": "out.txt", "content": "x"},
-            depends_on=("read",), gated=True, verify=Verify("ok", needs=("ok",)),
-        ),
-    ))
+    plan = Plan(
+        steps=(
+            Step(
+                id="read",
+                tool="fs.read",
+                args={"path": "notes.txt"},
+                verify=None,
+            ),
+            Step(
+                id="deploy",
+                tool="fs.write",
+                args={"path": "out.txt", "content": "x"},
+                depends_on=("read",),
+                gated=True,
+                verify=None,
+            ),
+        )
+    )
     runner = rig.runner()
 
     started = runner.start_and_run(plan)
@@ -261,10 +274,7 @@ def test_replay_after_half_run_matches_the_live_world(rig):
     assert frozen.payload["env_fp"], "冻结时必须把环境钉住（env_fp）"
 
     live = rig.world.fingerprint()
-    live_steps = {
-        sid: (state.status, state.attempts)
-        for sid, state in rig.world.runs[started.run_id].steps.items()
-    }
+    live_steps = {sid: (state.status, state.attempts) for sid, state in rig.world.runs[started.run_id].steps.items()}
     live_token = rig.world.runs[started.run_id].approval["token"]
 
     # 「隔天回来」：不 resume，只从事件日志重建
@@ -273,8 +283,7 @@ def test_replay_after_half_run_matches_the_live_world(rig):
 
     assert rig.world.fingerprint() == live
     assert {
-        sid: (state.status, state.attempts)
-        for sid, state in rig.world.runs[started.run_id].steps.items()
+        sid: (state.status, state.attempts) for sid, state in rig.world.runs[started.run_id].steps.items()
     } == live_steps
     assert rig.world.runs[started.run_id].status == "waiting_human"
     assert rig.world.runs[started.run_id].approval["token"] == live_token, "挂起事实可重放"
@@ -286,14 +295,19 @@ def test_replay_after_half_run_matches_the_live_world(rig):
 # 2. 死在 step.started 之后 + shell.exec（NONE）→ 转人工，不重跑
 # --------------------------------------------------------------------------- #
 
+
 def test_in_doubt_shell_exec_goes_to_human_instead_of_rerunning(rig):
     calls = _counting_shell(rig)
-    plan = Plan(steps=(
-        Step(
-            id="deploy", tool="shell.exec", args={"cmd": "rm -rf dist"},
-            verify=Verify("exit_code == 0", needs=("exit_code",)),
-        ),
-    ))
+    plan = Plan(
+        steps=(
+            Step(
+                id="deploy",
+                tool="shell.exec",
+                args={"cmd": "rm -rf dist"},
+                verify=None,
+            ),
+        )
+    )
     run_id = _freeze(rig, plan)
     _crash_after_start(rig, run_id, "deploy", key="k-unique")
 
@@ -318,12 +332,16 @@ def test_in_doubt_shell_exec_goes_to_human_instead_of_rerunning(rig):
 
 def test_in_doubt_escalation_can_be_approved_and_then_runs(rig):
     calls = _counting_shell(rig)
-    plan = Plan(steps=(
-        Step(
-            id="deploy", tool="shell.exec", args={"cmd": "rm -rf dist"},
-            verify=Verify("exit_code == 0", needs=("exit_code",)),
-        ),
-    ))
+    plan = Plan(
+        steps=(
+            Step(
+                id="deploy",
+                tool="shell.exec",
+                args={"cmd": "rm -rf dist"},
+                verify=None,
+            ),
+        )
+    )
     run_id = _freeze(rig, plan)
     _crash_after_start(rig, run_id, "deploy", key="k-unique")
     rig.reload()
@@ -345,6 +363,7 @@ def test_in_doubt_escalation_can_be_approved_and_then_runs(rig):
 # 3. 死在 step.started 之后 + fs.read（NATURAL）→ 自动重跑，复用同一个幂等键
 # --------------------------------------------------------------------------- #
 
+
 def test_in_doubt_natural_step_retries_with_the_same_idempotency_key(rig):
     (rig.ws / "notes.txt").write_text("hello", encoding="utf-8")
     calls: list[int] = []
@@ -355,15 +374,17 @@ def test_in_doubt_natural_step_retries_with_the_same_idempotency_key(rig):
             raise Crash("进程死在读文件的中途")
         return ToolResult(ok=True, data={"content": (rig.ws / "notes.txt").read_text(encoding="utf-8")})
 
-    rig.registry.add(
-        _probe_spec("fs.read", idempotency=Idempotency.NATURAL, readonly=True), fn
+    rig.registry.add(_probe_spec("fs.read", idempotency=Idempotency.NATURAL, readonly=True), fn)
+    plan = Plan(
+        steps=(
+            Step(
+                id="read",
+                tool="fs.read",
+                args={"path": "notes.txt"},
+                verify=None,
+            ),
+        )
     )
-    plan = Plan(steps=(
-        Step(
-            id="read", tool="fs.read", args={"path": "notes.txt"},
-            verify=Verify("len(content) > 0", needs=("content",)),
-        ),
-    ))
 
     runner = rig.runner()
     with pytest.raises(Crash):
@@ -397,9 +418,7 @@ def test_in_doubt_keyed_step_is_requeued_with_the_keyed_reason(rig):
         return ToolResult(ok=True)
 
     rig.registry.add(_probe_spec(idempotency=Idempotency.KEYED), fn)
-    plan = Plan(steps=(
-        Step(id="charge", tool="probe", args={"target": "order-1"}, verify=Verify("ok", needs=("ok",))),
-    ))
+    plan = Plan(steps=(Step(id="charge", tool="probe", args={"target": "order-1"}, verify=None),))
 
     with pytest.raises(Crash):
         rig.runner().start_and_run(plan)
@@ -413,35 +432,43 @@ def test_in_doubt_keyed_step_is_requeued_with_the_keyed_reason(rig):
 
     assert outcome.status == "completed"
     assert calls == ["order-1", "order-1"], "KEYED 会重跑，但带着同一个 key"
-    assert [e.payload["reason"] for e in rig.of_type(EventType.STEP_INVALIDATED, run_id)] == [
-        RETRY_KEYED
-    ]
+    assert [e.payload["reason"] for e in rig.of_type(EventType.STEP_INVALIDATED, run_id)] == [RETRY_KEYED]
     keys = [e.payload["idempotency_key"] for e in rig.of_type(EventType.STEP_STARTED, run_id)]
     assert len(keys) == 2
     assert keys[0] == keys[1] == first["idempotency_key"], "KEYED 重跑必须复用同一个幂等键"
-
 
 
 # --------------------------------------------------------------------------- #
 # 4/5. 环境漂移：变了只失效受影响的步骤；没变什么都不失效
 # --------------------------------------------------------------------------- #
 
+
 def _drift_plan() -> Plan:
     """read 读 workspace 文件（受影响）；audit 是只读探针（不受影响）；publish 等人点头。"""
-    return Plan(steps=(
-        Step(
-            id="read", tool="fs.read", args={"path": "notes.txt"},
-            verify=Verify("len(content) > 0", needs=("content",)),
-        ),
-        Step(
-            id="audit", tool="probe", args={"target": "audit"},
-            verify=Verify("ok", needs=("ok",)),
-        ),
-        Step(
-            id="publish", tool="probe", args={"target": "publish"},
-            depends_on=("read", "audit"), gated=True, verify=Verify("ok", needs=("ok",)),
-        ),
-    ))
+    return Plan(
+        steps=(
+            Step(
+                id="read",
+                tool="fs.read",
+                args={"path": "notes.txt"},
+                verify=None,
+            ),
+            Step(
+                id="audit",
+                tool="probe",
+                args={"target": "audit"},
+                verify=None,
+            ),
+            Step(
+                id="publish",
+                tool="probe",
+                args={"target": "publish"},
+                depends_on=("read", "audit"),
+                gated=True,
+                verify=None,
+            ),
+        )
+    )
 
 
 def _suspend_then_approve_tail(rig: Rig) -> tuple[str, Runner, list[str]]:
@@ -469,9 +496,9 @@ def test_workspace_drift_invalidates_only_the_affected_passed_step(rig):
     outcome = runner.resume(run_id, approved_steps=frozenset({"publish"}))
 
     invalidated = rig.of_type(EventType.STEP_INVALIDATED, run_id)
-    assert [(event.payload["step_id"], event.payload["reason"]) for event in invalidated] == [
-        ("read", "drift")
-    ], "只失效产物来自 workspace 的已通过步骤"
+    assert [(event.payload["step_id"], event.payload["reason"]) for event in invalidated] == [("read", "drift")], (
+        "只失效产物来自 workspace 的已通过步骤"
+    )
 
     epoch = rig.of_type(EventType.ENV_FINGERPRINTED, run_id)
     assert len(epoch) == 1
@@ -493,14 +520,13 @@ def test_drift_uses_the_declared_env_probes_per_step(rig):
     (rig.ws / "input.txt").write_text("v1", encoding="utf-8")
     (rig.ws / "other.txt").write_text("v1", encoding="utf-8")
     calls = _counting_probe(rig)
-    plan = Plan(steps=(
-        Step(id="x", tool="probe", args={"target": "x"}, env_probes=("input.txt",),
-             verify=Verify("ok", needs=("ok",))),
-        Step(id="y", tool="probe", args={"target": "y"}, env_probes=("other.txt",),
-             verify=Verify("ok", needs=("ok",))),
-        Step(id="gate", tool="probe", args={"target": "gate"}, depends_on=("x", "y"),
-             gated=True, verify=Verify("ok", needs=("ok",))),
-    ))
+    plan = Plan(
+        steps=(
+            Step(id="x", tool="probe", args={"target": "x"}, env_probes=("input.txt",), verify=None),
+            Step(id="y", tool="probe", args={"target": "y"}, env_probes=("other.txt",), verify=None),
+            Step(id="gate", tool="probe", args={"target": "gate"}, depends_on=("x", "y"), gated=True, verify=None),
+        )
+    )
     runner = rig.runner()
     started = runner.start_and_run(plan)
     run_id = started.run_id
@@ -548,14 +574,20 @@ def test_unchanged_workspace_invalidates_nothing(rig):
 # 6/7. payload_hash 执行前复核
 # --------------------------------------------------------------------------- #
 
+
 def _gated_run(rig: Rig) -> tuple[str, Runner, list[str], str]:
     calls = _counting_probe(rig, spec=_probe_spec(side_effect=SideEffect.REVERSIBLE))
-    plan = Plan(steps=(
-        Step(
-            id="deploy", tool="probe", args={"target": "staging"},
-            gated=True, verify=Verify("ok", needs=("ok",)),
-        ),
-    ))
+    plan = Plan(
+        steps=(
+            Step(
+                id="deploy",
+                tool="probe",
+                args={"target": "staging"},
+                gated=True,
+                verify=None,
+            ),
+        )
+    )
     runner = rig.runner()
     started = runner.start_and_run(plan)
     assert started.status == "waiting_human"
@@ -596,9 +628,7 @@ def test_tampered_args_after_approval_are_not_executed(rig):
     asked = rig.of_type(EventType.APPROVAL_REQUESTED, run_id)
     assert len(asked) == 2, "参数变了要重新走一次审批"
     assert asked[-1].payload["token"] != token, "新 token：旧的那次批准已经作废"
-    assert asked[-1].payload["payload_hash"] == digest_of(
-        {"tool": "probe", "args": {"target": "prod"}}
-    )
+    assert asked[-1].payload["payload_hash"] == digest_of({"tool": "probe", "args": {"target": "prod"}})
     assert rig.world.runs[run_id].approval["token"] == asked[-1].payload["token"]
 
 
@@ -617,14 +647,19 @@ def test_untampered_args_after_approval_execute_normally(rig):
 # 8. 连续两次 resume：第二次是幂等 no-op
 # --------------------------------------------------------------------------- #
 
+
 def test_second_resume_is_an_idempotent_noop(rig):
     calls = _counting_shell(rig)
-    plan = Plan(steps=(
-        Step(
-            id="deploy", tool="shell.exec", args={"cmd": "deploy.sh"},
-            verify=Verify("exit_code == 0", needs=("exit_code",)),
-        ),
-    ))
+    plan = Plan(
+        steps=(
+            Step(
+                id="deploy",
+                tool="shell.exec",
+                args={"cmd": "deploy.sh"},
+                verify=None,
+            ),
+        )
+    )
     run_id = _freeze(rig, plan)
     _crash_after_start(rig, run_id, "deploy", key="k-idem")
 
@@ -650,11 +685,14 @@ def test_second_resume_is_an_idempotent_noop(rig):
 # 对账模块本身：纯函数部分（不写事件也能分类）
 # --------------------------------------------------------------------------- #
 
+
 def test_reconcile_classifies_without_writing_when_no_writer(rig):
-    plan = Plan(steps=(
-        Step(id="read", tool="fs.read", args={"path": "notes.txt"}),
-        Step(id="deploy", tool="shell.exec", args={"cmd": "rm -rf dist"}),
-    ))
+    plan = Plan(
+        steps=(
+            Step(id="read", tool="fs.read", args={"path": "notes.txt"}),
+            Step(id="deploy", tool="shell.exec", args={"cmd": "rm -rf dist"}),
+        )
+    )
     run_id = _freeze(rig, plan)
     _crash_after_start(rig, run_id, "read", key="k-read")
     _crash_after_start(rig, run_id, "deploy", key="k-deploy")
@@ -674,38 +712,63 @@ def test_reconcile_classifies_without_writing_when_no_writer(rig):
 # 7. 崩溃窗口：工具跑完了，但判定/状态没走完
 # --------------------------------------------------------------------------- #
 
+
 def _finished_run(rig: Rig, *, observation_ok: bool, verify_after: bool) -> tuple[str, list[str]]:
     """手工搭出「step.started + step.finished（+ 可选 step.verified）」但状态仍是 running。"""
-    calls = _counting_probe(rig)
-    plan = Plan(steps=(
-        Step(
-            id="probe", tool="probe", args={"target": "t"},
-            verify=Verify("ok == True", needs=("ok",)),
-        ),
-    ))
+    contract_spec = ToolSpec(
+        name="probe",
+        version="1",
+        args_schema={"type": "object", "properties": {}},
+        observations=("ok",),
+        observation_provenance={"ok": Provenance.DATA},
+        observations_schema={"type": "object", "properties": {"ok": {"const": True}}},
+        postconditions=(PostconditionSpec("schema_valid"),),
+        timeout_s=5.0,
+    )
+    calls = _counting_probe(rig, spec=contract_spec)
+    plan = Plan(
+        steps=(
+            Step(
+                id="probe",
+                tool="probe",
+                args={"target": "t"},
+                verify=Verify("schema_valid"),
+            ),
+        )
+    )
     run_id = _freeze(rig, plan)
     rig.writer.step_to(run_id, "probe", "running", "crash_window")
     rig.writer.emit(
         EventType.STEP_STARTED,
         {"step_id": "probe", "attempt": 1, "idempotency_key": "k-done"},
-        run_id=run_id, step_id="probe",
+        run_id=run_id,
+        step_id="probe",
     )
     rig.writer.emit(
         EventType.STEP_FINISHED,
         {
-            "step_id": "probe", "status": "ok", "artifact_refs": [],
-            "observations": {"ok": observation_ok}, "attempt": 1,
+            "step_id": "probe",
+            "status": "ok",
+            "artifact_refs": [],
+            "observations": {"ok": observation_ok},
+            "attempt": 1,
         },
-        run_id=run_id, step_id="probe",
+        run_id=run_id,
+        step_id="probe",
     )
     if verify_after:
         rig.writer.emit(
             EventType.STEP_VERIFIED,
             {
-                "step_id": "probe", "result": "pass" if observation_ok else "fail",
-                "checks": [{"expr": "ok == True", "passed": observation_ok}], "reason": "",
+                "step_id": "probe",
+                "result": "pass" if observation_ok else "fail",
+                "checks": [{"postcondition": "schema_valid", "passed": observation_ok, "detail": "ok"}],
+                "reason": "" if observation_ok else "postcondition_failed: schema_valid",
+                "verification": "contract",
+                "postcondition": "schema_valid",
             },
-            run_id=run_id, step_id="probe",
+            run_id=run_id,
+            step_id="probe",
         )
     return run_id, calls
 
@@ -746,9 +809,7 @@ def test_recovered_step_failing_its_assertion_ends_the_run_honestly(rig):
 
     assert calls == [], "断言挂了也不许偷偷重跑工具"
     assert outcome.status == "failed"
-    assert outcome.reason == "assertion:probe", (
-        f"失败原因必须是断言，而不是 unfinished：{outcome.reason}"
-    )
+    assert outcome.reason == "assertion:probe", f"失败原因必须是断言，而不是 unfinished：{outcome.reason}"
     assert rig.world.runs[run_id].steps["probe"].status == "failed"
     classes = [e.payload["class"] for e in rig.of_type(EventType.FAILURE_CLASSIFIED, run_id)]
     assert classes == ["assertion"]
@@ -757,6 +818,7 @@ def test_recovered_step_failing_its_assertion_ends_the_run_honestly(rig):
 # --------------------------------------------------------------------------- #
 # 指纹本身：文件太多时退化成「目录 + 大小」，且跳过目录真的被跳过
 # --------------------------------------------------------------------------- #
+
 
 def test_workspace_snapshot_falls_back_to_dir_rollup(tmp_path):
     ws = tmp_path / "tree"
@@ -784,6 +846,7 @@ def test_workspace_snapshot_falls_back_to_dir_rollup(tmp_path):
 # 人拒绝一个 in-doubt 步骤：必须合法地停下来（不是 illegal transition 崩掉）
 # --------------------------------------------------------------------------- #
 
+
 def test_rejecting_an_in_doubt_step_stops_the_run_legally(tmp_path):
     from jagent.wiring import build_app
 
@@ -796,20 +859,29 @@ def test_rejecting_an_in_doubt_step_stops_the_run_legally(tmp_path):
 
     app.registry.add(
         ToolSpec(
-            name="shell.exec", version="1", args_schema={"type": "object"},
-            side_effect=SideEffect.IRREVERSIBLE, idempotency=Idempotency.NONE,
-            readonly=False, observations=("ok", "exit_code"), timeout_s=5.0,
+            name="shell.exec",
+            version="1",
+            args_schema={"type": "object"},
+            side_effect=SideEffect.IRREVERSIBLE,
+            idempotency=Idempotency.NONE,
+            readonly=False,
+            observations=("ok", "exit_code"),
+            timeout_s=5.0,
         ),
         fn,
     )
     try:
         run_id = "run-in-doubt"
-        plan = Plan(steps=(
-            Step(
-                id="deploy", tool="shell.exec", args={"cmd": "deploy.sh"},
-                verify=Verify("exit_code == 0", needs=("exit_code",)),
-            ),
-        ))
+        plan = Plan(
+            steps=(
+                Step(
+                    id="deploy",
+                    tool="shell.exec",
+                    args={"cmd": "deploy.sh"},
+                    verify=None,
+                ),
+            )
+        )
         app.writer.emit(
             EventType.RUN_STARTED,
             {"run_id": run_id, "kind": "execute", "env": {"git_commit": "test", "config_hash": "test"}},

@@ -11,15 +11,19 @@ BDD：用户在左栏看到的，是一条"从发起请求到交付"的人话链
 from __future__ import annotations
 
 from jagent.contracts import IntentType, Plan, Step, Verify
-from jagent.timeline import build_timeline, step_statuses, timeline_nodes
+from jagent.timeline import (
+    build_timeline,
+    step_statuses,
+    timeline_nodes,
+    verification_summary,
+)
 from jagent.wiring import BuildOptions, build_app
 from tests.support import DraftPlanner, FixedRouter
 
 
-def _plan(*, verify: str = "ok == true") -> Plan:
-    return Plan(
-        steps=(Step(id="s1", tool="fs.read", args={"path": "a.txt"}, verify=Verify(verify, needs=("ok", "content"))),)
-    )
+def _plan(*, failing: bool = False) -> Plan:
+    verify = Verify("observation_present", {"name": "stderr"}) if failing else Verify("observation_present")
+    return Plan(steps=(Step(id="s1", tool="fs.read", args={"path": "a.txt"}, verify=verify),))
 
 
 def _app(tmp_path, plan: Plan):
@@ -51,7 +55,7 @@ def test_successful_run_has_all_five_phases_and_nodes(tmp_path) -> None:
 
 
 def test_failed_run_marks_the_step_and_the_delivery(tmp_path) -> None:
-    app = _app(tmp_path, _plan(verify="content == 'other'"))
+    app = _app(tmp_path, _plan(failing=True))
     try:
         out = app.session.handle_turn("读一下 a.txt")
         events = app.store.read()
@@ -63,6 +67,25 @@ def test_failed_run_marks_the_step_and_the_delivery(tmp_path) -> None:
     assert any(item["status"] == "bad" for item in items)
     assert any(item["phase"] == "deliver" and item["title"] == "失败" for item in items)
     assert statuses.get("s1") == "bad"
+
+
+def test_timeline_exposes_raw_tool_outputs_and_verification(tmp_path) -> None:
+    """D-062：工具原始返回与验证等级都从同一条时间线给前端，不按工具写 renderer。"""
+    app = _app(tmp_path, _plan())
+    try:
+        out = app.session.handle_turn("读一下 a.txt")
+        events = app.store.read()
+        items = build_timeline(events, out.run_id or "")
+        summary = verification_summary(events, out.run_id or "")
+    finally:
+        app.close()
+
+    finished = [item for item in items if item["step_id"] == "s1" and item["raw_outputs"]]
+    assert finished, "step.finished 必须带原始观测给前端"
+    assert finished[0]["raw_outputs"]["content"] == "hello"
+    assert summary["contract"] == 1
+    verified = [item for item in items if item["verification"]]
+    assert verified and verified[0]["verification"] == "contract"
 
 
 def test_timeline_never_leaks_other_runs(tmp_path) -> None:

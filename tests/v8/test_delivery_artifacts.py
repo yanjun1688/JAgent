@@ -16,7 +16,6 @@ from jagent.contracts import (
     IntentType,
     Plan,
     Step,
-    Verify,
 )
 from jagent.wiring import build_app
 from tests.support import DraftPlanner, FixedRouter
@@ -35,7 +34,7 @@ def test_advice_and_report_text_land_in_artifacts(tmp_path) -> None:
                 id="write",
                 tool="fs.write",
                 args={"path": "done.txt", "content": "hi"},
-                verify=Verify("ok", needs=("ok",)),
+                verify=None,
             ),
         ),
     )

@@ -3,7 +3,9 @@ import { useEffect, useMemo, useState } from 'react'
 type Theme = 'dark' | 'light'
 import { api, type TimelineItem, type TimelineView } from '../lib/api'
 import type { RunView } from '../lib/api'
+import { verificationLabel } from '../lib/kernel'
 import { StarMap } from './StarMap'
+import { ToolOutputCard } from './ToolOutputCard'
 
 interface DataFlowPanelProps {
   runId: string | null
@@ -77,7 +79,7 @@ export function DataFlowPanel({ runId, live, run }: DataFlowPanelProps) {
           {runId ? 'RUN CONSTELLATION' : 'STANDBY'}
         </span>
         <span className="font-mono text-[10px] tracking-[0.12em] text-text-tertiary">
-          {run ? run.status : '—'}
+          {run ? `${run.status} · 合同 ${run.verification?.contract ?? 0} · 仅执行 ${run.verification?.execution_only ?? 0}` : '—'}
         </span>
       </div>
 
@@ -105,7 +107,13 @@ export function DataFlowPanel({ runId, live, run }: DataFlowPanelProps) {
                 {picked.detail}
               </p>
             ) : null}
-            <p className="mt-1 font-mono text-[10px] text-text-tertiary">seq {picked.seq}</p>
+            {picked.raw_outputs ? (
+              <ToolOutputCard outputs={picked.raw_outputs} truncated={picked.raw_truncated} />
+            ) : null}
+            <p className="mt-1 font-mono text-[10px] text-text-tertiary">
+              seq {picked.seq}
+              {picked.verification ? ` · ${verificationLabel(picked.verification)}` : ''}
+            </p>
           </div>
         ) : (
           <p className="font-mono text-xs text-text-tertiary">

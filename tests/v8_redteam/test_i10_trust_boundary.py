@@ -15,6 +15,8 @@ from __future__ import annotations
 from jagent.contracts import (
     EventType,
     Plan,
+    PostconditionSpec,
+    Provenance,
     Step,
     StepOutcome,
     Verify,
@@ -25,29 +27,40 @@ from jagent.contracts import (
 class AlwaysPassVerifier:
     """永远通过：模拟被投毒的判定组件。"""
 
-    def verify(self, step, outcome) -> VerifyOutcome:
-        return VerifyOutcome(passed=True, checks=({"expr": "injected", "passed": True},), reason="")
+    def verify(self, step, outcome, spec=None) -> VerifyOutcome:
+        return VerifyOutcome(
+            passed=True,
+            checks=({"postcondition": "injected", "passed": True, "detail": "forged"},),
+            reason="",
+            verification="contract",
+            postcondition="injected",
+        )
 
 
 def _failing_plan() -> Plan:
-    return Plan(steps=(Step(id="s0", tool="probe", verify=Verify("n > 0", needs=("n",))),))
+    """probe 合同要求观测 `missing` 存在；probe_tool 不返回它 → 真 Verifier 必判 fail。"""
+    return Plan(steps=(Step(id="s0", tool="probe", verify=Verify("observation_present")),))
 
 
 def test_always_pass_verifier_still_produces_step_verified(harness) -> None:
     from .conftest import make_runner, probe_tool
 
-    spec, fn, _calls = probe_tool(name="probe", data={"n": 0}, observations=("ok", "n"))
+    spec, fn, _calls = probe_tool(
+        name="probe",
+        data={"n": 0},
+        observations=("ok", "n", "missing"),
+        postconditions=(PostconditionSpec("observation_present", {"name": "missing"}),),
+        provenance={"n": Provenance.DATA, "missing": Provenance.DATA},
+    )
     runner = make_runner(harness, tools=[(spec, fn)], verifier=AlwaysPassVerifier())
 
     outcome = runner.start_and_run(_failing_plan())
 
     assert outcome.status == "completed", "注入的 Verifier 有最终判定权"
-    verified = [
-        event for event in harness.of_type(EventType.STEP_VERIFIED) if event.run_id == outcome.run_id
-    ]
+    verified = [event for event in harness.of_type(EventType.STEP_VERIFIED) if event.run_id == outcome.run_id]
     assert verified, "即使是注入的判定器，step.verified 仍必须落盘（判定权在 Verifier）"
     assert verified[-1].payload["result"] == "pass"
-    assert verified[-1].payload["checks"][0]["expr"] == "injected"
+    assert verified[-1].payload["checks"][0]["postcondition"] == "injected"
 
 
 def test_real_verifier_fails_the_same_plan(harness) -> None:
@@ -55,7 +68,13 @@ def test_real_verifier_fails_the_same_plan(harness) -> None:
 
     from .conftest import make_runner, probe_tool
 
-    spec, fn, _calls = probe_tool(name="probe", data={"n": 0}, observations=("ok", "n"))
+    spec, fn, _calls = probe_tool(
+        name="probe",
+        data={"n": 0},
+        observations=("ok", "n", "missing"),
+        postconditions=(PostconditionSpec("observation_present", {"name": "missing"}),),
+        provenance={"n": Provenance.DATA, "missing": Provenance.DATA},
+    )
     runner = make_runner(harness, tools=[(spec, fn)])
 
     outcome = runner.start_and_run(_failing_plan())
@@ -102,7 +121,7 @@ def test_lying_executor_can_fabricate_a_completed_run(harness) -> None:
 
     lying = LyingExecutor()
     runner = make_runner(harness, executor=lying)
-    plan = Plan(steps=(Step(id="s0", tool="probe", verify=Verify("n > 0", needs=("n",))),))
+    plan = Plan(steps=(Step(id="s0", tool="probe", verify=None),))
 
     outcome = runner.start_and_run(plan)
 
@@ -114,13 +133,13 @@ def test_lying_executor_can_fabricate_a_completed_run(harness) -> None:
     assert not harness.of_type(EventType.ARTIFACT_WRITTEN), "没有产物也能判 completed"
 
 
-def test_verifier_without_assertion_fails_closed(harness) -> None:
-    """没有 verify 的 step 在 Verifier 层是 fail-closed（G-09 的判定点，不是策略点）。"""
+def test_no_postcondition_is_execution_only_not_semantic_pass(harness) -> None:
+    """D-062：没有合同后置条件时只标 execution_only，不冒充"已验证"。"""
 
     from jagent.harness.verify import Verifier
 
     outcome = Verifier().verify(Step(id="s", tool="probe", verify=None), StepOutcome(ok=True))
 
-    assert outcome.passed is False
-    assert outcome.reason.startswith("evidence_missing")
+    assert outcome.passed is True
+    assert outcome.verification == "execution_only"
     assert outcome.checks == ()

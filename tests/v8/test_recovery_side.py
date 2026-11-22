@@ -34,6 +34,7 @@ SESSION_ID = "s-recovery"
 # 夹具
 # --------------------------------------------------------------------------- #
 
+
 @pytest.fixture()
 def writer(tmp_path: Path):
     """真 store + 真 fold 出来的 Writer；每个测试一个独立 sqlite 文件。"""
@@ -74,7 +75,13 @@ def _pass_step(writer: Writer, run_id: str, step_id: str) -> None:
     )
     writer.emit(
         EventType.STEP_VERIFIED,
-        {"step_id": step_id, "result": "pass", "checks": [{"expr": "ok", "passed": True}]},
+        {
+            "step_id": step_id,
+            "result": "pass",
+            "checks": [{"postcondition": "observation_present", "passed": True, "detail": "ok present"}],
+            "verification": "contract",
+            "postcondition": "observation_present",
+        },
         run_id=run_id,
         step_id=step_id,
     )
@@ -102,6 +109,7 @@ def _fail_step(writer: Writer, run_id: str, step_id: str, failure_class: str = "
 # HeuristicRepairer
 # --------------------------------------------------------------------------- #
 
+
 def test_heuristic_doubles_shell_timeout_and_leaves_other_steps_alone():
     plan = _plan(_shell("run_regression", 30.0), _shell("collect", 5.0))
     repaired = HeuristicRepairer().repair(
@@ -115,8 +123,8 @@ def test_heuristic_doubles_shell_timeout_and_leaves_other_steps_alone():
     assert repaired is not plan
     assert repaired.by_id()["run_regression"].args["timeout_s"] == 60.0
     assert repaired.by_id()["run_regression"].args["cmd"] == "pytest -q"  # 其它 args 原样
-    assert repaired.steps[1] is plan.steps[1]                            # 未受影响的 step 不重建
-    assert plan.steps[0].args["timeout_s"] == 30.0                       # 原计划未被改动
+    assert repaired.steps[1] is plan.steps[1]  # 未受影响的 step 不重建
+    assert plan.steps[0].args["timeout_s"] == 30.0  # 原计划未被改动
     assert repaired.version == plan.version
     assert repaired.hash() != plan.hash()
 
@@ -189,11 +197,13 @@ def test_heuristic_ignores_unknown_step_id():
 # NoopRepairer / CallableRepairer
 # --------------------------------------------------------------------------- #
 
+
 def test_noop_repairer_never_repairs():
     plan = _plan(_shell("run", 30.0))
-    assert NoopRepairer().repair(
-        plan=plan, step_id="run", failure={"class": "transient", "reason": "timeout"}, attempt=1
-    ) is None
+    assert (
+        NoopRepairer().repair(plan=plan, step_id="run", failure={"class": "transient", "reason": "timeout"}, attempt=1)
+        is None
+    )
 
 
 def test_callable_repairer_forwards_exact_kwargs():
@@ -213,6 +223,7 @@ def test_callable_repairer_forwards_exact_kwargs():
 # Reporter
 # --------------------------------------------------------------------------- #
 
+
 def test_reporter_remaining_plan_and_summary_on_completed_run(writer):
     plan = _plan(
         Step(id="collect", tool="fs.read", args={"path": "a.txt"}, on_fail=OnFail.RETRY),
@@ -231,15 +242,17 @@ def test_reporter_remaining_plan_and_summary_on_completed_run(writer):
     assert result.run_id == run.run_id
     assert result.verdict is RunVerdict.COMPLETED
     assert result.generated_by == "template"
-    assert result.summary == "3/4 步通过"
+    assert result.summary == "执行完成：3/4 步；3 步有合同证据，0 步仅执行成功。"
     assert result.remaining_plan == ("deploy",), "未 passed 的 step 按 run.steps 顺序列出"
     assert [s.id for s in result.steps] == ["collect", "run_regression", "report", "deploy"]
     passed = result.steps[0]
     assert passed == StepReport(
         id="collect",
         status="passed",
+        verification="contract",
+        postcondition="observation_present",
         artifact_refs=("art-collect",),
-        checks=({"expr": "ok", "passed": True},),
+        checks=({"postcondition": "observation_present", "passed": True, "detail": "ok present"},),
         evidence_seqs=passed.evidence_seqs,
     )
     assert len(passed.evidence_seqs) == 2, "STEP_FINISHED + STEP_VERIFIED 都是证据"
@@ -281,6 +294,7 @@ def test_reporter_treats_unfinished_run_as_cancelled(writer):
 # --------------------------------------------------------------------------- #
 # HumanCenter
 # --------------------------------------------------------------------------- #
+
 
 def test_human_request_suspends_run_and_returns_one_time_token(writer):
     plan = _plan(Step(id="deploy", tool="ci.deploy", args={}, gated=True))
@@ -428,6 +442,7 @@ def test_human_second_request_supersedes_first_token(writer):
 # --------------------------------------------------------------------------- #
 # fingerprint
 # --------------------------------------------------------------------------- #
+
 
 def test_fingerprint_changes_only_when_content_changes(tmp_path):
     target = tmp_path / "input.txt"
