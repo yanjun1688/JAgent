@@ -674,8 +674,21 @@ class Session:
                         render(delivered),
                         verdict,
                         unverified_reason=unverified_reason,
-                        claims=tuple(
-                            Claim(kind="prose_number", ref="prose", value=claim_text) for claim_text in prose_claims
+                        claims=(
+                            tuple(
+                                Claim(kind="prose_number", ref="prose", value=claim_text)
+                                for claim_text in prose_claims
+                            )
+                            + tuple(
+                                Claim(
+                                    kind="citation",
+                                    ref=f"{c.step_id}.{c.field}",
+                                    value="",
+                                    seq=c.seq,
+                                )
+                                for c in getattr(verdict, "citations", ())
+                                if getattr(c, "seq", None) is not None
+                            )
                         ),
                     )
                 ),
