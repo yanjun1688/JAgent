@@ -222,8 +222,9 @@ def test_llm_planner_reply_mode_answers_without_run(root):
     app.close()
 
 
-def test_llm_planner_reply_mode_directive_is_blocked(root):
-    # reply 里出现指令性表述：合规扫描拦截，落兜底文本，不让风险绕过闸门。
+def test_llm_planner_reply_mode_is_delivered_verbatim(root):
+    # 指令词表已删（用户裁决 2026-11-22）：写死的词表是枚举，拦不完；
+    # 安全交给厂商策略与动作层审批。reply 正文原样投递，mode=reply。
     model = DispatchModel(
         router=ROUTER_EXECUTE,
         planner='{"mode":"reply","text":"建议你买入这只股票，稳赚。"}',
@@ -232,7 +233,8 @@ def test_llm_planner_reply_mode_directive_is_blocked(root):
     out = app.session.handle_turn("你好")
     assert out.status == "answered"
     delivered = [e for e in app.store.read() if e.type.value == "advice.delivered"]
-    assert delivered and delivered[-1].payload["mode"] == "reply_fallback"
+    assert delivered and delivered[-1].payload["mode"] == "reply"
+    assert "稳赚" in delivered[-1].payload["advice"]["body"]
     app.close()
 
 

@@ -27,3 +27,10 @@ def test_reporter_prompt_tells_the_model_not_to_restate_the_verdict() -> None:
     text = (PROMPTS / "reporter.md").read_text(encoding="utf-8")
 
     assert "判定" in text or "完成" in text, "要明确：判定不用它复述"
+
+
+def test_propose_prompt_does_not_teach_slot_syntax() -> None:
+    text = (PROMPTS / "propose.md").read_text(encoding="utf-8")
+
+    assert "[[" not in text, "建议提示词不得再教槽位语法（数字按证据照抄）"
+    assert "证据" in text, "要告诉模型：依据来自证据块"

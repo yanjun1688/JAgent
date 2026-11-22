@@ -31,7 +31,7 @@ from pathlib import Path
 from typing import Any, Sequence, cast
 
 from .. import logsupport
-from ..agent.delivery import DEFAULT_DISCLAIMER, fallback, render
+from ..agent.delivery import DEFAULT_DISCLAIMER, render
 from ..agent.planner import PlanningError
 from ..agent.propose import ProposeError
 from ..agent.router import AskRouter
@@ -61,7 +61,7 @@ from ..contracts import (
 )
 from ..evidence import missing
 from ..gate.rules import scan_reply
-from ..grounding import CHECK_CITATIONS, CHECK_DIRECTIVES
+from ..grounding import CHECK_CITATIONS
 from ..harness.fold import RunState, SessionState, World
 from ..harness.human import HumanCenter
 from ..harness.ownership import owner_session_id
@@ -829,58 +829,19 @@ class Session:
         return self._needs_input(question, decision)
 
     def _reply_draft(self, draft: ReplyDraft, decision: IntentDecision) -> TurnOutcome:
-        violations = scan_reply(draft.text)
-        # 分级（D-057）：指令句硬拦；手写数字声明软——R3 本来就是未核验，照投。
-        blocking = tuple(v for v in violations if v.code == "REPLY_DIRECTIVE")
-        passed = not blocking
-        self.writer.emit(
-            EventType.GATE_CHECKED,
-            {
-                "profile": "reply",
-                "pass": passed,
-                "violations": [{"code": v.code, "rule_id": v.rule_id, "detail": v.detail} for v in violations],
-                "ruleset": "reply.v8.1",
-                "text_hash": digest_of(draft.text),
-            },
-        )
-        if passed:
-            self.writer.emit(
-                EventType.ADVICE_DELIVERED,
-                {
-                    "advice": {"body": draft.text},
-                    "mode": "reply",
-                    "artifact_id": self._store_delivery_text(draft.text),
-                    # R3：没有证据包、没有判据 → 只标注，不当通过（I3）。
-                    "delivery": delivery_dict(
-                        Delivery(
-                            text=draft.text,
-                            regime=Regime.UNVERIFIED,
-                            checks=(CHECK_DIRECTIVES,),
-                            fallback={"bool": False, "reason": ""},
-                        )
-                    ),
-                },
-            )
-            self.writer.emit(EventType.TURN_ENDED, {"outcome": "answered"})
-            return TurnOutcome(
-                status="answered",
-                text=draft.text,
-                decision=decision,
-                delivery=Delivery(text=draft.text, regime=Regime.UNVERIFIED, checks=(CHECK_DIRECTIVES,)),
-            )
-        # 命中指令性表述：落兜底文本，不让合规风险绕过闸门（数字声明已软放行）。
-        safe = fallback(blocking)
-        text = render(safe)
-        delivery = Delivery(
-            text=text,
-            regime=Regime.VERIFIED,
-            fallback={"bool": True, "reason": violations[0].code if violations else "reply_blocked"},
-        )
+        """闲聊直答：没有事实可给，只有解读（thin-delivery D-060）。
+
+        不再扫指令词表（用户裁决 2026-11-22：写死的词表是枚举，删掉；
+        安全交给模型厂商策略与动作层审批）。旧槽位语法整段清洗。
+        """
+
+        text = scrub_slot_syntax(draft.text)
+        delivery = compose_answer("", text)
         self.writer.emit(
             EventType.ADVICE_DELIVERED,
             {
-                "advice": _advice_dict(safe),
-                "mode": "reply_fallback",
+                "advice": {"body": text},
+                "mode": "reply",
                 "artifact_id": self._store_delivery_text(text),
                 "delivery": delivery_dict(delivery),
             },
