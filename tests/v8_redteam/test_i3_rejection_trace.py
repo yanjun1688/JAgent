@@ -11,8 +11,8 @@ from __future__ import annotations
 
 
 from jagent.agent.planner import ScriptedPlanner
-from jagent.contracts import Advice, EventType, EvidenceReq, IntentType, Plan, Step, Verify
-from tests.support import DraftPlanner, FixedRouter
+from jagent.contracts import EventType, Plan, Step, Verify
+from tests.support import FixedRouter
 
 
 def _events(app):
@@ -92,43 +92,6 @@ def test_run_failure_is_recorded_before_turn_ended(app_factory) -> None:
     failed_seq = next(seq for seq, kind in sequence if kind is EventType.RUN_FAILED)
     ended_seq = next(seq for seq, kind in sequence if kind is EventType.TURN_ENDED)
     assert failed_seq < ended_seq, "先落 run.failed，再结束 turn"
-
-
-def test_gate_failure_is_recorded(app_factory) -> None:
-    """建议被 T1 对账拦下时，gate.checked{pass:false} 必须在日志里。
-
-    judge 已全局移除（D-053）：T1 是唯一的合规闸门。这里用"grounded 模式
-    但 refs 为空"触发 advice.no_citation，验证失败被如实落盘。
-    """
-    plan = Plan(
-        steps=(Step(id="read", tool="fs.read", args={"path": "doc.md"},
-                    verify=Verify("len(content) > 0", needs=("content",))),),
-        then="advice",
-        evidence_requires=(EvidenceReq("read", "content"), EvidenceReq("read", "never_produced")),
-    )
-
-    class _Propose:
-        def compose(self, **kwargs):
-            return Advice(body="结论但没有引用。")
-
-    app = app_factory(
-        "gate-trace",
-        planner=DraftPlanner([plan]),
-        router=FixedRouter(IntentType.GATHER),
-        propose=_Propose(),
-    )
-    outcome = None
-    for _ in range(4):
-        outcome = app.session.handle_turn("这支股票值得买吗", {})
-        if outcome.status != "needs_input":
-            break
-
-    checked = [event for event in _events(app) if event.type is EventType.GATE_CHECKED]
-    assert checked, "gate.checked 必须落盘（通过/不通过都要）"
-    assert checked[-1].payload["pass"] is False
-    assert checked[-1].payload["profile"] == "advice"
-    assert checked[-1].payload["violations"]
-    assert checked[-1].payload["ruleset"]
 
 
 def test_model_plan_draft_failure_is_traced(app_factory) -> None:

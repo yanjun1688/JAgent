@@ -60,8 +60,8 @@ from ..contracts import (
     plan_to_dict,
 )
 from ..evidence import missing
-from ..gate.rules import SOFT_VIOLATION_CODES, reviewable_text, scan_reply
-from ..grounding import CHECK_CITATIONS, CHECK_DIRECTIVES, number_claims
+from ..gate.rules import scan_reply
+from ..grounding import CHECK_CITATIONS, CHECK_DIRECTIVES
 from ..harness.fold import RunState, SessionState, World
 from ..harness.human import HumanCenter
 from ..harness.ownership import owner_session_id
@@ -71,6 +71,7 @@ from ..llm_text import scrub_slot_syntax
 from ..ports import AdviceGatePort
 from ..slot_render import SlotReport, render_slots
 from .answer import compose_answer
+from .evidence_block import render_evidence
 from .outcome import TurnOutcome
 from .report_delivery import build_run_delivery, delivery_dict
 from .runner import Runner
@@ -595,17 +596,21 @@ class Session:
         run_id: str | None,
         trigger: str,
     ) -> TurnOutcome | None:
-        """E19 收尾：``Propose.compose`` -> 回填 seq -> gate -> 投递/兜底。
+        """E19 收尾：证据事实块 + 模型建议（thin-delivery D-060）。
 
-        - ``missing`` 只从 ``jagent.evidence.missing`` 取（不在 Session 重算）；
-        - ``mode`` / ``partial`` 只复制 gate 的结论（不在 Session 重算）；
-        - ``trigger`` 是 ``intent`` / ``then``，原样写进 ``gate.checked``（D-022）；
-        - 合成失败（模型不可用 / 输出不合法）返回 ``None``，由调用方走普通收尾。
+        - **事实**：``render_evidence`` 只渲染计划声明的字段，「未取到」置顶；
+        - **解读**：``Propose`` 合成的那段，过一遍旧语法清洗；
+        - **不过闸门**：建议是观点，不再做引用/数字核对；``trigger`` 只留在日志里；
+        - 合成失败（模型不可用 / 输出不合法）返回 ``None``，由调用方走普通收尾；
+        - 计划**从投影取**：repair 之后 ``run.plan`` 才是真相，草稿里的 plan 会过期。
         """
+
         if self.propose is None:
             return None
-        evidence = self._evidence_bundle(run_id, plan) if run_id else EvidenceBundle(run_id="", items=())
-        unmet = missing(plan, evidence)
+        run = self.world.runs.get(run_id or "")
+        current_plan = run.plan if (run is not None and run.plan is not None) else plan
+        evidence = self._evidence_bundle(run_id, current_plan) if run_id else EvidenceBundle(run_id="", items=())
+        unmet = missing(current_plan, evidence)
         try:
             active_slots = self._active_slots()
             logsupport.event(
@@ -619,92 +624,47 @@ class Session:
                 text=text or "",
                 evidence=evidence,
                 missing=unmet,
-                then=plan.then,
+                then=current_plan.then,
             )
         except Exception as exc:  # noqa: BLE001 - 合成失败不推翻已完成的 run
             if _is_outage(exc) or isinstance(exc, ProposeError):
                 return None
             raise
 
-        # 手写数字声明（预渲染原文，D-057）：只登记不判定——散文数字不可穷举，
-        # 数字诚实由槽位渲染构造性保证（引用即槽位，槽位由代码填数）。
-        prose_claims = number_claims(reviewable_text(advice))
-        advice, slot_report = _render_advice_slots(advice, evidence)
-        advice = self.backfill_citation_seqs(advice, run_id)
-        verdict = self.gate.check(advice, evidence, plan)
-        self._log_gate(verdict, run_id=run_id)
-        self.writer.emit(
-            EventType.GATE_CHECKED,
-            self._gate_payload(
-                verdict,
-                advice_hash=digest_of(_advice_dict(advice)),
-                trigger=trigger,
-            ),
+        facts = render_evidence(
+            evidence,
+            tuple(current_plan.evidence_requires),
+            unmet,
+            value_chars=int(getattr(self.budget, "evidence_clip_chars", 600) or 600),
         )
-
-        hard = [v for v in verdict.violations if v.code not in SOFT_VIOLATION_CODES]
-        soft = [v for v in verdict.violations if v.code in SOFT_VIOLATION_CODES]
-        delivered = fallback(hard) if hard else advice
-        if verdict.partial:
-            # #16：这一行由系统生成（不交给模型），写在投递前的系统声明段里。
-            delivered = _append_system_line(delivered, f"{self._failed_step_count(run_id, evidence)} 步未成功")
-        unverified_reason = _unverified_reason(prose_claims, soft, slot_report.unresolved)
-        outcome = (
-            "fallback_framework" if hard else ("delivered_unverified" if unverified_reason else "delivered_grounded")
-        )
+        body = scrub_slot_syntax(render(advice))
+        delivery = compose_answer(facts, body)
+        artifact_id = self._store_delivery_text(delivery.text)
+        delivery = replace(delivery, artifact_id=artifact_id)
         logsupport.event(
             "advice outcome",
             session=self.session_id,
             run=run_id,
-            outcome=outcome,
-            violations=len(verdict.violations),
+            trigger=trigger,
+            facts_chars=len(facts),
+            interpretation_chars=len(body),
         )
-        if unverified_reason:
-            # 诚实软失败（D-055/D-057）：准确性问题只贴标签，不没收内容。
-            delivered = _append_system_line(delivered, _unverified_note(prose_claims, soft, slot_report.unresolved))
-
         self.writer.emit(
             EventType.ADVICE_DELIVERED,
             {
-                "advice": _advice_dict(delivered),
-                "mode": verdict.mode,
-                "partial": verdict.partial,
-                "fallback": _fallback_dict(verdict.fallback),
-                "artifact_id": self._store_delivery_text(render(delivered)),
-                "delivery": delivery_dict(
-                    _advice_delivery(
-                        render(delivered),
-                        verdict,
-                        unverified_reason=unverified_reason,
-                        claims=(
-                            tuple(
-                                Claim(kind="prose_number", ref="prose", value=claim_text) for claim_text in prose_claims
-                            )
-                            + tuple(
-                                Claim(
-                                    kind="citation",
-                                    ref=f"{c.step_id}.{c.field}",
-                                    value="",
-                                    seq=c.seq,
-                                )
-                                for c in getattr(verdict, "citations", ())
-                                if getattr(c, "seq", None) is not None
-                            )
-                        ),
-                    )
-                ),
-                "evidence": {
-                    "run_id": evidence.run_id,
-                    "citations": [_citation_dict(c) for c in verdict.citations],
-                },
+                "advice": {"body": delivery.text},
+                "mode": "advice",
+                "artifact_id": artifact_id,
+                "delivery": delivery_dict(delivery),
             },
         )
         self.writer.emit(EventType.TURN_ENDED, {"outcome": "answered"})
         return TurnOutcome(
             status="answered",
-            text=render(delivered),
+            text=delivery.text,
             run_id=run_id,
             decision=decision,
+            delivery=delivery,
         )
 
     def _active_slots(self) -> dict[str, Slot]:

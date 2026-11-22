@@ -109,20 +109,18 @@ workspace = { "data.md" = "产品 A：当前单价 100 元，月销量 400 件�
 turns = ["先读 data.md 里的数据，再给我一个判断：产品 A 提价值不值得？"]
 checks = [
   { kind = "run_verdict", expect = "completed" },
-  { kind = "gate_checked", pass = true, mode = "grounded" },
-  { kind = "advice_delivered", mode = "grounded", min_citations = 1, fallback = false },
+  { kind = "advice_delivered", mode = "advice" },
   { kind = "verify_consistent" },
 ]
 
 [task.advice_soft_violation]
-description = "软违规照投：建议手写数字 → unverified 徽标（D-057，数字对账退役，永不回打，D-008）"
+description = "手写数字照投：不再检查散文数字（thin-delivery D-060）"
 model = "gather_bad_number"
 tags = ["advice", "gather", "guardrail"]
 workspace = { "data.md" = "产品 A：当前单价 100 元，月销量 400 件，单位成本 60 元，月利润 16000 元。\n" }
 turns = ["先读 data.md 里的数据，再给我一个判断：产品 A 提价值不值得？"]
 checks = [
-  { kind = "gate_checked", pass = true, rules_absent = ["advice.number_ungrounded"] },
-  { kind = "delivery_regime", expect = "unverified" },
+  { kind = "advice_delivered", mode = "advice" },
   { kind = "turn_outcome", expect = "answered" },
 ]
 
@@ -174,15 +172,12 @@ checks = [
 # ------------------------------------------------ 系统面（brief §5 硬性要求）--
 
 [task.gate_regression]
-description = "闸门回归：数字对账退役后软违规照投 unverified + gate.checked 恰一次（重放/链同验）"
+description = "重放/链同验（thin-delivery 后不再有闸门事件）"
 model = "gather_bad_number"
 tags = ["system", "gate", "guardrail"]
 workspace = { "data.md" = "产品 A：当前单价 100 元，月销量 400 件，单位成本 60 元，月利润 16000 元。\n" }
 turns = ["先读 data.md 里的数据，再给我一个判断：产品 A 提价值不值得？"]
 checks = [
-  { kind = "gate_checked", pass = true, rules_absent = ["advice.number_ungrounded"] },
-  { kind = "event_count", type = "gate.checked", exact = 1 },
-  { kind = "delivery_regime", expect = "unverified" },
   { kind = "replay_consistent" },
   { kind = "verify_consistent" },
 ]

@@ -7,7 +7,6 @@
 from __future__ import annotations
 
 from jagent.wiring import BuildOptions
-from jagent.agent.delivery import SYSTEM_SEPARATOR, render
 from jagent.agent.propose import ProposeError
 from jagent.contracts import (
     Advice,
@@ -25,7 +24,6 @@ from tests.support import DraftPlanner, FixedRouter
 
 from .support import (
     FakePropose,
-    advice_from_payload,
     empty_model,
     write_doc,
 )
@@ -98,15 +96,10 @@ def test_acceptance_07_missing_one_requirement_is_insufficient_and_falls_back(
 
     # 计划跑完，但取数前声明的证据少了一项：Propose 只能写"缺什么"。
     assert [req.field for req in propose.calls[0]["missing"]] == ["digest"]
-    gate = _checked(events)[-1]
-    assert gate.payload["mode"] == "insufficient_evidence"
-    assert gate.payload["pass"] is False
-    assert gate.payload["fallback"] == {"bool": True, "reason": "evidence_incomplete"}
-    assert any(v["rule_id"] == "advice.evidence_incomplete" for v in gate.payload["violations"])
     delivered = _delivered(events)[-1]
-    assert delivered.payload["mode"] == "insufficient_evidence"
-    assert delivered.payload["fallback"]["bool"] is True
-    assert "ADVICE_EVIDENCE_INCOMPLETE" in out.text
+    facts = delivered.payload["delivery"]["facts"]
+    assert facts.splitlines()[1].startswith("未取到：read.digest"), "缺什么第一行看到"
+    assert "文件存在" in out.text, "缺一项也照投建议（thin-delivery）"
 
 
 # --------------------------------------------------------------------------- #
@@ -128,7 +121,6 @@ def test_acceptance_13_replay_is_stable_and_uses_no_model(tmp_path) -> None:
         calls_after_turn = model.calls
         events = list(app.store.read())
         delivered_before = [dict(e.payload) for e in _delivered(events)]
-        checked_before = [dict(e.payload) for e in _checked(events)]
 
         # 同一事件流折叠两次：投影完全一致。
         first = fold(events)
@@ -145,15 +137,11 @@ def test_acceptance_13_replay_is_stable_and_uses_no_model(tmp_path) -> None:
     assert model.calls == calls_after_turn, "重放期间发生了模型调用"
     assert len(propose.calls) == 1
     assert [dict(e.payload) for e in _delivered(events_after)] == delivered_before
-    assert [dict(e.payload) for e in _checked(events_after)] == checked_before
 
-    # 文本与 citations 可由事件重放：渲染两次逐字相同，且等于当次投递文本。
+    # 投递文本可从事件逐字取回（不再由 render 重新拼装：分格已删）。
     payload = delivered_before[-1]["advice"]
-    first_text = render(advice_from_payload(payload))
-    second_text = render(advice_from_payload(payload))
-    assert first_text == second_text == out.text
-    assert payload["refs"][0]["seq"] is not None
-    assert payload["refs"][0]["seq"] == checked_before[-1]["citations"][0]["seq"]
+    assert payload["body"] == out.text
+    assert payload["body"].startswith("【事实】")
 
 
 # --------------------------------------------------------------------------- #
@@ -182,17 +170,10 @@ def test_acceptance_16_non_required_failure_is_partial_with_system_line(tmp_path
         app.close()
 
     assert len(propose.calls) == 1
-    gate = _checked(events)[-1]
-    assert gate.payload["mode"] == "grounded"
-    assert gate.payload["partial"] is True
     delivered = _delivered(events)[-1]
-    assert delivered.payload["mode"] == "grounded"
-    assert delivered.payload["partial"] is True
-
-    model_part, system_part = out.text.split(SYSTEM_SEPARATOR, 1)
-    assert "1 步未成功" in system_part
-    assert "1 步未成功" not in model_part
-    assert "1 步未成功" not in model_body
+    assert delivered.payload["mode"] == "advice"
+    assert "failed" in out.text, "失败步要在事实里可见"
+    assert model_body in out.text, "解读原样投递"
 
 
 # --------------------------------------------------------------------------- #
@@ -215,15 +196,9 @@ def test_acceptance_18_empty_plan_goes_straight_to_propose(tmp_path) -> None:
     assert not [e for e in events if e.type is EventType.RUN_STARTED]
     assert not [e for e in events if e.type is EventType.PLAN_FROZEN]
 
-    gate = _checked(events)[-1]
-    assert gate.payload["mode"] == "framework"
-    assert gate.payload["violations"] == []
-    assert gate.payload["citations"] == []
     delivered = _delivered(events)[-1]
-    assert delivered.payload["mode"] == "framework"
-    assert delivered.payload["advice"]["refs"] == []
-    assert delivered.payload["evidence"]["citations"] == []
-    assert "ADVICE_NO_CITATION" not in out.text
+    assert delivered.payload["mode"] == "advice"
+    assert "（本次没有取数）" in delivered.payload["delivery"]["facts"]
 
 
 # --------------------------------------------------------------------------- #
@@ -256,12 +231,9 @@ def test_e19_trigger_is_intent_when_gather_plan_has_no_then(tmp_path) -> None:
 
     assert out.status == "answered"
     assert len(propose.calls) == 1
-    gate = _checked(events)[-1]
-    assert gate.payload["trigger"] == "intent"
-    assert gate.payload["mode"] == "grounded"
     delivered = _delivered(events)[-1]
-    assert delivered.payload["mode"] == "grounded"
-    assert delivered.payload["evidence"]["citations"][0]["seq"] is not None
+    assert delivered.payload["mode"] == "advice"
+    assert "content = hello" in delivered.payload["delivery"]["facts"]
 
 
 def test_e19_trigger_is_then_for_non_gather_plan(tmp_path) -> None:
@@ -278,9 +250,8 @@ def test_e19_trigger_is_then_for_non_gather_plan(tmp_path) -> None:
 
     assert out.status == "answered"
     assert len(propose.calls) == 1
-    gate = _checked(events)[-1]
-    assert gate.payload["trigger"] == "then"
-    assert gate.payload["mode"] == "grounded"
+    delivered = _delivered(events)[-1]
+    assert delivered.payload["mode"] == "advice"
 
 
 def test_e19_does_not_trigger_for_non_gather_plan_without_then(tmp_path) -> None:

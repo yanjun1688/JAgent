@@ -131,14 +131,13 @@ def test_gather_turn_logs_the_seven_layer_story(tmp_path, caplog) -> None:
         "plan frozen",
         "evidence bundle",
         "slots active",
-        "gate ",
         "advice outcome",
         "delivery composed",
     )
     for marker in layers:
         assert marker in story, f"七层日志缺 {marker} 层"
     # turn2 的 R2 投递先于 turn3 的建议链；建议链内 L7→L6 有序
-    tail_markers = ["evidence bundle", "slots active", "gate ", "advice outcome"]
+    tail_markers = ["evidence bundle", "slots active", "advice outcome"]
     tail_pos = [story.rindex(marker) for marker in tail_markers]
     assert tail_pos == sorted(tail_pos), "建议链日志乱序"
     assert story.rindex("delivery composed") < tail_pos[0], "turn2 报告应先于 turn3 建议链"
