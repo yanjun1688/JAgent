@@ -47,6 +47,7 @@ def test_successful_run_has_all_five_phases_and_nodes(tmp_path) -> None:
     assert len(nodes) >= 3, "至少：开始 / 计划冻结 / 步骤 / 报告"
     assert all("index" in node for node in nodes)
     assert statuses.get("s1") == "ok", "最终状态是 passed，不是转移次数"
+    assert all(item["status"] != "live" for item in items), "历史 run 的节点不许永远闪"
 
 
 def test_failed_run_marks_the_step_and_the_delivery(tmp_path) -> None:

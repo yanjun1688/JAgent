@@ -252,6 +252,11 @@ def build_timeline(events: Iterable[Event], run_id: str) -> list[dict[str, Any]]
                 )
             )
 
+    # 历史 run 的"开始"节点不能永远闪：用该步的最终状态覆盖 live。
+    final = step_statuses(events, run_id)
+    for item in items:
+        if item["step_id"] and item["status"] == "live" and item["step_id"] in final:
+            item["status"] = final[item["step_id"]]
     return items
 
 
