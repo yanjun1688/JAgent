@@ -25,9 +25,20 @@
 from __future__ import annotations
 
 import logging
+import re
 from typing import Any
 
 from .contracts import canonical_json
+
+_SECRET_ASSIGNMENT = re.compile(r"(?i)\b([a-z_]*(?:key|token|secret|password))\s*[=:]\s*(\"[^\"]*\"|'[^']*'|\S+)")
+_SECRET_BEARER = re.compile(r"(?i)\b(?:bearer|basic)\s+[A-Za-z0-9._~+/=-]{6,}|\bsk-[A-Za-z0-9_-]{8,}")
+
+
+def redact(text: str) -> str:
+    """统一脱敏：日志与永久产物共用一份规则（D-064），不在各 sink 各写一遍。"""
+
+    return _SECRET_ASSIGNMENT.sub(r"\1=<redacted>", _SECRET_BEARER.sub("<redacted>", text))
+
 
 #: 执行链路统一 logger：面板与控制台同源，格式收敛在这一处。
 log = logging.getLogger("jagent.chain")
@@ -110,6 +121,7 @@ def _emit(
     body = f"{header}{name} {_fields(fields)}".rstrip()
     if detail:
         body = f"{body}\n{detail}"
+    body = redact(body)
     log.log(
         _LEVELS[level],
         "%s",

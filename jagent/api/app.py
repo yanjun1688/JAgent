@@ -16,7 +16,6 @@ from typing import TYPE_CHECKING, Any
 
 from fastapi import FastAPI, Query, Request
 from fastapi.exceptions import RequestValidationError
-from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
@@ -144,13 +143,6 @@ def create_app(  # noqa: C901 - 15 个路由闭包在此注册（装配已移出
     # 进程日志环形窗口（运维观测，不是事件）：__main__ 用 attach() 接进
     # Python logging，端点只读；测试可直接往里写（见 tests/v8/test_api_logs.py）。
     api.state.log_sink = LogSink()
-    api.add_middleware(
-        CORSMiddleware,
-        allow_origins=["*"],
-        allow_credentials=False,
-        allow_methods=["*"],
-        allow_headers=["*"],
-    )
 
     @api.exception_handler(RequestValidationError)
     async def _bad_request(_request: Request, _exc: RequestValidationError) -> JSONResponse:
