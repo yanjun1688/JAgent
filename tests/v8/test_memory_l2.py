@@ -12,6 +12,7 @@
 
 from __future__ import annotations
 
+from jagent.app.session_memory import _read_sections, _serialize
 from jagent.wiring import BuildOptions
 import json
 
@@ -135,6 +136,102 @@ def test_pending_memory_survives_restart(tmp_path) -> None:
         assert (tmp_path / "memory" / "memory.md").exists()
     finally:
         restarted.close()
+
+
+def test_second_confirmation_does_not_erase_the_first(tmp_path) -> None:
+    """Given 已确认一条 user 记忆，When 再确认一条 project 记忆，
+    Then 两条都还在文件里，也都能注入下一轮模型。"""
+
+    app, _router = _memory_app(tmp_path)
+    app.session.planner = DraftPlanner([MemoryDraft(entries=(MemoryEntry(category="user", content="投资风格保守"),))])
+    app.session.handle_turn("记住：我投资风格保守")
+    app.session.handle_turn("确认")
+
+    app.session.planner = DraftPlanner([MemoryDraft(entries=(MemoryEntry(category="project", content="报表按周出"),))])
+    app.session.handle_turn("记住：报表按周出")
+    app.session.handle_turn("确认")
+
+    text = (tmp_path / "memory" / "memory.md").read_text(encoding="utf-8")
+    assert "投资风格保守" in text
+    assert "报表按周出" in text
+    lines = app.session._memory.lines()
+    assert any("投资风格保守" in line for line in lines)
+    assert any("报表按周出" in line for line in lines)
+
+
+def test_second_confirmation_in_the_same_section_keeps_both(tmp_path) -> None:
+    """Given 同一类目下已有一条记忆，When 再确认同类目的一条，
+    Then 两条都保留——不是只留最后一条。"""
+
+    app, _router = _memory_app(tmp_path)
+    app.session.planner = DraftPlanner([MemoryDraft(entries=(MemoryEntry(category="user", content="第一条偏好"),))])
+    app.session.handle_turn("记住：第一条偏好")
+    app.session.handle_turn("确认")
+    app.session.planner = DraftPlanner([MemoryDraft(entries=(MemoryEntry(category="user", content="第二条偏好"),))])
+    app.session.handle_turn("记住：第二条偏好")
+    app.session.handle_turn("确认")
+
+    text = (tmp_path / "memory" / "memory.md").read_text(encoding="utf-8")
+    assert "第一条偏好" in text and "第二条偏好" in text
+
+
+def test_confirmation_preserves_hand_written_content(tmp_path) -> None:
+    """Given 人手工在 memory.md 加了说明、条目和自定义段落，When 再确认一条，
+    Then 手写内容原样保留。"""
+
+    app, _router = _memory_app(tmp_path)
+    app.session.planner = DraftPlanner([MemoryDraft(entries=(MemoryEntry(category="user", content="原始条目"),))])
+    app.session.handle_turn("记住：原始条目")
+    app.session.handle_turn("确认")
+
+    path = tmp_path / "memory" / "memory.md"
+    text = path.read_text(encoding="utf-8")
+    text = "# 我自己的说明\n" + text
+    text = text.replace("## user\n", "## user\n- 手写：每天看盘\n")
+    text = text.replace("## feedback\n", "## custom\n- 自定义：红色主题\n## feedback\n")
+    path.write_text(text, encoding="utf-8")
+
+    app.session.planner = DraftPlanner([MemoryDraft(entries=(MemoryEntry(category="project", content="新增条目"),))])
+    app.session.handle_turn("记住：新增条目")
+    app.session.handle_turn("确认")
+
+    rewritten = path.read_text(encoding="utf-8")
+    assert "我自己的说明" in rewritten
+    assert "手写：每天看盘" in rewritten
+    assert "自定义：红色主题" in rewritten
+    assert "新增条目" in rewritten
+
+
+def test_memory_file_format_round_trips(tmp_path) -> None:
+    """Given 生成出来的 memory.md，When 解析后重新序列化，
+    Then 字节不变——读写两端共用一份格式契约。"""
+
+    app, _router = _memory_app(tmp_path)
+    app.session.planner = DraftPlanner([MemoryDraft(entries=(MemoryEntry(category="user", content="投资风格保守"),))])
+    app.session.handle_turn("记住：我投资风格保守")
+    app.session.handle_turn("确认")
+
+    text = (tmp_path / "memory" / "memory.md").read_text(encoding="utf-8")
+    preamble, sections, extras = _read_sections(text)
+    assert _serialize(preamble, sections, extras) == text
+
+
+def test_placeholder_disappears_when_section_gets_a_real_entry(tmp_path) -> None:
+    """Given 空 section 带占位，When 给它写入第一条记忆，Then 占位不残留。"""
+
+    app, _router = _memory_app(tmp_path)
+    app.session.planner = DraftPlanner([MemoryDraft(entries=(MemoryEntry(category="user", content="第一条"),))])
+    app.session.handle_turn("记住：第一条")
+    app.session.handle_turn("确认")
+    app.session.planner = DraftPlanner([MemoryDraft(entries=(MemoryEntry(category="project", content="第二条"),))])
+    app.session.handle_turn("记住：第二条")
+    app.session.handle_turn("确认")
+
+    text = (tmp_path / "memory" / "memory.md").read_text(encoding="utf-8")
+    _preamble, sections, _extras = _read_sections(text)
+    assert "（暂无）" not in sections["user"]
+    assert "（暂无）" not in sections["project"]
+    assert "（暂无）" in sections["feedback"]
 
 
 def test_planner_parses_memory_mode(tmp_path) -> None:

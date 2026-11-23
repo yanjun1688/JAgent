@@ -21,6 +21,60 @@ _MEMORY_SECTIONS = ("user", "feedback", "project", "reference")
 #: D-030 L2：确认/取消词（MVP 精确匹配）。
 _MEMORY_CONFIRM_WORDS = frozenset({"确认", "确定", "好", "要", "记下"})
 _MEMORY_CANCEL_WORDS = frozenset({"取消", "不要", "不用", "算了"})
+_HEADER_PREFIX = "## "
+_PLACEHOLDER = "（暂无）"
+_DEFAULT_TITLE = "# JAgent 记忆（人确认过的条目；可手工编辑，注入时逐行读取）"
+
+
+def _section_name(line: str) -> str | None:
+    stripped = line.strip()
+    if not stripped.startswith(_HEADER_PREFIX):
+        return None
+    name = stripped[len(_HEADER_PREFIX) :].strip()
+    return name if name in _MEMORY_SECTIONS else None
+
+
+def _read_sections(
+    text: str,
+) -> tuple[list[str], dict[str, list[str]], list[tuple[str, list[str]]]]:
+    """唯一的格式解析点：抬头、四类 section、人加的未知 section 分别保留。"""
+
+    preamble: list[str] = []
+    sections: dict[str, list[str]] = {name: [] for name in _MEMORY_SECTIONS}
+    extras: list[tuple[str, list[str]]] = []
+    current: list[str] = preamble
+    for line in text.splitlines():
+        name = _section_name(line)
+        if name is not None:
+            current = sections[name]
+            continue
+        if line.strip().startswith(_HEADER_PREFIX):
+            existing = next((lines for header, lines in extras if header == line), None)
+            if existing is None:
+                existing = []
+                extras.append((line, existing))
+            current = existing
+            continue
+        current.append(line)
+    return preamble, sections, extras
+
+
+def _serialize(
+    preamble: list[str],
+    sections: dict[str, list[str]],
+    extras: list[tuple[str, list[str]]],
+) -> str:
+    """唯一的格式序列化点；与 `_read_sections` 成对，往返必须幂等。"""
+
+    blocks = list(preamble) if preamble else [_DEFAULT_TITLE]
+    for name in _MEMORY_SECTIONS:
+        blocks.append(f"{_HEADER_PREFIX}{name}")
+        lines = [line for line in sections.get(name, []) if line.strip() != _PLACEHOLDER]
+        blocks.extend(lines or [_PLACEHOLDER])
+    for header, lines in extras:
+        blocks.append(header)
+        blocks.extend(lines)
+    return "\n".join(blocks) + "\n"
 
 
 class MemoryManager:
@@ -84,22 +138,16 @@ class MemoryManager:
         if path is None:
             return
         path.parent.mkdir(parents=True, exist_ok=True)
-        sections: dict[str, list[str]] = {name: [] for name in _MEMORY_SECTIONS}
         if path.exists():
-            current: str | None = None
-            for line in path.read_text(encoding="utf-8").splitlines():
-                stripped = line.strip()
-                if stripped in sections:
-                    current = stripped
-                    continue
-                if current and stripped:
-                    sections[current].append(line)
+            preamble, sections, extras = _read_sections(path.read_text(encoding="utf-8"))
+        else:
+            preamble, sections, extras = [], {name: [] for name in _MEMORY_SECTIONS}, []
         for entry in entries:
-            sections.setdefault(entry["category"], []).append(
-                f"- [{date.today().isoformat()}] {entry['content']}（来源：第 {turn_no} 轮对话）"
-            )
-        blocks = ["# JAgent 记忆（人确认过的条目；可手工编辑，注入时逐行读取）"]
-        for name in _MEMORY_SECTIONS:
-            blocks.append(f"## {name}")
-            blocks.extend(sections[name] or ["（暂无）"])
-        path.write_text("\n".join(blocks) + "\n", encoding="utf-8")
+            category = entry["category"]
+            if category in sections:
+                target = sections[category]
+            else:
+                target = []
+                extras.append((f"{_HEADER_PREFIX}{category}", target))
+            target.append(f"- [{date.today().isoformat()}] {entry['content']}（来源：第 {turn_no} 轮对话）")
+        path.write_text(_serialize(preamble, sections, extras), encoding="utf-8")
