@@ -185,6 +185,18 @@ class Event:
     digest: str = ""
 
 
+def is_turn_chain_boundary(event: Event) -> bool:
+    """追问（needs_input）不是对话链边界：之前的槽位仍属同一条澄清链。"""
+
+    return event.type is EventType.TURN_ENDED and event.payload.get("outcome") != "needs_input"
+
+
+def is_clarify_budget_cycle_end(event: Event) -> bool:
+    """只有真正交付的 turn 才结束 clarify 的计数周期（D-064）。"""
+
+    return event.type is EventType.TURN_ENDED and event.payload.get("outcome") in ("answered", "handed_off")
+
+
 def validate_draft(draft: EventDraft) -> None:
     if not isinstance(draft.type, EventType):
         raise ValueError(f"unknown event type: {draft.type!r}")

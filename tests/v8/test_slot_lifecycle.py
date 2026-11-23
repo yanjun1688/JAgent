@@ -5,8 +5,9 @@
 软标注兜住了投递，但源头在槽位生命周期）。
 
 修复：建议合成（Propose）只看**本轮对话链活跃**的槽位——最近一次
-TURN_ENDED 之后的 slot.updated；链边界含 handed_off，needs_input 不落
-TURN_ENDED，clarify 链内的槽位因此保持活跃。路由/规划仍看全量槽位。
+非 needs_input 的 TURN_ENDED 之后的 slot.updated。追问也会落 TURN_ENDED，
+但它不是对话链边界，clarify 链内的槽位因此保持活跃；澄清计数周期另有谓词
+（只有真正交付才重置）。路由/规划仍看全量槽位。
 
 场景（BDD）：
 - Given turn1 澄清问 slot q、turn2 用户答"600519 贵州茅台"并完成 answered run，
@@ -155,4 +156,42 @@ def test_slot_answered_within_the_clarify_chain_stays_active(tmp_path) -> None:
     assert model.propose_prompts, "gather 应调用建议合成"
     prompt = model.propose_prompts[-1]
     assert "600519" in prompt, "clarify 链内的活跃槽位应照常注入"
+    app.close()
+
+
+def test_all_slots_from_a_multi_round_clarify_chain_stay_active(tmp_path) -> None:
+    """Given 两轮 clarify 各回答一个槽位，When 第三轮 gather 合成建议，
+    Then 两个槽位都还在活跃集里——追问的 needs_input 不是对话链边界。"""
+
+    model = _CapturingModel(
+        propose_replies=[json.dumps(ADVICE_600188, ensure_ascii=False)],
+        reporter_replies=["读取完成。"],
+    )
+    app = build_app(
+        tmp_path,
+        options=BuildOptions(
+            planner=__import__("tests.support", fromlist=["DraftPlanner"]).DraftPlanner(
+                [
+                    ClarifyDraft(questions=(Question(slot="q1", text="看哪只股票？"),)),
+                    ClarifyDraft(questions=(Question(slot="q2", text="看哪个维度？"),)),
+                    _read_plan("600188.md"),
+                ]
+            ),
+            router=_SeqRouter([IntentType.EXECUTE, IntentType.EXECUTE, IntentType.GATHER]),
+            model=model,
+        ),
+    )
+    _write(app.root, "600188.md", "兖矿行情")
+
+    first = app.session.handle_turn("帮我看一只股票")
+    assert first.status == "needs_input", f"前置失败：{first.status}"
+    second = app.session.handle_turn("贵州茅台", {"q1": "贵州茅台 600519"})
+    assert second.status == "needs_input", f"前置失败：{second.status}"
+    third = app.session.handle_turn("看财务数据", {"q2": "财务数据 600188"})
+    assert third.status == "answered", f"前置失败：{third.status}"
+
+    assert model.propose_prompts, "gather 应调用建议合成"
+    prompt = model.propose_prompts[-1]
+    assert "贵州茅台" in prompt, "第一轮回答的槽位被 needs_input 误判成链边界"
+    assert "财务数据" in prompt, "最后一轮回答的槽位应照常在场"
     app.close()

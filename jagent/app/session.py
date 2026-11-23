@@ -53,6 +53,7 @@ from ..contracts import (
     Slot,
     StepStatus,
     digest_of,
+    is_turn_chain_boundary,
     plan_to_dict,
 )
 from ..evidence import missing
@@ -642,8 +643,8 @@ class Session:
         污染现场（run_25b02e85158b，2026-11-21）：上一个话题（贵州茅台 600519）
         的槽位残留在会话状态里，被模型抄进兖矿能源的建议正文（旧闸门事后拦下，
         D-057 的软标注兜住了投递，但源头在槽位生命周期）。修复：建议合成只看
-        **本轮链活跃**的槽位——链边界 = 最近一条 TURN_ENDED（任意 outcome；
-        needs_input 不落 TURN_ENDED，clarify 链内的槽位因此保持活跃）。
+        **本轮链活跃**的槽位——链边界 = 最近一条非 needs_input 的 TURN_ENDED；
+        追问会落 TURN_ENDED，但它不结束对话链，clarify 链内的槽位因此保持活跃。
 
         路由/规划仍看全量槽位（上下文理解不受影响）；只有建议合成（建议正文
         的事实面）用活跃集。
@@ -651,7 +652,7 @@ class Session:
         events = self.writer.store.read(session_id=self.session_id)
         anchor = 0
         for event in events:
-            if event.type is EventType.TURN_ENDED:
+            if is_turn_chain_boundary(event):
                 anchor = event.seq
         active: dict[str, Slot] = {}
         for event in events:

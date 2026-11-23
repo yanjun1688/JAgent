@@ -23,6 +23,7 @@ from ..contracts import (
     Slot,
     StepStatus,
     VerificationKind,
+    is_clarify_budget_cycle_end,
     plan_from_dict,
     result_from_dict,
 )
@@ -317,7 +318,7 @@ def _turn_ended(world: World, event: Event) -> None:
     s.last_outcome = event.payload["outcome"]
     # 一个 turn 真正交付了（建议给了 / run 交出去了），本轮的阶梯预算就结束。
     # 否则同一个会话问满 3 次之后，后续任何话题都没法再澄清。
-    if s.last_outcome in ("answered", "handed_off"):
+    if is_clarify_budget_cycle_end(event):
         s.clarify_round = 0
 
 
