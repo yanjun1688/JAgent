@@ -16,6 +16,7 @@
 
 from __future__ import annotations
 
+import shutil
 from pathlib import Path
 
 import pytest
@@ -127,6 +128,7 @@ def test_node_literal_rm_sync_is_denied_before_spawn(tmp_path: Path) -> None:
     assert result.exit_code is None, "pre-spawn 拒绝必须发生在进程启动之前"
 
 
+@pytest.mark.skipif(shutil.which("node") is None, reason="L5 node 预载补丁测试需要 node 运行时；CI 的 uv 镜像不带 node")
 def test_node_dynamic_unlink_callback_is_blocked_by_preload(tmp_path: Path, hermetic_env) -> None:
     """L5：回调版 fs.unlink 不在字面形态里——预载补丁必须覆盖回调版原语。"""
     ws = tmp_path / "ws"
