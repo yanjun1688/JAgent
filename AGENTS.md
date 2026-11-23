@@ -1,10 +1,10 @@
 # AGENTS.md — JAgent v8 工作约定
 
 > **语义权威**: `docs/jagent-v8-constitution.md`（I1/I3/I6 等硬约束）
-> **规格**: `docs/jagent-v8-architecture.md`（v8.4）+ `docs/jagent-v8-advice-grounding.md`（v3）
+> **规格**: `docs/jagent-v8-architecture.md`（v8.6）+ `docs/jagent-v8-advice-grounding.md`（v3，部分过时，见文首横幅）
 > **决策台账**: `docs/jagent-v8-deviations.md`（D-001…，一切规格与实现的偏离记这里，不记在对话里）
 > **状态页**: `docs/STATUS.md`（能跑什么 / 测试多少 / 还缺什么 / 下一步）
-> **任务书**: `docs/waves/v8-wave2-tasks.md`（P1/P2 收口任务与 DoD）
+> **任务书**: `docs/waves/v8-wave2-tasks.md`（P0 历史工作指令；所述 gate/judge 等已由 D-053/D-061/D-062 退役，现状以 STATUS + 台账为准）
 > **历史**: v5/v6 的一切已随旧分支清理（2026-11-14）；git tag `p0 / p0-e / p0-slices / p1` 是 V8 里程碑
 
 ---
@@ -57,7 +57,7 @@ data/                  运行时数据（gitignored）
 
 | 要加的东西 | 放哪 | 先例 |
 |---|---|---|
-| 新事件类型 | `contracts.py` 枚举 + REQUIRED_FIELDS + fold 处理器 + invariants 词表 + SPEC_VOCAB + 架构事件表——**六处同步**（D-031 教训） | run.cancelled（D-028） |
+| 新事件类型 | `contracts.py`（枚举 + REQUIRED_FIELDS）+ fold 处理器 + writer 守卫词表 + `check_invariants.py`/`SPEC_VOCAB` 词表 + 架构事件表——**五处同步**（D-031 教训） | run.cancelled（D-028） |
 | 横切纯投影（对账/指标类，零写事件） | `jagent/` 顶层新模块 | evidence.py / metrics.py / audit.py |
 | 评估任务集（数据） | `jagent/config/eval/`（进 config hash，任务集版本自动进 run 指纹） | budget.toml（D-035） |
 | 需要写事件的新组件 | `harness/`（agent/ 只产出判定与文本——conformance G-02 守卫） | observability.py |
@@ -72,7 +72,7 @@ data/                  运行时数据（gitignored）
 ```powershell
 uv run pytest tests -q          # 全量离线；e2e_live 带 llm marker 默认 deselected
 uv run ruff check jagent tests scripts
-uv run python scripts/check_invariants.py   # 6/6；事件词表变了这里会拦
+uv run python scripts/check_invariants.py   # 9/9；事件词表变了这里会拦
 uv run pytest -m llm tests/e2e_live -s      # 真实模型在线（花钱/受网络影响，opt-in；-s 必加）
 ```
 
@@ -82,14 +82,14 @@ uv run pytest -m llm tests/e2e_live -s      # 真实模型在线（花钱/受网
 - **commit**：`type(scope): why` + 测试证据；pre-commit 自动跑 ruff + 全量测试，**禁 `--no-verify`**；
 - **AI 并行开发协议**（2026-11-15 事故后立规，全文见 CONTRIBUTING.md）：多个 AI 会话**禁止共享工作区**——一个会话 = 一个 `git worktree`（独立工作树与 index，切分支/stash 互不可见）+ 一份 `JAGENT_DATA_DIR` + 端口偏移；只动自己的分支，commit 前先 `git branch --show-current` 确认归属；
 - **环境治理**：CI 跑**全量离线套件**（门禁面 = 发布面，新测试目录自动进 CI）；平台语义测试必须带 `skipif` + 理由；对本地私有路径（docs/scripts 等）的新引用必须在 conformance allowlist 登记；环境差异问题先 `scripts/ci_check.sh`（docker 预演 CI）再下结论；分支卫生随手跑 `scripts/repo_hygiene.py`；
-- **改事件词表要四处同步**：contracts（枚举 + REQUIRED_FIELDS）、fold、writer 守卫词表、`check_invariants.py` + `tests/v8_arch/test_conformance.py` 的 SPEC_VOCAB、架构文档事件表——少一处门禁/审计就漏；
+- **改事件词表要五处同步**：contracts（枚举 + REQUIRED_FIELDS）、fold、writer 守卫词表、`check_invariants.py` + `tests/v8_arch/test_conformance.py` 的 SPEC_VOCAB、架构文档事件表——少一处门禁/审计就漏；
 - **规格改动**：同步 constitution / 架构 / grounding + 在 `deviations.md` 台账记一条（编号递增，写决定与理由）；
 - **痕迹优先**：LLM 上下文是缓存，测试/feature/台账/commit/STATUS 才是事实源；新会话先读 STATUS + 台账 + 任务书，不用"我记得"代替仓库证据；
 - **完整开发史**只在本地 `local/full-history` 分支（397+ commit；公开树是压缩快照）——不推送、不重写，考古/回滚用它。
 
 ## 6. 已知教训（遇同类问题先翻这里）
 
-- **离线绿 ≠ 在线对**：替身路径分叉的 bug 只在真实模型下暴露（e2e 壳缺 judge、TurnOutcome 丢 verdict）——给新分支补"离线可复现的红测试"钉住分叉点，不靠真钱冒烟兜底；
+- **离线绿 ≠ 在线对**：替身路径分叉的 bug 只在真实模型下暴露（历史现场：e2e 壳缺 judge、TurnOutcome 丢 verdict；judge 已随 D-053 删除）——给新分支补"离线可复现的红测试"钉住分叉点，不靠真钱冒烟兜底；
 - **deselect 的测试会静默腐坏**：e2e_live 的夹具要跟生产不变量同步演进；skipif 也要审计（理由写在 reason 里，CI 侧跳过的数量是已知缺口不是无声丢失）；
 - **门禁面 = 发布面**（2026-11-15 CI 事故）：CI 只跑子集、ruff 查不存在的目录、"本地绿"掩盖"公开树红"——把教训编码成 conformance 机械规则（引用登记/路径有效性/全量套件），不靠自觉；
 - **平台语义是测试的归属**：shell 沙箱按 Windows cmd 语义写却跑到 ubuntu 上——统一底座（D-037）或 skipif 标注，二选一，不许裸奔；

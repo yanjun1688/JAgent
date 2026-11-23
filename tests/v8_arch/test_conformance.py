@@ -51,7 +51,7 @@ COMPONENTS: dict[str, str] = {
     "16 Session": "app/session.py",
 }
 
-#: §3.2「最小事件集」的规格子集断言（现 23 名成员，单向超集检查 implementation >= SPEC_VOCAB）。
+#: §3.2「最小事件集」的规格子集断言（现 22 名成员，单向超集检查 implementation >= SPEC_VOCAB）。
 SPEC_VOCAB: frozenset[str] = frozenset(
     {
         "intent.routed",
@@ -108,7 +108,7 @@ def _emit_sites(et: EventType) -> list[str]:
 # --------------------------------------------------------------------------- #
 
 
-def test_seventeen_components_each_have_a_home() -> None:
+def test_components_each_have_a_home() -> None:
     missing = [f"{name} -> jagent/{rel}" for name, rel in COMPONENTS.items() if not (JAGENT / rel).is_file()]
     assert not missing, f"规格里的组件没有实现文件：{missing}"
     assert len(COMPONENTS) == 16, "15 个框 + Session = 16，不多不少"
