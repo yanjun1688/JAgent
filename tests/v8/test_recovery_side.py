@@ -348,14 +348,23 @@ def test_human_approve_resumes_run(writer):
     assert writer.world.runs[run.run_id].status == "running"
 
 
-@pytest.mark.parametrize("decision", ["approve", "amend", "reject"])
-def test_human_accepts_the_three_decisions(writer, decision):
+@pytest.mark.parametrize("decision,expected", [("approve", True), ("amend", False), ("reject", True)])
+def test_human_accepts_the_three_decisions(writer, decision, expected):
+    """amend 不推进 run：resolve 返回 False，并留下 applied:false 事实。"""
+
     plan = _plan(Step(id="deploy", tool="ci.deploy", args={}, gated=True))
     run = _freeze(writer, plan)
     center = HumanCenter(writer)
     token = center.request(run.run_id, "deploy", "ph-1")
 
-    assert center.resolve(run.run_id, token, decision) is True
+    assert center.resolve(run.run_id, token, decision) is expected
+    if decision == "amend":
+        events = writer.store.read(run_id=run.run_id)
+        assert events[-1].type == EventType.APPROVAL_RESOLVED
+        assert events[-1].payload["applied"] is False
+        assert events[-1].payload["decision"] == "amend"
+        assert center.pending(run.run_id)["token"] == token
+        assert writer.world.runs[run.run_id].status == "waiting_human"
 
 
 def test_human_second_resolve_of_same_token_is_idempotent_and_false(writer):

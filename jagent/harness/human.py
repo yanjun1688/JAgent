@@ -3,6 +3,8 @@
 门（gate）不是阻塞调用，而是三段事件：
 `APPROVAL_REQUESTED + RUN_SUSPENDED` → 等外部决策 → `APPROVAL_RECEIVED + APPROVAL_RESOLVED + RUN_RESUMED`。
 挂起是事实，恢复也是事实；两次写在同一个数据源里，重启后仍能重建「谁在等谁」。
+`amend` 是例外：它不是同意，不推进 run，只写一条
+`APPROVAL_RESOLVED{applied:false, reason:"amend"}` 事实并返回 False，token 原样保留。
 
 三条纪律：
 - token 一次性：解析成功后 `approval` 即被清空，重复解析走 duplicate 分支（返回 False，但不抛）；
@@ -118,6 +120,20 @@ class HumanCenter:
                         "duplicate": False,
                         "decision": decision,
                         "reason": "expired",
+                    },
+                    run_id=run_id,
+                )
+                return False
+
+            if decision == "amend":
+                self._writer.emit(
+                    EventType.APPROVAL_RESOLVED,
+                    {
+                        "token": token,
+                        "applied": False,
+                        "duplicate": False,
+                        "decision": decision,
+                        "reason": "amend",
                     },
                     run_id=run_id,
                 )

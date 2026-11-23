@@ -11,8 +11,12 @@ from pathlib import Path
 from types import SimpleNamespace
 
 
+from starlette.testclient import TestClient
+
+from jagent.api import create_app
+from jagent.app.outcome import TurnOutcome
 from jagent.app.runner import RunOutcome
-from jagent.contracts import Step, digest_of
+from jagent.contracts import EventType, Plan, Step, digest_of
 from jagent.harness.human import HumanCenter
 from jagent.harness.reconcile import reconcile_in_doubt
 from jagent.wiring import build_app
@@ -25,14 +29,19 @@ from .conftest import start_run
 # --------------------------------------------------------------------------- #
 
 
-def test_amend_decision_is_not_executed_as_approve(tmp_path: Path, monkeypatch) -> None:
+def _waiting_app(tmp_path: Path) -> tuple[object, object]:
     root = tmp_path / "app"
     root.mkdir(parents=True, exist_ok=True)
     app = build_app(root)
-    try:
-        start_run(app.writer, "r_amend")
-        HumanCenter(app.writer).request("r_amend", "s1", "payload-hash")
+    plan = Plan(steps=(Step(id="s1", tool="fs.read", args={"path": "x"}),))
+    start_run(app.writer, "r_amend", plan=plan)
+    HumanCenter(app.writer).request("r_amend", "s1", "payload-hash")
+    return app, app.world.runs["r_amend"].approval["token"]
 
+
+def test_amend_decision_is_not_executed_as_approve(tmp_path: Path, monkeypatch) -> None:
+    app, token = _waiting_app(tmp_path)
+    try:
         resumed: list[object] = []
 
         def fake_resume(*args, **kwargs):
@@ -41,9 +50,128 @@ def test_amend_decision_is_not_executed_as_approve(tmp_path: Path, monkeypatch) 
 
         monkeypatch.setattr(app.session.runner, "resume", fake_resume)
 
-        app.session.resume_run("r_amend", "amend")
+        outcome = app.session.resume_run("r_amend", "amend")
 
         assert resumed == [], "人选了「修改」，Session 却像「同意」一样直接恢复执行（用原参数）"
+        assert outcome.status == "waiting_human"
+        run = app.world.runs["r_amend"]
+        assert run.status == "waiting_human", "amend 把 run 偷偷置成 running，之后再也无人收尾"
+        assert run.approval and run.approval["token"] == token, "amend 不应消耗审批 token"
+
+        events = app.store.read(run_id="r_amend")
+        assert not [e for e in events if e.type is EventType.RUN_RESUMED], "amend 写了假的 run.resumed"
+        assert not [
+            e
+            for e in events
+            if e.type is EventType.APPROVAL_RESOLVED and e.payload.get("applied") is True
+        ], "amend 写了假的 applied:true 批准事实"
+        recorded = [
+            e
+            for e in events
+            if e.type is EventType.APPROVAL_RESOLVED and e.payload.get("decision") == "amend"
+        ]
+        assert recorded and recorded[-1].payload["applied"] is False, "amend 没有留下未生效事实"
+    finally:
+        app.close()
+
+
+def test_amend_then_approve_reaches_terminal(tmp_path: Path, monkeypatch) -> None:
+    app, _token = _waiting_app(tmp_path)
+    try:
+        app.session.resume_run("r_amend", "amend")
+        resumed: list[object] = []
+
+        def fake_resume(*args, **kwargs):
+            resumed.append((args, kwargs))
+            return RunOutcome(run_id="r_amend", status="completed")
+
+        def fake_finalize(*args, **kwargs):
+            return TurnOutcome(status="answered", run_id="r_amend", text="done")
+
+        monkeypatch.setattr(app.session.runner, "resume", fake_resume)
+        monkeypatch.setattr(app.session, "_finalize_terminal", fake_finalize)
+
+        outcome = app.session.resume_run("r_amend", "approve")
+
+        assert outcome.status == "answered"
+        assert len(resumed) == 1
+        assert resumed[0][1]["approved_steps"] == frozenset({"s1"})
+    finally:
+        app.close()
+
+
+def test_amend_then_reject_fails_the_run(tmp_path: Path) -> None:
+    app, _token = _waiting_app(tmp_path)
+    try:
+        app.session.resume_run("r_amend", "amend")
+        outcome = app.session.resume_run("r_amend", "reject")
+
+        assert outcome.status == "answered"
+        run = app.world.runs["r_amend"]
+        assert run.status == "failed"
+        assert run.steps["s1"].status == "skipped"
+        assert [
+            e for e in app.store.read(run_id="r_amend") if e.type is EventType.RUN_FAILED
+        ][-1].payload["reason"] == "rejected_by_human"
+    finally:
+        app.close()
+
+
+def test_amend_then_cancel_writes_the_waiting_branch_fact(tmp_path: Path) -> None:
+    app, _token = _waiting_app(tmp_path)
+    try:
+        app.session.resume_run("r_amend", "amend")
+        app.session.cancel_run("r_amend")
+
+        assert app.world.runs["r_amend"].status == "cancelled"
+        assert [
+            e for e in app.store.read(run_id="r_amend") if e.type is EventType.RUN_CANCELLED
+        ], "等待态取消必须落 run.cancelled，而不是无人消费的协作标记"
+    finally:
+        app.close()
+
+
+def test_amend_then_ttl_expiry_cancels_the_run(tmp_path: Path) -> None:
+    app, _token = _waiting_app(tmp_path)
+    try:
+        app.session.resume_run("r_amend", "amend")
+        app.world.runs["r_amend"].approval["expires_at"] = 1.0
+        app.session._reap_expired_approvals()
+
+        assert app.world.runs["r_amend"].status == "cancelled"
+        assert [
+            e for e in app.store.read(run_id="r_amend") if e.type is EventType.RUN_CANCELLED
+        ][-1].payload["reason"] == "ttl_expired"
+    finally:
+        app.close()
+
+
+def test_api_still_offers_the_gate_after_amend(tmp_path: Path) -> None:
+    app, _token = _waiting_app(tmp_path)
+    try:
+        app.session.resume_run("r_amend", "amend")
+        api = create_app(root=app.root, app=app)
+        with TestClient(api) as client:
+            run_response = client.get("/runs/r_amend")
+            assert run_response.status_code == 200
+            assert run_response.json()["needs_human"] is True
+
+            amend_response = client.post("/runs/r_amend/decision", json={"decision": "amend"})
+            assert amend_response.status_code == 400
+    finally:
+        app.close()
+
+
+def test_two_consecutive_amends_keep_approval_and_waiting_state(tmp_path: Path) -> None:
+    app, token = _waiting_app(tmp_path)
+    try:
+        app.session.resume_run("r_amend", "amend")
+        app.session.resume_run("r_amend", "amend")
+
+        run = app.world.runs["r_amend"]
+        assert run.status == "waiting_human"
+        assert run.approval["token"] == token
+        assert not [e for e in app.store.read(run_id="r_amend") if e.type is EventType.RUN_RESUMED]
     finally:
         app.close()
 
