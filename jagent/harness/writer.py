@@ -135,7 +135,10 @@ class Writer:
             if run is None:
                 continue
             reason = str(draft.payload.get("reason") or "amended")
+            allowed = {str(step.get("id")) for step in draft.payload.get("plan", {}).get("steps", [])}
             for step_id in draft.payload.get("invalidated") or ():
+                if step_id not in allowed:
+                    continue
                 state = run.steps.get(step_id)
                 if state is None:
                     continue

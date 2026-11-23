@@ -380,6 +380,17 @@ def _advice_delivered(world: World, event: Event) -> None:
         _session(world, event).history.append({"role": "assistant", "text": body})
 
 
+def _plan_step(world: World, event: Event, run: RunState, step_id: str) -> StepState | None:
+    """当前计划里才允许有 StepState；删步后的迟到事件只留 diagnostic。"""
+
+    if run.plan is not None and step_id not in run.plan.by_id():
+        world.diagnostics.append(
+            f"step event {event.type.value} for {step_id!r} not in current plan on run {run.run_id}: ignored"
+        )
+        return None
+    return run.steps.setdefault(step_id, StepState(id=step_id))
+
+
 def _step_fingerprinted(world: World, event: Event) -> None:
     """缺口 3：记录步骤通过时的整树指纹（StepState.end_fp），供恢复对账精确判。"""
     run = _run(world, event)
@@ -388,7 +399,9 @@ def _step_fingerprinted(world: World, event: Event) -> None:
     step_id = str(event.payload.get("step_id") or "")
     if not step_id:
         return
-    state = run.steps.setdefault(step_id, StepState(id=step_id))
+    state = _plan_step(world, event, run, step_id)
+    if state is None:
+        return
     state.end_fp = str(event.payload.get("fp_hash") or "")
 
 
@@ -413,6 +426,9 @@ def _plan_amended(world: World, event: Event) -> None:
     run.plan = plan
     run.plan_hash = event.payload["plan_hash"]
     run.version = int(event.payload["version"])
+    # D-019：完整新计划是删步事实的唯一来源；投影只保留仍在新计划里的 StepState，
+    # 事件流水账不动——审计/时间线仍能看到被删步的历史。
+    run.steps = {step_id: state for step_id, state in run.steps.items() if step_id in plan.by_id()}
     for step in plan.steps:
         run.steps.setdefault(step.id, StepState(id=step.id))
     for step_id in event.payload.get("invalidated") or []:
@@ -450,7 +466,9 @@ def _step_state_changed(world: World, event: Event) -> None:
             f" on {event.payload.get('step_id')}"
         )
         return
-    step = run.steps.setdefault(event.payload["step_id"], StepState(id=event.payload["step_id"]))
+    step = _plan_step(world, event, run, event.payload["step_id"])
+    if step is None:
+        return
     step.status = event.payload["to"]
 
 
@@ -458,7 +476,9 @@ def _step_started(world: World, event: Event) -> None:
     run = _run(world, event)
     if run is None:
         return
-    step = run.steps.setdefault(event.payload["step_id"], StepState(id=event.payload["step_id"]))
+    step = _plan_step(world, event, run, event.payload["step_id"])
+    if step is None:
+        return
     step.attempts = int(event.payload["attempt"])
     step.idempotency_key = event.payload["idempotency_key"]
     step.started_seq = event.seq
@@ -469,7 +489,9 @@ def _step_finished(world: World, event: Event) -> None:
     run = _run(world, event)
     if run is None:
         return
-    step = run.steps.setdefault(event.payload["step_id"], StepState(id=event.payload["step_id"]))
+    step = _plan_step(world, event, run, event.payload["step_id"])
+    if step is None:
+        return
     step.result_status = event.payload["status"]
     step.artifact_refs = list(event.payload.get("artifact_refs") or [])
     step.error_code = event.payload.get("error_code")
@@ -507,7 +529,9 @@ def _step_verified(world: World, event: Event) -> None:
     run = _run(world, event)
     if run is None:
         return
-    step = run.steps.setdefault(event.payload["step_id"], StepState(id=event.payload["step_id"]))
+    step = _plan_step(world, event, run, event.payload["step_id"])
+    if step is None:
+        return
     step.checks = list(event.payload.get("checks") or [])
     step.verified_result = str(event.payload.get("result") or "")
     step.verified_reason = str(event.payload.get("reason") or "")
@@ -521,7 +545,9 @@ def _failure_classified(world: World, event: Event) -> None:
     run = _run(world, event)
     if run is None:
         return
-    step = run.steps.setdefault(event.payload["step_id"], StepState(id=event.payload["step_id"]))
+    step = _plan_step(world, event, run, event.payload["step_id"])
+    if step is None:
+        return
     step.failure_class = event.payload["class"]
     step.error_code = event.payload.get("error_code")
 
@@ -543,8 +569,9 @@ def _approval_requested(world: World, event: Event) -> None:
     # 人批准的是「这一次的 payload」。摘要落在 step 上，执行前才有东西可比（§4.7）。
     step_id = event.payload.get("step_id")
     if step_id:
-        step = run.steps.setdefault(step_id, StepState(id=step_id))
-        step.approved_hash = str(event.payload.get("payload_hash") or "") or None
+        step = _plan_step(world, event, run, step_id)
+        if step is not None:
+            step.approved_hash = str(event.payload.get("payload_hash") or "") or None
 
 
 def _approval_received(world: World, event: Event) -> None:
@@ -558,8 +585,9 @@ def _approval_received(world: World, event: Event) -> None:
         # 也不能对这个步骤重新发 token（§4.12 剪枝 / run.failed）。
         step_id = str((run.approval or {}).get("step_id") or "")
         if step_id:
-            state = run.steps.setdefault(step_id, StepState(id=step_id))
-            state.rejected_by_human = True
+            state = _plan_step(world, event, run, step_id)
+            if state is not None:
+                state.rejected_by_human = True
         return
     run.status = RunStatus.RUNNING
 
@@ -586,7 +614,9 @@ def _step_invalidated(world: World, event: Event) -> None:
     run = _run(world, event)
     if run is None:
         return
-    step = run.steps.setdefault(event.payload["step_id"], StepState(id=event.payload["step_id"]))
+    step = _plan_step(world, event, run, event.payload["step_id"])
+    if step is None:
+        return
     step.status = StepStatus.STALE
     step.invalidated_by = event.payload["reason"]
 
