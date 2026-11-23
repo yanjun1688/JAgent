@@ -41,18 +41,8 @@ def test_run_to_emits_a_run_state_event(harness) -> None:
 # --------------------------------------------------------------------------- #
 
 
-def test_two_writers_cannot_both_commit_a_terminal_event(harness, monkeypatch) -> None:
+def test_two_writers_cannot_both_commit_a_terminal_event(harness) -> None:
     start_run(harness.writer, "r1")
-    barrier = threading.Barrier(2, timeout=5)
-    original_append = harness.store.append
-
-    def append_with_rendezvous(drafts):
-        events = original_append(drafts)
-        barrier.wait()
-        return events
-
-    monkeypatch.setattr(harness.store, "append", append_with_rendezvous)
-
     results: list[str] = []
 
     def emit_completed() -> None:
@@ -71,6 +61,8 @@ def test_two_writers_cannot_both_commit_a_terminal_event(harness, monkeypatch) -
     assert results == ["ok", "ok"], f"两个写者没有都走到 append: {results}"
     completed = harness.of_type(EventType.RUN_COMPLETED, run_id="r1")
     assert len(completed) == 1, f"同一终态 run 落了 {len(completed)} 条 RUN_COMPLETED（终态不是吸收态）"
+    rejected = harness.of_type(EventType.RUN_TRANSITION_REJECTED, run_id="r1")
+    assert len(rejected) == 1, f"后到的终态应该落一条拒绝事实，实际 {len(rejected)} 条"
 
 
 # --------------------------------------------------------------------------- #

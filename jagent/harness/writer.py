@@ -15,13 +15,13 @@ from __future__ import annotations
 from typing import Any, Sequence
 
 from ..contracts import Event, EventDraft, EventType, StepStatus
-from .fold import World, apply_event
+from .fold import World, apply_event, fold
 from .statemachine import RUN_TERMINAL, IllegalTransitionError, ensure_run, ensure_step
-from .store import EventStore
+from .store import EventStore, SeqConflictError
 
 #: 会改变 `run.status` 的事件 → 它想让 run 去的状态（RT-04c）。
-#: 这张表只用来维护「同一批里前一条落完之后 run 在哪」；终态守卫本身不看它，
-#: 而是拒绝**任何**带终态 run_id 的事件（I1：终态不可改写，见 emit_many）。
+#: 这张表用于同一批内的状态推进，并识别哪些草稿是终态写入（需要账本权威判定）；
+#: 终态吸收本身拒绝**任何**带终态 run_id 的事件（I1：终态不可改写，见 emit_many）。
 _RUN_STATE_TARGETS: dict[EventType, str] = {
     EventType.RUN_STARTED: "planning",
     EventType.PLAN_FROZEN: "running",
@@ -36,14 +36,13 @@ _RUN_STATE_TARGETS: dict[EventType, str] = {
 
 
 class Writer:
+    #: 终态写入的并发重试上限。冲突意味着账本在守卫之后变了，以账本重算即可收敛。
+    _CAS_RETRIES = 3
+
     def __init__(self, store: EventStore, world: World, session_id: str) -> None:
         self.store = store
         self.world = world
         self.session_id = session_id
-        #: 已发出但尚未落盘的终态意图（run_id）。投影在 append 之后才更新，
-        #: 并发写者会在同一个窗口里都看到旧状态；这里在 world.lock 下登记意图，
-        #: 让第二个写者的终态草稿改写成拒绝事件，而不是第二条终态事实。
-        self._terminal_pending: set[str] = set()
 
     # ---------------------------------------------------------------- basics --
     def emit(
@@ -58,36 +57,51 @@ class Writer:
         # 的事件都拒绝——不只是会改 run.status 的 8 种 run 状态事件：`step.finished`
         # 能清空 artifact_refs / 追加 evidence_seqs，`plan.amended` 能把 passed 改回
         # pending，`artifact.written` 能往终态 run 里塞产物（BUG2-01）。
-        # 拒绝本身是事实：写一条 run.transition_rejected，丢弃原事件，不静默吞掉。
-        # 用 projected 而不是 world 直接判断，保证同一批里 [run.completed, step.finished]
-        # 的第二条也按“前一条落完之后”的状态来判断。
-        appended = self._apply_terminal_guard(drafts)
-        appended = self._expand_amended(appended)
-        reserved = [
-            draft.run_id
-            for draft in appended
-            if draft.run_id is not None and _RUN_STATE_TARGETS.get(draft.type) in RUN_TERMINAL
-        ]
-        try:
-            events = self.store.append(appended)
-        finally:
-            with self.world.lock:
-                for run_id in reserved:
-                    self._terminal_pending.discard(run_id)
+        # 投影只是缓存，不能充当准入权威（D-064）。终态写入先固定账本尾部 seq，
+        # 再从账本重算 run 状态做守卫：先固定 seq 保证"读到的终态"与"要写的位置"
+        # 之间没有别人插队；若仍有插队，append 的 expected_seq 检查会冲突并重试。
+        original = list(drafts)
+        needs_authority = self._has_terminal(original)
+        events: list[Event] = []
+        for attempt in range(self._CAS_RETRIES):
+            expected_seq = self.store.max_seq() if needs_authority else None
+            authoritative = self._authoritative_projection() if needs_authority else None
+            accepted = self._apply_terminal_guard(original, projected=authoritative)
+            accepted = self._expand_amended(accepted)
+            try:
+                events = self.store.append(accepted, expected_seq=expected_seq)
+                break
+            except SeqConflictError:
+                if attempt == self._CAS_RETRIES - 1:
+                    raise
         # D-045：写投影与 HTTP 线程池的读互斥；一次 emit 是一批原子投影。
         with self.world.lock:
             for event in events:
                 apply_event(self.world, event)
         return events
 
-    def _apply_terminal_guard(self, drafts: Sequence[EventDraft]) -> list[EventDraft]:
+    def _authoritative_projection(self) -> dict[str, str]:
+        """从账本重算 run 状态；终态写入的准入依据，不能用旧投影猜。"""
+        return {run_id: str(run.status) for run_id, run in fold(self.store.read()).runs.items()}
+
+    @staticmethod
+    def _has_terminal(drafts: list[EventDraft]) -> bool:
+        return any(draft.run_id is not None and _RUN_STATE_TARGETS.get(draft.type) in RUN_TERMINAL for draft in drafts)
+
+    def _apply_terminal_guard(
+        self, drafts: Sequence[EventDraft], *, projected: dict[str, str] | None = None
+    ) -> list[EventDraft]:
         """终态吸收 + 非终态合法性校验：两种拒绝都写成 `run.transition_rejected`。"""
         with self.world.lock:
-            projected: dict[str, str] = {run_id: run.status for run_id, run in self.world.runs.items()}
+            current_projection = (
+                projected
+                if projected is not None
+                else {run_id: str(run.status) for run_id, run in self.world.runs.items()}
+            )
             accepted: list[EventDraft] = []
             for draft in drafts:
                 target = _RUN_STATE_TARGETS.get(draft.type)
-                current = projected.get(draft.run_id) if draft.run_id is not None else None
+                current = current_projection.get(draft.run_id) if draft.run_id is not None else None
                 if draft.type is not EventType.RUN_TRANSITION_REJECTED and current is not None:
                     if current in RUN_TERMINAL:
                         # 吸收态：终态 run 上的任何事件（含无 target 的 step 级事件）都拒绝。
@@ -101,17 +115,9 @@ class Writer:
                         except IllegalTransitionError:
                             accepted.append(self._rejected_draft(draft, current, target, absorbing=False))
                             continue
-                if target in RUN_TERMINAL and draft.run_id is not None:
-                    # 并发窗口：投影还没更新，第一位写者的终态意图已在锁内登记；
-                    # 后来的终态草稿改写为拒绝事实，保证 store 里只有一条终态。
-                    if draft.run_id in self._terminal_pending:
-                        rejected_to = target or current or "running"
-                        accepted.append(self._rejected_draft(draft, current or "running", rejected_to, absorbing=True))
-                        continue
-                    self._terminal_pending.add(draft.run_id)
                 accepted.append(draft)
                 if target is not None and draft.run_id is not None:
-                    projected[draft.run_id] = target
+                    current_projection[draft.run_id] = target
             return accepted
 
     def _expand_amended(self, drafts: list[EventDraft]) -> list[EventDraft]:
