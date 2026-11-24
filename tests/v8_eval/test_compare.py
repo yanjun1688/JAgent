@@ -10,6 +10,7 @@ FP_BASE = {
     "git_commit": "aaa111",
     "config_hash": "cfg-1",
     "eval_tasks_hash": "tasks-1",
+    "schema_version": 3,
     "config_files": {"config/prompts/router.md": "h1", "config/eval/tasks.toml": "t1"},
 }
 
@@ -88,6 +89,13 @@ def test_compare_refuses_different_corpus():
     a = report(FP_BASE, {"t1": task_entry("passed", M_OK)})
     b = report(FP_BASE | {"eval_tasks_hash": "tasks-2"}, {"t1": task_entry("passed", M_OK)})
     with pytest.raises(EvalError):
+        compare_reports(a, b)
+
+
+def test_compare_refuses_different_event_schema():
+    a = report(FP_BASE, {"t1": task_entry("passed", M_OK)})
+    b = report(FP_BASE | {"schema_version": 2}, {"t1": task_entry("passed", M_OK)})
+    with pytest.raises(EvalError, match="schema_version"):
         compare_reports(a, b)
 
 

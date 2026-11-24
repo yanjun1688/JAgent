@@ -780,11 +780,16 @@ def _config_diff(fp_a: dict[str, Any], fp_b: dict[str, Any]) -> list[str]:
 def compare_reports(baseline: dict[str, Any], candidate: dict[str, Any]) -> dict[str, Any]:
     """对照两份报告：verdict 变化 + 四维 delta + 指纹差异。
 
-    fail-closed：``eval_tasks_hash`` 不一致即拒绝——不同语料上的分数不可比。
-    对照只陈列差异，不产生"通过 / 合入"结论（I7）。
+    fail-closed：``eval_tasks_hash`` / ``schema_version`` 不一致即拒绝——
+    不同语料或不同事件形状上的分数不可比。对照只陈列差异，不产生"通过 / 合入"结论（I7）。
     """
     fp_a = dict(baseline.get("fingerprint") or {})
     fp_b = dict(candidate.get("fingerprint") or {})
+    if fp_a.get("schema_version") != fp_b.get("schema_version"):
+        raise EvalError(
+            "schema_version 不一致：两份报告来自不同事件形状，拒绝对比"
+            f"（{fp_a.get('schema_version')!r} vs {fp_b.get('schema_version')!r}）"
+        )
     if fp_a.get("eval_tasks_hash") != fp_b.get("eval_tasks_hash"):
         raise EvalError(
             "eval_tasks_hash 不一致：两份报告来自不同任务集，拒绝对比"
