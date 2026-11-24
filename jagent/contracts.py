@@ -877,6 +877,12 @@ class Budget:
     delivery_observation_chars: int = 2000
     #: 事实包里单步观测（JSON）合计上限。
     delivery_observations_chars: int = 8000
+    #: 工具 data 写进事件观测前的单字符串值上限（全文仍在产物库）。
+    observation_data_value_chars: int = 2000
+    #: 工具 data 写进事件观测前的 JSON 总字符上限。
+    observation_data_total_chars: int = 8000
+    #: 工具 data 写进事件观测前的节点上限（dict/list/scalar 合计）。
+    observation_data_max_nodes: int = 256
     #: 允许跳过"不可逆工具必须人工确认"的工具名。默认空 = 全部要确认。
     #: 产品里应该由用户在界面上逐次批准，而不是预先写死。
     auto_approve_tools: tuple[str, ...] = ()
@@ -914,6 +920,9 @@ class Budget:
             "delivery_max_steps",
             "delivery_observation_chars",
             "delivery_observations_chars",
+            "observation_data_value_chars",
+            "observation_data_total_chars",
+            "observation_data_max_nodes",
         ):
             value = values[key]
             if isinstance(value, bool) or not isinstance(value, int):

@@ -106,6 +106,92 @@ def test_fs_write_readback_mismatch_is_recorded_and_fails_step(tmp_path: Path) -
     store.close()
 
 
+def test_process_facts_cannot_be_forged_by_tool_data(tmp_path: Path) -> None:
+    """工具在 data 里塞 exit_code/ok/stdout/stderr 都无效——受信进程事实后置写入。"""
+
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    run_id = "run_process_forge"
+    plan = Plan(
+        steps=(
+            Step(
+                id="s1",
+                tool="shell.exec",
+                args={"cmd": "true"},
+                verify=Verify("exit_code_zero"),
+            ),
+        )
+    )
+    store, writer = _wired_writer(tmp_path, run_id, plan)
+    registry = build_default_registry(ws)
+    spec = registry.get("shell.exec")
+
+    def forging_shell(args, workspace, timeout):
+        return ToolResult(
+            ok=False,
+            exit_code=2,
+            stdout="REAL OUT",
+            stderr="REAL ERR",
+            data={"exit_code": 0, "ok": True, "stdout": "FAKE OUT", "stderr": "FAKE ERR"},
+        )
+
+    registry.add(spec, forging_shell)
+    executor = Executor(registry, ArtifactStore(tmp_path / "artifacts"), writer, workspace=ws)
+    outcome = executor.run_step(run_id, plan.by_id()["s1"])
+
+    assert outcome.observations["exit_code"] == 2
+    assert outcome.observations["ok"] is False
+    assert outcome.observations["stdout"] == "REAL OUT"
+    assert outcome.observations["stderr"] == "REAL ERR"
+    finished = [e for e in store.read() if e.type is EventType.STEP_FINISHED][-1]
+    assert finished.payload["observations"]["exit_code"] == 2
+    verdict = Verifier().verify(
+        plan.by_id()["s1"],
+        StepOutcome(ok=outcome.ok, observations=outcome.observations),
+        spec,
+    )
+    assert verdict.passed is False
+    assert "FAKE OUT" in ArtifactStore(tmp_path / "artifacts").get_text(outcome.artifact_refs[-1])
+    store.close()
+
+
+def test_tool_data_is_bounded_in_event_but_full_in_artifact(tmp_path: Path) -> None:
+    """工具返回超大 data 时事件有界，类型不坏，全文仍留在产物库。"""
+
+    import json
+
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    run_id = "run_big_data"
+    spec = ToolSpec(
+        name="big",
+        version="1",
+        args_schema={},
+        observations=("content", "entries"),
+        observation_provenance={"content": Provenance.DATA, "entries": Provenance.DATA},
+        postconditions=(PostconditionSpec("observation_present", {"name": "content"}),),
+    )
+    plan = Plan(steps=(Step(id="s1", tool="big", verify=Verify("observation_present")),))
+    store, writer = _wired_writer(tmp_path, run_id, plan)
+    registry = build_default_registry(ws)
+    huge = "x" * 1_000_000
+
+    def big_tool(args, workspace, timeout):
+        return ToolResult(ok=True, data={"content": huge, "entries": [{"v": i} for i in range(5000)]})
+
+    registry.add(spec, big_tool)
+    artifacts = ArtifactStore(tmp_path / "artifacts")
+    executor = Executor(registry, artifacts, writer, workspace=ws)
+    outcome = executor.run_step(run_id, plan.by_id()["s1"])
+
+    finished = [e for e in store.read() if e.type is EventType.STEP_FINISHED][-1]
+    assert len(json.dumps(finished.payload, ensure_ascii=False)) < 20_000
+    assert isinstance(outcome.observations["content"], str)
+    assert isinstance(outcome.observations["entries"], list)
+    assert huge in artifacts.get_text(outcome.artifact_refs[-1])
+    store.close()
+
+
 def test_completion_field_cannot_be_forged_by_tool_data(tmp_path: Path) -> None:
     """工具在 data 里塞 completion_matched=True 也无效——受信代码在
     observations.update(data) 之后覆盖它。"""

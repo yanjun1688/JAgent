@@ -16,4 +16,8 @@ evidence_clip_chars = 600
 delivery_max_steps = 12
 delivery_observation_chars = 2000
 delivery_observations_chars = 8000
+# 工具 data 写进事件观测前的上限（B07）：防事件库被撑爆，全文仍落产物库。
+observation_data_value_chars = 2000
+observation_data_total_chars = 8000
+observation_data_max_nodes = 256
 auto_approve_tools = []

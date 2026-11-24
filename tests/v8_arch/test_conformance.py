@@ -23,6 +23,7 @@ from jagent.contracts import (
     POSTCONDITION_PARAMS,
     REQUIRED_FIELDS,
     EventType,
+    Provenance,
     Verify,
     is_trusted_observation,
     postcondition_observations,
@@ -206,6 +207,8 @@ def test_d062_builtin_tool_contracts_are_data_with_provenance() -> None:
         for name in sorted(postcondition_observations(spec)):
             if not is_trusted_observation(spec, name):
                 offenders.append(f"{spec.name}: postcondition reads untrusted observation {name!r}")
+            if name == "exit_code" and spec.observation_provenance.get(name) is not Provenance.PROCESS:
+                offenders.append(f"{spec.name}: process fact 'exit_code' must be declared PROCESS")
     assert not offenders, offenders
 
 

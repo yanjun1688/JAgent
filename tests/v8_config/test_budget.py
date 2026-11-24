@@ -51,6 +51,17 @@ def test_missing_budget_field_refuses_startup(config_copy: Path) -> None:
         load_config(config_copy)
 
 
+def test_missing_observation_data_budget_field_refuses_startup(config_copy: Path) -> None:
+    budget = config_copy / "budget.toml"
+    budget.write_text(
+        budget.read_text(encoding="utf-8").replace("observation_data_max_nodes = 256\n", ""),
+        encoding="utf-8",
+    )
+
+    with pytest.raises(ConfigError, match="observation_data_max_nodes"):
+        load_config(config_copy)
+
+
 def test_unknown_budget_field_refuses_startup(config_copy: Path) -> None:
     budget = config_copy / "budget.toml"
     budget.write_text(budget.read_text(encoding="utf-8") + "max_stepz = 1\n", encoding="utf-8")

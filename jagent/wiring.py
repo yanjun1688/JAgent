@@ -138,7 +138,7 @@ class App:
     def _build_stack(self, session_id: str) -> SessionStack:  # noqa: C901 - 预存复杂度热点（架构审计 §3 P1-1 God Object），待专项重构；门禁仍拦截新增热点
         shared = self.shared
         writer = Writer(shared.store, self.world, session_id)
-        executor = Executor(shared.registry, shared.artifacts, writer, workspace=shared.workspace)
+        executor = Executor(shared.registry, shared.artifacts, writer, workspace=shared.workspace, budget=shared.budget)
         human = HumanCenter(writer)
 
         # 可观测性视图按栈发：model.called 落对会话（D-031/D-034）。

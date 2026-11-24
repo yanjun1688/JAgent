@@ -27,6 +27,7 @@ from typing import Any, cast
 
 from .. import logsupport
 from ..contracts import (
+    Budget,
     EventType,
     ReadBackKind,
     Step,
@@ -85,20 +86,95 @@ def _json_text(data: dict[str, Any]) -> str:
         return repr(data)
 
 
-def _observations(result: ToolResult, data: dict[str, Any]) -> dict[str, Any]:
-    """断言能看到的全部事实：状态 + 退出码 + 截断后的输出 + 工具自己的 data。"""
-    observations: dict[str, Any] = {
-        "ok": bool(result.ok),
-        "exit_code": result.exit_code,
-        "stdout": (result.stdout or "")[:_OBS_LIMIT],
-        "stderr": (result.stderr or "")[:_OBS_LIMIT],
-    }
-    observations.update(data)
+_DROP = object()
+
+
+def _walk_bounded(
+    value: Any,
+    *,
+    value_chars: int,
+    max_nodes: int,
+    counter: list[int],
+    truncated: list[str],
+) -> Any:
+    counter[0] += 1
+    if counter[0] > max_nodes:
+        truncated.append("nodes")
+        return _DROP
+    if isinstance(value, str) and len(value) > value_chars:
+        truncated.append("string")
+        return value[:value_chars]
+    if isinstance(value, dict):
+        out: dict[str, Any] = {}
+        for key, item in value.items():
+            bound = _walk_bounded(
+                item, value_chars=value_chars, max_nodes=max_nodes, counter=counter, truncated=truncated
+            )
+            if bound is not _DROP:
+                out[str(key)] = bound
+        return out
+    if isinstance(value, list):
+        out_list: list[Any] = []
+        for item in value:
+            bound = _walk_bounded(
+                item, value_chars=value_chars, max_nodes=max_nodes, counter=counter, truncated=truncated
+            )
+            if bound is not _DROP:
+                out_list.append(bound)
+        return out_list
+    return value
+
+
+def _bounded_data(data: dict[str, Any], budget: Budget) -> tuple[dict[str, Any], list[str]]:
+    """有界收下工具 data：保 JSON 结构与类型，超出部分记名后丢弃。"""
+
+    value_chars = max(1, int(budget.observation_data_value_chars))
+    total_chars = max(1, int(budget.observation_data_total_chars))
+    max_nodes = max(1, int(budget.observation_data_max_nodes))
+
+    while True:
+        counter = [0]
+        truncated: list[str] = []
+        bounded: dict[str, Any] = {}
+        for key, item in data.items():
+            bound = _walk_bounded(
+                item, value_chars=value_chars, max_nodes=max_nodes, counter=counter, truncated=truncated
+            )
+            if bound is not _DROP:
+                bounded[str(key)] = bound
+        if len(_json_text(bounded)) <= total_chars:
+            return bounded, truncated
+        if value_chars == 1 and max_nodes == 1:
+            return {}, [*truncated, "total"]
+        value_chars = max(1, value_chars // 2)
+        max_nodes = max(1, max_nodes // 2)
+
+
+def _observations(result: ToolResult, data: dict[str, Any], *, budget: Budget, step_id: str) -> dict[str, Any]:
+    """断言能看到的全部事实：先收有界 data，再写受信进程事实（不可被工具覆盖）。"""
+
+    bounded, truncated = _bounded_data(data, budget)
+    collisions = sorted(name for name in bounded if name in _RESERVED_OBSERVATIONS)
+    if collisions or truncated:
+        logsupport.warn(
+            "tool data bounded",
+            step=step_id,
+            reserved_keys=collisions or "-",
+            truncated=sorted(set(truncated)) or "-",
+        )
+    observations = dict(bounded)
+    observations["ok"] = bool(result.ok)
+    observations["exit_code"] = result.exit_code
+    observations["stdout"] = (result.stdout or "")[:_OBS_LIMIT]
+    observations["stderr"] = (result.stderr or "")[:_OBS_LIMIT]
     return observations
 
 
 #: 读回观测名：由执行器按合同策略写入，不是工具自报（来源固定 read_back）。
 READ_BACK_OBSERVATION = "completion_matched"
+
+#: 受信进程事实：工具 data 不得覆盖；读回事实仍在最后单独写入。
+_RESERVED_OBSERVATIONS = frozenset({"ok", "exit_code", "stdout", "stderr", READ_BACK_OBSERVATION})
 
 
 def _read_back(spec: ToolSpec, args: dict[str, Any], workspace: Path) -> bool | None:
@@ -210,11 +286,13 @@ class Executor:
         writer: Writer,
         *,
         workspace: Path,
+        budget: Budget | None = None,
     ) -> None:
         self.registry = registry
         self.artifacts = artifacts
         self.writer = writer
         self.workspace = Path(workspace)
+        self.budget = budget or Budget()
 
     # ------------------------------------------------------------------ api --
     def run_step(self, run_id: str, step: Step, attempt: int = 1) -> StepOutcome:
@@ -252,7 +330,7 @@ class Executor:
                 result = ToolResult(ok=False, error_code="invalid_args", error_message=f"binding failed: {exc}")
         data = _jsonable(result.data or {})
         artifact_refs = self._write_artifacts(run_id, step.id, result, data)
-        observations = _observations(result, data)
+        observations = _observations(result, data, budget=self.budget, step_id=step.id)
         # 读回对账：在 _observations 之后写，覆盖工具自报的同名字段——不可伪造。
         try:
             spec = self.registry.get(step.tool)
