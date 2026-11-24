@@ -27,7 +27,7 @@ from ..contracts import (
     plan_from_dict,
     result_from_dict,
 )
-from .statemachine import RUN_TERMINAL
+from .statemachine import RUN_TERMINAL, step_can
 
 
 class _EvidenceSeqs(list[int]):
@@ -391,6 +391,30 @@ def _plan_step(world: World, event: Event, run: RunState, step_id: str) -> StepS
     return run.steps.setdefault(step_id, StepState(id=step_id))
 
 
+def _set_step_status(
+    world: World,
+    event: Event,
+    step: StepState,
+    to: StepStatus,
+    *,
+    allowed_from: frozenset[StepStatus] | None = None,
+) -> None:
+    """状态字段只接受合法转移；非法只留 diagnostic，绝不改投影。
+
+    工具调用产生的事实（attempts/idempotency_key/started_seq/invalidated_by）由
+    调用方照常记录——事件是真相，工具确实跑过；被拒的只是状态字段。
+    """
+
+    current = step.status
+    legal = current in allowed_from if allowed_from is not None else step_can(str(current), str(to))
+    if legal:
+        step.status = to
+    else:
+        world.diagnostics.append(
+            f"illegal step transition {current}→{to} on {step.id} (event {event.type.value}): ignored"
+        )
+
+
 def _step_fingerprinted(world: World, event: Event) -> None:
     """缺口 3：记录步骤通过时的整树指纹（StepState.end_fp），供恢复对账精确判。"""
     run = _run(world, event)
@@ -469,7 +493,7 @@ def _step_state_changed(world: World, event: Event) -> None:
     step = _plan_step(world, event, run, event.payload["step_id"])
     if step is None:
         return
-    step.status = event.payload["to"]
+    _set_step_status(world, event, step, event.payload["to"])
 
 
 def _step_started(world: World, event: Event) -> None:
@@ -482,7 +506,13 @@ def _step_started(world: World, event: Event) -> None:
     step.attempts = int(event.payload["attempt"])
     step.idempotency_key = event.payload["idempotency_key"]
     step.started_seq = event.seq
-    step.status = StepStatus.RUNNING
+    _set_step_status(
+        world,
+        event,
+        step,
+        StepStatus.RUNNING,
+        allowed_from=frozenset({StepStatus.PENDING, StepStatus.RUNNING}),
+    )
 
 
 def _step_finished(world: World, event: Event) -> None:
@@ -617,8 +647,14 @@ def _step_invalidated(world: World, event: Event) -> None:
     step = _plan_step(world, event, run, event.payload["step_id"])
     if step is None:
         return
-    step.status = StepStatus.STALE
     step.invalidated_by = event.payload["reason"]
+    _set_step_status(
+        world,
+        event,
+        step,
+        StepStatus.STALE,
+        allowed_from=frozenset({StepStatus.RUNNING, StepStatus.PASSED}),
+    )
 
 
 def _run_completed(world: World, event: Event) -> None:

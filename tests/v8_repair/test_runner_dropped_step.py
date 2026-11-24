@@ -81,7 +81,13 @@ def test_e19_eligible_after_a_dropped_pending_step(tmp_path) -> None:
         )
         app.writer.emit(
             EventType.STEP_STATE_CHANGED,
-            {"step_id": "s1", "from": "pending", "to": "passed", "reason": "test"},
+            {"step_id": "s1", "from": "pending", "to": "running", "reason": "test"},
+            run_id=run_id,
+            step_id="s1",
+        )
+        app.writer.emit(
+            EventType.STEP_STATE_CHANGED,
+            {"step_id": "s1", "from": "running", "to": "passed", "reason": "test"},
             run_id=run_id,
             step_id="s1",
         )
