@@ -22,13 +22,13 @@ from jsonschema.exceptions import SchemaError, ValidationError
 
 from ..contracts import (
     POSTCONDITION_PARAMS,
-    TRUSTED_PROVENANCE,
     PostconditionSpec,
     Step,
     StepOutcome,
     ToolSpec,
     VerificationKind,
     VerifyOutcome,
+    is_trusted_observation,
 )
 
 #: 执行器读回后写进观测的名字（不是工具自报，来源固定为 read_back）。
@@ -72,8 +72,8 @@ def _params_of(step: Step, declared: PostconditionSpec) -> dict[str, Any]:
 
 
 def _trusted(spec: ToolSpec, name: str) -> bool:
-    """观测来源是否可采信为合同证据；缺声明 = 不可采信（fail-closed）。"""
-    return spec.observation_provenance.get(name) in TRUSTED_PROVENANCE
+    """观测来源是否可采信为合同证据；与规划期共用唯一判断（fail-closed）。"""
+    return is_trusted_observation(spec, name)
 
 
 def _bad_params(postcondition: str, params: dict[str, Any]) -> str:

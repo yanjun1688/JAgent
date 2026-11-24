@@ -279,6 +279,27 @@ class Provenance(StrEnum):
 #: 合同证据可采信的观测来源：自报值（`self_reported`）不算完成证据。
 TRUSTED_PROVENANCE: frozenset[Provenance] = frozenset({Provenance.PROCESS, Provenance.READ_BACK, Provenance.DATA})
 
+
+def is_trusted_observation(spec: ToolSpec, name: str) -> bool:
+    """观测已声明且来源可采信；规划期与运行期共用同一判断（D-062 R3）。"""
+
+    return name in spec.observations and spec.observation_provenance.get(name) in TRUSTED_PROVENANCE
+
+
+def postcondition_observations(spec: ToolSpec) -> set[str]:
+    """后置条件实际会读的观测名；机械守卫与两处检查共用同一映射。"""
+
+    names: set[str] = set()
+    for item in spec.postconditions:
+        if item.id == "observation_present":
+            name = item.params.get("name")
+            if isinstance(name, str):
+                names.add(name)
+        elif item.id == "exit_code_zero":
+            names.add("exit_code")
+    return names
+
+
 #: v1 后置条件库（D-062）：id → 允许的参数名。新增谓词必须同时改这里、文档与台账。
 POSTCONDITION_PARAMS: dict[str, frozenset[str]] = {
     "exit_code_zero": frozenset(),

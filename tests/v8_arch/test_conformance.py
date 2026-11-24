@@ -24,6 +24,8 @@ from jagent.contracts import (
     REQUIRED_FIELDS,
     EventType,
     Verify,
+    is_trusted_observation,
+    postcondition_observations,
 )
 from jagent.harness.registry import build_default_registry
 
@@ -201,6 +203,9 @@ def test_d062_builtin_tool_contracts_are_data_with_provenance() -> None:
                 offenders.append(f"{spec.name}: read_back_matches without ReadBackSpec")
             if item.id == "schema_valid" and not isinstance(spec.observations_schema, dict):
                 offenders.append(f"{spec.name}: schema_valid without observations_schema")
+        for name in sorted(postcondition_observations(spec)):
+            if not is_trusted_observation(spec, name):
+                offenders.append(f"{spec.name}: postcondition reads untrusted observation {name!r}")
     assert not offenders, offenders
 
 

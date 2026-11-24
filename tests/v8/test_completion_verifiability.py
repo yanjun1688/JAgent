@@ -219,6 +219,74 @@ def test_execution_only_is_allowed_for_a_tool_without_postconditions() -> None:
     assert verdict.checks == ()
 
 
+def test_plancheck_rejects_self_reported_postcondition_observation() -> None:
+    """规划期就要拒绝“后置条件读工具自报 ok”——否则运行期必失败。"""
+
+    spec = ToolSpec(
+        name="self_reporting",
+        version="1",
+        args_schema={},
+        observations=("ok",),
+        observation_provenance={"ok": Provenance.SELF_REPORTED},
+        postconditions=(PostconditionSpec("observation_present", {"name": "ok"}),),
+    )
+    plan = Plan(steps=(Step(id="s1", tool="self_reporting", verify=Verify("observation_present")),))
+
+    issues = check_plan(plan, {"self_reporting": spec})
+
+    assert {item.code for item in issues} == {"OBSERVATION_UNPROVENANCED"}
+    assert "self_reported" in issues[0].detail
+
+
+def test_plancheck_rejects_self_reported_exit_code() -> None:
+    spec = ToolSpec(
+        name="fake_exit",
+        version="1",
+        args_schema={},
+        observations=("exit_code",),
+        observation_provenance={"exit_code": Provenance.SELF_REPORTED},
+        postconditions=(PostconditionSpec("exit_code_zero"),),
+    )
+    plan = Plan(steps=(Step(id="s1", tool="fake_exit", verify=Verify("exit_code_zero")),))
+
+    issues = check_plan(plan, {"fake_exit": spec})
+
+    assert {item.code for item in issues} == {"OBSERVATION_UNPROVENANCED"}
+
+
+def test_plancheck_and_verifier_share_the_trust_predicate() -> None:
+    """同一计划+来源在规划期与运行期的结论必须一致（防两份规则漂移）。"""
+
+    for provenance in (None, Provenance.SELF_REPORTED, Provenance.PROCESS, Provenance.READ_BACK, Provenance.DATA):
+        declared = {} if provenance is None else {"value": provenance}
+        spec = ToolSpec(
+            name="probe",
+            version="1",
+            args_schema={},
+            observations=("value",),
+            observation_provenance=declared,
+            postconditions=(PostconditionSpec("observation_present", {"name": "value"}),),
+        )
+        step = Step(id="s1", tool="probe", verify=Verify("observation_present"))
+        issues = check_plan(Plan(steps=(step,)), {"probe": spec})
+        verdict = Verifier().verify(step, StepOutcome(ok=True, observations={"value": 1}), spec)
+        assert (issues == []) is verdict.passed, f"来源 {provenance!r} 在规划/运行期结论不一致"
+
+
+def test_builtin_postcondition_inputs_are_still_accepted() -> None:
+    registry = build_default_registry(Path("."))
+    read_spec = registry.get("fs.read")
+    shell_spec = registry.get("shell.exec")
+    assert check_plan(
+        Plan(steps=(Step(id="r", tool="fs.read", args={"path": "x"}, verify=Verify("observation_present")),)),
+        {"fs.read": read_spec},
+    ) == []
+    assert check_plan(
+        Plan(steps=(Step(id="s", tool="shell.exec", args={"cmd": "true"}, verify=Verify("exit_code_zero")),)),
+        {"shell.exec": shell_spec},
+    ) == []
+
+
 def test_observation_present_requires_declared_trusted_provenance() -> None:
     """没有 provenance 声明的观测不能当合同证据（fail-closed）。"""
     spec = ToolSpec(

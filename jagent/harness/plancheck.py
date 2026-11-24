@@ -21,7 +21,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from ..contracts import POSTCONDITION_PARAMS, Plan, PostconditionSpec, ToolSpec, Verify
+from ..contracts import POSTCONDITION_PARAMS, Plan, PostconditionSpec, ToolSpec, Verify, is_trusted_observation
 
 
 @dataclass(frozen=True)
@@ -75,25 +75,25 @@ def _check_params(
                     f"observation_present 引用 {name!r}，但 {spec.name} 只产出 {list(spec.observations)}",
                 )
             )
-        elif spec.observation_provenance.get(name) is None:
-            issues.append(
-                PlanIssue(
-                    "OBSERVATION_UNPROVENANCED",
-                    step_id,
-                    f"观测 {name!r} 没有声明 observation_provenance，不能当合同证据",
-                )
+        elif not is_trusted_observation(spec, name):
+            provenance = spec.observation_provenance.get(name)
+            detail = (
+                f"观测 {name!r} 没有声明 observation_provenance，不能当合同证据"
+                if provenance is None
+                else f"观测 {name!r} 的来源 {provenance} 不可采信，不能当合同证据"
             )
+            issues.append(PlanIssue("OBSERVATION_UNPROVENANCED", step_id, detail))
     elif declared.id == "exit_code_zero":
         if "exit_code" not in spec.observations:
             issues.append(PlanIssue("OBSERVATION_UNDECLARED", step_id, "exit_code_zero 需要观测 exit_code"))
-        elif spec.observation_provenance.get("exit_code") is None:
-            issues.append(
-                PlanIssue(
-                    "OBSERVATION_UNPROVENANCED",
-                    step_id,
-                    "观测 'exit_code' 没有声明 observation_provenance，不能当合同证据",
-                )
+        elif not is_trusted_observation(spec, "exit_code"):
+            provenance = spec.observation_provenance.get("exit_code")
+            detail = (
+                "观测 'exit_code' 没有声明 observation_provenance，不能当合同证据"
+                if provenance is None
+                else f"观测 'exit_code' 的来源 {provenance} 不可采信，不能当合同证据"
             )
+            issues.append(PlanIssue("OBSERVATION_UNPROVENANCED", step_id, detail))
     elif declared.id == "read_back_matches" and spec.read_back is None:
         issues.append(
             PlanIssue(
