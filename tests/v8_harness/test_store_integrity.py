@@ -19,7 +19,7 @@ import sqlite3
 
 import pytest
 
-from jagent.contracts import EventType, Plan, Step, plan_to_dict
+from jagent.contracts import EventType, Plan, Step, payload_run_id, plan_to_dict
 from jagent.harness.executor import _jsonable
 
 from .conftest import RUN_ID, STEP_ID, Harness
@@ -115,5 +115,5 @@ def test_filtered_read_still_filters_after_verification(harness: Harness, two_ru
     """Given 干净的链，When run 过滤读，Then 只返回该 run 的事件
     （校验不改变过滤语义）。"""
     events = harness.store.read(run_id=RUN_ID)
-    assert events and all(e.run_id == RUN_ID for e in events)
+    assert events and all(payload_run_id(e) == RUN_ID for e in events)
     assert {e.type for e in events} == {EventType.RUN_STARTED, EventType.PLAN_FROZEN}

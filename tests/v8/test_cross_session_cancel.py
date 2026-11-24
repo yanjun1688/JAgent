@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from jagent.contracts import EventType, IntentDecision, IntentType, Plan, RunStateError, plan_to_dict
+from jagent.contracts import EventType, IntentDecision, IntentType, Plan, RunStateError, payload_run_id, plan_to_dict
 from jagent.harness.writer import Writer
 from jagent.wiring import build_app
 
@@ -60,7 +60,9 @@ def test_ttl_reap_routes_notice_and_pending_to_the_owner(tmp_path: Path) -> None
 
         app.session.handle_turn("你好")
 
-        cancelled = [e for e in app.store.read() if e.type is EventType.RUN_CANCELLED and e.run_id == "r_foreign"]
+        cancelled = [
+            e for e in app.store.read() if e.type is EventType.RUN_CANCELLED and payload_run_id(e) == "r_foreign"
+        ]
         notices = [
             e for e in app.store.read() if e.type is EventType.ADVICE_DELIVERED and e.payload.get("mode") == "reply"
         ]
@@ -92,7 +94,9 @@ def test_cross_session_cooperative_cancel_uses_the_owner_runner(tmp_path: Path) 
         assert outcome.status == "cancelled"
         assert app.world.runs["r_running"].status == "cancelled"
 
-        cancelled = [e for e in app.store.read() if e.type is EventType.RUN_CANCELLED and e.run_id == "r_running"]
+        cancelled = [
+            e for e in app.store.read() if e.type is EventType.RUN_CANCELLED and payload_run_id(e) == "r_running"
+        ]
         assert len(cancelled) == 1 and cancelled[0].session_id == owner
     finally:
         app.close()

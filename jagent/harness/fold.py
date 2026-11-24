@@ -324,7 +324,10 @@ def _turn_ended(world: World, event: Event) -> None:
 
 
 def _run_started(world: World, event: Event) -> None:
-    run_id = event.payload["run_id"]
+    run_id = payload_run_id(event)
+    if run_id is None:
+        world.diagnostics.append(f"run.started without run_id at seq {event.seq}: ignored")
+        return
     world.runs[run_id] = RunState(run_id=run_id, kind=event.payload["kind"], last_seq=event.seq)
     _session(world, event).runs.append(run_id)
 

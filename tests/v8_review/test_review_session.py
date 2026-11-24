@@ -12,7 +12,7 @@ from pathlib import Path
 
 
 from jagent.app.runner import Runner
-from jagent.contracts import Budget, EventType, Plan, Step
+from jagent.contracts import Budget, EventType, Plan, Step, payload_run_id
 from jagent.harness.artifacts import ArtifactStore
 from jagent.harness.executor import Executor
 from jagent.harness.fold import StepState
@@ -64,7 +64,9 @@ def test_cancel_of_another_sessions_run_keeps_the_owner_session_id(tmp_path: Pat
         app.session.cancel_run("r_foreign", reason="test")
 
         cancelled = [
-            event for event in app.store.read() if event.type is EventType.RUN_CANCELLED and event.run_id == "r_foreign"
+            event
+            for event in app.store.read()
+            if event.type is EventType.RUN_CANCELLED and payload_run_id(event) == "r_foreign"
         ]
         assert cancelled and cancelled[-1].session_id == owner, "取消别人的 run，取消事件却盖上了默认会话的 session_id"
     finally:

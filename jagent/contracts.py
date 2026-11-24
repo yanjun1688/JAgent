@@ -165,7 +165,6 @@ class EventDraft:
     type: EventType
     payload: dict[str, Any]
     session_id: str
-    run_id: str | None = None
     step_id: str | None = None
 
 
@@ -178,7 +177,6 @@ class Event:
     type: EventType
     payload: dict[str, Any]
     session_id: str
-    run_id: str | None
     step_id: str | None
     at: float
     schema_version: int = SCHEMA_VERSION
@@ -189,7 +187,7 @@ def payload_run_id(event: Event | EventDraft) -> str | None:
     """run 身份的唯一读法：从 payload 取，缺失/非法视为没有 run。
 
     写侧由 Writer 集中注入，读侧（store/fold/守卫/投影）一律走这里；
-    列 `run_id` 正在退役，任何绕过本函数直接读列的代码都会在 D 方案下分叉。
+    run_id 列已删除，任何第二份身份副本都会重新引入 B10 的分叉。
     """
     value = event.payload.get("run_id")
     return value if isinstance(value, str) and value else None
@@ -219,8 +217,6 @@ def validate_draft(draft: EventDraft) -> None:
         payload_id = draft.payload["run_id"]
         if not isinstance(payload_id, str) or not payload_id:
             raise ValueError(f"{draft.type.value}.run_id must be a non-empty string")
-        if draft.run_id is not None and draft.run_id != payload_id:
-            raise ValueError(f"{draft.type.value} has conflicting run_id identity")
 
 
 # --------------------------------------------------------------------------- #

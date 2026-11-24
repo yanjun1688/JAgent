@@ -40,8 +40,7 @@ def _raw_read(db_path) -> list[Event]:
     """绕过 store.read 的链校验，直接读原始行——只为构造"篡改后"的指纹。"""
 
     sql = (
-        "SELECT seq, event_id, type, payload, session_id, run_id, step_id, at,"
-        " schema_version, digest FROM events ORDER BY seq"
+        "SELECT seq, event_id, type, payload, session_id, step_id, at, schema_version, digest FROM events ORDER BY seq"
     )
     with sqlite3.connect(str(db_path), timeout=5) as conn:
         rows = conn.execute(sql).fetchall()
@@ -52,11 +51,10 @@ def _raw_read(db_path) -> list[Event]:
             type=EventType(r[2]),
             payload=json.loads(r[3]),
             session_id=r[4],
-            run_id=r[5],
-            step_id=r[6],
-            at=r[7],
-            schema_version=r[8],
-            digest=r[9],
+            step_id=r[5],
+            at=r[6],
+            schema_version=r[7],
+            digest=r[8],
         )
         for r in rows
     ]

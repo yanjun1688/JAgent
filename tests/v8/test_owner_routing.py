@@ -12,7 +12,7 @@ from pathlib import Path
 from fastapi.testclient import TestClient
 
 from jagent.api import create_app
-from jagent.contracts import EventType, Plan, Question, plan_to_dict
+from jagent.contracts import EventType, Plan, Question, payload_run_id, plan_to_dict
 from jagent.harness.human import HumanCenter
 from jagent.wiring import Writer, build_app
 
@@ -53,10 +53,10 @@ def test_cancel_of_foreign_running_run_actually_takes_effect(tmp_path: Path) -> 
         assert outcome.status == "cancelled"
 
         events = app.store.read()
-        cancelled = [e for e in events if e.type is EventType.RUN_CANCELLED and e.run_id == run_id]
+        cancelled = [e for e in events if e.type is EventType.RUN_CANCELLED and payload_run_id(e) == run_id]
         assert cancelled, "取消 marker 没落到 owner Runner，run 被继续跑到终态"
         assert cancelled[-1].session_id == owner
-        assert not [e for e in events if e.type is EventType.RUN_COMPLETED and e.run_id == run_id]
+        assert not [e for e in events if e.type is EventType.RUN_COMPLETED and payload_run_id(e) == run_id]
     finally:
         app.close()
 
@@ -76,7 +76,9 @@ def test_decision_of_foreign_run_is_stamped_with_owner(tmp_path: Path) -> None:
             response = client.post(f"/runs/{run_id}/decision", json={"decision": "approve"})
             assert response.status_code == 200
 
-        resolved = [e for e in app.store.read() if e.type is EventType.APPROVAL_RESOLVED and e.run_id == run_id]
+        resolved = [
+            e for e in app.store.read() if e.type is EventType.APPROVAL_RESOLVED and payload_run_id(e) == run_id
+        ]
         assert resolved
         assert resolved[-1].session_id == owner
     finally:

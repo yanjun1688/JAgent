@@ -34,14 +34,12 @@ CREATE TABLE IF NOT EXISTS events (
     type           TEXT    NOT NULL,
     payload        TEXT    NOT NULL,
     session_id     TEXT    NOT NULL,
-    run_id         TEXT,
     step_id        TEXT,
     at             REAL    NOT NULL,
     schema_version INTEGER NOT NULL,
     digest         TEXT    NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_events_session ON events(session_id, seq);
-CREATE INDEX IF NOT EXISTS idx_events_run ON events(run_id, seq);
 """
 
 
@@ -97,18 +95,16 @@ class EventStore:
                     seq = prev_seq + offset
                     event_id = uuid.uuid4().hex
                     payload_json = payload_jsons[offset - 1]
-                    run_id = payload_run_id(draft)
                     digest = _digest(prev_digest, seq, draft.type.value, draft.payload)
                     cur.execute(
-                        "INSERT INTO events (seq, event_id, type, payload, session_id, run_id, step_id, at,"
-                        " schema_version, digest) VALUES (?,?,?,?,?,?,?,?,?,?)",
+                        "INSERT INTO events (seq, event_id, type, payload, session_id, step_id, at,"
+                        " schema_version, digest) VALUES (?,?,?,?,?,?,?,?,?)",
                         (
                             seq,
                             event_id,
                             draft.type.value,
                             payload_json,
                             draft.session_id,
-                            run_id,
                             draft.step_id,
                             now,
                             SCHEMA_VERSION,
@@ -123,7 +119,6 @@ class EventStore:
                             type=draft.type,
                             payload=draft.payload,
                             session_id=draft.session_id,
-                            run_id=run_id,
                             step_id=draft.step_id,
                             at=now,
                             schema_version=SCHEMA_VERSION,
@@ -147,7 +142,7 @@ class EventStore:
         # BUG2-07：哈希链从第一条锚定，任何过滤读都可能"跳过"被篡改的行。
         # 先取全量、校验整条链，再在内存里过滤——篡改无论从哪个入口读都暴露。
         rows = self._conn.execute(
-            "SELECT seq, event_id, type, payload, session_id, run_id, step_id, at,"
+            "SELECT seq, event_id, type, payload, session_id, step_id, at,"
             " schema_version, digest FROM events ORDER BY seq"
         ).fetchall()
         events = [
@@ -157,11 +152,10 @@ class EventStore:
                 type=EventType(r[2]),
                 payload=json.loads(r[3]),
                 session_id=r[4],
-                run_id=r[5],
-                step_id=r[6],
-                at=r[7],
-                schema_version=r[8],
-                digest=r[9],
+                step_id=r[5],
+                at=r[6],
+                schema_version=r[7],
+                digest=r[8],
             )
             for r in rows
         ]

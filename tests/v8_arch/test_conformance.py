@@ -160,14 +160,10 @@ def test_agent_layer_never_writes_events() -> None:
 def test_run_identity_reads_go_through_payload_accessor() -> None:
     """B10：事件 run 身份只能从 payload 读，禁止绕过 payload_run_id 直读列。
 
-    contracts 定义访问器；writer 在列退役前负责把 emit 参数收敛进 payload。
-    两者之外的任何直读都会重新引入双份身份（B10 根因）。
+    run_id 列已删除；任何第二份身份副本都会重新引入 B10 的分叉。
     """
-    transitional = {"contracts.py", "writer.py"}
     offenders: list[str] = []
     for path, text in _sources().items():
-        if path.name in transitional:
-            continue
         for match in re.finditer(r"\b(?:event|draft|e)\.run_id\b", text):
             line = text[: match.start()].count("\n") + 1
             offenders.append(f"{path.relative_to(JAGENT.parent).as_posix()}:{line}")

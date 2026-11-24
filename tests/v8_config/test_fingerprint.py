@@ -13,7 +13,7 @@ import pytest
 
 import jagent.config as config_mod
 from jagent.config import load_config
-from jagent.contracts import EventDraft, EventType, Plan, validate_draft
+from jagent.contracts import EventDraft, EventType, Plan, payload_run_id, validate_draft
 from jagent.wiring import build_app
 
 _COMMIT = re.compile(r"^(?:unknown|[0-9a-f]+(?:\+dirty)?)$")
@@ -151,5 +151,5 @@ def test_replay_reads_the_fingerprint_from_the_event(
     assert loads == []
     assert [event.seq for event in after] == [event.seq for event in before]
     assert replayed.payload["env"] == recorded
-    assert world.runs[started.run_id].kind == "execute"
+    assert world.runs[payload_run_id(started)].kind == "execute"
     assert recorded["config_hash"] == config.hash

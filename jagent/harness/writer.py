@@ -35,17 +35,6 @@ _RUN_STATE_TARGETS: dict[EventType, str] = {
 }
 
 
-def _with_payload_run_id(draft: EventDraft) -> EventDraft:
-    """把 Writer 的 run_id 参数收敛成 payload 里的唯一身份。
-
-    调用方仍可用 `emit(..., run_id=...)`；列在过渡期保留，最终由 store 删除。
-    """
-    run_id = draft.run_id
-    if run_id is None or draft.payload.get("run_id") == run_id:
-        return draft
-    return EventDraft(draft.type, {**draft.payload, "run_id": run_id}, draft.session_id, run_id, draft.step_id)
-
-
 class Writer:
     #: 终态写入的并发重试上限。冲突意味着账本在守卫之后变了，以账本重算即可收敛。
     _CAS_RETRIES = 3
@@ -61,7 +50,8 @@ class Writer:
     ) -> Event:
         # 终态保护统一在 emit_many 里做：拒绝时写一条 run.transition_rejected 代替原事件，
         # 所以这里拿到的是“实际写下的事实”（拒绝本身也是事实），不是被拒的草稿。
-        return self.emit_many([EventDraft(type_, payload, self.session_id, run_id, step_id)])[0]
+        full_payload = {**payload, "run_id": run_id} if run_id is not None else payload
+        return self.emit_many([EventDraft(type_, full_payload, self.session_id, step_id)])[0]
 
     def emit_many(self, drafts: Sequence[EventDraft]) -> list[Event]:
         # I1：终态是吸收态。run 一旦 completed/failed/cancelled，任何带这个 run_id
@@ -71,14 +61,12 @@ class Writer:
         # 投影只是缓存，不能充当准入权威（D-064）。终态写入先固定账本尾部 seq，
         # 再从账本重算 run 状态做守卫：先固定 seq 保证"读到的终态"与"要写的位置"
         # 之间没有别人插队；若仍有插队，append 的 expected_seq 检查会冲突并重试。
-        prepared = [_with_payload_run_id(draft) for draft in drafts]
-        needs_authority = self._has_terminal(prepared)
+        needs_authority = self._has_terminal(list(drafts))
         events: list[Event] = []
         for attempt in range(self._CAS_RETRIES):
             expected_seq = self.store.max_seq() if needs_authority else None
             authoritative = self._authoritative_projection() if needs_authority else None
-            accepted = self._apply_terminal_guard(prepared, projected=authoritative)
-            accepted = [_with_payload_run_id(draft) for draft in self._expand_amended(accepted)]
+            accepted = self._expand_amended(self._apply_terminal_guard(drafts, projected=authoritative))
             try:
                 events = self.store.append(accepted, expected_seq=expected_seq)
                 break
@@ -174,7 +162,6 @@ class Writer:
             EventType.STEP_STATE_CHANGED,
             payload,
             source.session_id,
-            source.run_id,
             step_id,
         )
 
@@ -198,7 +185,6 @@ class Writer:
             EventType.RUN_TRANSITION_REJECTED,
             payload,
             draft.session_id,
-            draft.run_id,
             draft.step_id,
         )
 

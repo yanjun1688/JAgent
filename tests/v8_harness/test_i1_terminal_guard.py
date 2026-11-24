@@ -17,7 +17,7 @@ import copy
 
 import pytest
 
-from jagent.contracts import EventDraft, EventType, Plan, Step, plan_to_dict, result_from_dict
+from jagent.contracts import EventDraft, EventType, Plan, Step, payload_run_id, plan_to_dict, result_from_dict
 from jagent.harness.fold import fold
 from jagent.harness.statemachine import IllegalTransitionError
 from jagent.harness.store import EventStore
@@ -160,7 +160,7 @@ def test_step_finished_after_completed_is_rejected_and_keeps_artifact_refs(harne
 
     # 写下的是一条拒绝事件，不是原事件；拒绝必须留痕，不能静默丢弃。
     assert recorded.type is EventType.RUN_TRANSITION_REJECTED
-    assert recorded.run_id == RUN_ID
+    assert payload_run_id(recorded) == RUN_ID
     assert recorded.step_id == STEP_ID
     payload = recorded.payload
     assert payload["rejected_type"] == "step.finished"
@@ -331,7 +331,7 @@ def test_events_without_run_id_are_unaffected(harness) -> None:
     recorded = harness.writer.emit(EventType.TURN_RECEIVED, {"text_hash": "h"})
 
     assert recorded.type is EventType.TURN_RECEIVED
-    assert recorded.run_id is None
+    assert payload_run_id(recorded) is None
     assert len(harness.events()) == before_count + 1
     assert _rejected(harness) == []
 
@@ -357,12 +357,15 @@ def test_same_batch_terminal_then_step_event_is_rejected(harness) -> None:
 
     events = harness.writer.emit_many(
         [
-            EventDraft(EventType.RUN_COMPLETED, {"result": {"verdict": "completed"}}, SESSION_ID, RUN_ID),
+            EventDraft(
+                EventType.RUN_COMPLETED,
+                {"result": {"verdict": "completed", "run_id": RUN_ID}, "run_id": RUN_ID},
+                SESSION_ID,
+            ),
             EventDraft(
                 EventType.STEP_FINISHED,
-                {"step_id": STEP_ID, "status": "failed", "artifact_refs": []},
+                {"step_id": STEP_ID, "status": "failed", "artifact_refs": [], "run_id": RUN_ID},
                 SESSION_ID,
-                RUN_ID,
                 STEP_ID,
             ),
         ]
@@ -434,7 +437,6 @@ def test_replay_ignores_late_events_in_a_historical_log(harness) -> None:
                 EventType.STEP_FINISHED,
                 {"step_id": STEP_ID, "status": "failed", "artifact_refs": [], "observations": {}, "run_id": RUN_ID},
                 SESSION_ID,
-                RUN_ID,
                 STEP_ID,
             ),
             EventDraft(
@@ -448,7 +450,6 @@ def test_replay_ignores_late_events_in_a_historical_log(harness) -> None:
                     "run_id": RUN_ID,
                 },
                 SESSION_ID,
-                RUN_ID,
             ),
         ]
     )

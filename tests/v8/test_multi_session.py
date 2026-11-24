@@ -24,6 +24,7 @@ from jagent.contracts import (
     MemoryEntry,
     Plan,
     ReplyDraft,
+    payload_run_id,
     Step,
 )
 from jagent.wiring import build_app
@@ -109,7 +110,7 @@ def test_runs_are_stamped_with_their_session(tmp_path) -> None:
     out = app.session_for(sid_b).handle_turn("读 note.md")
 
     assert out.status == "answered"
-    run_events = [e for e in app.store.read() if e.run_id == out.run_id]
+    run_events = [e for e in app.store.read() if payload_run_id(e) == out.run_id]
     assert run_events, "run 事件存在"
     assert {e.session_id for e in run_events} == {sid_b}, "run 事件必须归属触发它的会话"
     assert out.run_id in app.session_for(sid_b).state.runs

@@ -14,7 +14,7 @@ from pathlib import Path
 
 import pytest
 
-from jagent.contracts import Event, EventType, Plan, plan_to_dict
+from jagent.contracts import Event, EventType, Plan, payload_run_id, plan_to_dict
 from jagent.harness.fold import World
 from jagent.harness.store import EventStore
 from jagent.harness.writer import Writer
@@ -34,7 +34,9 @@ class Harness:
 
     def of_type(self, event_type: EventType, run_id: str | None = None) -> list[Event]:
         return [
-            event for event in self.events() if event.type is event_type and (run_id is None or event.run_id == run_id)
+            event
+            for event in self.events()
+            if event.type is event_type and (run_id is None or payload_run_id(event) == run_id)
         ]
 
 
@@ -93,7 +95,6 @@ def raw_event(
         type=event_type,
         payload=full_payload,
         session_id=session_id,
-        run_id=run_id,
         step_id=None,
         at=at,
     )

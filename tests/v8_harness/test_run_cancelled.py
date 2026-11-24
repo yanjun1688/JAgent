@@ -17,7 +17,7 @@ import copy
 
 import pytest
 
-from jagent.contracts import EventDraft, EventType, Plan, Step, plan_to_dict
+from jagent.contracts import EventDraft, EventType, Plan, Step, payload_run_id, plan_to_dict
 from jagent.harness.fold import fold
 from jagent.harness.store import EventStore
 
@@ -94,7 +94,7 @@ def test_running_run_transitions_to_cancelled(harness) -> None:
     )
 
     assert recorded.type is EventType.RUN_CANCELLED
-    assert recorded.run_id == RUN_ID
+    assert payload_run_id(recorded) == RUN_ID
     run = harness.world.runs[RUN_ID]
     assert run.status == "cancelled"
     assert run.cancel_reason == "user cancelled"
@@ -210,9 +210,8 @@ def test_cancelled_without_reason_is_rejected_by_validate_draft(harness) -> None
         validate_draft(
             EventDraft(
                 EventType.RUN_CANCELLED,
-                {"at_step": STEP_ID},
+                {"at_step": STEP_ID, "run_id": RUN_ID},
                 SESSION_ID,
-                RUN_ID,
             )
         )
     assert "reason" in str(excinfo.value)

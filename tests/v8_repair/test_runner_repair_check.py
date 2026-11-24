@@ -19,7 +19,7 @@ import pytest
 from jagent.agent.llm_repair import LLMRepairer
 from jagent.agent.model import ScriptedModel
 from jagent.app.runner import REPAIR_ERROR_MESSAGE_CHARS, REPAIR_OBSERVATIONS_CHARS
-from jagent.contracts import Budget, plan_from_dict, plan_to_dict
+from jagent.contracts import Budget, payload_run_id, plan_from_dict, plan_to_dict
 from jagent.harness.plancheck import check_plan
 from jagent.harness.repair import HeuristicRepairer
 from jagent.ports import ModelReply, ModelUnavailable
@@ -40,7 +40,7 @@ def _amended_events(app) -> list:
 
 
 def _run_events(app, run_id: str) -> list:
-    return [event for event in app.store.read() if event.run_id == run_id]
+    return [event for event in app.store.read() if payload_run_id(event) == run_id]
 
 
 # --------------------------------------------------------------------------- #

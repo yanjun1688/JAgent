@@ -13,7 +13,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from jagent.api import create_app
-from jagent.contracts import EventType, Plan, Step
+from jagent.contracts import EventType, Plan, Step, payload_run_id
 from jagent.wiring import build_app
 
 _LEAK_MARKERS = (
@@ -183,7 +183,7 @@ def test_duplicate_decision_is_409(api) -> None:
     applied = [
         event
         for event in app.store.read()
-        if event.type is EventType.APPROVAL_RECEIVED and event.run_id == started.run_id
+        if event.type is EventType.APPROVAL_RECEIVED and payload_run_id(event) == started.run_id
     ]
     assert len(applied) == 1
 

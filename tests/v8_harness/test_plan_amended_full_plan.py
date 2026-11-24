@@ -139,7 +139,6 @@ def test_steps_only_amendment_is_rejected_by_fold(harness: Harness) -> None:
         type=EventType.PLAN_AMENDED,
         payload={"steps": [], "reason": "operator_edit", "invalidated": [], "run_id": RUN_ID},
         session_id=SESSION_ID,
-        run_id=RUN_ID,
         step_id=None,
         at=0.0,
     )

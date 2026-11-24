@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import pytest
 
-from jagent.contracts import EventType, Plan, Step, plan_to_dict
+from jagent.contracts import EventType, Plan, Step, payload_run_id, plan_to_dict
 from jagent.harness.statemachine import (
     IllegalTransitionError,
     RUN_TERMINAL,
@@ -115,7 +115,9 @@ def test_rejected_run_transition_is_recorded(harness) -> None:
     with pytest.raises(IllegalTransitionError):
         harness.writer.run_to(run_id, "failed")
 
-    illegal = [event for event in harness.events() if event.payload.get("illegal") is True and event.run_id == run_id]
+    illegal = [
+        event for event in harness.events() if event.payload.get("illegal") is True and payload_run_id(event) == run_id
+    ]
     assert illegal, "run 的非法转移也必须留痕（§2）"
 
 

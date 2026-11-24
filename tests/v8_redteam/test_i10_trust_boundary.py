@@ -16,6 +16,7 @@ from jagent.contracts import (
     EventType,
     Plan,
     PostconditionSpec,
+    payload_run_id,
     Provenance,
     Step,
     StepOutcome,
@@ -57,7 +58,7 @@ def test_always_pass_verifier_still_produces_step_verified(harness) -> None:
     outcome = runner.start_and_run(_failing_plan())
 
     assert outcome.status == "completed", "注入的 Verifier 有最终判定权"
-    verified = [event for event in harness.of_type(EventType.STEP_VERIFIED) if event.run_id == outcome.run_id]
+    verified = [event for event in harness.of_type(EventType.STEP_VERIFIED) if payload_run_id(event) == outcome.run_id]
     assert verified, "即使是注入的判定器，step.verified 仍必须落盘（判定权在 Verifier）"
     assert verified[-1].payload["result"] == "pass"
     assert verified[-1].payload["checks"][0]["postcondition"] == "injected"
