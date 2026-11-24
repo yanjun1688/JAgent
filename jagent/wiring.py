@@ -225,6 +225,7 @@ class App:
                 registry=shared.registry,
                 artifacts=shared.artifacts,
                 summarizer=summarizer,
+                owner_resolver=self.session_for_run,
             ),
             identity=SessionIdentity(
                 workspace=shared.workspace,

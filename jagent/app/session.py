@@ -28,7 +28,7 @@ import time
 import uuid
 from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import Any, Sequence, cast
+from typing import Any, Callable, Sequence, cast
 
 from .. import logsupport
 from ..agent.delivery import render
@@ -104,6 +104,8 @@ class SessionDeps:
     artifacts: Any | None = None
     registry: Any | None = None
     summarizer: Any | None = None
+    #: run → owner Session 的解析器（跨会话入口统一委托；None = 独立装配，退化为自身）。
+    owner_resolver: Callable[[str], Session] | None = None
 
 
 @dataclass(frozen=True)
@@ -127,6 +129,7 @@ class Session:
         self.workspace = identity.workspace
         self.registry = deps.registry
         self.artifacts = deps.artifacts
+        self._owner_resolver = deps.owner_resolver
         #: run 收尾复述（D-042 / I8）：终态之后才调用，模型不进终态事务。
         self.summarizer = deps.summarizer
         #: 应用数据根（D-030 L2）：memory.md 写在 `<root>/memory/`，不是任务
@@ -902,7 +905,11 @@ class Session:
         for run_id, approval in pending:
             expires_at = float((approval or {}).get("expires_at") or 0.0)
             if expires_at and time.time() > expires_at:
-                self.cancel_run(run_id, reason="ttl_expired")
+                try:
+                    self.cancel_run(run_id, reason="ttl_expired")
+                except (RunStateError, KeyError) as exc:
+                    # 扫描与取消之间可能已被别人决定；不能让别人的 run 打断当前用户的 turn。
+                    self.world.diagnostics.append(f"ttl reap skipped {run_id}: {type(exc).__name__}")
 
     def _writer_for_run(self, run_id: str) -> Writer:
         """跨会话入口：按 run 的 owner 打戳，不盖默认会话的 id（RVW-15）。"""
@@ -923,6 +930,10 @@ class Session:
           消费方负责 run.cancelled 与通知（边界取消，S2）。
         """
         run = self.world.runs[run_id]
+        if self._owner_resolver is not None:
+            owner = self._owner_resolver(run_id)
+            if owner.session_id != self.session_id:
+                return owner.cancel_run(run_id, reason)
         if run.status in (RunStatus.COMPLETED, RunStatus.FAILED):
             raise RunStateError(f"run {run_id} is already {run.status}")
         if run.status == RunStatus.CANCELLED:
