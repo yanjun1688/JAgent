@@ -60,16 +60,10 @@ def test_amend_decision_is_not_executed_as_approve(tmp_path: Path, monkeypatch) 
 
         events = app.store.read(run_id="r_amend")
         assert not [e for e in events if e.type is EventType.RUN_RESUMED], "amend 写了假的 run.resumed"
-        assert not [
-            e
-            for e in events
-            if e.type is EventType.APPROVAL_RESOLVED and e.payload.get("applied") is True
-        ], "amend 写了假的 applied:true 批准事实"
-        recorded = [
-            e
-            for e in events
-            if e.type is EventType.APPROVAL_RESOLVED and e.payload.get("decision") == "amend"
-        ]
+        assert not [e for e in events if e.type is EventType.APPROVAL_RESOLVED and e.payload.get("applied") is True], (
+            "amend 写了假的 applied:true 批准事实"
+        )
+        recorded = [e for e in events if e.type is EventType.APPROVAL_RESOLVED and e.payload.get("decision") == "amend"]
         assert recorded and recorded[-1].payload["applied"] is False, "amend 没有留下未生效事实"
     finally:
         app.close()
@@ -110,9 +104,9 @@ def test_amend_then_reject_fails_the_run(tmp_path: Path) -> None:
         run = app.world.runs["r_amend"]
         assert run.status == "failed"
         assert run.steps["s1"].status == "skipped"
-        assert [
-            e for e in app.store.read(run_id="r_amend") if e.type is EventType.RUN_FAILED
-        ][-1].payload["reason"] == "rejected_by_human"
+        assert [e for e in app.store.read(run_id="r_amend") if e.type is EventType.RUN_FAILED][-1].payload[
+            "reason"
+        ] == "rejected_by_human"
     finally:
         app.close()
 
@@ -124,9 +118,9 @@ def test_amend_then_cancel_writes_the_waiting_branch_fact(tmp_path: Path) -> Non
         app.session.cancel_run("r_amend")
 
         assert app.world.runs["r_amend"].status == "cancelled"
-        assert [
-            e for e in app.store.read(run_id="r_amend") if e.type is EventType.RUN_CANCELLED
-        ], "等待态取消必须落 run.cancelled，而不是无人消费的协作标记"
+        assert [e for e in app.store.read(run_id="r_amend") if e.type is EventType.RUN_CANCELLED], (
+            "等待态取消必须落 run.cancelled，而不是无人消费的协作标记"
+        )
     finally:
         app.close()
 
@@ -139,9 +133,9 @@ def test_amend_then_ttl_expiry_cancels_the_run(tmp_path: Path) -> None:
         app.session._reap_expired_approvals()
 
         assert app.world.runs["r_amend"].status == "cancelled"
-        assert [
-            e for e in app.store.read(run_id="r_amend") if e.type is EventType.RUN_CANCELLED
-        ][-1].payload["reason"] == "ttl_expired"
+        assert [e for e in app.store.read(run_id="r_amend") if e.type is EventType.RUN_CANCELLED][-1].payload[
+            "reason"
+        ] == "ttl_expired"
     finally:
         app.close()
 

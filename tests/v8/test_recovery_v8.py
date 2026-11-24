@@ -43,6 +43,7 @@ from jagent.contracts import (
     plan_to_dict,
 )
 from jagent.harness.artifacts import ArtifactStore
+from jagent.harness.contract_snapshot import snapshot
 from jagent.harness.executor import Executor
 from jagent.harness.fingerprint import probe_fingerprints, snapshot_workspace
 from jagent.harness.fold import World, fold
@@ -211,6 +212,7 @@ def _freeze(rig: Rig, plan: Plan, *, run_id: str = "run-recovery") -> str:
             "plan": plan_to_dict(plan),
             "plan_hash": plan.hash(),
             "version": 1,
+            "tool_snapshot": snapshot(rig.registry.specs()),
             "env_fp": snapshot_workspace(rig.ws).fp_hash,
             "probe_fps": {
                 step.id: probe_fingerprints(rig.ws, step.env_probes) for step in plan.steps if step.env_probes
@@ -889,7 +891,13 @@ def test_rejecting_an_in_doubt_step_stops_the_run_legally(tmp_path):
         )
         app.writer.emit(
             EventType.PLAN_FROZEN,
-            {"plan": plan_to_dict(plan), "plan_hash": plan.hash(), "version": 1, "env_fp": ""},
+            {
+                "plan": plan_to_dict(plan),
+                "plan_hash": plan.hash(),
+                "version": 1,
+                "env_fp": "",
+                "tool_snapshot": snapshot(app.registry.specs()),
+            },
             run_id=run_id,
         )
         _crash_after_start(app, run_id, "deploy", key="k-human")

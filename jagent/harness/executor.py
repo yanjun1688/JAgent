@@ -317,10 +317,10 @@ class Executor:
         )
         step_started = time.perf_counter()
 
-        # 缺口 4：契约快照复核——冻结后工具被换（契约变了）→ 派发即拒，工具不跑。
+        # 缺口 4：契约快照复核——冻结后工具被换，或快照缺失/异前缀 → 派发即拒，工具不跑。
         bound_args = raw_args
         frozen = self.writer.world.runs[run_id].tool_snapshot
-        if frozen and not verify_contract(frozen, self.registry.specs()):
+        if not verify_contract(frozen, self.registry.specs()):
             result = ToolResult(ok=False, error_code="tool_contract_changed")
         else:
             try:

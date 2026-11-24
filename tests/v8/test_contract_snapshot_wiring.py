@@ -17,7 +17,15 @@ from __future__ import annotations
 
 import dataclasses
 
-from jagent.contracts import EventType, Plan, Step, ToolResult, plan_to_dict
+from jagent.contracts import (
+    EventType,
+    Plan,
+    PostconditionSpec,
+    Provenance,
+    Step,
+    ToolResult,
+    plan_to_dict,
+)
 from jagent.harness.contract_snapshot import SNAPSHOT_PREFIX, snapshot
 
 from .conftest import Rig
@@ -34,7 +42,7 @@ def _ok(args, ws, t) -> ToolResult:
 
 def test_plan_frozen_records_tool_snapshot(rig: Rig) -> None:
     """Given runner 冻结计划，When start_and_run，
-    Then PLAN_FROZEN 载荷带 tool-contract-v1 前缀的快照，
+    Then PLAN_FROZEN 载荷带 tool-contract-v2 前缀的快照，
     重放（reload）后投影里仍是同一个值。"""
     rig.registry.add(_probe_spec("probe"), _ok)
     runner = rig.runner()
@@ -86,6 +94,69 @@ def test_contract_change_rejects_dispatch_and_never_runs_the_tool(rig: Rig) -> N
     assert finished and finished[-1]["error_code"] == "tool_contract_changed"
     classified = [e.payload for e in rig.events() if e.type is EventType.FAILURE_CLASSIFIED]
     assert classified and classified[-1]["error_code"] == "tool_contract_changed"
+
+
+def test_missing_snapshot_is_rejected_before_dispatch(rig: Rig) -> None:
+    """没有 tool_snapshot 的 PLAN_FROZEN 不得静默放行——fail-closed 在派发前。"""
+
+    calls: list[str] = []
+    rig.registry.add(_probe_spec("probe"), lambda args, ws, t: calls.append("ran") or _ok(args, ws, t))
+    run_id = "run-no-snapshot"
+    rig.writer.emit(
+        EventType.RUN_STARTED,
+        {"run_id": run_id, "kind": "execute", "env": {"git_commit": "t", "config_hash": "t"}},
+        run_id=run_id,
+    )
+    rig.writer.emit(
+        EventType.PLAN_FROZEN,
+        {"plan": plan_to_dict(_probe_plan()), "plan_hash": _probe_plan().hash(), "version": 1},
+        run_id=run_id,
+    )
+
+    outcome = rig.runner().drive(run_id)
+
+    assert outcome.status == "failed"
+    assert calls == []
+    finished = [e.payload for e in rig.events() if e.type is EventType.STEP_FINISHED]
+    assert finished and finished[-1]["error_code"] == "tool_contract_changed"
+
+
+def test_semantic_only_swap_is_detected(rig: Rig) -> None:
+    """九个老字段都不变、只改验证语义的工具替换也必须被拒。"""
+
+    calls: list[str] = []
+    rig.registry.add(_probe_spec("probe"), lambda args, ws, t: calls.append("ran") or _ok(args, ws, t))
+    run_id = "run-semantic-swap"
+    rig.writer.emit(
+        EventType.RUN_STARTED,
+        {"run_id": run_id, "kind": "execute", "env": {"git_commit": "t", "config_hash": "t"}},
+        run_id=run_id,
+    )
+    frozen = snapshot(rig.registry.specs())
+    rig.writer.emit(
+        EventType.PLAN_FROZEN,
+        {
+            "plan": plan_to_dict(_probe_plan()),
+            "plan_hash": _probe_plan().hash(),
+            "version": 1,
+            "tool_snapshot": frozen,
+        },
+        run_id=run_id,
+    )
+
+    swapped = dataclasses.replace(
+        _probe_spec("probe"),
+        postconditions=(PostconditionSpec("observation_present", {"name": "ok"}),),
+        observation_provenance={"ok": Provenance.DATA},
+    )
+    rig.registry.add(swapped, lambda args, ws, t: calls.append("ran") or _ok(args, ws, t))
+
+    outcome = rig.runner().drive(run_id)
+
+    assert outcome.status == "failed"
+    assert calls == []
+    finished = [e.payload for e in rig.events() if e.type is EventType.STEP_FINISHED]
+    assert finished and finished[-1]["error_code"] == "tool_contract_changed"
 
 
 def test_unchanged_contract_runs_normally(rig: Rig) -> None:

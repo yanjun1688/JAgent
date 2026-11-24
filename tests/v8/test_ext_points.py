@@ -8,8 +8,16 @@ resources.py 作为未接线的投机组件删除——容器落地时从 git �
 
 from __future__ import annotations
 
-from jagent.contracts import Idempotency, SideEffect, ToolSpec
-from jagent.harness.contract_snapshot import snapshot, verify
+from jagent.contracts import (
+    Idempotency,
+    PostconditionSpec,
+    Provenance,
+    ReadBackKind,
+    ReadBackSpec,
+    SideEffect,
+    ToolSpec,
+)
+from jagent.harness.contract_snapshot import SNAPSHOT_PREFIX, snapshot, verify
 
 
 def _spec(**overrides) -> ToolSpec:
@@ -61,3 +69,29 @@ def test_verify_rejects_a_changed_or_malformed_contract() -> None:
     # 空/伪造/异前缀一律 fail-closed
     assert verify("", [_spec()]) is False
     assert verify("tool-contract-v1:deadbeef", [_spec()]) is False
+
+
+def test_verification_defining_fields_participate_in_snapshot() -> None:
+    """D-062 的五个验证语义字段任一变化都必须改变快照；散文除外。"""
+
+    digest = snapshot([_spec()])
+    variants = (
+        _spec(observation_provenance={"content": Provenance.DATA}),
+        _spec(postconditions=(PostconditionSpec("observation_present", {"name": "content"}),)),
+        _spec(postconditions=(PostconditionSpec("observation_present", {"name": "ok"}),)),
+        _spec(observations_schema={"type": "object"}),
+        _spec(read_back=ReadBackSpec(ReadBackKind.FILE_CONTENT, "path", "content")),
+        _spec(opaque=True),
+    )
+    for variant in variants:
+        assert verify(digest, [variant]) is False
+
+    assert verify(digest, [_spec(description="改了说明文字")]) is True
+
+
+def test_snapshot_uses_v2_prefix_and_rejects_legacy_digest() -> None:
+    digest = snapshot([_spec()])
+    assert SNAPSHOT_PREFIX == "tool-contract-v2:"
+    assert digest.startswith(SNAPSHOT_PREFIX)
+    legacy = "tool-contract-v1:" + digest.split(":", 1)[1]
+    assert verify(legacy, [_spec()]) is False

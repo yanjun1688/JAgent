@@ -60,15 +60,9 @@ def test_ttl_reap_routes_notice_and_pending_to_the_owner(tmp_path: Path) -> None
 
         app.session.handle_turn("你好")
 
-        cancelled = [
-            e
-            for e in app.store.read()
-            if e.type is EventType.RUN_CANCELLED and e.run_id == "r_foreign"
-        ]
+        cancelled = [e for e in app.store.read() if e.type is EventType.RUN_CANCELLED and e.run_id == "r_foreign"]
         notices = [
-            e
-            for e in app.store.read()
-            if e.type is EventType.ADVICE_DELIVERED and e.payload.get("mode") == "reply"
+            e for e in app.store.read() if e.type is EventType.ADVICE_DELIVERED and e.payload.get("mode") == "reply"
         ]
         assert len(cancelled) == 1 and cancelled[0].session_id == owner
         assert len(notices) == 1 and notices[0].session_id == owner
@@ -98,9 +92,7 @@ def test_cross_session_cooperative_cancel_uses_the_owner_runner(tmp_path: Path) 
         assert outcome.status == "cancelled"
         assert app.world.runs["r_running"].status == "cancelled"
 
-        cancelled = [
-            e for e in app.store.read() if e.type is EventType.RUN_CANCELLED and e.run_id == "r_running"
-        ]
+        cancelled = [e for e in app.store.read() if e.type is EventType.RUN_CANCELLED and e.run_id == "r_running"]
         assert len(cancelled) == 1 and cancelled[0].session_id == owner
     finally:
         app.close()
@@ -140,6 +132,7 @@ def test_reaper_survives_a_run_finished_between_scan_and_cancel(tmp_path: Path, 
             {"step_id": "s1", "token": "tok", "payload_hash": "hash", "expires_at": 1.0, "context": "x"},
             run_id="r_race",
         )
+
         def decided_elsewhere(run_id, reason="user cancelled"):
             raise RunStateError(f"run {run_id} was decided elsewhere")
 

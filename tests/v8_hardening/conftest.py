@@ -27,6 +27,7 @@ from jagent.contracts import (
     plan_to_dict,
 )
 from jagent.harness.artifacts import ArtifactStore
+from jagent.harness.contract_snapshot import snapshot
 from jagent.harness.executor import Executor
 from jagent.harness.fold import World
 from jagent.harness.human import HumanCenter
@@ -193,6 +194,7 @@ def start_run(bench: Bench, run_id: str, plan: Plan) -> None:
             "plan_hash": plan.hash(),
             "version": plan.version,
             "env_fp": env_fp,
+            "tool_snapshot": snapshot(bench.registry.specs()),
         },
         run_id=run_id,
     )

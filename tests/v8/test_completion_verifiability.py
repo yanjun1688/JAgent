@@ -31,6 +31,7 @@ from jagent.contracts import (
     plan_to_dict,
 )
 from jagent.harness.artifacts import ArtifactStore
+from jagent.harness.contract_snapshot import snapshot
 from jagent.harness.executor import Executor
 from jagent.harness.fold import World
 from jagent.harness.plancheck import check_plan
@@ -42,10 +43,13 @@ from jagent.harness.writer import Writer
 SESSION = "s-completion"
 
 
-def _wired_writer(root: Path, run_id: str, plan: Plan) -> tuple[EventStore, Writer]:
-    """建立 executor 需要的最小 run 状态（RUN_STARTED + PLAN_FROZEN）。"""
+def _wired_writer(root: Path, run_id: str, plan: Plan, *, specs=None) -> tuple[EventStore, Writer]:
+    """建立 executor 需要的最小 run 状态；快照与生产装配同源。"""
+
     store = EventStore(root / "events.db")
     writer = Writer(store, World(), SESSION)
+    if specs is None:
+        specs = build_default_registry(root / "ws").specs()
     writer.emit(
         EventType.RUN_STARTED,
         {"run_id": run_id, "kind": "execute", "env": {"git_commit": "test", "config_hash": "test"}},
@@ -53,7 +57,12 @@ def _wired_writer(root: Path, run_id: str, plan: Plan) -> tuple[EventStore, Writ
     )
     writer.emit(
         EventType.PLAN_FROZEN,
-        {"plan": plan_to_dict(plan), "plan_hash": plan.hash(), "version": plan.version},
+        {
+            "plan": plan_to_dict(plan),
+            "plan_hash": plan.hash(),
+            "version": plan.version,
+            "tool_snapshot": snapshot(specs),
+        },
         run_id=run_id,
     )
     return store, writer
@@ -172,7 +181,6 @@ def test_tool_data_is_bounded_in_event_but_full_in_artifact(tmp_path: Path) -> N
         postconditions=(PostconditionSpec("observation_present", {"name": "content"}),),
     )
     plan = Plan(steps=(Step(id="s1", tool="big", verify=Verify("observation_present")),))
-    store, writer = _wired_writer(tmp_path, run_id, plan)
     registry = build_default_registry(ws)
     huge = "x" * 1_000_000
 
@@ -180,6 +188,7 @@ def test_tool_data_is_bounded_in_event_but_full_in_artifact(tmp_path: Path) -> N
         return ToolResult(ok=True, data={"content": huge, "entries": [{"v": i} for i in range(5000)]})
 
     registry.add(spec, big_tool)
+    store, writer = _wired_writer(tmp_path, run_id, plan, specs=registry.specs())
     artifacts = ArtifactStore(tmp_path / "artifacts")
     executor = Executor(registry, artifacts, writer, workspace=ws)
     outcome = executor.run_step(run_id, plan.by_id()["s1"])
@@ -363,14 +372,20 @@ def test_builtin_postcondition_inputs_are_still_accepted() -> None:
     registry = build_default_registry(Path("."))
     read_spec = registry.get("fs.read")
     shell_spec = registry.get("shell.exec")
-    assert check_plan(
-        Plan(steps=(Step(id="r", tool="fs.read", args={"path": "x"}, verify=Verify("observation_present")),)),
-        {"fs.read": read_spec},
-    ) == []
-    assert check_plan(
-        Plan(steps=(Step(id="s", tool="shell.exec", args={"cmd": "true"}, verify=Verify("exit_code_zero")),)),
-        {"shell.exec": shell_spec},
-    ) == []
+    assert (
+        check_plan(
+            Plan(steps=(Step(id="r", tool="fs.read", args={"path": "x"}, verify=Verify("observation_present")),)),
+            {"fs.read": read_spec},
+        )
+        == []
+    )
+    assert (
+        check_plan(
+            Plan(steps=(Step(id="s", tool="shell.exec", args={"cmd": "true"}, verify=Verify("exit_code_zero")),)),
+            {"shell.exec": shell_spec},
+        )
+        == []
+    )
 
 
 def test_observation_present_requires_declared_trusted_provenance() -> None:

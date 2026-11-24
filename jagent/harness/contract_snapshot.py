@@ -11,9 +11,10 @@ v6 的 `kernel/bundle.py` 已经走过这条思路：把「这个计划被哪些
 对一组 `ToolSpec` 做稳定哈希，并在派发前复核。v6 的版本清单/兼容矩阵
 （`check_compat`）没有搬过来——v8 目前只有一个 bundle，没有跨版本协商。
 
-哈希覆盖「会改变一次调用含义」的字段；`description` 是散文，不参与。
-`observations` 必须参与：planner 的 `needs ⊆ provides` 依赖它，观测面变了，
-旧断言会悄悄退化成 evidence_missing。
+哈希覆盖 `ToolSpec` 除 `description` 之外的全部字段；`description` 是散文，不参与。
+D-062 后 `postconditions` / `observation_provenance` / `observations_schema` / `read_back`
+/ `opaque` 决定一步是 `contract` 还是 `execution_only`，必须一并冻结——否则工具
+被换成同参数但不同验证语义的实现，旧断言会悄悄退化成 evidence_missing。
 
 数据流（三段都已接线，维护时别当成未实现的扩展点删掉）
 ------------------------------------------------------
@@ -42,7 +43,7 @@ from typing import Any
 from ..contracts import ToolSpec, digest_of
 
 #: 加字段就要改版本前缀：旧快照不能被当成新语义的合法值（v6 的 HANDOFF #32）。
-SNAPSHOT_PREFIX = "tool-contract-v1:"
+SNAPSHOT_PREFIX = "tool-contract-v2:"
 
 __all__ = ["SNAPSHOT_PREFIX", "snapshot", "verify"]
 
@@ -59,6 +60,19 @@ def _contract(spec: ToolSpec) -> dict[str, Any]:
         "timeout_s": spec.timeout_s,
         "error_codes": list(spec.error_codes),
         "observations": list(spec.observations),
+        "observation_provenance": {name: kind.value for name, kind in spec.observation_provenance.items()},
+        "postconditions": [{"id": item.id, "params": dict(item.params)} for item in spec.postconditions],
+        "observations_schema": spec.observations_schema,
+        "read_back": (
+            None
+            if spec.read_back is None
+            else {
+                "kind": spec.read_back.kind.value,
+                "path_arg": spec.read_back.path_arg,
+                "expected_arg": spec.read_back.expected_arg,
+            }
+        ),
+        "opaque": spec.opaque,
     }
 
 

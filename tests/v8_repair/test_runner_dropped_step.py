@@ -34,9 +34,7 @@ def test_repair_that_drops_a_step_still_completes_the_run(tmp_path) -> None:
     """Given 两步计划首步失败，When 修复计划只保留修好的首步，
     Then run 正常 completed，报告里没有被删步的 unfinished 假象。"""
 
-    app, _calls = build_probe_app(
-        tmp_path / "app", repairer=CallableRepairer(lambda **_: fixed_plan())
-    )
+    app, _calls = build_probe_app(tmp_path / "app", repairer=CallableRepairer(lambda **_: fixed_plan()))
     try:
         outcome = app.runner.start_and_run(_two_step_plan())
 
@@ -45,9 +43,7 @@ def test_repair_that_drops_a_step_still_completes_the_run(tmp_path) -> None:
         assert set(run.steps) == {"s1"}
         assert [e for e in app.store.read() if e.type is EventType.RUN_FAILED] == []
         assert [
-            e
-            for e in app.store.read()
-            if e.type is EventType.REPORT_RENDERED and "unfinished:s2" in str(e.payload)
+            e for e in app.store.read() if e.type is EventType.REPORT_RENDERED and "unfinished:s2" in str(e.payload)
         ] == []
     finally:
         app.close()
@@ -57,9 +53,7 @@ def test_e19_eligible_after_a_dropped_pending_step(tmp_path) -> None:
     """Given gather 计划里下游步因修复被删，When run 到终态，
     Then E19 的“所有步 settled”按当前计划判断，建议不再被幽灵步压制。"""
 
-    app, _calls = build_probe_app(
-        tmp_path / "app", repairer=CallableRepairer(lambda **_: fixed_plan())
-    )
+    app, _calls = build_probe_app(tmp_path / "app", repairer=CallableRepairer(lambda **_: fixed_plan()))
     try:
         plan = _two_step_plan(then="advice")
         run_id = "run_drop"
@@ -100,9 +94,7 @@ def test_e19_eligible_after_a_dropped_pending_step(tmp_path) -> None:
         outcome = SimpleNamespace(run_id=run_id, status="completed", result=None)
         assert app.session._e19_eligible(outcome) is True
 
-        result = app.session.runner.reporter.render(
-            app.world.runs[run_id], status_override=RunStatus.COMPLETED
-        )
+        result = app.session.runner.reporter.render(app.world.runs[run_id], status_override=RunStatus.COMPLETED)
         assert [step.id for step in result.steps] == ["s1"]
     finally:
         app.close()

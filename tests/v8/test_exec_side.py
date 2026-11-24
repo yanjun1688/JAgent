@@ -28,6 +28,7 @@ from jagent.contracts import (
     plan_to_dict,
 )
 from jagent.harness.artifacts import ArtifactStore
+from jagent.harness.contract_snapshot import snapshot
 from jagent.harness.classify import classify
 from jagent.harness.executor import Executor
 from jagent.harness.fold import World
@@ -71,6 +72,7 @@ def make_env(tmp_path: Path):
         opened.append(store)
         writer = Writer(store, World(), "sess_test")
         plan = Plan(steps=steps)
+        registry = build_default_registry(workspace)
         writer.emit(
             EventType.RUN_STARTED,
             {"run_id": "run_test", "kind": "execute", "env": {"git_commit": "test", "config_hash": "test"}},
@@ -78,11 +80,16 @@ def make_env(tmp_path: Path):
         )
         writer.emit(
             EventType.PLAN_FROZEN,
-            {"plan": plan_to_dict(plan), "plan_hash": plan.hash(), "version": plan.version},
+            {
+                "plan": plan_to_dict(plan),
+                "plan_hash": plan.hash(),
+                "version": plan.version,
+                "tool_snapshot": snapshot(registry.specs()),
+            },
             run_id="run_test",
         )
         artifacts = ArtifactStore(tmp_path / "artifacts")
-        executor = Executor(build_default_registry(workspace), artifacts, writer, workspace=workspace)
+        executor = Executor(registry, artifacts, writer, workspace=workspace)
         return Env(
             store=store,
             writer=writer,

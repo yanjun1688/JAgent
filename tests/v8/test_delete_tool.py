@@ -14,6 +14,7 @@ from pathlib import Path
 
 import pytest
 
+from jagent.harness.contract_snapshot import snapshot
 from jagent.contracts import (
     ERROR_CLASS,
     EventType,
@@ -211,7 +212,12 @@ def _wired_writer(root: Path, run_id: str, plan: Plan) -> tuple[EventStore, Writ
     )
     writer.emit(
         EventType.PLAN_FROZEN,
-        {"plan": plan_to_dict(plan), "plan_hash": plan.hash(), "version": plan.version},
+        {
+            "plan": plan_to_dict(plan),
+            "plan_hash": plan.hash(),
+            "version": plan.version,
+            "tool_snapshot": snapshot(build_default_registry(root / "ws").specs()),
+        },
         run_id=run_id,
     )
     return store, writer

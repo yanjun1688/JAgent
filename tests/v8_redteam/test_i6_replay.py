@@ -16,6 +16,7 @@ import sqlite3
 import pytest
 
 from jagent.contracts import Event, EventType, Plan, Step
+from jagent.harness.contract_snapshot import snapshot
 from jagent.harness.fold import fold
 from jagent.harness.store import EventStore, TamperedHistoryError, replay_digest
 from jagent.wiring import build_app
@@ -171,6 +172,7 @@ def test_crash_mid_step_is_reconciled_on_resume(harness) -> None:
     from jagent.contracts import plan_to_dict
 
     from .conftest import make_runner, probe_spec
+    from jagent.harness.registry import ToolRegistry
 
     spec = probe_spec("probe")
     calls: list[int] = []
@@ -182,6 +184,8 @@ def test_crash_mid_step_is_reconciled_on_resume(harness) -> None:
         return ToolResult(ok=True)
 
     plan = Plan(steps=(Step(id="s1", tool="probe", verify=None),))
+    registry = ToolRegistry()
+    registry.add(spec, fn)
     run_id = "run_crash"
     harness.writer.emit(
         EventType.RUN_STARTED,
@@ -190,7 +194,12 @@ def test_crash_mid_step_is_reconciled_on_resume(harness) -> None:
     )
     harness.writer.emit(
         EventType.PLAN_FROZEN,
-        {"plan": plan_to_dict(plan), "plan_hash": plan.hash(), "version": 1},
+        {
+            "plan": plan_to_dict(plan),
+            "plan_hash": plan.hash(),
+            "version": 1,
+            "tool_snapshot": snapshot(registry.specs()),
+        },
         run_id=run_id,
     )
     harness.writer.step_to(run_id, "s1", "running", "started")
@@ -203,7 +212,7 @@ def test_crash_mid_step_is_reconciled_on_resume(harness) -> None:
 
     # 模拟进程重启：只从事件日志重建世界。
     harness.writer.world = fold(harness.store.read())
-    runner = make_runner(harness, tools=[(spec, fn)])
+    runner = make_runner(harness, registry=registry)
 
     outcome = runner.resume(run_id)
 

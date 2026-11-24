@@ -17,6 +17,7 @@ from __future__ import annotations
 import ast
 import pathlib
 import re
+from dataclasses import fields
 
 
 from jagent.contracts import (
@@ -24,10 +25,12 @@ from jagent.contracts import (
     REQUIRED_FIELDS,
     EventType,
     Provenance,
+    ToolSpec,
     Verify,
     is_trusted_observation,
     postcondition_observations,
 )
+from jagent.harness.contract_snapshot import _contract
 from jagent.harness.registry import build_default_registry
 
 JAGENT = pathlib.Path(__file__).resolve().parents[2] / "jagent"
@@ -210,6 +213,18 @@ def test_d062_builtin_tool_contracts_are_data_with_provenance() -> None:
             if name == "exit_code" and spec.observation_provenance.get(name) is not Provenance.PROCESS:
                 offenders.append(f"{spec.name}: process fact 'exit_code' must be declared PROCESS")
     assert not offenders, offenders
+
+
+def test_contract_snapshot_covers_every_toolspec_field_except_description() -> None:
+    """快照漏一个 ToolSpec 字段就等于多一个悄悄退化的后门（D-019 教训）。"""
+
+    covered = set(_contract(_example_toolspec()))
+    expected = {item.name for item in fields(ToolSpec)} - {"description"}
+    assert covered == expected
+
+
+def _example_toolspec() -> ToolSpec:
+    return ToolSpec(name="probe", version="1", args_schema={})
 
 
 def test_d062_step_verified_carries_the_verification_kind() -> None:

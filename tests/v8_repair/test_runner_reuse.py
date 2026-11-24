@@ -16,6 +16,7 @@ from __future__ import annotations
 from dataclasses import replace
 
 from jagent.contracts import EventType, Plan, Step, Verify, VerifyOutcome
+from jagent.harness.contract_snapshot import snapshot
 from jagent.harness.fold import RunState, StepState
 from jagent.harness.repair import CallableRepairer
 from tests.v8_repair.support import build_probe_app
@@ -283,6 +284,7 @@ def test_unchanged_key_failed_step_still_invalidates_its_downstream(tmp_path) ->
             status="running",
             plan=plan,
             plan_hash=plan.hash(),
+            tool_snapshot=snapshot(app.registry.specs()),
         )
         run.steps["s1"] = StepState(
             id="s1",
