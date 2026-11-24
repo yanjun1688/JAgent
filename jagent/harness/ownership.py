@@ -9,13 +9,13 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 
-from ..contracts import Event, EventType
+from ..contracts import Event, EventType, payload_run_id
 
 
 def owner_session_id(events: Iterable[Event], run_id: str) -> str | None:
     """从事件流里找 run 的归属会话；找不到返回 None（调用方回落到默认会话）。"""
 
     for event in events:
-        if event.type is EventType.RUN_STARTED and event.run_id == run_id and event.session_id:
+        if event.type is EventType.RUN_STARTED and payload_run_id(event) == run_id and event.session_id:
             return event.session_id
     return None

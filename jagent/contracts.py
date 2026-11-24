@@ -185,6 +185,16 @@ class Event:
     digest: str = ""
 
 
+def payload_run_id(event: Event | EventDraft) -> str | None:
+    """run 身份的唯一读法：从 payload 取，缺失/非法视为没有 run。
+
+    写侧由 Writer 集中注入，读侧（store/fold/守卫/投影）一律走这里；
+    列 `run_id` 正在退役，任何绕过本函数直接读列的代码都会在 D 方案下分叉。
+    """
+    value = event.payload.get("run_id")
+    return value if isinstance(value, str) and value else None
+
+
 def is_turn_chain_boundary(event: Event) -> bool:
     """追问（needs_input）不是对话链边界：之前的槽位仍属同一条澄清链。"""
 
@@ -205,6 +215,12 @@ def validate_draft(draft: EventDraft) -> None:
     missing = [key for key in REQUIRED_FIELDS.get(draft.type, ()) if key not in draft.payload]
     if missing:
         raise ValueError(f"{draft.type.value} is missing {', '.join(missing)}")
+    if "run_id" in draft.payload:
+        payload_id = draft.payload["run_id"]
+        if not isinstance(payload_id, str) or not payload_id:
+            raise ValueError(f"{draft.type.value}.run_id must be a non-empty string")
+        if draft.run_id is not None and draft.run_id != payload_id:
+            raise ValueError(f"{draft.type.value} has conflicting run_id identity")
 
 
 # --------------------------------------------------------------------------- #

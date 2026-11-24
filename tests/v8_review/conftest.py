@@ -86,11 +86,12 @@ def raw_event(
     at: float = 0.0,
 ) -> Event:
     """构造一条绕过 Writer 的历史 Event，用于直接喂给 fold 重放。"""
+    full_payload = {**payload, "run_id": run_id} if run_id else dict(payload)
     return Event(
         event_id=f"legacy-{seq}",
         seq=seq,
         type=event_type,
-        payload=payload,
+        payload=full_payload,
         session_id=session_id,
         run_id=run_id,
         step_id=None,

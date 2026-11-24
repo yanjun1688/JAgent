@@ -14,7 +14,7 @@ from __future__ import annotations
 
 from typing import Any, Sequence
 
-from ..contracts import Event, EventDraft, EventType, StepStatus
+from ..contracts import Event, EventDraft, EventType, StepStatus, payload_run_id
 from .fold import World, apply_event, fold
 from .statemachine import RUN_TERMINAL, IllegalTransitionError, ensure_run, ensure_step
 from .store import EventStore, SeqConflictError
@@ -33,6 +33,17 @@ _RUN_STATE_TARGETS: dict[EventType, str] = {
     EventType.RUN_FAILED: "failed",
     EventType.RUN_CANCELLED: "cancelled",
 }
+
+
+def _with_payload_run_id(draft: EventDraft) -> EventDraft:
+    """把 Writer 的 run_id 参数收敛成 payload 里的唯一身份。
+
+    调用方仍可用 `emit(..., run_id=...)`；列在过渡期保留，最终由 store 删除。
+    """
+    run_id = draft.run_id
+    if run_id is None or draft.payload.get("run_id") == run_id:
+        return draft
+    return EventDraft(draft.type, {**draft.payload, "run_id": run_id}, draft.session_id, run_id, draft.step_id)
 
 
 class Writer:
@@ -60,14 +71,14 @@ class Writer:
         # 投影只是缓存，不能充当准入权威（D-064）。终态写入先固定账本尾部 seq，
         # 再从账本重算 run 状态做守卫：先固定 seq 保证"读到的终态"与"要写的位置"
         # 之间没有别人插队；若仍有插队，append 的 expected_seq 检查会冲突并重试。
-        original = list(drafts)
-        needs_authority = self._has_terminal(original)
+        prepared = [_with_payload_run_id(draft) for draft in drafts]
+        needs_authority = self._has_terminal(prepared)
         events: list[Event] = []
         for attempt in range(self._CAS_RETRIES):
             expected_seq = self.store.max_seq() if needs_authority else None
             authoritative = self._authoritative_projection() if needs_authority else None
-            accepted = self._apply_terminal_guard(original, projected=authoritative)
-            accepted = self._expand_amended(accepted)
+            accepted = self._apply_terminal_guard(prepared, projected=authoritative)
+            accepted = [_with_payload_run_id(draft) for draft in self._expand_amended(accepted)]
             try:
                 events = self.store.append(accepted, expected_seq=expected_seq)
                 break
@@ -86,7 +97,9 @@ class Writer:
 
     @staticmethod
     def _has_terminal(drafts: list[EventDraft]) -> bool:
-        return any(draft.run_id is not None and _RUN_STATE_TARGETS.get(draft.type) in RUN_TERMINAL for draft in drafts)
+        return any(
+            payload_run_id(draft) is not None and _RUN_STATE_TARGETS.get(draft.type) in RUN_TERMINAL for draft in drafts
+        )
 
     def _apply_terminal_guard(
         self, drafts: Sequence[EventDraft], *, projected: dict[str, str] | None = None
@@ -101,7 +114,8 @@ class Writer:
             accepted: list[EventDraft] = []
             for draft in drafts:
                 target = _RUN_STATE_TARGETS.get(draft.type)
-                current = current_projection.get(draft.run_id) if draft.run_id is not None else None
+                run_id = payload_run_id(draft)
+                current = current_projection.get(run_id) if run_id is not None else None
                 if draft.type is not EventType.RUN_TRANSITION_REJECTED and current is not None:
                     if current in RUN_TERMINAL:
                         # 吸收态：终态 run 上的任何事件（含无 target 的 step 级事件）都拒绝。
@@ -116,8 +130,8 @@ class Writer:
                             accepted.append(self._rejected_draft(draft, current, target, absorbing=False))
                             continue
                 accepted.append(draft)
-                if target is not None and draft.run_id is not None:
-                    current_projection[draft.run_id] = target
+                if target is not None and run_id is not None:
+                    current_projection[run_id] = target
             return accepted
 
     def _expand_amended(self, drafts: list[EventDraft]) -> list[EventDraft]:
@@ -129,9 +143,10 @@ class Writer:
         out: list[EventDraft] = []
         for draft in drafts:
             out.append(draft)
-            if draft.type is not EventType.PLAN_AMENDED or draft.run_id is None:
+            run_id = payload_run_id(draft)
+            if draft.type is not EventType.PLAN_AMENDED or run_id is None:
                 continue
-            run = self.world.runs.get(draft.run_id)
+            run = self.world.runs.get(run_id)
             if run is None:
                 continue
             reason = str(draft.payload.get("reason") or "amended")
@@ -151,9 +166,13 @@ class Writer:
 
     @staticmethod
     def _amended_state_draft(source: EventDraft, step_id: str, from_: str, to: str, reason: str) -> EventDraft:
+        payload: dict[str, Any] = {"step_id": step_id, "from": from_, "to": to, "reason": f"amended:{reason}"}
+        run_id = payload_run_id(source)
+        if run_id is not None:
+            payload["run_id"] = run_id
         return EventDraft(
             EventType.STEP_STATE_CHANGED,
-            {"step_id": step_id, "from": from_, "to": to, "reason": f"amended:{reason}"},
+            payload,
             source.session_id,
             source.run_id,
             step_id,
@@ -162,18 +181,22 @@ class Writer:
     @staticmethod
     def _rejected_draft(draft: EventDraft, current: str, to: str, *, absorbing: bool) -> EventDraft:
         """把被拒的草稿替换成一条 `run.transition_rejected`（拒绝本身也是事实）。"""
+        payload: dict[str, Any] = {
+            "from": current,
+            "to": to,
+            "reason": (f"run is already {current}" if absorbing else f"illegal run transition {current} -> {to}"),
+            "illegal": True,
+            # 被拒的原事件类型：拒绝事件必须能独立回答“谁想改什么”。
+            "rejected_type": draft.type.value,
+            # current：`to` 对非 run 状态事件没有意义，读这个字段。
+            "target_status": current,
+        }
+        run_id = payload_run_id(draft)
+        if run_id is not None:
+            payload["run_id"] = run_id
         return EventDraft(
             EventType.RUN_TRANSITION_REJECTED,
-            {
-                "from": current,
-                "to": to,
-                "reason": (f"run is already {current}" if absorbing else f"illegal run transition {current} -> {to}"),
-                "illegal": True,
-                # 被拒的原事件类型：拒绝事件必须能独立回答“谁想改什么”。
-                "rejected_type": draft.type.value,
-                # current：`to` 对非 run 状态事件没有意义，读这个字段。
-                "target_status": current,
-            },
+            payload,
             draft.session_id,
             draft.run_id,
             draft.step_id,

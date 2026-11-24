@@ -20,6 +20,7 @@ from .contracts import (
     StepStatus,
     VerificationKind,
     is_legal_transition,
+    payload_run_id,
     plan_from_dict,
 )
 from .harness.ownership import owner_session_id
@@ -53,7 +54,7 @@ def run_verification(events: Iterable[Event], run_id: str) -> dict[str, Any]:  #
       必需步骤 passed 且断言通过；failed 必须有可追溯的失败原因。
     """
     events = list(events)
-    in_run = [e for e in events if e.run_id == run_id]
+    in_run = [e for e in events if payload_run_id(e) == run_id]
     if not in_run:
         return {}
 
@@ -94,30 +95,30 @@ def run_verification(events: Iterable[Event], run_id: str) -> dict[str, Any]:  #
     for event in events:
         kind = event.type
         payload = event.payload
-        if kind is EventType.STEP_STARTED and event.run_id == run_id:
+        if kind is EventType.STEP_STARTED and payload_run_id(event) == run_id:
             step_id = str(payload.get("step_id") or "")
             attempts[step_id] = attempts.get(step_id, 0) + 1
-        elif kind is EventType.STEP_FINISHED and event.run_id == run_id:
+        elif kind is EventType.STEP_FINISHED and payload_run_id(event) == run_id:
             step_id = str(payload.get("step_id") or "")
             observations[step_id] = dict(payload.get("observations") or {})
             error_codes[step_id] = payload.get("error_code")
-        elif kind is EventType.STEP_VERIFIED and event.run_id == run_id:
+        elif kind is EventType.STEP_VERIFIED and payload_run_id(event) == run_id:
             step_id = str(payload.get("step_id") or "")
             checks[step_id] = list(payload.get("checks") or [])
             verified_result[step_id] = str(payload.get("result") or "")
             verified_reason[step_id] = str(payload.get("reason") or "")
             verification_kind[step_id] = str(payload.get("verification") or "")
             postcondition[step_id] = str(payload.get("postcondition") or "")
-        elif kind is EventType.FAILURE_CLASSIFIED and event.run_id == run_id:
+        elif kind is EventType.FAILURE_CLASSIFIED and payload_run_id(event) == run_id:
             step_id = str(payload.get("step_id") or "")
             classes[step_id] = {
                 "class": payload.get("class"),
                 "error_code": payload.get("error_code"),
                 "reason": payload.get("reason"),
             }
-        elif kind is EventType.STEP_INVALIDATED and event.run_id == run_id:
+        elif kind is EventType.STEP_INVALIDATED and payload_run_id(event) == run_id:
             invalidated.append({"step_id": payload.get("step_id"), "reason": payload.get("reason")})
-        elif kind is EventType.MODEL_CALLED and event.run_id == run_id:
+        elif kind is EventType.MODEL_CALLED and payload_run_id(event) == run_id:
             model_calls.append(dict(payload))
         # 独立的 if（不是 elif）：同一调用可同时进 run 归属与会话归属两个视图。
         # 生产路径 model.called 不带 run_id，故只进这里——router/planner/reporter 可见。

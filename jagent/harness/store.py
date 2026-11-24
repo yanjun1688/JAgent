@@ -23,6 +23,7 @@ from ..contracts import (
     EventDraft,
     EventType,
     RunStateError,
+    payload_run_id,
     validate_draft,
 )
 
@@ -96,6 +97,7 @@ class EventStore:
                     seq = prev_seq + offset
                     event_id = uuid.uuid4().hex
                     payload_json = payload_jsons[offset - 1]
+                    run_id = payload_run_id(draft)
                     digest = _digest(prev_digest, seq, draft.type.value, draft.payload)
                     cur.execute(
                         "INSERT INTO events (seq, event_id, type, payload, session_id, run_id, step_id, at,"
@@ -106,7 +108,7 @@ class EventStore:
                             draft.type.value,
                             payload_json,
                             draft.session_id,
-                            draft.run_id,
+                            run_id,
                             draft.step_id,
                             now,
                             SCHEMA_VERSION,
@@ -121,7 +123,7 @@ class EventStore:
                             type=draft.type,
                             payload=draft.payload,
                             session_id=draft.session_id,
-                            run_id=draft.run_id,
+                            run_id=run_id,
                             step_id=draft.step_id,
                             at=now,
                             schema_version=SCHEMA_VERSION,
@@ -167,7 +169,7 @@ class EventStore:
         if session_id is not None:
             events = [e for e in events if e.session_id == session_id]
         if run_id is not None:
-            events = [e for e in events if e.run_id == run_id]
+            events = [e for e in events if payload_run_id(e) == run_id]
         if since_seq:
             events = [e for e in events if e.seq > since_seq]
         return events

@@ -22,7 +22,7 @@ from pathlib import Path, PurePosixPath
 from typing import Any
 
 from .audit import run_verification
-from .contracts import Event, EventType, RunStatus
+from .contracts import Event, EventType, RunStatus, payload_run_id
 from .harness.fold import fold
 from .metrics import active_wall_s, run_metrics, session_metrics
 
@@ -425,15 +425,15 @@ def _run_skeleton(events: list[Event]) -> tuple[list[str], dict[str, str]]:
     terminal: dict[str, str] = {}
     for event in events:
         if event.type is EventType.RUN_STARTED:
-            run_id = str(event.payload.get("run_id") or event.run_id or "")
+            run_id = str(payload_run_id(event) or "")
             if run_id and run_id not in run_ids:
                 run_ids.append(run_id)
         elif event.type is EventType.RUN_COMPLETED:
-            terminal[event.run_id or ""] = RunStatus.COMPLETED
+            terminal[payload_run_id(event) or ""] = RunStatus.COMPLETED
         elif event.type is EventType.RUN_FAILED:
-            terminal[event.run_id or ""] = RunStatus.FAILED
+            terminal[payload_run_id(event) or ""] = RunStatus.FAILED
         elif event.type is EventType.RUN_CANCELLED:
-            terminal[event.run_id or ""] = RunStatus.CANCELLED
+            terminal[payload_run_id(event) or ""] = RunStatus.CANCELLED
     return run_ids, terminal
 
 
@@ -489,7 +489,7 @@ def _check_run_verdict(ctx: _Attempt, check: CheckDef) -> CheckResult:
     verdicts = [ctx.terminal.get(run_id) for run_id in runs]
     observed = [verdict if verdict else "none" for verdict in verdicts]
     selected = set(runs)
-    seqs = [event.seq for event in ctx.events if event.type in _TERMINAL and event.run_id in selected]
+    seqs = [event.seq for event in ctx.events if event.type in _TERMINAL and payload_run_id(event) in selected]
     return _result(
         check,
         bool(runs) and all(verdict == expect for verdict in verdicts),
@@ -522,7 +522,7 @@ def _check_steps_passed_min(ctx: _Attempt, check: CheckDef) -> CheckResult:
         event.seq
         for event in ctx.events
         if last is not None
-        and event.run_id == last
+        and payload_run_id(event) == last
         and event.type is EventType.STEP_STATE_CHANGED
         and event.payload.get("to") == "passed"
     ]
@@ -536,7 +536,7 @@ def _check_verify_consistent(ctx: _Attempt, check: CheckDef) -> CheckResult:
         return _result(check, False, {"problems": ["attempt 没有 run"]})
     view = run_verification(ctx.events, last)
     problems = list(view.get("problems") or [])
-    seqs = [event.seq for event in ctx.events if event.run_id == last and event.type in _TERMINAL]
+    seqs = [event.seq for event in ctx.events if payload_run_id(event) == last and event.type in _TERMINAL]
     return _result(
         check,
         bool(view) and view["consistent"],
@@ -619,7 +619,7 @@ def _check_step_started_max(ctx: _Attempt, check: CheckDef) -> CheckResult:
         len(selected) <= maximum,
         len(selected),
         seqs=[e.seq for e in selected],
-        run_ids=sorted({e.run_id for e in selected if e.run_id}),
+        run_ids=sorted({rid for e in selected if (rid := payload_run_id(e))}),
     )
 
 
@@ -639,7 +639,7 @@ def _check_event_count(ctx: _Attempt, check: CheckDef) -> CheckResult:
         passed,
         count,
         seqs=[e.seq for e in selected],
-        run_ids=sorted({e.run_id for e in selected if e.run_id}),
+        run_ids=sorted({rid for e in selected if (rid := payload_run_id(e))}),
     )
 
 

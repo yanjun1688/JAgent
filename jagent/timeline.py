@@ -11,7 +11,7 @@ from __future__ import annotations
 import json
 from typing import Any, Iterable
 
-from .contracts import Event, EventType, RunStatus, StepStatus, VerificationKind, is_legal_transition
+from .contracts import Event, EventType, RunStatus, StepStatus, VerificationKind, is_legal_transition, payload_run_id
 
 #: 五段分区（左侧星图的背景区域）。
 PHASES = ("intake", "plan", "execute", "verify", "deliver")
@@ -114,7 +114,7 @@ def build_timeline(events: Iterable[Event], run_id: str) -> list[dict[str, Any]]
 
     items: list[dict[str, Any]] = []
     for event in events:
-        if event.run_id != run_id:
+        if payload_run_id(event) != run_id:
             continue
         kind = event.type
         payload = event.payload or {}
@@ -317,7 +317,7 @@ def step_statuses(events: Iterable[Event], run_id: str) -> dict[str, str]:
 
     states: dict[str, str] = {}
     for event in events:
-        if event.run_id != run_id or event.type is not EventType.STEP_STATE_CHANGED:
+        if payload_run_id(event) != run_id or event.type is not EventType.STEP_STATE_CHANGED:
             continue
         payload = event.payload or {}
         if not is_legal_transition(payload):
@@ -337,7 +337,7 @@ def verification_summary(events: Iterable[Event], run_id: str) -> dict[str, int]
     """
     per_step: dict[str, str] = {}
     for event in events:
-        if event.run_id != run_id or event.type is not EventType.STEP_VERIFIED:
+        if payload_run_id(event) != run_id or event.type is not EventType.STEP_VERIFIED:
             continue
         step_id = str((event.payload or {}).get("step_id") or "")
         if step_id:
@@ -353,7 +353,7 @@ def verification_summary(events: Iterable[Event], run_id: str) -> dict[str, int]
             counts[label] += 1
     plan_steps = 0
     for event in events:
-        if event.run_id != run_id or event.type not in (EventType.PLAN_FROZEN, EventType.PLAN_AMENDED):
+        if payload_run_id(event) != run_id or event.type not in (EventType.PLAN_FROZEN, EventType.PLAN_AMENDED):
             continue
         plan_steps = len(((event.payload or {}).get("plan") or {}).get("steps") or [])
     counts[VerificationKind.NOT_APPLICABLE.value] += max(0, plan_steps - len(per_step))
@@ -365,7 +365,7 @@ def run_verdict_label(events: Iterable[Event], run_id: str) -> str:
 
     label = ""
     for event in events:
-        if event.run_id != run_id:
+        if payload_run_id(event) != run_id:
             continue
         if event.type is EventType.RUN_COMPLETED:
             label = RunStatus.COMPLETED.value

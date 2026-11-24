@@ -24,6 +24,7 @@ from ..contracts import (
     StepStatus,
     VerificationKind,
     is_clarify_budget_cycle_end,
+    payload_run_id,
     plan_from_dict,
     result_from_dict,
 )
@@ -236,7 +237,7 @@ def apply_event(world: World, event: Event) -> None:
         # 双保险：写侧已经拒绝并改写成 run.transition_rejected；这里兜住**历史日志**
         # （BUG2-01 之前写下的“完成后又被 step.finished / plan.amended 改写”的流）。
         # 重放必须得到未被改写的投影，否则审计无法通过重放发现事后改写。
-        world.diagnostics.append(f"ignored {event.type.value} on terminal run {event.run_id}")
+        world.diagnostics.append(f"ignored {event.type.value} on terminal run {payload_run_id(event)}")
         return
     handler = _HANDLERS.get(event.type)
     if handler is None:
@@ -253,7 +254,7 @@ def _after_terminal(world: World, event: Event) -> bool:
     """
     if event.type is EventType.RUN_TRANSITION_REJECTED:
         return False
-    run = world.runs.get(event.run_id or "")
+    run = world.runs.get(payload_run_id(event) or "")
     return run is not None and run.status in RUN_TERMINAL
 
 
@@ -267,7 +268,7 @@ def _session(world: World, event: Event) -> SessionState:
 
 
 def _run(world: World, event: Event) -> RunState | None:
-    return world.runs.get(event.run_id or "")
+    return world.runs.get(payload_run_id(event) or "")
 
 
 def _turn_received(world: World, event: Event) -> None:
@@ -331,7 +332,7 @@ def _run_started(world: World, event: Event) -> None:
 def _plan_frozen(world: World, event: Event) -> None:
     run = _run(world, event)
     if run is None:
-        world.diagnostics.append(f"plan.frozen without run {event.run_id}")
+        world.diagnostics.append(f"plan.frozen without run {payload_run_id(event)}")
         return
     plan = plan_from_dict(event.payload["plan"])
     run.plan = plan
@@ -439,7 +440,7 @@ def _plan_amended(world: World, event: Event) -> None:
     if "plan" not in event.payload and "steps" not in event.payload:
         # 完全缺 plan/steps 的历史事件：按 fold 契约记 diagnostic，不抛（RVW-11）。
         # steps-only（D-019 旧形状）仍拒绝，否则会静默丢掉 then/evidence_requires。
-        world.diagnostics.append(f"plan.amended without plan on run {event.run_id}: nothing to apply")
+        world.diagnostics.append(f"plan.amended without plan on run {payload_run_id(event)}: nothing to apply")
         return
     if "plan" not in event.payload:
         raise ValueError(
@@ -550,7 +551,7 @@ def _artifact_written(world: World, event: Event) -> None:
         "bytes": event.payload["bytes"],
         "mime": event.payload.get("mime", "application/octet-stream"),
         "producer": event.step_id,
-        "producer_run": event.run_id,
+        "producer_run": payload_run_id(event),
         "seq": event.seq,
     }
 

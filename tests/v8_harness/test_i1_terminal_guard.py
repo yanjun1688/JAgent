@@ -432,7 +432,7 @@ def test_replay_ignores_late_events_in_a_historical_log(harness) -> None:
         [
             EventDraft(
                 EventType.STEP_FINISHED,
-                {"step_id": STEP_ID, "status": "failed", "artifact_refs": [], "observations": {}},
+                {"step_id": STEP_ID, "status": "failed", "artifact_refs": [], "observations": {}, "run_id": RUN_ID},
                 SESSION_ID,
                 RUN_ID,
                 STEP_ID,
@@ -445,6 +445,7 @@ def test_replay_ignores_late_events_in_a_historical_log(harness) -> None:
                     "version": plan.version + 1,
                     "reason": "late",
                     "invalidated": [STEP_ID],
+                    "run_id": RUN_ID,
                 },
                 SESSION_ID,
                 RUN_ID,

@@ -19,7 +19,7 @@ from __future__ import annotations
 from collections.abc import Iterable
 from typing import Any
 
-from .contracts import Event, EventType, RunStatus, is_legal_transition
+from .contracts import Event, EventType, RunStatus, is_legal_transition, payload_run_id
 
 
 def active_wall_s(events: list[Event]) -> float:
@@ -70,8 +70,8 @@ def session_metrics(events: Iterable[Event]) -> dict[str, Any]:  # noqa: C901 - 
             verdicts[RunStatus.CANCELLED] += 1
         elif kind is EventType.APPROVAL_REQUESTED:
             approvals += 1
-            if event.run_id:
-                runs_with_approval.add(event.run_id)
+            if run_id := payload_run_id(event):
+                runs_with_approval.add(run_id)
         elif kind is EventType.MODEL_CALLED:
             model_calls += 1
             tokens_in += int(event.payload.get("tokens_in") or 0)
@@ -146,7 +146,7 @@ def session_summaries(events: Iterable[Event]) -> list[dict[str, Any]]:
 def run_metrics(events: Iterable[Event], run_id: str) -> dict[str, Any]:
     """单 run 聚合：终态、步骤面、预算面、时长。模型 token 不归属 run
     （调用多发生在 run 边界之外）——会话级成本看 ``session_metrics``。"""
-    in_run = [e for e in events if e.run_id == run_id]
+    in_run = [e for e in events if payload_run_id(e) == run_id]
     if not in_run:
         return {}
 
