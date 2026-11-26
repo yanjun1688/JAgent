@@ -70,6 +70,37 @@ def test_unknown_budget_field_refuses_startup(config_copy: Path) -> None:
         load_config(config_copy)
 
 
+def test_budget_max_steps_reaches_llm_planner(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """I6 旋钮必须从 Budget 传到 Planner 的计划上限，不能停在 Runner 守卫。"""
+    import jagent.agent.llm_planner as llm_planner
+
+    base = load_config()
+    config = dataclasses.replace(base, budget=dataclasses.replace(base.budget, max_steps=17))
+    captured: list[int | None] = []
+
+    class FakeModel:
+        model = "dummy"
+
+        def complete(self, **kwargs: object) -> object:
+            raise AssertionError("测试只检查装配，不应调用模型")
+
+    class FakePlanner:
+        draft_capable = False
+
+        def __init__(self, *args: object, **kwargs: object) -> None:
+            captured.append(kwargs.get("max_steps"))
+
+        def plan(self, **kwargs: object) -> object:
+            raise AssertionError("测试只检查装配，不应调用计划")
+
+    monkeypatch.setattr(llm_planner, "LLMPlanner", FakePlanner)
+    app = build_app(tmp_path, options=BuildOptions(config=config, model=FakeModel()))
+    app.stack_for()
+    app.close()
+
+    assert captured == [17]
+
+
 def test_hash_is_stable_and_covers_every_config_byte(config_copy: Path) -> None:
     first = load_config(config_copy)
 

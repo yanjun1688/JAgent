@@ -168,7 +168,12 @@ class App:
                 try:
                     from .agent.llm_planner import LLMPlanner
 
-                    planner = LLMPlanner(observed("planner"), shared.registry, config=shared.config)
+                    planner = LLMPlanner(
+                        observed("planner"),
+                        shared.registry,
+                        config=shared.config,
+                        max_steps=shared.config.budget.max_steps,
+                    )
                 except ImportError as exc:
                     warnings.warn(
                         f"llm_planner 导入失败，降级为 UnavailablePlanner: {exc}",
