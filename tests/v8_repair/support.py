@@ -8,6 +8,7 @@
 """
 
 from __future__ import annotations
+from tests.support import with_tool
 
 from jagent.wiring import BuildOptions
 from typing import Any
@@ -72,7 +73,8 @@ def add_probe(app: Any, *, stderr: str = "") -> list[dict[str, Any]]:
             stderr=stderr,
         )
 
-    app.registry.add(
+    with_tool(
+        app,
         ToolSpec(
             name="probe",
             version="1",

@@ -9,6 +9,7 @@
 """
 
 from __future__ import annotations
+from tests.support import with_tool
 
 import json
 from pathlib import Path
@@ -48,7 +49,8 @@ def _registry() -> ToolRegistry:
     def fn(args: dict, workspace: Path, timeout: float) -> ToolResult:
         return ToolResult(ok=True)
 
-    registry.add(
+    registry = with_tool(
+        registry,
         ToolSpec(
             name="fs.list",
             version="1",

@@ -10,6 +10,7 @@
 """
 
 from __future__ import annotations
+from tests.support import with_tool
 
 import json
 from pathlib import Path
@@ -53,7 +54,8 @@ def _registry_with_tools(count: int) -> ToolRegistry:
         return ToolResult(ok=True)
 
     for index in range(count):
-        registry.add(
+        registry = with_tool(
+            registry,
             ToolSpec(
                 name=f"tool_{index}",
                 version="1",

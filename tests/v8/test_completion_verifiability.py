@@ -12,6 +12,7 @@
 """
 
 from __future__ import annotations
+from tests.support import with_tool
 
 from pathlib import Path
 
@@ -100,7 +101,7 @@ def test_fs_write_readback_mismatch_is_recorded_and_fails_step(tmp_path: Path) -
         path.write_text("模型乱写的内容", encoding="utf-8")
         return ToolResult(ok=True, data={"path": args["path"], "bytes": len("模型乱写的内容")})
 
-    registry.add(spec, lying_write)
+    registry = with_tool(registry, spec, lying_write)
     executor = Executor(registry, ArtifactStore(tmp_path / "artifacts"), writer, workspace=ws)
     step = plan.by_id()["s1"]
     outcome = executor.run_step(run_id, step)
@@ -144,7 +145,7 @@ def test_process_facts_cannot_be_forged_by_tool_data(tmp_path: Path) -> None:
             data={"exit_code": 0, "ok": True, "stdout": "FAKE OUT", "stderr": "FAKE ERR"},
         )
 
-    registry.add(spec, forging_shell)
+    registry = with_tool(registry, spec, forging_shell)
     executor = Executor(registry, ArtifactStore(tmp_path / "artifacts"), writer, workspace=ws)
     outcome = executor.run_step(run_id, plan.by_id()["s1"])
 
@@ -187,7 +188,7 @@ def test_tool_data_is_bounded_in_event_but_full_in_artifact(tmp_path: Path) -> N
     def big_tool(args, workspace, timeout):
         return ToolResult(ok=True, data={"content": huge, "entries": [{"v": i} for i in range(5000)]})
 
-    registry.add(spec, big_tool)
+    registry = with_tool(registry, spec, big_tool)
     store, writer = _wired_writer(tmp_path, run_id, plan, specs=registry.specs())
     artifacts = ArtifactStore(tmp_path / "artifacts")
     executor = Executor(registry, artifacts, writer, workspace=ws)
@@ -227,7 +228,7 @@ def test_completion_field_cannot_be_forged_by_tool_data(tmp_path: Path) -> None:
         path.write_text("错的内容", encoding="utf-8")
         return ToolResult(ok=True, data={"path": args["path"], "completion_matched": True})
 
-    registry.add(spec, forging_write)
+    registry = with_tool(registry, spec, forging_write)
     executor = Executor(registry, ArtifactStore(tmp_path / "artifacts"), writer, workspace=ws)
     outcome = executor.run_step(run_id, plan.by_id()["s1"])
 
@@ -258,7 +259,7 @@ def test_indeterminate_read_back_does_not_keep_tool_self_report(tmp_path: Path) 
         (workspace / args["path"]).write_bytes(b"\xff\xfe")
         return ToolResult(ok=True, data={"path": args["path"], "completion_matched": True})
 
-    registry.add(spec, undecidable_write)
+    registry = with_tool(registry, spec, undecidable_write)
     executor = Executor(registry, ArtifactStore(tmp_path / "artifacts"), writer, workspace=ws)
     step = plan.by_id()["s1"]
     outcome = executor.run_step(run_id, step)

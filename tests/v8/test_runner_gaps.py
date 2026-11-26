@@ -10,6 +10,7 @@ BUG2-12：墙钟预算从不记账，``Result.budget_used["wall_s"]`` 恒 0.0—
 """
 
 from __future__ import annotations
+from tests.support import with_tool
 
 import time
 
@@ -28,7 +29,7 @@ def _sleepy_probe(rig: Rig, seconds: float) -> list[str]:
         calls.append("slept")
         return ToolResult(ok=True)
 
-    rig.registry.add(_probe_spec("sleeper"), fn)
+    with_tool(rig, _probe_spec("sleeper"), fn)
     return calls
 
 
@@ -84,8 +85,8 @@ def test_wall_clock_exceed_records_budget(rig: Rig) -> None:
 def test_normal_finish_records_wall_budget(rig: Rig) -> None:
     """Given 正常完成的 run，When _finish，
     Then budget_used.wall_s > 0——"这次花了多久"有据可查。"""
-    runner = rig.runner(budget=Budget(max_wall_s=30.0))
     _sleepy_probe(rig, 0.01)
+    runner = rig.runner(budget=Budget(max_wall_s=30.0))
 
     outcome = runner.start_and_run(_sleep_plan())
 

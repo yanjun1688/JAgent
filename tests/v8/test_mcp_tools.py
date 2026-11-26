@@ -14,8 +14,8 @@ import httpx
 from jagent.adapters.mcp import (
     McpServer,
     _build_tool,
+    discover_mcp_tools,
     mcp_servers_from_env,
-    register_mcp_tools,
 )
 from jagent.contracts import Plan, Provenance, Step
 from jagent.harness.plancheck import check_plan
@@ -73,9 +73,8 @@ def _make_post(*, business_code=0, is_error=False, status=200):
 
 def _register(monkeypatch, **kwargs) -> tuple[ToolRegistry, list[str]]:
     monkeypatch.setattr("jagent.adapters.mcp.httpx.post", _make_post(**kwargs))
-    registry = ToolRegistry()
-    registered = register_mcp_tools(registry, [McpServer("fake", "http://fake", "k")])
-    return registry, registered
+    bundles = discover_mcp_tools([McpServer("fake", "http://fake", "k")])
+    return ToolRegistry(bundles), [bundle.spec.name for bundle in bundles]
 
 
 def test_discovery_registers_prefixed_tool(monkeypatch):

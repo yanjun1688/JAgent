@@ -11,6 +11,7 @@ G-05 的整树指纹以**冻结时**为基准：一个 ``fs.write`` 步骤通过
 """
 
 from __future__ import annotations
+from tests.support import with_tool
 
 import dataclasses
 
@@ -30,7 +31,7 @@ def _counting_fs_write(rig: Rig) -> list[str]:
         (workspace / path).write_text(str(args.get("content", "")), encoding="utf-8")
         return ToolResult(ok=True)
 
-    rig.registry.add(dataclasses.replace(spec), counting)
+    with_tool(rig, dataclasses.replace(spec), counting)
     return calls
 
 

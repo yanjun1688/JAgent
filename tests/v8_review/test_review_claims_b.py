@@ -4,6 +4,7 @@ r"""第二轮评审 · 主结论缺陷复现（B 组）。
 """
 
 from __future__ import annotations
+from tests.support import with_tool
 
 from jagent.app.runner import RunnerDeps
 
@@ -45,7 +46,7 @@ def _probe_runner(harness, *, ok: bool, error_code: str | None = None) -> Runner
         return ToolResult(ok=ok, data={"ok": ok}, error_code=error_code)
 
     registry = ToolRegistry()
-    registry.add(spec, run_step)
+    registry = with_tool(registry, spec, run_step)
     return Runner(
         deps=RunnerDeps(
             writer=harness.writer,

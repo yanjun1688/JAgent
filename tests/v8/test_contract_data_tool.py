@@ -9,6 +9,7 @@
 """
 
 from __future__ import annotations
+from tests.support import with_tool
 
 from dataclasses import fields, replace
 
@@ -50,7 +51,7 @@ def test_new_tool_is_only_data_and_a_handler() -> None:
     def handler(args, workspace, timeout):
         return ToolResult(ok=True, data={"value": args.get("key")})
 
-    registry.add(spec, handler)
+    registry = with_tool(registry, spec, handler)
     step = Step(id="s1", tool="demo.lookup", args={"key": "abc"}, verify=Verify("observation_present"))
 
     assert check_plan(Plan(steps=(step,)), {"demo.lookup": spec}) == []

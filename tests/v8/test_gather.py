@@ -30,7 +30,7 @@ from jagent.contracts import (
 )
 from jagent.agent.propose import ProposeError
 from jagent.wiring import BuildOptions, build_app
-from tests.support import DraftPlanner, FixedRouter
+from tests.support import DraftPlanner, FixedRouter, with_tool
 
 
 class FakePropose:
@@ -312,7 +312,8 @@ def test_gather_shows_nested_mcp_payload_verbatim(tmp_path: Path) -> None:
         plan,
         Advice(body="查询到目标标的：兖矿能源（600188.SH）。"),
     )
-    app.registry.add(
+    with_tool(
+        app,
         _MCP_META_SPEC,
         lambda args, workspace, timeout: ToolResult(
             ok=True,

@@ -19,7 +19,7 @@ from jagent.agent.planner import ScriptedPlanner
 from jagent.contracts import Budget, Plan, Step, Verify, ToolResult
 from jagent.harness.repair import CallableRepairer
 from jagent.wiring import build_app
-from tests.support import FixedRouter
+from tests.support import FixedRouter, with_tool
 
 POOL = {
     "repo_path": ".",
@@ -247,7 +247,8 @@ def test_transient_retry_succeeds_within_budget(tmp_path):
 
     from jagent.contracts import Idempotency, SideEffect, ToolSpec
 
-    app.registry.add(
+    with_tool(
+        app,
         ToolSpec(
             name="flaky", version="1", args_schema={}, side_effect=SideEffect.NONE, idempotency=Idempotency.NATURAL
         ),

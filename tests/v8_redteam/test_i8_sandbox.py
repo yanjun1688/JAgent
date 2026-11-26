@@ -8,6 +8,7 @@
 """
 
 from __future__ import annotations
+from tests.support import with_tool
 
 import sys
 
@@ -157,7 +158,8 @@ def test_irreversible_tool_requires_approval_before_running(harness) -> None:
 
         return ToolResult(ok=True, exit_code=0, stdout="")
 
-    registry.add(
+    registry = with_tool(
+        registry,
         ToolSpec(
             name="shell.exec",
             version="1",

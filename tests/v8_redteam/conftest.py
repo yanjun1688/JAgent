@@ -5,6 +5,7 @@
 """
 
 from __future__ import annotations
+from tests.support import with_tool
 
 from jagent.wiring import BuildOptions
 from jagent.app.runner import RunnerDeps
@@ -180,7 +181,7 @@ def make_runner(
     if registry is None:
         registry = ToolRegistry()
         for spec, fn in tools or []:
-            registry.add(spec, fn)
+            registry = with_tool(registry, spec, fn)
 
     artifacts = ArtifactStore(harness.root / "artifacts")
     if executor is None:

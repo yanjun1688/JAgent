@@ -9,7 +9,7 @@ MCP（Model Context Protocol）是外部工具提供方。这里把它接成 `To
 
 * 本模块属于**外部适配层**（`jagent/adapters/`），不是 `harness/`——后者是
   确定性内核，架构合规测试禁止它 import `httpx`；
-* 注册只走 `ToolRegistry.add()`，调用只走 `ToolRegistry.call()`，不绕过 Executor；
+* 发现阶段只产出 `ToolBundle`，由 wiring 装配 `ToolRegistry`；调用只走 `ToolRegistry.call()`，不绕过 Executor；
 * 任何失败都收敛成 `ToolResult(ok=False, error_code=...)`，不抛穿到 run。
 
 Fuyao 的响应形状是 `structuredContent = {request_id, code, message, data}`，
@@ -35,7 +35,7 @@ from ..contracts import (
     ToolResult,
     ToolSpec,
 )
-from ..harness.registry import ToolFn, ToolRegistry
+from ..harness.registry import ToolBundle, ToolFn
 
 logger = logging.getLogger(__name__)
 
@@ -315,19 +315,18 @@ def _build_tool(client: MCPClient, server_name: str, tool: Mapping[str, Any]) ->
     return spec, run
 
 
-def register_mcp_tools(
-    registry: ToolRegistry,
+def discover_mcp_tools(
     servers: Sequence[McpServer],
     *,
     tool_allowlist: Sequence[str] | None = None,
     discover_timeout: float = 15.0,
-) -> list[str]:
-    """把每个 MCP 服务暴露的工具注册进 registry；返回注册成功的工具名。
+) -> list[ToolBundle]:
+    """发现每个 MCP 服务暴露的工具，产出不可变 bundle；不写入 registry。
 
     发现阶段（initialize / tools/list）是**尽力而为**：任何一个服务连不上就跳过，
     不让 MCP 的可用性拖垮整个应用启动。工具名形如 `meta.get_meta_tickers_search`。
     """
-    registered: list[str] = []
+    bundles: list[ToolBundle] = []
     allow = set(tool_allowlist) if tool_allowlist is not None else None
     for server in servers:
         try:
@@ -348,9 +347,8 @@ def register_mcp_tools(
             except Exception as exc:  # noqa: BLE001
                 logger.warning("MCP tool %s build failed: %r", raw, exc)
                 continue
-            registry.add(spec, fn)
-            registered.append(spec.name)
-    return registered
+            bundles.append(ToolBundle(spec, fn))
+    return bundles
 
 
 def mcp_servers_from_env(env: Mapping[str, str]) -> list[McpServer]:
@@ -387,5 +385,5 @@ __all__ = [
     "MCPError",
     "McpServer",
     "mcp_servers_from_env",
-    "register_mcp_tools",
+    "discover_mcp_tools",
 ]

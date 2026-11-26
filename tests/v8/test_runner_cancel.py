@@ -13,6 +13,7 @@
 """
 
 from __future__ import annotations
+from tests.support import with_tool
 
 from typing import Any, Callable
 
@@ -56,7 +57,7 @@ def _register(rig: Rig, name: str, fn: Callable[[dict, Any, float], ToolResult])
         calls.append(name)
         return fn(args, workspace, timeout)
 
-    rig.registry.add(_probe_spec(name), wrapper)
+    with_tool(rig, _probe_spec(name), wrapper)
     return calls
 
 

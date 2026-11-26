@@ -8,6 +8,7 @@
 """
 
 from __future__ import annotations
+from tests.support import with_tool
 
 from jagent.wiring import BuildOptions
 import json
@@ -183,7 +184,7 @@ def test_crash_mid_step_is_reconciled_on_resume(harness) -> None:
 
     plan = Plan(steps=(Step(id="s1", tool="probe", verify=None),))
     registry = ToolRegistry()
-    registry.add(spec, fn)
+    registry = with_tool(registry, spec, fn)
     run_id = "run_crash"
     harness.writer.emit(
         EventType.RUN_STARTED,

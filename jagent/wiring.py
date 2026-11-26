@@ -21,7 +21,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from .adapters.mcp import McpServer, register_mcp_tools
+from .adapters.mcp import McpServer, discover_mcp_tools
 from .agent.planner import UnavailablePlanner
 from .agent.router import AskRouter
 from .app.runner import Runner, RunnerDeps
@@ -33,7 +33,7 @@ from .harness.executor import Executor
 from .harness.fold import World, fold
 from .harness.human import HumanCenter
 from .harness.ownership import owner_session_id
-from .harness.registry import ToolRegistry, build_default_registry
+from .harness.registry import ToolRegistry, build_tool_registry, builtin_tool_bundles
 from .harness.repair import HeuristicRepairer
 from .harness.report import Reporter
 from .harness.store import EventStore
@@ -342,11 +342,11 @@ def build_app(root: str | Path, *, options: BuildOptions | None = None) -> App:
     store = EventStore(root / "events.db")
     world = fold(store.read())
     artifacts = ArtifactStore(root / "artifacts")
-    registry = build_default_registry(workspace, protect=config.protect)
-    # MCP 是工具层的外部工具提供方：注册进同一个 registry，不另开调用通道。
-    mcp_tools: tuple[str, ...] = ()
-    if mcp_servers:
-        mcp_tools = tuple(register_mcp_tools(registry, mcp_servers))
+    mcp_bundles = discover_mcp_tools(mcp_servers) if mcp_servers else []
+    registry = build_tool_registry(workspace, protect=config.protect, external_bundles=mcp_bundles)
+    # MCP 是工具层的外部工具提供方：装配进同一个 registry，内置优先。
+    builtin_names = {bundle.spec.name for bundle in builtin_tool_bundles(workspace, config.protect)}
+    mcp_tools: tuple[str, ...] = tuple(name for name in registry.names() if name not in builtin_names)
     verifier = Verifier()
     reporter = Reporter()
     budget = budget or config.budget

@@ -7,6 +7,8 @@ executor / runner），"执行了几次" 这类事实一律用工具调用计数
 
 from __future__ import annotations
 
+from tests.support import with_tool
+
 from jagent.app.runner import RunnerDeps
 from dataclasses import dataclass
 from pathlib import Path
@@ -84,7 +86,8 @@ class Bench:
                 return ToolResult(ok=False, error_code=error_code, error_message="injected failure")
             return ToolResult(ok=True, data=dict(payload))
 
-        self.registry.add(
+        with_tool(
+            self,
             ToolSpec(
                 name=name,
                 version="1",

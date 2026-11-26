@@ -36,7 +36,7 @@ from jagent.contracts import (
     ToolSpec,
 )
 from jagent.wiring import build_app
-from tests.support import DraftPlanner, FixedRouter
+from tests.support import DraftPlanner, FixedRouter, with_tool
 from tests.v8_acceptance.support import FakePropose, write_doc
 
 
@@ -235,7 +235,8 @@ def test_cancel_mid_turn_answers_with_notice_and_skips_compose(tmp_path) -> None
         app.session.runner.cancel(run_id, "mid-turn cancel")
         return ToolResult(ok=True)
 
-    app.registry.add(
+    with_tool(
+        app,
         ToolSpec(
             name="probe_cancel",
             version="1",

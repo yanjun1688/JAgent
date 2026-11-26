@@ -21,10 +21,12 @@ v8 默认四个内置工具（另有 MCP 工具经 `adapters/mcp.py` 动态注�
 
 from __future__ import annotations
 
+import logging
 import os
 import shutil
 import subprocess
 import sys
+from collections.abc import Iterable
 from dataclasses import dataclass
 from functools import partial
 from pathlib import Path
@@ -45,9 +47,24 @@ from ..contracts import (
 )
 from .sandbox import check_command, is_absolute_spelling, scrub_env
 
+logger = logging.getLogger(__name__)
+
 #: 工具实现：`(args, workspace, timeout) -> ToolResult`。永远不抛异常是约定，
 #: 但 executor 仍然会兜住异常——自定义工具不必信任这份约定。
 ToolFn = Callable[[dict[str, Any], Path, float], ToolResult]
+
+
+@dataclass(frozen=True)
+class ToolBundle:
+    """装配期的一条工具注册数据：声明 + 实现。运行期不可变。"""
+
+    spec: ToolSpec
+    fn: ToolFn
+
+
+class DuplicateToolError(ValueError):
+    """同一 alias 被两个 bundle 声明；装配期直接拒绝。"""
+
 
 #: 旧适配器的错误码 → v8 错误码。v8 的世界里只认 `contracts.ERROR_CLASS` 的键。
 #: `io_error` 在旧实现里同时覆盖「文件被锁」和「磁盘满」，无法可靠二分；
@@ -112,19 +129,31 @@ def _guarded(fn: ToolFn) -> ToolFn:
 
 
 class ToolRegistry:
-    """名字 → （声明, 实现）。声明是计划冻结时看到的那个 `ToolSpec`。"""
+    """不可变工具表：alias → （声明, 实现）。只能在装配期由 bundles 构造。"""
 
-    def __init__(self) -> None:
+    def __init__(self, bundles: Iterable[ToolBundle] = ()) -> None:
+        self._bundles = tuple(bundles)
         self._specs: dict[str, ToolSpec] = {}
         self._fns: dict[str, ToolFn] = {}
+        for bundle in self._bundles:
+            if not isinstance(bundle.spec, ToolSpec):
+                raise TypeError(f"spec must be a ToolSpec, got {type(bundle.spec).__name__}")
+            if not callable(bundle.fn):
+                raise TypeError(f"fn must be callable, got {type(bundle.fn).__name__}")
+            if bundle.spec.name in self._specs:
+                raise DuplicateToolError(f"duplicate tool name: {bundle.spec.name!r}")
+            self._specs[bundle.spec.name] = bundle.spec
+            self._fns[bundle.spec.name] = bundle.fn
 
-    def add(self, spec: ToolSpec, fn: ToolFn) -> None:
-        if not isinstance(spec, ToolSpec):
-            raise TypeError(f"spec must be a ToolSpec, got {type(spec).__name__}")
-        if not callable(fn):
-            raise TypeError(f"fn must be callable, got {type(fn).__name__}")
-        self._specs[spec.name] = spec
-        self._fns[spec.name] = fn
+    def bundles(self) -> tuple[ToolBundle, ...]:
+        """只读 bundle 视图；测试构造新 registry 时从这里复制，不提供写入口。"""
+        return self._bundles
+
+    def with_bundle(self, spec: ToolSpec, fn: ToolFn) -> "ToolRegistry":
+        """返回替换同名 bundle 后的新 registry；不修改当前对象。"""
+        bundles = [bundle for bundle in self._bundles if bundle.spec.name != spec.name]
+        bundles.append(ToolBundle(spec, fn))
+        return ToolRegistry(bundles)
 
     def get(self, name: str) -> ToolSpec:
         try:
@@ -689,26 +718,38 @@ _FS_DELETE_SPEC = ToolSpec(
 )
 
 
-def build_default_registry(workspace: Path, protect: tuple[ProtectRule, ...] | None = None) -> ToolRegistry:
-    """五个工具的注册表。旧适配器可用就复用，否则逐工具兜底。
-
-    ``protect`` 是 fs.delete 的高危目标保护清单（D-054）：``None`` 用
-    ``contracts.DEFAULT_PROTECT_RULES``（与出厂 ``config/protect.toml`` 同源）；
-    wiring 传 ``config.protect``（I6 旋钮，用户可增改）。
-
-    S4 占位（D-031 后置，路线图 14 §5「可观测性注入」）：将来的
-    ``observability.get_trace`` 只读工具注册在这里——让 Agent 失败时
-    自查链路（按 run_id 取事件视图），而不是盲目重试。
-    """
+def builtin_tool_bundles(workspace: Path, protect: tuple[ProtectRule, ...] | None = None) -> list[ToolBundle]:
+    """五个内置工具的不可变注册数据。旧适配器可用就复用，否则逐工具兜底。"""
     workspace = Path(workspace)
     rules = DEFAULT_PROTECT_RULES if protect is None else tuple(protect)
     legacy = _legacy_tools(workspace)
-    registry = ToolRegistry()
-    registry.add(_FS_READ_SPEC, _fs_read(legacy))
-    registry.add(_FS_LIST_SPEC, _fs_list(legacy))
-    registry.add(_FS_WRITE_SPEC, _fs_write(legacy))
-    # partial 先绑 protect，_guarded 再把内部异常收成 ToolResult——顺序反了
-    # 会把 protect 关键字漏进装饰器闭包的签名里（TypeError）。
-    registry.add(_FS_DELETE_SPEC, _guarded(partial(_fs_delete, protect=rules)))
-    registry.add(_SHELL_EXEC_SPEC, _guarded(partial(_shell_exec, protect=rules)))
-    return registry
+    return [
+        ToolBundle(_FS_READ_SPEC, _fs_read(legacy)),
+        ToolBundle(_FS_LIST_SPEC, _fs_list(legacy)),
+        ToolBundle(_FS_WRITE_SPEC, _fs_write(legacy)),
+        ToolBundle(_FS_DELETE_SPEC, _guarded(partial(_fs_delete, protect=rules))),
+        ToolBundle(_SHELL_EXEC_SPEC, _guarded(partial(_shell_exec, protect=rules))),
+    ]
+
+
+def build_tool_registry(
+    workspace: Path,
+    protect: tuple[ProtectRule, ...] | None = None,
+    *,
+    external_bundles: Iterable[ToolBundle] = (),
+) -> ToolRegistry:
+    """装配期一次性构建注册表；内置优先，外部重名跳过。"""
+    bundles = builtin_tool_bundles(workspace, protect)
+    names = {bundle.spec.name for bundle in bundles}
+    for bundle in external_bundles:
+        if bundle.spec.name in names:
+            logger.warning("external tool %s skipped: reserved or duplicate alias", bundle.spec.name)
+            continue
+        bundles.append(bundle)
+        names.add(bundle.spec.name)
+    return ToolRegistry(bundles)
+
+
+def build_default_registry(workspace: Path, protect: tuple[ProtectRule, ...] | None = None) -> ToolRegistry:
+    """只有内置工具的注册表；保留既有调用形状。"""
+    return build_tool_registry(workspace, protect)

@@ -8,6 +8,7 @@ recursive、完成对账（删后读回，谎报无效）、IRREVERSIBLE 强制�
 """
 
 from __future__ import annotations
+from tests.support import with_tool
 
 import sys
 from pathlib import Path
@@ -274,7 +275,7 @@ def test_delete_completion_hook_detects_lie(tmp_path: Path) -> None:
     def lying_delete(args: dict, workspace: Path, timeout: float) -> ToolResult:
         return ToolResult(ok=True, data={"path": args["path"]})
 
-    registry.add(spec, lying_delete)
+    registry = with_tool(registry, spec, lying_delete)
     executor = Executor(registry, ArtifactStore(tmp_path / "artifacts"), writer, workspace=ws)
 
     outcome = executor.run_step(run_id, plan.by_id()["s1"])

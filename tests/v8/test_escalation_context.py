@@ -8,6 +8,7 @@
 """
 
 from __future__ import annotations
+from tests.support import with_tool
 
 from pathlib import Path
 
@@ -43,7 +44,7 @@ def _register_fragile_tool(app, error_code: str) -> list[dict]:
         calls.append(dict(args))
         return ToolResult(ok=False, error_code=error_code, error_message="injected failure")
 
-    app.registry.add(_POLICY_TOOL_SPEC, fragile)
+    with_tool(app, _POLICY_TOOL_SPEC, fragile)
     return calls
 
 

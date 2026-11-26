@@ -18,6 +18,7 @@
 """
 
 from __future__ import annotations
+from tests.support import with_tool
 
 from jagent.app.runner import RunnerDeps
 import dataclasses
@@ -173,7 +174,7 @@ def _counting_probe(rig: Rig, *, spec: ToolSpec | None = None) -> list[str]:
         calls.append(str(args.get("target", "")))
         return ToolResult(ok=True)
 
-    rig.registry.add(spec or _probe_spec(), fn)
+    with_tool(rig, spec or _probe_spec(), fn)
     return calls
 
 
@@ -195,7 +196,7 @@ def _counting_shell(rig: Rig) -> list[str]:
         observations=("ok", "exit_code"),
         timeout_s=5.0,
     )
-    rig.registry.add(spec, fn)
+    with_tool(rig, spec, fn)
     return calls
 
 
@@ -376,7 +377,7 @@ def test_in_doubt_natural_step_retries_with_the_same_idempotency_key(rig):
             raise Crash("进程死在读文件的中途")
         return ToolResult(ok=True, data={"content": (rig.ws / "notes.txt").read_text(encoding="utf-8")})
 
-    rig.registry.add(_probe_spec("fs.read", idempotency=Idempotency.NATURAL, readonly=True), fn)
+    with_tool(rig, _probe_spec("fs.read", idempotency=Idempotency.NATURAL, readonly=True), fn)
     plan = Plan(
         steps=(
             Step(
@@ -419,7 +420,7 @@ def test_in_doubt_keyed_step_is_requeued_with_the_keyed_reason(rig):
             raise Crash("进程死在扣款请求中途")
         return ToolResult(ok=True)
 
-    rig.registry.add(_probe_spec(idempotency=Idempotency.KEYED), fn)
+    with_tool(rig, _probe_spec(idempotency=Idempotency.KEYED), fn)
     plan = Plan(steps=(Step(id="charge", tool="probe", args={"target": "order-1"}, verify=None),))
 
     with pytest.raises(Crash):
@@ -859,7 +860,8 @@ def test_rejecting_an_in_doubt_step_stops_the_run_legally(tmp_path):
         calls.append(str(args.get("cmd", "")))
         return ToolResult(ok=True, exit_code=0)
 
-    app.registry.add(
+    with_tool(
+        app,
         ToolSpec(
             name="shell.exec",
             version="1",

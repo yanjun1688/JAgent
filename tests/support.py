@@ -6,13 +6,39 @@
   「建议还是执行」问题截住（那是无模型降级路径的行为，不是被测对象）。
 - `DraftPlanner`：`draft_capable` 的 planner 替身，按顺序吐出预置草稿
   （ClarifyDraft / ReplyDraft / AdviceDraft / Plan），用来测 Session 的分流。
+
+`with_tool` 是测试侧的显式装配助手：返回一个新 registry，并把 holder 里持有
+的组件重新绑定到该 registry；生产代码没有 add/replace 写入口。
 """
 
 from __future__ import annotations
 
 from typing import Any, Sequence
 
-from jagent.contracts import IntentDecision, IntentType, PlannerDraft
+from jagent.contracts import IntentDecision, IntentType, PlannerDraft, ToolSpec
+from jagent.harness.registry import ToolFn, ToolRegistry
+
+__all__ = ["FixedRouter", "DraftPlanner", "with_tool"]
+
+
+def with_tool(holder: Any, spec: ToolSpec, fn: ToolFn) -> ToolRegistry:
+    """在测试 holder 上装配一个工具，返回新 registry 并重新绑定组件引用。"""
+    if isinstance(holder, ToolRegistry):
+        return holder.with_bundle(spec, fn)
+    registry = holder.registry.with_bundle(spec, fn)
+    holder.registry = registry
+    if hasattr(holder, "shared"):
+        holder.shared.registry = registry
+    for name in ("executor", "runner", "session"):
+        component = getattr(holder, name, None)
+        if component is not None and hasattr(component, "registry"):
+            component.registry = registry
+    for stack in getattr(holder, "stacks", {}).values():
+        for name in ("executor", "runner", "session"):
+            component = getattr(stack, name, None)
+            if component is not None and hasattr(component, "registry"):
+                component.registry = registry
+    return registry
 
 
 class FixedRouter:

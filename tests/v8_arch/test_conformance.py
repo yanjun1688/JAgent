@@ -236,6 +236,28 @@ def test_store_reads_use_a_separate_connection() -> None:
     assert "self._conn.execute" in source[source.index("    def max_seq(") :]
 
 
+def test_tool_registry_is_immutable_at_runtime() -> None:
+    """工具表只能在装配期由 bundles 构造，生产代码不得有 add/replace。"""
+    offenders: list[str] = []
+    for path, text in _sources().items():
+        if path.name == "registry.py":
+            continue
+        if "registry.add(" in text or ".replace(" in text and "ToolRegistry" in text:
+            offenders.append(path.relative_to(JAGENT.parent).as_posix())
+    registry_source = (JAGENT / "harness/registry.py").read_text(encoding="utf-8-sig")
+    assert "def add(" not in registry_source
+    assert "def replace(" not in registry_source
+    assert "class ToolBundle" in registry_source
+    assert not offenders, f"生产代码绕过只读工具表：{offenders}"
+
+
+def test_mcp_adapter_does_not_mutate_registry() -> None:
+    source = (JAGENT / "adapters/mcp.py").read_text(encoding="utf-8-sig")
+    assert "registry.add(" not in source
+    assert "def discover_mcp_tools(" in source
+    assert "ToolBundle(spec, fn)" in source
+
+
 def test_human_never_takes_world_lock_before_the_commit_lock() -> None:
     """Human 的 check-then-emit 必须在 Writer 的唯一写入门禁内，否则 AB-BA 死锁。"""
     source = (JAGENT / "harness/human.py").read_text(encoding="utf-8-sig")
