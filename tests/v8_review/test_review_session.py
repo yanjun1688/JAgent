@@ -12,7 +12,7 @@ from pathlib import Path
 
 
 from jagent.app.runner import Runner
-from jagent.contracts import Budget, EventType, Plan, Step, payload_run_id
+from jagent.contracts import ApprovalResolution, Budget, EventType, Plan, Step, payload_run_id
 from jagent.harness.artifacts import ArtifactStore
 from jagent.harness.executor import Executor
 from jagent.harness.fold import StepState
@@ -88,7 +88,7 @@ def test_failed_resolution_preserves_resume_context(tmp_path: Path, monkeypatch)
         context = ("SENTINEL_DECISION", "原始用户问题")
         app.session._pending_turns["r_ctx"] = context
 
-        monkeypatch.setattr(app.session.human, "resolve", lambda *a, **k: False)
+        monkeypatch.setattr(app.session.human, "resolve_detail", lambda *a, **k: ApprovalResolution.AMEND)
 
         outcome = app.session.resume_run("r_ctx", "approve")
 

@@ -119,6 +119,15 @@ class EventType(StrEnum):
     MODEL_CALLED = "model.called"
 
 
+class ApprovalResolution(StrEnum):
+    """一次审批解析的四种结果；只有 APPLIED 让 run 前进。"""
+
+    APPLIED = "applied"
+    DUPLICATE = "duplicate"
+    EXPIRED = "expired"
+    AMEND = "amend"
+
+
 #: 每个事件必须具备的 payload 字段（多可以，少不行）。
 REQUIRED_FIELDS: dict[EventType, tuple[str, ...]] = {
     EventType.TURN_RECEIVED: ("text_hash",),
@@ -879,6 +888,8 @@ class Budget:
     max_repairs: int = 2
     max_plan_attempts: int = 3
     max_clarify_rounds: int = 3
+    #: 用户写进事件日志的文本上限（text / answers / comment / cancel reason）。
+    user_input_chars: int = 2000
     #: 证据包最多带几步（只取尾部，足以支撑结论）。
     evidence_max_steps: int = 8
     #: 证据里每一步观测值的截断长度（MCP 载荷可能很大，事件日志不当缓存用）。

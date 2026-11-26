@@ -416,7 +416,7 @@ def test_human_rejects_expired_token(writer):
     assert last.payload["applied"] is False
     assert last.payload["reason"] == "expired"
     assert writer.world.runs[run.run_id].status == "waiting_human", "拒绝不等于恢复"
-    assert center.pending(run.run_id) is not None, "过期拒绝不清 approval，等新请求覆盖"
+    assert center.pending(run.run_id) is None, "过期 token 已失效，approval 必须被清空"
 
 
 def test_human_bad_decision_raises_and_writes_nothing(writer):

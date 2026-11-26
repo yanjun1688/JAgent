@@ -18,7 +18,7 @@ import time
 import uuid
 from typing import Any, Callable
 
-from ..contracts import EventType
+from ..contracts import ApprovalResolution, EventType
 from .writer import Writer
 
 #: 唯一合法的决策词表。
@@ -84,7 +84,18 @@ class HumanCenter:
         *,
         comment: str = "",
     ) -> bool:
-        """解析一次审批。返回 True 表示这次调用真正让 run 前进了。"""
+        """布尔视图：只有真正让 run 前进才算 True。"""
+        return self.resolve_detail(run_id, token, decision, comment=comment) is ApprovalResolution.APPLIED
+
+    def resolve_detail(
+        self,
+        run_id: str,
+        token: str,
+        decision: str,
+        *,
+        comment: str = "",
+    ) -> ApprovalResolution:
+        """一次审批解析的四种结果；调用方按结果决定 409 / 取消 / 继续等待。"""
         if decision not in DECISIONS:
             raise ValueError(f"unknown decision {decision!r}; expected one of {sorted(DECISIONS)}")
 
@@ -96,7 +107,7 @@ class HumanCenter:
                 {"token": token, "applied": False, "duplicate": True, "decision": decision},
                 run_id=run_id,
             )
-            return False
+            return ApprovalResolution.DUPLICATE
 
         with self._writer.world.lock:
             # 原子一次性：上面那次读可能在并发下已过期，这里直接读投影复查
@@ -108,7 +119,7 @@ class HumanCenter:
                     {"token": token, "applied": False, "duplicate": True, "decision": decision},
                     run_id=run_id,
                 )
-                return False
+                return ApprovalResolution.DUPLICATE
             expires_at = approval.get("expires_at")
             now = self._clock()
             if expires_at is not None and now > float(expires_at):
@@ -120,10 +131,11 @@ class HumanCenter:
                         "duplicate": False,
                         "decision": decision,
                         "reason": "expired",
+                        "clear_approval": True,
                     },
                     run_id=run_id,
                 )
-                return False
+                return ApprovalResolution.EXPIRED
 
             if decision == "amend":
                 self._writer.emit(
@@ -137,7 +149,7 @@ class HumanCenter:
                     },
                     run_id=run_id,
                 )
-                return False
+                return ApprovalResolution.AMEND
 
             self._writer.emit(
                 EventType.APPROVAL_RECEIVED,
@@ -157,7 +169,7 @@ class HumanCenter:
                     {"from_seq": self._writer.world.seq},
                     run_id=run_id,
                 )
-            return True
+            return ApprovalResolution.APPLIED
 
     # ----------------------------------------------------------------- read --
     def pending(self, run_id: str) -> dict[str, Any] | None:

@@ -628,7 +628,7 @@ def _approval_received(world: World, event: Event) -> None:
 
 def _approval_resolved(world: World, event: Event) -> None:
     run = _run(world, event)
-    if run is not None and event.payload.get("applied"):
+    if run is not None and (event.payload.get("applied") or event.payload.get("clear_approval")):
         run.approval = None
 
 

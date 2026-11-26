@@ -37,6 +37,7 @@ from ..agent.propose import ProposeError
 from ..agent.router import AskRouter
 from ..contracts import (
     AdviceDraft,
+    ApprovalResolution,
     Budget,
     ClarifyDraft,
     Delivery,
@@ -73,6 +74,11 @@ from .runner import Runner
 from .session_memory import MemoryManager
 
 PATH_SLOT = "__path__"
+
+
+def _bounded_user_input(value: str, limit: int) -> str:
+    return str(value)[:limit]
+
 
 _NO_MODEL_PLAN_TEXT = (
     "这台服务现在没接模型，我拆不了可执行的计划。配置 LLM_BASE_URL / LLM_API_KEY / LLM_MODEL_NAME 之后我再试。"
@@ -175,7 +181,7 @@ class Session:
         # TTL 过期的挂起 run 先收走（BUG2-08 余项）：确定性扫描，无后台线程。
         self._reap_expired_approvals()
         # 输入上限：事件日志是持久化的，不能让一次请求把它撑大（红队 RT-H1）。
-        text = text[:2000]
+        text = _bounded_user_input(text, self.budget.user_input_chars)
         self.writer.emit(EventType.TURN_RECEIVED, {"text_hash": digest_of(text), "text": text})
 
         # D-030 L2：有待确认的记忆条目时，先看用户是不是在确认/取消——
@@ -197,7 +203,10 @@ class Session:
         for name, value in answers.items():
             if name not in allowed:
                 continue
-            self.writer.emit(EventType.SLOT_UPDATED, {"name": name, "value": value, "source": "user"})
+            self.writer.emit(
+                EventType.SLOT_UPDATED,
+                {"name": name, "value": _bounded_user_input(value, self.budget.user_input_chars), "source": "user"},
+            )
 
         # Router：每个 turn 都跑（长对话里意图会漂移）
         if path_answer is not None:
@@ -818,10 +827,17 @@ class Session:
         context = self._pending_turns.pop(run_id, None)
         token = run.approval["token"]
         step_id = run.approval["step_id"]
-        ok = self.human.resolve(run_id, token, decision, comment=comment)
-        if not ok:
-            # token 过期/重复：恢复上下文不能丢，否则下次成功解析只能降级成空决策（RVW-16）。
+        resolution = self.human.resolve_detail(
+            run_id, token, decision, comment=_bounded_user_input(comment, self.budget.user_input_chars)
+        )
+        if resolution is not ApprovalResolution.APPLIED:
+            # 非通过结果都要恢复上下文，否则下次成功解析只能降级成空决策（RVW-16）。
             self._restore_resume_context(run_id, context)
+        if resolution is ApprovalResolution.DUPLICATE:
+            raise RunStateError(f"run {run_id} approval already resolved")
+        if resolution is ApprovalResolution.EXPIRED:
+            return self.cancel_run(run_id, reason="ttl_expired")
+        if resolution is not ApprovalResolution.APPLIED:
             return TurnOutcome(status=RunStatus.WAITING_HUMAN, run_id=run_id)
 
         # 拒绝：这一步不做，整个 run 就此结束。不能让它回到"再问一次确认"的死循环。
@@ -932,6 +948,7 @@ class Session:
         - running / planning → runner.cancel 设标记，`drive` 在步边界消费，
           消费方负责 run.cancelled 与通知（边界取消，S2）。
         """
+        reason = _bounded_user_input(reason, self.budget.user_input_chars)
         run = self.world.runs[run_id]
         if self._owner_resolver is not None:
             owner = self._owner_resolver(run_id)
