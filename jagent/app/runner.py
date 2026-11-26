@@ -164,7 +164,7 @@ class Runner:
         #: 红队/测试的 `make_runner` 也不会因为新参数而装配失败）。
         self.workspace = Path(deps.workspace) if deps.workspace is not None else _executor_workspace(deps.executor)
         #: 已经因为"确定性错误"求过助的步骤（每步最多一次，避免死循环）。
-        self._diagnosed: set[str] = set()
+        self._diagnosed: set[tuple[str, str]] = set()
         #: 请求取消的 run（run_id → reason，D-028 边界取消）。只设标记不写事件：
         #: 事件由 drive 在步边界落，保证在跑步的 step.finished 先于 run.cancelled。
         #: waiting_human 的取消不走这里——没有循环可协作，Session 直接写事件。
@@ -504,8 +504,8 @@ class Runner:
         避免人批准一个注定再被拒的重跑。
         """
 
-        if step.id not in self._diagnosed and self._wants_human(step, outcome.error_code):
-            self._diagnosed.add(step.id)
+        if (run_id, step.id) not in self._diagnosed and self._wants_human(step, outcome.error_code):
+            self._diagnosed.add((run_id, step.id))
             problem = outcome.error_code or "未知错误"
             hint = (
                 "（重跑不会生效：这是策略拒绝；可选拒绝终止，或修改方案）"

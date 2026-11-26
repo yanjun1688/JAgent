@@ -106,3 +106,30 @@ def test_environment_failure_escalation_has_no_futile_rerun_warning(tmp_path: Pa
     assert "permission_denied" in pending["context"]
     assert "重跑不会生效" not in pending["context"], "人能修的环境错误不在策略拒绝清单里"
     app.close()
+
+
+def test_diagnosed_step_does_not_leak_across_runs(tmp_path: Path) -> None:
+    """同一个 Runner 跑第二个 run 时，同名步骤仍须独立升级人工。"""
+    app = build_app(tmp_path)
+    _register_fragile_tool(app, "permission_denied")
+    plan = Plan(
+        steps=(
+            Step(
+                id="s1",
+                tool="fragile.op",
+                args={"path": "locked.bin"},
+                verify=None,
+                gated=True,
+                on_fail=OnFail.ASK_USER,
+            ),
+        )
+    )
+
+    first = app.runner.start_and_run(plan)
+    app.session.resume_run(first.run_id, "approve")
+    assert app.human.pending(first.run_id) is not None
+
+    second = app.runner.start_and_run(plan)
+    app.session.resume_run(second.run_id, "approve")
+    assert app.human.pending(second.run_id) is not None, "第二个 run 的同名步骤被第一个 run 的诊断记录吞掉了"
+    app.close()
