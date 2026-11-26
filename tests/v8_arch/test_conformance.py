@@ -191,6 +191,58 @@ def test_session_planner_is_typed_as_the_port() -> None:
     assert get_type_hints(SessionDeps)["planner"] is not Any
 
 
+def test_world_lock_is_internal_to_the_write_path() -> None:
+    """除写路径内部外，任何组件不得直接拿 World.lock。"""
+    offenders: list[str] = []
+    for path, text in _sources().items():
+        if path.name not in {"fold.py", "writer.py", "human.py", "session.py", "wiring.py"} and ".world.lock" in text:
+            offenders.append(path.relative_to(JAGENT.parent).as_posix())
+    session_source = (JAGENT / "app/session.py").read_text(encoding="utf-8-sig")
+    assert "with self.writer.commit(), self.world.lock:" in session_source
+    assert "with self.world.lock:" not in session_source
+    assert not offenders, f"World.lock 越过写路径：{offenders}"
+
+
+def test_reload_goes_through_the_write_gate() -> None:
+    source = (JAGENT / "wiring.py").read_text(encoding="utf-8-sig")
+    reload_body = source[source.index("    def reload(") : source.index("    def close(")]
+    assert "writer.commit()" in reload_body
+    assert reload_body.index("writer.commit()") < reload_body.index("self.world =")
+
+
+def test_every_run_scoped_emit_carries_expected_seq() -> None:
+    """非终态 run 事件也必须带 CAS 前提，否则跨进程终态可被越过。"""
+    source = (JAGENT / "harness/writer.py").read_text(encoding="utf-8-sig")
+    assert "run_scoped =" in source
+    assert "expected_seq = self.store.max_seq() if run_scoped else None" in source
+    assert "authoritative = self._authoritative_projection() if needs_authority or attempt else None" in source
+
+
+def test_api_reads_from_world_snapshot_not_live_projection() -> None:
+    """线程池里的 GET 不能遍历 live World，必须取快照。"""
+    source = (JAGENT / "api/app.py").read_text(encoding="utf-8-sig")
+    assert "app_obj.world.runs" not in source
+    assert source.count("app_obj.world.snapshot()") >= 7
+
+
+def test_store_reads_use_a_separate_connection() -> None:
+    """UI 读不能与写入共用 sqlite 连接，否则会看到未提交批次。"""
+    source = (JAGENT / "harness/store.py").read_text(encoding="utf-8-sig")
+    read_start = source.index("    def read(")
+    read_end = source.index("    def _verify_chain(")
+    body = source[read_start:read_end]
+    assert "self._read_conn.execute" in body
+    assert "self._conn.execute" not in body
+    assert "self._conn.execute" in source[source.index("    def max_seq(") :]
+
+
+def test_human_never_takes_world_lock_before_the_commit_lock() -> None:
+    """Human 的 check-then-emit 必须在 Writer 的唯一写入门禁内，否则 AB-BA 死锁。"""
+    source = (JAGENT / "harness/human.py").read_text(encoding="utf-8-sig")
+    assert "with self._writer.world.lock:" not in source
+    assert "with self._writer.commit(), self._writer.world.lock:" in source
+
+
 # --------------------------------------------------------------------------- #
 # 3. 事件词表
 # --------------------------------------------------------------------------- #

@@ -62,7 +62,9 @@ class EventStore:
         self._lock = threading.Lock()
         self.write_lock = threading.RLock()
         self._conn = sqlite3.connect(str(self.path), check_same_thread=False)
+        self._read_conn = sqlite3.connect(str(self.path), check_same_thread=False)
         self._conn.execute("PRAGMA journal_mode=WAL")
+        self._read_conn.execute("PRAGMA journal_mode=WAL")
         self._conn.executescript(SCHEMA)
         self._conn.commit()
 
@@ -142,7 +144,7 @@ class EventStore:
     ) -> list[Event]:
         # BUG2-07：哈希链从第一条锚定，任何过滤读都可能"跳过"被篡改的行。
         # 先取全量、校验整条链，再在内存里过滤——篡改无论从哪个入口读都暴露。
-        rows = self._conn.execute(
+        rows = self._read_conn.execute(
             "SELECT seq, event_id, type, payload, session_id, step_id, at,"
             " schema_version, digest FROM events ORDER BY seq"
         ).fetchall()
@@ -185,6 +187,7 @@ class EventStore:
 
     def close(self) -> None:
         self._conn.close()
+        self._read_conn.close()
 
     # ------------------------------------------------------------------ ctx --
     def __enter__(self) -> "EventStore":

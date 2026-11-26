@@ -915,7 +915,7 @@ class Session:
         每个 turn 边界扫一次——确定性、无后台线程；语义完全复用 cancel_run
         的 waiting_human 分支（D-028：run.cancelled + token 作废 + reply 通知）。
         """
-        with self.world.lock:  # D-045：快照与 Writer 的写互斥
+        with self.writer.commit(), self.world.lock:  # D-045：快照与 Writer 的写互斥
             pending = [
                 (run_id, run.approval)
                 for run_id, run in self.world.runs.items()

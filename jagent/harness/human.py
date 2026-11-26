@@ -109,7 +109,7 @@ class HumanCenter:
             )
             return ApprovalResolution.DUPLICATE
 
-        with self._writer.world.lock:
+        with self._writer.commit(), self._writer.world.lock:
             # 原子一次性：上面那次读可能在并发下已过期，这里直接读投影复查
             # （不走 _approval_of——调用方可能 patch 它制造交错）
             approval = self._approval_direct(run_id)

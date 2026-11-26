@@ -12,7 +12,8 @@ run 侧的拒绝走 `run.transition_rejected`（RT-04b）：不新增“假状�
 
 from __future__ import annotations
 
-from typing import Any, Sequence
+from contextlib import contextmanager
+from typing import Any, Iterator, Sequence
 
 from ..contracts import Event, EventDraft, EventType, StepStatus, payload_run_id
 from .fold import World, apply_event, fold
@@ -44,6 +45,12 @@ class Writer:
         self.world = world
         self.session_id = session_id
 
+    @contextmanager
+    def commit(self) -> Iterator[None]:
+        """唯一写入门禁：所有读-改-写决策都在这个锁内完成。"""
+        with self.store.write_lock:
+            yield
+
     # ---------------------------------------------------------------- basics --
     def emit(
         self, type_: EventType, payload: dict[str, Any], *, run_id: str | None = None, step_id: str | None = None
@@ -55,7 +62,7 @@ class Writer:
 
     def emit_many(self, drafts: Sequence[EventDraft]) -> list[Event]:
         """守卫、落账本与投影应用在同一写锁内完成，封闭终态提交窗口。"""
-        with self.store.write_lock:
+        with self.commit():
             return self._emit_many_locked(drafts)
 
     def _emit_many_locked(self, drafts: Sequence[EventDraft]) -> list[Event]:
@@ -66,11 +73,13 @@ class Writer:
         # 投影只是缓存，不能充当准入权威（D-064）。终态写入先固定账本尾部 seq，
         # 再从账本重算 run 状态做守卫：先固定 seq 保证"读到的终态"与"要写的位置"
         # 之间没有别人插队；若仍有插队，append 的 expected_seq 检查会冲突并重试。
-        needs_authority = self._has_terminal(list(drafts))
+        draft_list = list(drafts)
+        needs_authority = self._has_terminal(draft_list)
+        run_scoped = any(payload_run_id(draft) is not None for draft in draft_list)
         events: list[Event] = []
         for attempt in range(self._CAS_RETRIES):
-            expected_seq = self.store.max_seq() if needs_authority else None
-            authoritative = self._authoritative_projection() if needs_authority else None
+            expected_seq = self.store.max_seq() if run_scoped else None
+            authoritative = self._authoritative_projection() if needs_authority or attempt else None
             accepted = self._expand_amended(self._apply_terminal_guard(drafts, projected=authoritative))
             try:
                 events = self.store.append(accepted, expected_seq=expected_seq)

@@ -174,7 +174,7 @@ def create_app(  # noqa: C901 - 15 个路由闭包在此注册（装配已移出
         )
         approval = None
         if outcome.status == RunStatus.WAITING_HUMAN and outcome.run_id:
-            run = app_obj.world.runs.get(outcome.run_id)
+            run = app_obj.world.snapshot().runs.get(outcome.run_id)
             approval = run.approval if run is not None else None
         body = _turn_payload(outcome, approval)
         body["session_id"] = session.session_id
@@ -191,7 +191,7 @@ def create_app(  # noqa: C901 - 15 个路由闭包在此注册（装配已移出
 
     @api.post("/runs/{run_id}/decision")
     def decide(run_id: str, payload: DecisionRequest) -> JSONResponse:
-        run = app_obj.world.runs.get(run_id)
+        run = app_obj.world.snapshot().runs.get(run_id)
         if run is None:
             return _error(404, "没有找到这次任务。")
         decision = (payload.decision or "").strip()
@@ -216,7 +216,7 @@ def create_app(  # noqa: C901 - 15 个路由闭包在此注册（装配已移出
 
     @api.post("/runs/{run_id}/cancel")
     def cancel_run(run_id: str, payload: CancelRequest) -> JSONResponse:
-        run = app_obj.world.runs.get(run_id)
+        run = app_obj.world.snapshot().runs.get(run_id)
         if run is None:
             return _error(404, "没有找到这次任务。")
         logger.info("run cancel requested run=%s reason=%s", run_id, payload.reason or "")
@@ -229,7 +229,7 @@ def create_app(  # noqa: C901 - 15 个路由闭包在此注册（装配已移出
 
     @api.get("/runs/{run_id}")
     def get_run(run_id: str) -> JSONResponse:
-        run = app_obj.world.runs.get(run_id)
+        run = app_obj.world.snapshot().runs.get(run_id)
         if run is None:
             return _error(404, "没有找到这次任务。")
         result = run.result
@@ -294,20 +294,20 @@ def create_app(  # noqa: C901 - 15 个路由闭包在此注册（装配已移出
 
     @api.get("/api/runs/{run_id}/metrics")
     def metrics_run(run_id: str) -> JSONResponse:
-        if run_id not in app_obj.world.runs:
+        if run_id not in app_obj.world.snapshot().runs:
             return _error(404, "没有找到这次任务。")
         return JSONResponse(run_metrics(app_obj.store.read(), run_id))
 
     @api.get("/api/runs/{run_id}/verify")
     def verify_run(run_id: str) -> JSONResponse:
         # D-032：LLM 的结论必须可对账——声称 vs 事件证据并列，problem 由纯投影算出。
-        if run_id not in app_obj.world.runs:
+        if run_id not in app_obj.world.snapshot().runs:
             return _error(404, "没有找到这次任务。")
         return JSONResponse(run_verification(app_obj.store.read(), run_id))
 
     @api.get("/api/runs/{run_id}/events")
     def run_events(run_id: str, after_seq: int = Query(0, ge=0)) -> JSONResponse:
-        if run_id not in app_obj.world.runs:
+        if run_id not in app_obj.world.snapshot().runs:
             return _error(404, "没有找到这次任务。")
         events = app_obj.store.read(run_id=run_id, since_seq=after_seq)
         # payload 原样给前端，只摘掉审批 token：界面需要看到"批准的是什么"，
@@ -327,7 +327,7 @@ def create_app(  # noqa: C901 - 15 个路由闭包在此注册（装配已移出
     @api.get("/api/runs/{run_id}/timeline")
     def run_timeline(run_id: str) -> JSONResponse:
         """事件 → 人话时间线 + 星图节点（前端不解析事件）。"""
-        if run_id not in app_obj.world.runs:
+        if run_id not in app_obj.world.snapshot().runs:
             return _error(404, "没有找到这次任务。")
         events = list(app_obj.store.read(run_id=run_id))
         items = build_timeline(events, run_id)

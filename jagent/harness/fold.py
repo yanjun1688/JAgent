@@ -172,6 +172,18 @@ class World:
         with self.lock:
             return copy.deepcopy(list(self.runs.values()))
 
+    def snapshot(self) -> "World":
+        """供 HTTP 线程读取的不可变投影快照；不暴露 live dict。"""
+        with self.lock:
+            out = World()
+            out.sessions = copy.deepcopy(self.sessions)
+            out.runs = copy.deepcopy(self.runs)
+            out.artifacts = copy.deepcopy(self.artifacts)
+            out.seq = self.seq
+            out.digest = self.digest
+            out.diagnostics = list(self.diagnostics)
+            return out
+
     def run(self, run_id: str) -> RunState:
         return self.runs[run_id]
 

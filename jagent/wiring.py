@@ -271,9 +271,10 @@ class App:
     # -------------------------------------------------------------- 生命周期 --
     def reload(self) -> World:
         """从事件日志重建世界（重放）。零模型调用；所有会话栈重绑投影。"""
-        self.world = fold(self.store.read())
-        for stack in self.stacks.values():
-            stack.rebind(self.world)
+        with self.stack_for().writer.commit(), self.world.lock:
+            self.world = fold(self.store.read())
+            for stack in self.stacks.values():
+                stack.rebind(self.world)
         return self.world
 
     def close(self) -> None:

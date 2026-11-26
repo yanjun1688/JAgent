@@ -19,7 +19,7 @@ import threading
 import time
 from pathlib import Path
 
-from jagent.contracts import EventDraft, EventType, Plan, Step, plan_to_dict
+from jagent.contracts import EventDraft, EventType, Plan, Step, payload_run_id, plan_to_dict
 from jagent.harness.fold import World, fold
 from jagent.harness.store import EventStore
 from jagent.harness.writer import Writer
@@ -265,4 +265,60 @@ def test_non_terminal_event_cannot_slip_into_terminal_commit_gap(tmp_path: Path)
     rejected = [event for event in events if event.type is EventType.RUN_TRANSITION_REJECTED]
     assert len(rejected) == 1, f"应有一条拒绝记录，实际 {len(rejected)} 条"
     assert rejected[0].payload["rejected_type"] == "step.finished"
+    real.close()
+
+
+class ExternalTerminalStore:
+    """在普通 run 事件落账本前，模拟另一个进程先写入终态。"""
+
+    def __init__(self, real: EventStore, other: EventStore) -> None:
+        self._real = real
+        self._other = other
+        self._injected = False
+
+    def __getattr__(self, name: str):
+        return getattr(self._real, name)
+
+    def append(self, drafts, expected_seq=None):
+        if not self._injected and any(draft.type is EventType.STEP_FINISHED for draft in drafts):
+            self._injected = True
+            run_id = payload_run_id(drafts[0])
+            self._other.append([EventDraft(EventType.RUN_CANCELLED, {"reason": "external", "run_id": run_id}, "s_ext")])
+        return self._real.append(drafts, expected_seq=expected_seq)
+
+
+def test_non_terminal_emit_retries_when_another_process_ends_the_run(tmp_path: Path) -> None:
+    """跨进程先写终态时，普通步骤事件必须 CAS 冲突后重算守卫，而不是直接落账。"""
+    real = EventStore(tmp_path / "events.db")
+    other = EventStore(tmp_path / "events.db")
+    world = World()
+    writer = Writer(real, world, "s_a")
+    run_id = "run_cross_process"
+
+    writer.emit(
+        EventType.RUN_STARTED,
+        {"run_id": run_id, "kind": "execute", "env": {"git_commit": "t", "config_hash": "t"}},
+        run_id=run_id,
+    )
+    plan = Plan(steps=(Step(id="s1", tool="probe", verify=None),))
+    writer.emit(
+        EventType.PLAN_FROZEN,
+        {"plan": plan_to_dict(plan), "plan_hash": "frozen", "version": 1},
+        run_id=run_id,
+    )
+
+    writer.store = ExternalTerminalStore(real, other)
+    emitted = writer.emit(
+        EventType.STEP_FINISHED,
+        {"step_id": "s1", "status": "passed", "artifact_refs": [], "observations": {}},
+        run_id=run_id,
+        step_id="s1",
+    )
+
+    assert emitted.type is EventType.RUN_TRANSITION_REJECTED
+    assert emitted.payload["rejected_type"] == "step.finished"
+    events = real.read()
+    assert [e for e in events if e.type is EventType.STEP_FINISHED] == []
+    assert len([e for e in events if e.type is EventType.RUN_CANCELLED]) == 1
+    other.close()
     real.close()
