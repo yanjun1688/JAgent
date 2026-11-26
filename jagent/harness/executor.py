@@ -162,7 +162,7 @@ def _observations(result: ToolResult, data: dict[str, Any], *, budget: Budget, s
             reserved_keys=collisions or "-",
             truncated=sorted(set(truncated)) or "-",
         )
-    observations = dict(bounded)
+    observations = {key: value for key, value in bounded.items() if key not in _RESERVED_OBSERVATIONS}
     observations["ok"] = bool(result.ok)
     observations["exit_code"] = result.exit_code
     observations["stdout"] = (result.stdout or "")[:_OBS_LIMIT]

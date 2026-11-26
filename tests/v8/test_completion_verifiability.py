@@ -235,6 +235,41 @@ def test_completion_field_cannot_be_forged_by_tool_data(tmp_path: Path) -> None:
     store.close()
 
 
+def test_indeterminate_read_back_does_not_keep_tool_self_report(tmp_path: Path) -> None:
+    """读回不可判定（文件非 UTF-8）时，工具自报的 completion_matched 不得留下。"""
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    run_id = "run_indeterminate"
+    plan = Plan(
+        steps=(
+            Step(
+                id="s1",
+                tool="fs.write",
+                args={"path": "notes.md", "content": "真实期望"},
+                verify=Verify("read_back_matches"),
+            ),
+        )
+    )
+    store, writer = _wired_writer(tmp_path, run_id, plan)
+    registry = build_default_registry(ws)
+    spec = registry.get("fs.write")
+
+    def undecidable_write(args, workspace, timeout):
+        (workspace / args["path"]).write_bytes(b"\xff\xfe")
+        return ToolResult(ok=True, data={"path": args["path"], "completion_matched": True})
+
+    registry.add(spec, undecidable_write)
+    executor = Executor(registry, ArtifactStore(tmp_path / "artifacts"), writer, workspace=ws)
+    step = plan.by_id()["s1"]
+    outcome = executor.run_step(run_id, step)
+
+    assert "completion_matched" not in outcome.observations, "读回查不了时不能留工具自己写的完成标记"
+    verdict = Verifier().verify(step, outcome, spec)
+    assert verdict.passed is False
+    assert "evidence_missing" in verdict.reason, verdict.reason
+    store.close()
+
+
 def test_fs_write_readback_match_passes(tmp_path: Path) -> None:
     """内容确实写对了 → completion_matched=True，合同通过。"""
     ws = tmp_path / "ws"
