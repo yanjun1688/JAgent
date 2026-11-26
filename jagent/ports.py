@@ -19,6 +19,7 @@ from .contracts import (
     PlannerDraft,
     Slot,
 )
+from .harness.plancheck import PlanIssue
 
 
 @dataclass
@@ -65,8 +66,8 @@ class PlannerPort(Protocol):
         slots: dict[str, Slot],
         tools: list[dict[str, Any]],
         text: str = "",
-        replan_of: Plan | None = None,
-        failure: dict[str, Any] | None = None,
+        feedback: list[PlanIssue] | None = None,
+        attempt: int = 1,
         turns: Sequence[str] = (),
         memory: Sequence[str] = (),
     ) -> PlannerDraft: ...

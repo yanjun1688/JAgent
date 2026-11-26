@@ -15,6 +15,7 @@
 from __future__ import annotations
 
 import ast
+import inspect
 import pathlib
 import re
 from dataclasses import fields
@@ -168,6 +169,26 @@ def test_run_identity_reads_go_through_payload_accessor() -> None:
             line = text[: match.start()].count("\n") + 1
             offenders.append(f"{path.relative_to(JAGENT.parent).as_posix()}:{line}")
     assert not offenders, f"绕过 payload_run_id 直读 run_id 列：{offenders}"
+
+
+def test_planner_port_matches_real_calls() -> None:
+    """PlannerPort 必须描述真实调用形状，不能靠 Any 掩盖参数漂移。"""
+    from jagent.ports import PlannerPort
+
+    params = set(inspect.signature(PlannerPort.plan).parameters)
+    expected = {"self", "decision", "slots", "tools", "text", "feedback", "attempt", "turns", "memory"}
+    assert params == expected, f"PlannerPort 与实际调用不一致：{params ^ expected}"
+
+
+def test_session_planner_is_typed_as_the_port() -> None:
+    """SessionDeps.planner 用具体 Port，漂移必须被 mypy 拦住而不是运行时炸。"""
+    from typing import Any, get_type_hints
+
+    from jagent.app.session import SessionDeps
+    from jagent.ports import PlannerPort
+
+    assert get_type_hints(SessionDeps)["planner"] is PlannerPort
+    assert get_type_hints(SessionDeps)["planner"] is not Any
 
 
 # --------------------------------------------------------------------------- #

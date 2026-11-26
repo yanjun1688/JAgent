@@ -46,6 +46,7 @@ from ..contracts import (
     IntentDecision,
     IntentType,
     MemoryDraft,
+    PlannerDraft,
     Question,
     ReplyDraft,
     RunStateError,
@@ -63,6 +64,7 @@ from ..harness.ownership import owner_session_id
 from ..harness.plancheck import PlanIssue, first_message
 from ..harness.writer import Writer
 from ..llm_text import scrub_slot_syntax
+from ..ports import PlannerPort
 from .answer import compose_answer
 from .evidence_block import render_evidence
 from .outcome import TurnOutcome
@@ -96,7 +98,7 @@ class SessionDeps:
 
     writer: Writer
     router: Any
-    planner: Any
+    planner: PlannerPort
     runner: Runner
     human: HumanCenter
     budget: Budget
@@ -267,6 +269,7 @@ class Session:
     # -------------------------------------------------------------- 执行路径 --
     def _execute(self, decision: IntentDecision, text: str) -> TurnOutcome:
         tools = self.registry.descriptors() if self.registry is not None else []
+        draft: PlannerDraft | None
         if not self._draft_capable:
             try:
                 draft = self.planner.plan(
