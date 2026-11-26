@@ -16,9 +16,10 @@
 from __future__ import annotations
 
 import threading
+import time
 from pathlib import Path
 
-from jagent.contracts import EventType, Plan, Step, plan_to_dict
+from jagent.contracts import EventDraft, EventType, Plan, Step, plan_to_dict
 from jagent.harness.fold import World, fold
 from jagent.harness.store import EventStore
 from jagent.harness.writer import Writer
@@ -60,10 +61,11 @@ def test_two_writers_can_only_commit_one_terminal_event(tmp_path: Path) -> None:
     且从账本重放的投影与写者看到的状态一致。"""
 
     real = EventStore(tmp_path / "events.db")
+    other = EventStore(tmp_path / "events.db")
     store = InterleavingStore(real)
     world = World()
     writer_a = Writer(store, world, "s_a")
-    writer_b = Writer(store, world, "s_b")
+    writer_b = Writer(other, world, "s_b")
     run_id = "run_race"
 
     writer_a.emit(
@@ -120,6 +122,7 @@ def test_two_writers_can_only_commit_one_terminal_event(tmp_path: Path) -> None:
     assert replayed.runs[run_id].status == terminals[0].type.removeprefix("run.")
     assert world.runs[run_id].status == replayed.runs[run_id].status
 
+    other.close()
     real.close()
 
 
@@ -150,7 +153,6 @@ def test_terminal_write_retries_when_only_an_unrelated_event_raced(tmp_path: Pat
     real = EventStore(tmp_path / "events.db")
     world = World()
     writer_a = Writer(real, world, "s_a")
-    writer_c = Writer(real, world, "s_c")
     run_id = "run_benign"
 
     writer_a.emit(
@@ -166,7 +168,7 @@ def test_terminal_write_retries_when_only_an_unrelated_event_raced(tmp_path: Pat
     )
 
     def unrelated() -> None:
-        writer_c.emit(EventType.TURN_ENDED, {"outcome": "answered"})
+        real.append([EventDraft(EventType.TURN_ENDED, {"outcome": "answered"}, "s_c")])
 
     writer_a.store = BenignConflictStore(real, unrelated)
     writer_a.emit(
@@ -182,4 +184,85 @@ def test_terminal_write_retries_when_only_an_unrelated_event_raced(tmp_path: Pat
     assert len([event for event in events if event.type is EventType.TURN_ENDED]) == 1
     assert world.runs[run_id].status == "completed"
 
+    real.close()
+
+
+class TerminalCommitGapStore:
+    """把终态 append 的提交与投影应用之间撕开一条确定性窗口。"""
+
+    def __init__(self, real: EventStore) -> None:
+        self._real = real
+        self._committed = threading.Event()
+        self._release = threading.Event()
+
+    def __getattr__(self, name: str):
+        return getattr(self._real, name)
+
+    def append(self, drafts, expected_seq=None):
+        result = self._real.append(drafts, expected_seq=expected_seq)
+        if any(draft.type is EventType.RUN_CANCELLED for draft in drafts):
+            self._committed.set()
+            assert self._release.wait(5), "终态 append 没有被放行"
+        return result
+
+
+def test_non_terminal_event_cannot_slip_into_terminal_commit_gap(tmp_path: Path) -> None:
+    """终态已落账本但投影未更新时，普通步骤事件也必须被守卫改写成拒绝记录。"""
+    real = EventStore(tmp_path / "events.db")
+    world = World()
+    writer_a = Writer(real, world, "s_a")
+    writer_b = Writer(real, world, "s_b")
+    run_id = "run_gap"
+
+    writer_a.emit(
+        EventType.RUN_STARTED,
+        {"run_id": run_id, "kind": "execute", "env": {"git_commit": "t", "config_hash": "t"}},
+        run_id=run_id,
+    )
+    plan = Plan(steps=(Step(id="s1", tool="probe", verify=None),))
+    writer_a.emit(
+        EventType.PLAN_FROZEN,
+        {"plan": plan_to_dict(plan), "plan_hash": "frozen", "version": 1},
+        run_id=run_id,
+    )
+
+    gap = TerminalCommitGapStore(real)
+    writer_a.store = gap
+    errors: list[BaseException] = []
+
+    def cancel() -> None:
+        try:
+            writer_a.emit(EventType.RUN_CANCELLED, {"reason": "late"}, run_id=run_id)
+        except BaseException as exc:  # noqa: BLE001 - 线程异常带回主线程断言
+            errors.append(exc)
+
+    def late_step() -> None:
+        try:
+            writer_b.emit(
+                EventType.STEP_FINISHED,
+                {"step_id": "s1", "status": "passed", "artifact_refs": [], "observations": {}},
+                run_id=run_id,
+                step_id="s1",
+            )
+        except BaseException as exc:  # noqa: BLE001
+            errors.append(exc)
+
+    canceller = threading.Thread(target=cancel)
+    canceller.start()
+    assert gap._committed.wait(5), "终态 append 没有提交"
+    intruder = threading.Thread(target=late_step)
+    intruder.start()
+    time.sleep(0.1)
+    gap._release.set()
+    canceller.join(timeout=5)
+    intruder.join(timeout=5)
+
+    assert not canceller.is_alive() and not intruder.is_alive(), "写线程没有在限定时间结束"
+    assert not errors, f"写线程抛错：{errors!r}"
+
+    events = real.read()
+    assert [event for event in events if event.type is EventType.STEP_FINISHED] == [], "终态提交后不得再落原始步骤事件"
+    rejected = [event for event in events if event.type is EventType.RUN_TRANSITION_REJECTED]
+    assert len(rejected) == 1, f"应有一条拒绝记录，实际 {len(rejected)} 条"
+    assert rejected[0].payload["rejected_type"] == "step.finished"
     real.close()

@@ -54,6 +54,11 @@ class Writer:
         return self.emit_many([EventDraft(type_, full_payload, self.session_id, step_id)])[0]
 
     def emit_many(self, drafts: Sequence[EventDraft]) -> list[Event]:
+        """守卫、落账本与投影应用在同一写锁内完成，封闭终态提交窗口。"""
+        with self.store.write_lock:
+            return self._emit_many_locked(drafts)
+
+    def _emit_many_locked(self, drafts: Sequence[EventDraft]) -> list[Event]:
         # I1：终态是吸收态。run 一旦 completed/failed/cancelled，任何带这个 run_id
         # 的事件都拒绝——不只是会改 run.status 的 8 种 run 状态事件：`step.finished`
         # 能清空 artifact_refs / 追加 evidence_seqs，`plan.amended` 能把 passed 改回
