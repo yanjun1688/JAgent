@@ -265,6 +265,8 @@ def test_render_report_md_shows_actionable_failure_detail(runner):
     assert "cancelled" in md
     assert "7" in md and "r1" in md
     assert "replay_inconsistent" in md
+    assert "<RunStatus" not in md  # 表格说明列不得泄露枚举 repr（与明细同一口径）
+    assert 'run_verdict:["cancelled"]' in md
 
 
 def test_render_report_md_lists_covered_invariants_on_green(runner):
