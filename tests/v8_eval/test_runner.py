@@ -210,3 +210,87 @@ def test_write_report_creates_json_and_md(runner, tmp_path):
 
     loaded = json.loads((out_dir / "report.json").read_text(encoding="utf-8"))
     assert loaded["tasks"]["mini_read"]["verdict"] == "passed"
+
+
+# ---------------------------------------------------------------- 失败明细 --
+
+
+def _failed_report() -> dict:
+    """伪造失败报告：钉住 report.md 必须给出的 check / seq / run_id / problems。"""
+    return {
+        "fingerprint": {
+            "git_commit": "abc",
+            "config_hash": "cfg",
+            "eval_tasks_hash": "tasks",
+            "schema_version": 3,
+            "started_at": "2026-01-01T00:00:00+00:00",
+            "finished_at": "2026-01-01T00:00:01+00:00",
+        },
+        "corpus": {
+            "tasks_total": 1,
+            "tasks_passed": 0,
+            "task_pass_rate": 0.0,
+            "attempt_pass_rate": 0.0,
+        },
+        "tasks": {
+            "bad_task": {
+                "verdict": "failed",
+                "k": 1,
+                "attempts": [
+                    {
+                        "index": 0,
+                        "verdict": "fail",
+                        "checks": [
+                            {
+                                "check_id": "check2",
+                                "kind": "run_verdict",
+                                "passed": False,
+                                "observed": ["cancelled"],
+                                "evidence": {"seqs": [7, 9], "run_ids": ["r1"]},
+                            }
+                        ],
+                        "metrics": {},
+                        "problems": ["replay_inconsistent: 两次 fold 指纹不一致"],
+                    }
+                ],
+            }
+        },
+    }
+
+
+def test_render_report_md_shows_actionable_failure_detail(runner):
+    md = runner.render_report_md(_failed_report())
+    assert "失败明细" in md
+    assert "check2" in md and "run_verdict" in md
+    assert "cancelled" in md
+    assert "7" in md and "r1" in md
+    assert "replay_inconsistent" in md
+
+
+def test_render_report_md_lists_covered_invariants_on_green(runner):
+    md = runner.render_report_md(runner.run_corpus(_mini_corpus()))
+    assert "覆盖的不变量" in md
+    assert "run_verdict" in md
+
+
+def test_render_compare_md_shows_regression_detail(runner):
+    from jagent.evaluation import compare_reports
+
+    a = runner.run_corpus(_mini_corpus())
+    b = runner.run_corpus(_mini_corpus())
+    b["tasks"]["mini_read"]["verdict"] = "failed"
+    b["tasks"]["mini_read"]["attempts"][0]["verdict"] = "fail"
+    b["tasks"]["mini_read"]["attempts"][0]["checks"] = [
+        {
+            "check_id": "check1",
+            "kind": "run_verdict",
+            "passed": False,
+            "observed": ["failed"],
+            "evidence": {"seqs": [3], "run_ids": ["r2"]},
+        }
+    ]
+    b["tasks"]["mini_read"]["attempts"][0]["problems"] = ["problem-x"]
+    md = runner.render_compare_md(compare_reports(a, b), b)
+    assert "回归明细" in md
+    assert "check1" in md and "3" in md and "r2" in md
+    assert "problem-x" in md
