@@ -568,9 +568,17 @@ class Session:
             return False
         if run.approval:
             return False
-        # 只有 passed / failed 算 settled：failed run 的下游 pending 步意味着
-        # 计划并没有走完，此时合成会把"没执行的步"当成"没证据"（C4-01）。
-        return all(state.status in (StepStatus.PASSED, StepStatus.FAILED) for state in run.steps.values())
+        # passed / failed 与非必需 skipped 算 settled（与 _finish 一致）：pending
+        # 意味着计划没走完，合成会把"没执行的步"当成"没证据"（C4-01）。
+        plan_steps = run.plan.by_id() if run.plan is not None else {}
+        for step_id, state in run.steps.items():
+            if state.status in (StepStatus.PASSED, StepStatus.FAILED):
+                continue
+            step = plan_steps.get(step_id)
+            if state.status is StepStatus.SKIPPED and step is not None and not step.required:
+                continue
+            return False
+        return True
 
     def _compose_advice(
         self,
