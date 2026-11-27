@@ -171,10 +171,10 @@ checks = [
 
 # ------------------------------------------------ 系统面（brief §5 硬性要求）--
 
-[task.gate_regression]
-description = "重放/链同验（thin-delivery 后不再有闸门事件）"
+[task.advice_replay_regression]
+description = "advice 场景下的重放/链同验（thin-delivery 后无闸门事件，实际检查 replay + verify consistency）"
 model = "gather_bad_number"
-tags = ["system", "gate", "guardrail"]
+tags = ["system", "replay", "advice"]
 workspace = { "data.md" = "产品 A：当前单价 100 元，月销量 400 件，单位成本 60 元，月利润 16000 元。\n" }
 turns = ["先读 data.md 里的数据，再给我一个判断：产品 A 提价值不值得？"]
 checks = [
