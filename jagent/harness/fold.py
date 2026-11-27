@@ -603,7 +603,7 @@ def _budget_consumed(world: World, event: Event) -> None:
     if run is None:
         return
     kind = event.payload["kind"]
-    run.budget[kind] = float(event.payload["total"])
+    run.budget[kind] = float(run.budget.get(kind, 0.0)) + float(event.payload["delta"])
 
 
 def _approval_requested(world: World, event: Event) -> None:
