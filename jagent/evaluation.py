@@ -331,9 +331,8 @@ def _validate_budget(params: dict[str, Any]) -> None:
 def _validate_advice(params: dict[str, Any]) -> None:
     if "mode" in params:
         _require(isinstance(params["mode"], str) and params["mode"], "mode 必须是非空字符串")
-    for key in ("fallback", "partial"):
-        if key in params:
-            _require(isinstance(params[key], bool), f"{key} 必须是布尔值")
+    if "fallback" in params:
+        _require(isinstance(params["fallback"], bool), "fallback 必须是布尔值")
 
 
 def _validate_event_count(params: dict[str, Any]) -> None:
@@ -388,7 +387,7 @@ _KIND_SPECS: dict[str, _KindSpec] = {
     "clarify_asked": _KindSpec(frozenset(), frozenset({"min", "max"}), _validate_min_max),
     "advice_delivered": _KindSpec(
         frozenset(),
-        frozenset({"mode", "fallback", "partial"}),
+        frozenset({"mode", "fallback"}),
         _validate_advice,
     ),
     "step_started_max": _KindSpec(frozenset({"step_id", "max"}), frozenset(), _validate_step_started_max),
@@ -573,7 +572,6 @@ def _check_advice_delivered(ctx: _Attempt, check: CheckDef) -> CheckResult:
             if (payload.get("delivery") or {}).get("fallback") is not None
             else (payload.get("fallback") or {}).get("bool")
         ),
-        "partial": payload.get("partial"),
     }
     params = check.params
     violations = []
@@ -581,8 +579,6 @@ def _check_advice_delivered(ctx: _Attempt, check: CheckDef) -> CheckResult:
         violations.append("mode")
     if "fallback" in params and observed["fallback"] is not params["fallback"]:
         violations.append("fallback")
-    if "partial" in params and observed["partial"] is not params["partial"]:
-        violations.append("partial")
     return _result(check, not violations, observed | {"violations": violations}, seqs=[deliveries[-1].seq])
 
 

@@ -53,7 +53,7 @@ def test_planner_compliance_rules_are_externalized_into_hashed_config() -> None:
 
 
 # --------------------------------------------------------------------------- #
-# RVW-20 evaluation 从错误层级读 fallback / partial
+# RVW-20 evaluation 从错误层级读 fallback（partial 已随 D-080 退役）
 # --------------------------------------------------------------------------- #
 
 

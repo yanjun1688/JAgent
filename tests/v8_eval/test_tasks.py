@@ -240,6 +240,7 @@ def test_advice_delivered_param_validation():
     bad = [
         {"kind": "advice_delivered", "mode": 1},
         {"kind": "advice_delivered", "fallback": "no"},
+        {"kind": "advice_delivered", "partial": True},  # D-080：运行时不再产出 partial，未知参数必须拒跑
     ]
     for check in bad:
         with pytest.raises(EvalError):

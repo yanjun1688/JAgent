@@ -180,7 +180,6 @@ class EvalRig:
         *,
         mode: str = "report",
         fallback: bool = False,
-        partial: bool = False,
         facts: str = "【事实】\\n- s1 read ok",
         interpretation: str = "总体情况如下。",
     ) -> None:
@@ -197,7 +196,6 @@ class EvalRig:
             {
                 "advice": {"body": delivery["text"]},
                 "mode": mode,
-                "partial": partial,
                 "artifact_id": "a1",
                 "delivery": delivery,
             },
