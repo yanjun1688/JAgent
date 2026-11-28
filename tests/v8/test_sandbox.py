@@ -494,3 +494,65 @@ def test_scrub_env_injects_deletion_guard(workspace: Path) -> None:
     sitecustomize = (guard_dir / "sitecustomize.py").read_text(encoding="utf-8")
     # 生成的 _WS 是归一化（大小写折叠 + posix sep）后的路径；保护规则原样内嵌。
     assert ".git" in sitecustomize and "addaudithook" in sitecustomize
+
+
+# --------------------------------------------------------------------------- #
+# D-084：npx 进白名单（skill 工作流命令），审批闸门不豁免
+# --------------------------------------------------------------------------- #
+
+
+def test_npx_is_whitelisted_for_skill_workflows(workspace: Path) -> None:
+    """Given skill 教的 CLI 命令，When 沙箱检查，Then npx 放行（放行 ≠ 豁免：
+    shell.exec 恒 gated，每条命令人工审批）。"""
+    verdict = check_command("npx skills find pdf", workspace)
+    assert verdict.ok, verdict.reason
+
+
+def test_shell_exec_contract_mentions_npx(workspace: Path) -> None:
+    """白名单是契约的一部分：ToolSpec description 的文字镜像必须同步。"""
+    spec = build_default_registry(workspace).get("shell.exec")
+    assert "npx" in spec.description
+
+
+# --------------------------------------------------------------------------- #
+# D-084：NODE_OPTIONS 守卫只跟 node 直接调用走——npm/npx 生态必须存活
+# --------------------------------------------------------------------------- #
+
+
+def test_node_guard_only_for_node_commands(workspace: Path) -> None:
+    """Given NODE_OPTIONS 预载会炸 Windows npm/npx（实测
+    "Could not determine Node.js install directory"），When 构造子进程环境，
+    Then node 直接调用保留守卫，npm/npx/非 node 命令不注入。"""
+    from jagent.harness.sandbox import command_uses_node, scrub_env
+
+    env = scrub_env(workspace=workspace)
+    assert "NODE_OPTIONS" in env, "默认行为不变（直接调 scrub_env 仍注入）"
+
+    for cmd, expected in (
+        ("node script.js", True),
+        ('node -e "console.log(1)"', True),
+        ("npx skills find pdf", False),
+        ("npm run build", False),
+        ("cat a.txt", False),
+        ("echo node && rm x", False),
+    ):
+        assert command_uses_node(cmd) is expected, cmd
+
+    shell_env = scrub_env(workspace=workspace, node_guard=command_uses_node("npm exec x"))
+    assert "NODE_OPTIONS" not in shell_env
+    node_env = scrub_env(workspace=workspace, node_guard=command_uses_node("node x.js"))
+    assert "NODE_OPTIONS" in node_env
+
+
+def test_shell_exec_env_matches_command(workspace: Path) -> None:
+    """集成：shell.exec 的子进程环境按命令分流——node 有守卫，npx 无守卫。
+    守卫文件仍生成（其他 node 子进程路径不受影响）。"""
+    from jagent.harness.registry import _shell_exec
+
+    result = _shell_exec(
+        {"cmd": "npx -y skills --version"},
+        workspace,
+        timeout=60.0,
+    )
+    assert result.ok, f"npx 在沙箱内必须能跑通: {result.error_message}"
+    assert (workspace / ".sandbox" / "guard" / "guard.js").is_file()

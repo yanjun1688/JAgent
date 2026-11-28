@@ -27,10 +27,11 @@
 5. 反斜杠：引号外出现即拒绝——POSIX bash 里它是转义符，静态检查无法可靠解析
    ``\\..\\`` 这类拼写，宁多拒；引号内是字面量；
 6. 重定向目标：``>`` / ``>>`` / ``<`` 后面的路径走 1–3 的同一套检查；
-7. 命令白名单：只允许 ``python``、``pytest``、``node``、``npm``、``git``、``echo``、
-   ``cat``、``ls``、``which``、``grep``；复合命令（``&&``、``|``、``;``、换行）
-   的每一段都单独检查第一 token（``;`` 在 bash 里确实是分隔符；换行按分隔符
-   处理：宁可多拒，不可漏拒）；
+7. 命令白名单：只允许 ``python``、``pytest``、``node``、``npm``、``npx``、``git``、
+   ``echo``、``cat``、``ls``、``which``、``grep``（D-084：skill 工作流命令如
+   ``npx skills find``；放行 ≠ 豁免审批——``shell.exec`` 恒 gated）；复合命令
+   （``&&``、``|``、``;``、换行）的每一段都单独检查第一 token（``;`` 在 bash 里
+   确实是分隔符；换行按分隔符处理：宁可多拒，不可漏拒）；
 8. 解释器删除原语与逃逸旗标（D-054）：``python -c`` / ``node -e`` 的代码里出现
    删除操作（os.remove / shutil.rmtree / unlinkSync / rimraf …）→ 拒——删除必须
    经 ``fs.delete`` 工具；python 的 ``-S/-E/-I/-X``（使子进程审计钩子失效）与
@@ -78,6 +79,7 @@ ALLOWED_BINARIES = frozenset(
         "pytest",
         "node",
         "npm",
+        "npx",
         "git",
         "echo",
         "cat",
@@ -463,6 +465,30 @@ def _tokenize(cmd: str) -> list[str]:  # noqa: C901 - 预存复杂度热点（�
     return tokens
 
 
+def command_uses_node(cmd: str) -> bool:
+    """命令是否（任一段）直接调用 ``node``——NODE_OPTIONS 守卫的注入条件（D-084）。
+
+    实测（2026-11-28）：NODE_OPTIONS 一旦存在，Windows 的 npm.cmd 报
+    "Could not determine Node.js install directory"，npx shim 路径静默 exit 1——
+    守卫只跟 node 直接调用走，包管理器的子进程树不注入。看不懂的命令
+    （反斜杠/命令替换）返回 False：它们本来就过不了 ``check_command``。
+    """
+    try:
+        tokens = _tokenize(cmd)
+    except (_BackslashOutsideQuotesError, _CommandSubstitutionError):
+        return False
+    first = True
+    for token in tokens:
+        if token in (";", "|", "&"):
+            first = True
+            continue
+        if first:
+            if _executable_name(token) == "node":
+                return True
+            first = False
+    return False
+
+
 def check_command(cmd: str, workspace: Path, *, cwd: Path | None = None) -> SandboxVerdict:  # noqa: C901 - 预存复杂度热点（架构审计 §3 P1-1 God Object），待专项重构；门禁仍拦截新增热点
     """检查一条准备交给 ``shell.exec`` 的命令体。
 
@@ -817,6 +843,7 @@ def scrub_env(
     base: dict[str, str] | None = None,
     workspace: Path | None = None,
     protect: Sequence[ProtectRule] | None = None,
+    node_guard: bool = True,
 ) -> dict[str, str]:
     """给子进程一份把 home/tmp 关进 workspace 的环境变量。
 
@@ -833,6 +860,9 @@ def scrub_env(
     :param base: 起始环境变量，默认 ``os.environ``；不会被原地修改。
     :param workspace: 不传时只复制一份环境变量，不做任何改写/建目录。
     :param protect: 高危目标保护清单；缺省用 ``DEFAULT_PROTECT_RULES``。
+    :param node_guard: 是否注入 ``NODE_OPTIONS`` 预载守卫（D-054 L5）。D-084 起
+        由 shell 工具按命令首 token 分流（``command_uses_node``）：NODE_OPTIONS
+        一旦存在，Windows npm/npx 全家失效，守卫只跟 node 直接调用走。
     """
     env = dict(os.environ if base is None else base)
     if workspace is None:
@@ -868,7 +898,14 @@ def scrub_env(
     # NODE_OPTIONS 的解析会吃掉反斜杠（\U 变 U）：guard 路径一律用正斜杠。
     guard_js = str(guard_dir / "guard.js").replace(os.sep, "/")
     existing_node_options = env.get("NODE_OPTIONS")
-    env["NODE_OPTIONS"] = f'--require "{guard_js}"' + (f" {existing_node_options}" if existing_node_options else "")
+    if node_guard:
+        env["NODE_OPTIONS"] = f'--require "{guard_js}"' + (f" {existing_node_options}" if existing_node_options else "")
+    else:
+        # D-084：NODE_OPTIONS 存在时 Windows npm/npx 全家失效（npm.cmd 报
+        # "Could not determine Node.js install directory"；npx shim 路径静默
+        # exit 1）——守卫只跟 node 直接调用走（command_uses_node），包管理器
+        # 的子进程树不注入。npm-run 脚本路径无预载防护，登记为已知边界。
+        env.pop("NODE_OPTIONS", None)
     return env
 
 

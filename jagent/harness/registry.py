@@ -45,7 +45,7 @@ from ..contracts import (
     ToolResult,
     ToolSpec,
 )
-from .sandbox import check_command, is_absolute_spelling, scrub_env
+from .sandbox import check_command, command_uses_node, is_absolute_spelling, scrub_env
 
 logger = logging.getLogger(__name__)
 
@@ -454,7 +454,7 @@ def _shell_exec(
         proc = subprocess.run(  # noqa: S603 - bash 来自固定查找逻辑，cmd 已过白名单与围栏
             [_locate_bash(), "-c", cmd],
             cwd=str(cwd),
-            env=scrub_env(workspace=workspace, protect=protect),
+            env=scrub_env(workspace=workspace, protect=protect, node_guard=command_uses_node(cmd)),
             capture_output=True,
             text=True,
             encoding="utf-8",  # 显式 utf-8：locale 解码（cp936 vs UTF-8）会让观测跨平台不可复现
@@ -658,7 +658,7 @@ _SHELL_EXEC_SPEC = ToolSpec(
         "Windows spellings), UNC paths, parent-directory and symlink escapes, tilde and "
         "environment-variable expansion ($HOME, %VAR%, $env:), backslashes outside quotes, and "
         "redirection targets outside the workspace are denied; only these binaries may be "
-        "invoked: python, pytest, node, npm, git, echo, cat, ls, which, grep. "
+        "invoked: python, pytest, node, npm, npx, git, echo, cat, ls, which, grep. "
         "Deletion primitives inside interpreter code (python -c os.remove, node -e unlinkSync, "
         "git clean) are denied as well — deletions go through the fs.delete tool (D-054); "
         "python flags -S/-E/-I/-X are denied (they disable the audit-hook guard). "
