@@ -33,7 +33,7 @@
 jagent/
 ├─ contracts.py        类型 + 事件词表 + REQUIRED_FIELDS（唯一真源）
 ├─ ports.py            ModelPort / Router / Planner / Proposer / Repairer 协议
-├─ config.py + config/ prompt / budget / protect / eval 外置（I6；eval/ = 评估任务集，进 config hash）
+├─ config.py + config/ prompt / budget / protect / mcp.toml / eval 外置（I6；eval/ = 评估任务集，mcp.toml = MCP 服务清单，进 config hash）
 ├─ evidence.py         missing()——evidence_requires 对账（中立模块）
 ├─ metrics.py          可观测性投影（S2：session/run/summaries，纯派生）
 ├─ audit.py            运行验证视图（D-032：声称 vs 证据）
