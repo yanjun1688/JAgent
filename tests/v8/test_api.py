@@ -355,3 +355,93 @@ def test_unhandled_error_returns_friendly_500(tmp_path: Path) -> None:
 
     assert response.status_code == 500
     assert response.json() == {"status": "error", "message": "服务出错了，请重试"}
+
+
+# --------------------------------------------------------------------------- #
+# /api/skills（D-084 WS3）：live 扫描 + 安装/移除（CLI 打桩，不联网）
+# --------------------------------------------------------------------------- #
+
+
+def _seed_skill(root: Path, name: str = "find-skills") -> None:
+    folder = root / "skills" / name
+    folder.mkdir(parents=True)
+    (folder / "SKILL.md").write_text("---\nname: x\ndescription: find skills\n---\n", encoding="utf-8")
+
+
+def _stub_npx_ok(monkeypatch: pytest.MonkeyPatch) -> None:
+    def fake_npx(argv: list[str], cwd: Path) -> None:
+        skill = argv[argv.index("--skill") + 1]
+        folder = Path(cwd) / ".agents" / "skills" / skill
+        folder.mkdir(parents=True)
+        (folder / "SKILL.md").write_text("---\nname: x\ndescription: find skills\n---\n", encoding="utf-8")
+
+    monkeypatch.setattr("jagent.skills._run_npx", fake_npx)
+
+
+def test_list_skills_reflects_disk_live(client: TestClient) -> None:
+    """Given 数据根 skills/ 为空、之后手工放入一好一坏两个 skill，When 查列表，
+    Then live 扫描如实返回（invalid 带原因可见，不静默消失）。"""
+    assert client.get("/api/skills").json() == {"skills": []}
+    root = Path(client.app.state.jagent.root)
+    _seed_skill(root)
+    rows = client.get("/api/skills").json()["skills"]
+    assert [row["name"] for row in rows] == ["find-skills"]
+    assert rows[0]["status"] == "ok"
+    bad = root / "skills" / "bad-skill"
+    bad.mkdir()
+    (bad / "SKILL.md").write_text("---\nname: x\n---\n", encoding="utf-8")
+    rows = client.get("/api/skills").json()["skills"]
+    assert rows[1]["name"] == "bad-skill"
+    assert rows[1]["status"] == "invalid"
+    assert "description" in rows[1]["reason"]
+
+
+def test_install_skill_over_http(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Given 生态 CLI 打桩，When POST 安装，Then 归置到数据根并返回下一轮生效；
+    重复安装 409，坏参数 400。"""
+    root = Path(client.app.state.jagent.root)
+    _stub_npx_ok(monkeypatch)
+    resp = client.post(
+        "/api/skills",
+        json={"repo": "https://github.com/vercel-labs/skills", "skill": "find-skills"},
+    )
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["status"] == "installed"
+    assert body["skill"]["name"] == "find-skills"
+    assert "下一轮" in body["effect"]
+    assert (root / "skills" / "find-skills" / "SKILL.md").is_file()
+
+    resp = client.post(
+        "/api/skills",
+        json={"repo": "https://github.com/vercel-labs/skills", "skill": "find-skills"},
+    )
+    assert resp.status_code == 409
+    assert client.post("/api/skills", json={"repo": "", "skill": "x"}).status_code == 400
+    assert client.post("/api/skills", json={"repo": "r", "skill": "../escape"}).status_code == 400
+
+
+def test_install_cli_failure_maps_to_502(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Given CLI 失败，When POST 安装，Then 502 带 stderr 摘要，无残留。"""
+    from jagent.skills import SkillError
+
+    def failing(argv: list[str], cwd: Path) -> None:
+        raise SkillError("skills CLI 失败（exit 1）：boom")
+
+    monkeypatch.setattr("jagent.skills._run_npx", failing)
+    root = Path(client.app.state.jagent.root)
+    resp = client.post("/api/skills", json={"repo": "vercel-labs/skills", "skill": "find-skills"})
+    assert resp.status_code == 502
+    assert "boom" in resp.json()["message"]
+    assert not (root / "skills" / "find-skills").exists()
+
+
+def test_delete_skill_over_http(client: TestClient) -> None:
+    """Given 已装 skill，When DELETE，Then 目录消失；重复 404、坏名 400。"""
+    root = Path(client.app.state.jagent.root)
+    _seed_skill(root)
+    assert client.delete("/api/skills/find-skills").status_code == 200
+    assert not (root / "skills" / "find-skills").exists()
+    assert client.delete("/api/skills/find-skills").status_code == 404
+    # URL 客户端会把 `..` 归一化掉，字符集守卫用不过正则的名字验证（防逃逸仍在端点内）。
+    assert client.delete("/api/skills/BadName").status_code == 400

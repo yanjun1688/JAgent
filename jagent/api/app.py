@@ -10,6 +10,7 @@ import asyncio
 import json
 import logging
 import queue as _queue
+import threading
 from collections.abc import AsyncIterator, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -25,6 +26,7 @@ from ..app.outcome import TurnOutcome
 from ..audit import run_verification
 from ..contracts import Result, RunStateError, RunStatus
 from ..metrics import run_metrics, session_metrics, session_summaries
+from ..skills import NAME_RE, SkillError, discover_skills, install_skill, remove_skill
 from ..timeline import (
     build_timeline,
     run_verdict_label,
@@ -49,6 +51,9 @@ UI_DIST = PACKAGE_ROOT / "ui" / "dist"
 
 WAITING_HUMAN_TEXT = "这一步需要你确认，确认后我继续。"
 SERVER_ERROR_TEXT = "服务出错了，请重试"
+
+#: 安装/移除串行化（D-084）：本地单用户，防两个请求同时写 skills 根。
+_SKILLS_LOCK = threading.Lock()
 
 
 def _sse_line(entry: LogEntry) -> str:
@@ -123,6 +128,11 @@ class CancelRequest(BaseModel):
     reason: str = ""
 
 
+class SkillInstallRequest(BaseModel):
+    repo: str = ""
+    skill: str = ""
+
+
 def create_app(  # noqa: C901 - 15 个路由闭包在此注册（装配已移出到 bootstrap）；路由拆分属后续
     *,
     root: str | Path,
@@ -188,6 +198,57 @@ def create_app(  # noqa: C901 - 15 个路由闭包在此注册（装配已移出
     @api.get("/api/sessions")
     def list_sessions() -> JSONResponse:
         return JSONResponse({"sessions": session_summaries(app_obj.store.read())})
+
+    # ------------------------------------------------------------------ #
+    # 技能管理（D-084）：live 扫描 + 安装/移除。生效语义 = 下一轮对话（planner
+    # 每次 plan() 现场扫描磁盘），无需重启；GET 是 live 的，执行链没有冻结面。
+    # ------------------------------------------------------------------ #
+
+    @api.get("/api/skills")
+    def list_skills() -> JSONResponse:
+        scan = discover_skills(app_obj.root / "skills")
+        rows: list[dict[str, Any]] = [
+            {"name": info.name, "description": info.description, "status": "ok"} for info in scan.valid
+        ]
+        rows += [
+            {"name": item.name, "description": "", "status": "invalid", "reason": item.reason} for item in scan.invalid
+        ]
+        return JSONResponse({"skills": rows})
+
+    @api.post("/api/skills")
+    def add_skill(payload: SkillInstallRequest) -> JSONResponse:
+        repo = payload.repo.strip()
+        skill = payload.skill.strip()
+        if not repo or not skill:
+            return _error(400, "需要 repo 与 skill 两个参数（如 vercel-labs/skills + find-skills）。")
+        if not NAME_RE.match(skill):
+            return _error(400, "skill 名只允许小写字母/数字/下划线/连字符。")
+        skills_root = app_obj.root / "skills"
+        if (skills_root / skill).exists():
+            return _error(409, f"skill {skill} 已存在；先移除再安装。")
+        with _SKILLS_LOCK:
+            try:
+                info = install_skill(skills_root, repo, skill)
+            except SkillError as exc:
+                return _error(502, f"安装失败：{exc}")
+        return JSONResponse(
+            {
+                "status": "installed",
+                "skill": {"name": info.name, "description": info.description},
+                "effect": "下一轮对话生效，无需重启。",
+            }
+        )
+
+    @api.delete("/api/skills/{name}")
+    def delete_skill(name: str) -> JSONResponse:
+        if not NAME_RE.match(name):
+            return _error(400, "skill 名只允许小写字母/数字/下划线/连字符。")
+        skills_root = app_obj.root / "skills"
+        if not (skills_root / name).is_dir():
+            return _error(404, f"没有找到 skill {name}。")
+        with _SKILLS_LOCK:
+            remove_skill(skills_root, name)
+        return JSONResponse({"status": "removed", "effect": "下一轮对话生效，无需重启。"})
 
     @api.post("/runs/{run_id}/decision")
     def decide(run_id: str, payload: DecisionRequest) -> JSONResponse:
