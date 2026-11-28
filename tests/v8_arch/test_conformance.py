@@ -258,6 +258,30 @@ def test_mcp_adapter_does_not_mutate_registry() -> None:
     assert "ToolBundle(spec, fn)" in source
 
 
+def test_mcp_server_list_is_config_not_code() -> None:
+    """MCP 服务清单只存在于 ``config/mcp.toml``（D-082）。
+
+    服务名/端点/开关是 I6 数据。jagent/ 源码出现端点 env 变量、开关或旧 key
+    别名 = 清单溜回代码（"加服务要改代码"的回归）。
+    """
+    banned = (
+        "JAGENT_MCP_META_URL",
+        "JAGENT_MCP_A_SHARE_URL",
+        "JAGENT_MCP_ENABLED",
+        "FUYAO_API_KEY",
+        "THS_API_KEY",
+        "AICUBES_API_KEY",
+        "tonghuashun",
+    )
+    offenders = sorted(
+        (path.relative_to(JAGENT).as_posix(), token)
+        for path, text in _sources().items()
+        for token in banned
+        if token in text
+    )
+    assert not offenders, f"MCP 清单数据不得以代码/env 变量形式出现：{offenders}（服务清单在 config/mcp.toml）"
+
+
 def test_human_never_takes_world_lock_before_the_commit_lock() -> None:
     """Human 的 check-then-emit 必须在 Writer 的唯一写入门禁内，否则 AB-BA 死锁。"""
     source = (JAGENT / "harness/human.py").read_text(encoding="utf-8-sig")
@@ -408,7 +432,10 @@ LOCAL_ONLY_REFERENCE_ALLOWLIST: frozenset[tuple[str, str]] = frozenset(
         ("jagent/config/eval/tasks.toml", "docs"),  # 语料头注释：规格溯源标注
         ("jagent/config/eval/tasks.toml", "scripts"),  # 语料头注释：runner 溯源标注
         ("jagent/config/protect.toml", ".env"),  # 高危清单引用的保护目标名（D-054）——清单里写明保护 .env 才是登记本身
-        ("jagent/config/mcp.toml", ".env"),  # 服务清单指引凭证位置（D-082）——key 走 .env 的 JAGENT_MCP_API_KEY，不进清单
+        (
+            "jagent/config/mcp.toml",
+            ".env",
+        ),  # 服务清单指引凭证位置（D-082）——key 走 .env 的 JAGENT_MCP_API_KEY，不进清单
         ("ui/README.md", "ui/dist"),  # 构建说明：产物目录
         ("README.md", ".env"),  # 运行时产物说明：用户自建（非仓库路径）
         ("README.md", "data"),  # 运行时产物说明：JAGENT_DATA_DIR 默认值（自动生成）

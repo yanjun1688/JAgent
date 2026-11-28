@@ -51,9 +51,10 @@ from typing import Callable
 
 import pytest
 
-from jagent.adapters.mcp import mcp_servers_from_env
+from jagent.adapters.mcp import mcp_servers_from_config
 from jagent.agent.model import from_env
 from jagent.api.__main__ import _load_dotenv
+from jagent.config import load_mcp_servers
 from tests.support import DraftPlanner, FixedRouter
 from jagent.contracts import Budget, EventType, IntentType, Plan, Step
 from jagent.wiring import build_app
@@ -102,7 +103,7 @@ def _model():
 def _servers():
     global _SERVERS
     if _SERVERS is None:
-        _SERVERS = mcp_servers_from_env(_load_dotenv())
+        _SERVERS = mcp_servers_from_config(load_mcp_servers(), _load_dotenv())
     return _SERVERS
 
 
@@ -567,6 +568,9 @@ SCENARIOS: dict[str, Callable[[object, Path, LiveConfig], list[str]]] = {
     "multi_turn_context": sc_multi_turn_context,
 }
 
+#: 依赖真实 MCP 服务的场景：清单为空或缺 key 时跳过（带理由，不无声丢失）。
+_MCP_SCENARIOS = frozenset({"mcp_quote", "mcp_search"})
+
 
 # --------------------------------------------------------------------------- #
 # 串行执行（每个场景独立装配）
@@ -618,7 +622,13 @@ def test_live_e2e_serial() -> None:
     _log(f"[配置] 文件={cfg.file_name} 写目标={cfg.write_target} 标的={cfg.ticker} 公司={cfg.company}")
     _log(f"[场景] 共 {len(selected)} 个：{list(selected)}")
     results: dict[str, list[str]] = {}
+    skipped: list[str] = []
     for name, scenario in selected.items():
+        if name in _MCP_SCENARIOS and not _servers():
+            # skipif 纪律：跳过必须带理由，跳过的数量是已知缺口不是无声丢失。
+            _log(f"[跳过] {name}：MCP 未配置（config/mcp.toml 清单为空或缺 JAGENT_MCP_API_KEY）")
+            skipped.append(name)
+            continue
         _, problems = _run_one(name, scenario, cfg)
         results[name] = problems
 
@@ -626,11 +636,13 @@ def test_live_e2e_serial() -> None:
     failed = [name for name, problems in results.items() if problems]
     _log("")
     _log("=" * 72)
-    _log(f"[汇总] PASS {len(passed)} / FAIL {len(failed)}")
+    _log(f"[汇总] PASS {len(passed)} / FAIL {len(failed)} / SKIP {len(skipped)}")
     for name in passed:
         _log(f"  ✓ {name}")
     for name in failed:
         _log(f"  ✗ {name}：{'; '.join(results[name])}")
+    for name in skipped:
+        _log(f"  - {name}")
 
     assert not failed, "\n".join(f"[{name}] {'; '.join(results[name])}" for name in failed)
 

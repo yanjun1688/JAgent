@@ -29,6 +29,7 @@ import jsonschema
 
 from ..contracts import (
     Idempotency,
+    McpServerConfig,
     PostconditionSpec,
     Provenance,
     SideEffect,
@@ -41,18 +42,6 @@ logger = logging.getLogger(__name__)
 
 #: MCP 协议版本（Fuyao 当前接受这个版本）。
 PROTOCOL_VERSION = "2025-06-18"
-
-#: 从环境变量里找 API key 的名字，按优先级排列。
-#: 规范键是 `JAGENT_MCP_API_KEY`；其余是历史部署留下的别名（只做兼容，不再新增）。
-KEY_NAMES: tuple[str, ...] = (
-    "JAGENT_MCP_API_KEY",
-    "FUYAO_API_KEY",
-    "THS_API_KEY",
-    "AICUBES_API_KEY",
-    "tonghuashun-key",
-    "tonghuashun_key",
-    "API_KEY",
-)
 
 
 class MCPError(Exception):
@@ -351,39 +340,30 @@ def discover_mcp_tools(
     return bundles
 
 
-def mcp_servers_from_env(env: Mapping[str, str]) -> list[McpServer]:
-    """从环境变量构造 MCP 端点列表。
+def mcp_servers_from_config(configs: Sequence[McpServerConfig], env: Mapping[str, str]) -> list[McpServer]:
+    """配置清单 + 环境凭证 → 运行期服务列表（D-082）。
 
-    * `JAGENT_MCP_ENABLED=0` 关闭（默认开启）；
-    * key 取 `KEY_NAMES` 里第一个非空值（规范键 `JAGENT_MCP_API_KEY`）；没有 key 就不接 MCP；
-    * 端点**必须由部署配置提供**：`JAGENT_MCP_META_URL` / `JAGENT_MCP_A_SHARE_URL`，
-      缺哪个就跳过哪个。代码里不写死任何部署地址。
+    清单来自 ``config/mcp.toml``（``jagent.config.load_mcp_servers``）；key 只认
+    环境变量 ``JAGENT_MCP_API_KEY``。清单非空但缺 key 时**警告并整体关闭**——
+    凭证缺席是部署状态不是配置损坏（与 ``agent.model.from_env`` 的降级同族），
+    启动日志如实显示 ``mcp=off``。
     """
-    if str(env.get("JAGENT_MCP_ENABLED", "1")).strip().lower() in {"0", "false", "no", "off"}:
+    if not configs:
         return []
-    key = ""
-    for name in KEY_NAMES:
-        value = env.get(name)
-        if value:
-            key = str(value)
-            break
+    key = str(env.get("JAGENT_MCP_API_KEY") or "").strip()
     if not key:
+        logger.warning(
+            "MCP 服务清单非空（%d 个服务）但未设置 JAGENT_MCP_API_KEY，MCP 整体关闭",
+            len(configs),
+        )
         return []
-
-    servers: list[McpServer] = []
-    meta = str(env.get("JAGENT_MCP_META_URL") or "").strip()
-    a_share = str(env.get("JAGENT_MCP_A_SHARE_URL") or "").strip()
-    if meta:
-        servers.append(McpServer("meta", meta, key))
-    if a_share:
-        servers.append(McpServer("a_share", a_share, key))
-    return servers
+    return [McpServer(config.name, config.url, key) for config in configs]
 
 
 __all__ = [
     "MCPClient",
     "MCPError",
     "McpServer",
-    "mcp_servers_from_env",
+    "mcp_servers_from_config",
     "discover_mcp_tools",
 ]

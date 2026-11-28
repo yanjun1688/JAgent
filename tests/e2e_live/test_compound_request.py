@@ -25,9 +25,10 @@ from pathlib import Path
 
 import pytest
 
-from jagent.adapters.mcp import mcp_servers_from_env
+from jagent.adapters.mcp import mcp_servers_from_config
 from jagent.agent.model import from_env
 from jagent.api.__main__ import _load_dotenv
+from jagent.config import load_mcp_servers
 from jagent.contracts import Budget, EventType
 from jagent.wiring import build_app
 from tests.e2e_live.support import TracingModel
@@ -48,7 +49,7 @@ def test_compound_request_one_shot() -> None:
     env = _load_dotenv()
     inner = from_env(env)
     assert inner is not None, "没有可用的 LLM 配置（.env 的 LLM_*）"
-    servers = mcp_servers_from_env(env)
+    servers = mcp_servers_from_config(load_mcp_servers(), env)
     company = env.get("JAGENT_E2E_COMPANY", "兖矿能源")
     prompt = PROMPT.format(company=company)
 

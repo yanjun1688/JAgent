@@ -66,7 +66,8 @@ def _probe(model: Any) -> bool:
 def main() -> None:
     import uvicorn
 
-    from ..adapters.mcp import mcp_servers_from_env
+    from ..adapters.mcp import mcp_servers_from_config
+    from ..config import load_mcp_servers
     from .app import STATIC_FILE, UI_DIST, create_app
     from .logsink import attach, attach_daily_file
 
@@ -88,8 +89,9 @@ def main() -> None:
     except Exception:  # 模型层没装好也要能起服务，降级为模板
         model = None
 
-    # MCP 是工具层的外部工具源；连不上就跳过，不影响服务启动。
-    mcp_servers = mcp_servers_from_env(env)
+    # MCP 是工具层的外部工具源：服务清单来自 config/mcp.toml，key 走 .env；
+    # 连不上就跳过，缺 key 警告后整体关闭，不影响服务启动。
+    mcp_servers = mcp_servers_from_config(load_mcp_servers(), env)
     application = create_app(root=root, model=model, mcp_servers=mcp_servers)
     app_obj = application.state.jagent
 

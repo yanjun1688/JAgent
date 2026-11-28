@@ -4,10 +4,12 @@
 * `tools/list` 发现 → 注册进 ToolRegistry，名字带服务前缀；
 * `tools/call` 成功 → `ToolResult.data["data"]` 是载荷；
 * 业务码非 0 / isError / HTTP 4xx → 收敛成 ToolResult，不抛穿；
-* `mcp_servers_from_env` 的开关与 key 识别（含 `.env` 里的 `tonghuashun-key`）。
+* `mcp_servers_from_config` 的 key 识别与缺 key 降级（D-082：清单在 config/mcp.toml）。
 """
 
 from __future__ import annotations
+
+import logging
 
 import httpx
 
@@ -15,9 +17,9 @@ from jagent.adapters.mcp import (
     McpServer,
     _build_tool,
     discover_mcp_tools,
-    mcp_servers_from_env,
+    mcp_servers_from_config,
 )
-from jagent.contracts import Plan, Provenance, Step
+from jagent.contracts import McpServerConfig, Plan, Provenance, Step
 from jagent.harness.plancheck import check_plan
 from jagent.harness.registry import ToolRegistry
 
@@ -157,35 +159,33 @@ def test_http_403_maps_to_permission_denied(monkeypatch):
     assert result.error_code == "permission_denied"
 
 
-def test_servers_from_env_uses_configured_endpoints():
-    env = {
-        "JAGENT_MCP_API_KEY": "secret",
-        "JAGENT_MCP_META_URL": "https://meta.example/mcp",
-        "JAGENT_MCP_A_SHARE_URL": "https://a.example/mcp",
-    }
-    servers = mcp_servers_from_env(env)
+_CONFIGS = (
+    McpServerConfig(name="meta", url="https://meta.example/mcp"),
+    McpServerConfig(name="a_share", url="https://a.example/mcp"),
+)
+
+
+def test_servers_from_config_uses_configured_endpoints():
+    servers = mcp_servers_from_config(_CONFIGS, {"JAGENT_MCP_API_KEY": "secret"})
     assert [s.name for s in servers] == ["meta", "a_share"]
     assert all(s.api_key == "secret" for s in servers)
     assert servers[0].url == "https://meta.example/mcp"
     assert servers[1].url == "https://a.example/mcp"
 
 
-def test_servers_from_env_has_no_hardcoded_endpoint():
-    """只给 key 不给端点：不接任何服务（部署地址只能来自配置）。"""
-    assert mcp_servers_from_env({"JAGENT_MCP_API_KEY": "secret"}) == []
+def test_missing_key_disables_with_warning(caplog):
+    """清单非空但缺 key：警告并整体关闭（与 model.from_env 凭证降级同族），不拒启动。"""
+    with caplog.at_level(logging.WARNING, logger="jagent.adapters.mcp"):
+        assert mcp_servers_from_config(_CONFIGS, {}) == []
+    assert any("JAGENT_MCP_API_KEY" in record.getMessage() for record in caplog.records)
 
 
-def test_servers_from_env_accepts_legacy_key_alias():
-    env = {
-        "tonghuashun-key": "secret",
-        "JAGENT_MCP_META_URL": "https://meta.example/mcp",
-    }
-    servers = mcp_servers_from_env(env)
-    assert [s.name for s in servers] == ["meta"]
-    assert servers[0].api_key == "secret"
+def test_legacy_key_aliases_are_dead():
+    """key 只认 JAGENT_MCP_API_KEY：历史别名是兼容 shim（AGENTS §2.5），一律无效。"""
+    legacy = {"FUYAO_API_KEY": "x", "tonghuashun-key": "y", "API_KEY": "z"}
+    assert mcp_servers_from_config(_CONFIGS, legacy) == []
 
 
-def test_servers_from_env_can_be_disabled():
-    env = {"JAGENT_MCP_API_KEY": "x", "JAGENT_MCP_META_URL": "https://meta.example/mcp"}
-    assert mcp_servers_from_env({**env, "JAGENT_MCP_ENABLED": "0"}) == []
-    assert mcp_servers_from_env({}) == []
+def test_empty_config_list_needs_no_key():
+    """清单为空 = MCP 关闭，不需要 key 也不告警。"""
+    assert mcp_servers_from_config((), {}) == []
