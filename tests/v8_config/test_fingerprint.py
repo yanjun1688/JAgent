@@ -42,10 +42,38 @@ def test_run_started_records_git_and_config_fingerprint(tmp_path: Path) -> None:
 
     assert len(events) == 1
     env = events[0].payload["env"]
-    assert set(env) == {"git_commit", "config_hash"}
+    assert set(env) == {"git_commit", "config_hash", "skills_hash"}
     assert env["config_hash"] == config.hash
     assert env["git_commit"] == config_mod.git_commit()
     assert _COMMIT.fullmatch(env["git_commit"])
+
+
+def test_skills_hash_tracks_the_data_root(tmp_path: Path) -> None:
+    """D-084：skills_hash 采样自数据根 skills/，装一个 skill 就变；run start 时
+    采样（fresh），不是启动时冻结——安装后无需重启指纹即准确。"""
+    from jagent.skills import manifest_hash
+
+    root = tmp_path / "app"
+    app = build_app(root)
+    try:
+        app.runner.start_and_run(Plan(steps=()))
+        env_before = _started_events(app)[0].payload["env"]
+    finally:
+        app.close()
+    assert env_before["skills_hash"] == manifest_hash(root / "skills")
+
+    skills = root / "skills" / "find-skills"
+    skills.mkdir(parents=True)
+    (skills / "SKILL.md").write_text("---\nname: x\ndescription: d\n---\n", encoding="utf-8")
+
+    app = build_app(root)
+    try:
+        app.runner.start_and_run(Plan(steps=()))
+        env_after = _started_events(app)[-1].payload["env"]
+    finally:
+        app.close()
+    assert env_after["skills_hash"] != env_before["skills_hash"]
+    assert env_after["skills_hash"] == manifest_hash(root / "skills")
 
 
 def test_injected_config_hash_is_recorded(tmp_path: Path, config_copy: Path) -> None:

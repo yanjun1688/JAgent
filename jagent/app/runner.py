@@ -69,6 +69,7 @@ from ..harness.statemachine import RUN_TERMINAL
 from ..harness.writer import Writer
 from ..llm_text import bounded_observations, clip
 from ..logsupport import event, fail, warn
+from ..skills import manifest_hash
 
 #: `_settle` 的控制令牌：继续跑下一步。
 CONTINUE = "continue"
@@ -141,6 +142,9 @@ class RunnerDeps:
     auto_approve: frozenset[str] = frozenset()
     workspace: str | Path | None = None
     env: Mapping[str, str] | None = None
+    #: skill 数据根（D-084）：run start 时采样 manifest_hash 进 env 第三键；
+    #: 不注入（测试 rig）则 env 保持两键。
+    skills_root: Path | None = None
 
 
 class Runner:
@@ -160,6 +164,8 @@ class Runner:
         self.env: dict[str, str] = dict(deps.env) if deps.env is not None else runtime_env(load_config())
         #: 不询问就能执行的不可逆工具。默认空 => 每个不可逆步骤都要人点头。
         self.auto_approve = deps.auto_approve
+        #: skill 数据根（D-084）：run start 时采样 skills_hash，装完即准确。
+        self.skills_root = Path(deps.skills_root) if deps.skills_root is not None else None
         #: 环境指纹的作用域。缺省从 executor 上取（装配处不必多传一个参数，
         #: 红队/测试的 `make_runner` 也不会因为新参数而装配失败）。
         self.workspace = Path(deps.workspace) if deps.workspace is not None else _executor_workspace(deps.executor)
@@ -185,9 +191,12 @@ class Runner:
     def start_and_run(self, plan: Plan, *, kind: str = "execute") -> RunOutcome:
         run_id = "run_" + uuid.uuid4().hex[:12]
         snap = self._snapshot()
+        env = dict(self.env)
+        if self.skills_root is not None:
+            env["skills_hash"] = manifest_hash(self.skills_root)
         self.writer.emit(
             EventType.RUN_STARTED,
-            {"run_id": run_id, "kind": kind, "env": dict(self.env)},
+            {"run_id": run_id, "kind": kind, "env": env},
             run_id=run_id,
         )
         self.writer.emit(

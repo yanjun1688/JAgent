@@ -62,6 +62,18 @@ def test_missing_observation_data_budget_field_refuses_startup(config_copy: Path
         load_config(config_copy)
 
 
+def test_missing_skills_prompt_budget_field_refuses_startup(config_copy: Path) -> None:
+    """D-084：skill 正文注入预算是 I6 旋钮，缺了就拒启动，不许静默回落默认值。"""
+    budget = config_copy / "budget.toml"
+    budget.write_text(
+        budget.read_text(encoding="utf-8").replace("skills_prompt_chars = 20000\n", ""),
+        encoding="utf-8",
+    )
+
+    with pytest.raises(ConfigError, match="skills_prompt_chars"):
+        load_config(config_copy)
+
+
 def test_unknown_budget_field_refuses_startup(config_copy: Path) -> None:
     budget = config_copy / "budget.toml"
     budget.write_text(budget.read_text(encoding="utf-8") + "max_stepz = 1\n", encoding="utf-8")

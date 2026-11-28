@@ -22,4 +22,6 @@ delivery_observations_chars = 8000
 observation_data_value_chars = 2000
 observation_data_total_chars = 8000
 observation_data_max_nodes = 256
+# 已安装 skill 正文注入 planner prompt 的总字符预算（D-084）：按名排序确定性累加。
+skills_prompt_chars = 20000
 auto_approve_tools = []

@@ -216,6 +216,7 @@ class App:
                 auto_approve=frozenset(shared.budget.auto_approve_tools),
                 env=shared.env,
                 artifacts=shared.artifacts,
+                skills_root=shared.root / "skills",
             )
         )
         session = Session(

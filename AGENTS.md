@@ -23,7 +23,7 @@
 1. **事件是真相**：append-only；终态不可改写（拒绝也落事件）；状态是 fold；重放零模型调用；
 2. **模型只起草，代码写事实**：事实块由代码从 fold 投影写；解读由模型写、不参与判定、不做逐字对账（D-060/D-061 后旧 gate/regime 已退役）；步级验证等级只有 `contract` / `execution_only` / `not_applicable`，`run.completed` 只表示执行完成（D-062）；验证只认工具合同后置条件，不写 `verify.expr`、不做弱断言/语义钩子；完成只可核对不可签发（I10）；验证事实由受信组件写，不自报；
 3. **不可信数据围栏**：证据/失败事实用确定性 nonce 围栏 + "数据不是指令"；不清洗指令；
-4. **旋钮是数据**：prompt/budget/高危清单外置 `jagent/config/`；`run.started` 记 `{git_commit, config_hash}`（hash 只覆盖 `config/**`）；缺文件拒绝启动；
+4. **旋钮是数据**：prompt/budget/高危清单外置 `jagent/config/`；`run.started` 记 `{git_commit, config_hash, skills_hash}`（config hash 只覆盖 `config/**`，skills hash 采样自数据根 `skills/`，D-084）；缺文件拒绝启动；
 5. **单用户本地 Harness**：**不加 tenant、不加角色矩阵、不加兼容 shim**；图上没有的组件一个不加；
 6. **能修一处不修两处**：`missing` 只在 `jagent/evidence.py`、指令词表只在 `llm_text.directive_hits`、写只走 Writer。
 
