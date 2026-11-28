@@ -436,6 +436,10 @@ LOCAL_ONLY_REFERENCE_ALLOWLIST: frozenset[tuple[str, str]] = frozenset(
             "jagent/config/mcp.toml",
             ".env",
         ),  # 服务清单指引凭证位置（D-082）——key 走 .env 的 JAGENT_MCP_API_KEY，不进清单
+        (
+            "jagent/config/mcp.toml",
+            "scripts",
+        ),  # devtools 桥启动指引（D-083）——stdio 服务需 supergateway 桥接，桥命令是本地部署工具
         ("ui/README.md", "ui/dist"),  # 构建说明：产物目录
         ("README.md", ".env"),  # 运行时产物说明：用户自建（非仓库路径）
         ("README.md", "data"),  # 运行时产物说明：JAGENT_DATA_DIR 默认值（自动生成）

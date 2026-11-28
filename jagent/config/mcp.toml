@@ -11,3 +11,10 @@ url = "https://fuyao.aicubes.cn/mcp/meta"
 [[server]]
 name = "a_share"
 url = "https://fuyao.aicubes.cn/mcp/a-share"
+
+[[server]]
+# Chrome DevTools MCP：官方只有 stdio 传输（issue #543），用 supergateway 桥成
+# Streamable HTTP 后接进来（桥未启动时发现阶段警告跳过，不影响其余服务）。
+# 桥的启动命令见 scripts/mcp_bridge.md。
+name = "devtools"
+url = "http://127.0.0.1:8030/mcp"

@@ -4,18 +4,23 @@
 * `tools/list` 发现 → 注册进 ToolRegistry，名字带服务前缀；
 * `tools/call` 成功 → `ToolResult.data["data"]` 是载荷；
 * 业务码非 0 / isError / HTTP 4xx → 收敛成 ToolResult，不抛穿；
-* `mcp_servers_from_config` 的 key 识别与缺 key 降级（D-082：清单在 config/mcp.toml）。
+* `mcp_servers_from_config` 的 key 识别与缺 key 降级（D-082：清单在 config/mcp.toml）；
+* loopback 端点直连、外部端点尊重平台代理配置（D-083）。
 """
 
 from __future__ import annotations
 
 import logging
+from typing import Any
 
 import httpx
+import pytest
 
 from jagent.adapters.mcp import (
+    MCPClient,
     McpServer,
     _build_tool,
+    _is_loopback,
     discover_mcp_tools,
     mcp_servers_from_config,
 )
@@ -39,7 +44,7 @@ def _ok(data):
 
 
 def _make_post(*, business_code=0, is_error=False, status=200):
-    def fake_post(url, json=None, headers=None, timeout=None):
+    def fake_post(url, json=None, headers=None, timeout=None, **kwargs):
         payload = json or {}
         method = payload.get("method")
         if method == "initialize":
@@ -189,3 +194,58 @@ def test_legacy_key_aliases_are_dead():
 def test_empty_config_list_needs_no_key():
     """清单为空 = MCP 关闭，不需要 key 也不告警。"""
     assert mcp_servers_from_config((), {}) == []
+
+
+# --------------------------------------------------------------------------- #
+# D-083：代理兼容——loopback 直连，外部端点尊重平台代理
+# --------------------------------------------------------------------------- #
+
+
+@pytest.mark.parametrize(
+    ("url", "expected"),
+    [
+        ("http://127.0.0.1:8030/mcp", True),
+        ("http://127.9.9.9/mcp", True),
+        ("http://localhost:8030/mcp", True),
+        ("http://LOCALHOST:8030/mcp", True),
+        ("http://[::1]:8030/mcp", True),
+        ("https://fuyao.aicubes.cn/mcp/meta", False),
+        ("http://192.168.1.10:8030/mcp", False),
+    ],
+)
+def test_loopback_classifier(url: str, expected: bool) -> None:
+    assert _is_loopback(url) is expected
+
+
+def _spy_post(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
+    captured: dict[str, Any] = {}
+
+    def spy(
+        url: str,
+        json: dict[str, Any] | None = None,
+        headers: dict[str, str] | None = None,
+        timeout: float | None = None,
+        **kwargs: Any,
+    ) -> httpx.Response:
+        captured["url"] = url
+        captured["kwargs"] = kwargs
+        return httpx.Response(200, json={"jsonrpc": "2.0", "id": 9, "result": {}})
+
+    monkeypatch.setattr("jagent.adapters.mcp.httpx.post", spy)
+    return captured
+
+
+def test_loopback_endpoint_connects_direct(monkeypatch: pytest.MonkeyPatch) -> None:
+    """loopback 端点永远直连：Windows 上 trust_env 会经 urllib.getproxies() 回退读
+    注册表系统代理，把 127.0.0.1 的请求送进 Clash 拿到 502（D-083 现场根因）。"""
+    captured = _spy_post(monkeypatch)
+    MCPClient("http://127.0.0.1:8030/mcp").initialize()
+    assert captured["kwargs"]["trust_env"] is False
+
+
+def test_external_endpoint_honors_platform_proxy(monkeypatch: pytest.MonkeyPatch) -> None:
+    """外部端点保持尊重平台代理配置（Linux env 变量 / Windows 注册表系统代理）——
+    用户开着 Clash，fuyao 此前一直经代理正常工作，不得回归。"""
+    captured = _spy_post(monkeypatch)
+    MCPClient("https://fuyao.aicubes.cn/mcp/meta").initialize()
+    assert captured["kwargs"]["trust_env"] is True

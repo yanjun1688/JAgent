@@ -23,6 +23,7 @@ import logging
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, cast
+from urllib.parse import urlparse
 
 import httpx
 import jsonschema
@@ -61,6 +62,21 @@ class McpServer:
     api_key: str = ""
 
 
+def _is_loopback(url: str) -> bool:
+    """URL 的 host 是否指向本机（127.0.0.0/8、localhost、::1）。
+
+    D-083：MCP 端点是部署显式配置的目标，loopback 一律**直连**——Windows 上
+    ``httpx(trust_env=True)`` 经 ``urllib.getproxies()`` 回退读注册表系统代理，
+    会把本机回环请求送进代理（Clash 等）拿到 502；Linux 上 env 代理变量未配
+    ``no_proxy`` 时同样中招。外部端点不受影响，仍然尊重所在平台的代理配置。
+    """
+    try:
+        host = (urlparse(url).hostname or "").lower()
+    except ValueError:
+        return False
+    return host == "localhost" or host.endswith(".localhost") or host == "::1" or host.startswith("127.")
+
+
 # --------------------------------------------------------------------------- #
 # JSON-RPC over HTTP
 # --------------------------------------------------------------------------- #
@@ -84,7 +100,14 @@ class MCPClient:
         if self.session:
             headers["Mcp-Session-Id"] = self.session
         try:
-            response = httpx.post(self.url, json=payload, headers=headers, timeout=timeout or self.timeout)
+            # D-083：loopback 直连，外部端点尊重平台代理配置（env 变量 / 注册表）。
+            response = httpx.post(
+                self.url,
+                json=payload,
+                headers=headers,
+                timeout=timeout or self.timeout,
+                trust_env=not _is_loopback(self.url),
+            )
         except httpx.TimeoutException as exc:
             raise MCPError(f"timeout: {exc}", error_code="timeout") from exc
         except httpx.TransportError as exc:

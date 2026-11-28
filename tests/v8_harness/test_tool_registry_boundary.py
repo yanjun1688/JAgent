@@ -57,7 +57,7 @@ def test_external_bundle_cannot_override_builtin(tmp_path) -> None:
 
 
 def test_mcp_discovery_returns_bundles_without_registry(monkeypatch: pytest.MonkeyPatch) -> None:
-    def fake_post(url, json=None, headers=None, timeout=None):
+    def fake_post(url, json=None, headers=None, timeout=None, **kwargs):
         method = (json or {}).get("method")
         if method == "initialize":
             return httpx.Response(200, json={"jsonrpc": "2.0", "id": 1, "result": {"capabilities": {}}})

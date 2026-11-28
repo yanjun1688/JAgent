@@ -20,12 +20,12 @@ from jagent.contracts import McpServerConfig
 # --------------------------------------------------------------------------- #
 
 
-def test_shipped_mcp_config_loads_two_named_servers() -> None:
+def test_shipped_mcp_config_loads_named_servers() -> None:
     """出厂 mcp.toml 能加载：服务名与形状钉住，URL 数据不复制进测试。"""
     servers = load_mcp_servers()
-    assert [server.name for server in servers] == ["meta", "a_share"]
+    assert [server.name for server in servers] == ["meta", "a_share", "devtools"]
     for server in servers:
-        assert server.url.startswith("https://"), "端点必须是完整 https URL"
+        assert server.url.startswith(("http://", "https://")), "端点必须是完整 http(s) URL"
 
 
 # --------------------------------------------------------------------------- #
