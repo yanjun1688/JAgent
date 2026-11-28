@@ -1,17 +1,18 @@
-"""分格交付（D-058/D-059）真实 LLM E2E：第二组五条不同场景。
+"""thin-delivery（D-060/D-061/D-062）真实 LLM E2E：第二组五条不同场景。
 
     pytest tests/e2e_live/test_blocks_scenarios_e2e.py -m llm -s
 
-与第一组（test_delivery_blocks_e2e）互补的新场景：
+与第一组（test_delivery_blocks_e2e）互补的新场景。历史注记：本文件原为
+D-058/D-059 分格交付第二组，那套契约已随 thin-delivery 退役（D-084⑨ 再基线）：
 
 1. compare_two_files——双文件对比（多步 gather + E19 建议）；
-2. artifact_plus_numbers——制品本体 + 数字混合交付（格子1 与格子4 并存）；
+2. artifact_plus_numbers——诗与数字混合交付；
 3. multi_turn_reread——多轮同话题重新取数解读（数字在本轮证据合法在场）；
-4. handwritten_numbers_downgraded——真实模型手写数字 → 降档 unverified 首验；
+4. summarize_numbers——总结任务：数字留在事实块/证据里，交付本身有效即可；
 5. cancel_gated_run——边界取消（D-028 e2e 首验：在跑步跑完、未开步不开）。
 
-断言全部为**结构性契约**（分格/claims/regime/事件），对模型措辞保持宽容；
-对依赖模型行为的分支（如是否设闸）用显式 skip 说明，不静默。
+断言全部为**现行结构性契约**（事实块/解读/交付字段/事件），对模型措辞保持宽容；
+对依赖模型行为的分支用显式 skip 说明，不静默。
 """
 
 from __future__ import annotations
@@ -23,9 +24,9 @@ import time
 import pytest
 
 from tests.e2e_live.test_delivery_blocks_e2e import (
-    _blocks_of,
     _build,
-    _claims_of,
+    _delivery_of,
+    _events_of,
     _last_delivered,
 )
 
@@ -37,7 +38,7 @@ def _log(message: str = "") -> None:
 
 
 def test_e2e_compare_two_files_gather(tmp_path) -> None:
-    """场景 1（多步 gather）：双文件对比 → ≥2 步取数 + 建议交付 + claims 机读。"""
+    """场景 1（多步 gather）：双文件对比 → ≥2 步取数 + 建议交付 + 数字在场。"""
     app, _capture = _build(tmp_path)
     started = time.perf_counter()
     try:
@@ -52,30 +53,22 @@ def test_e2e_compare_two_files_gather(tmp_path) -> None:
         _log(f"[状态] {outcome.status} · [耗时] {time.perf_counter() - started:.1f}s")
         assert outcome.status == "answered", f"status={outcome.status}: {outcome.text}"
 
-        plans = [
-            (event.payload.get("plan") or {}).get("steps", [])
-            for event in app.store.read()
-            if event.type.value == "plan.proposed"
-        ]
+        plans = [(event.payload.get("plan") or {}).get("steps", []) for event in _events_of(app, "plan.proposed")]
         flat = [s for steps in plans for s in steps]
         assert len(plans) >= 1 and len(flat) >= 2, f"计划步数不足：{len(flat)}"
 
-        payload = _last_delivered(app)
-        delivery = payload.get("delivery") or {}
-        claims = _claims_of(payload)
-        assert claims, "建议没有任何机读 claims"
-        assert delivery.get("regime") in ("grounded", "unverified"), f"regime={delivery.get('regime')}"
-        # 两个产品的关键数字都应在场（槽位渲染或系统判定格）
+        delivery = _delivery_of(_last_delivered(app))
+        assert delivery.get("facts"), "建议交付缺事实块"
         for marker in ("400", "200"):
-            assert marker in (outcome.text or ""), f"取数数字 {marker} 不在交付里"
-        _log(f"[claims] {len(claims)} 条")
+            assert marker in (delivery.get("facts") or ""), f"取数数字 {marker} 不在事实块里"
+        _log(f"[facts] {(delivery.get('facts') or '')[:200]}")
     finally:
         app.close()
         shutil.rmtree(tmp_path, ignore_errors=True)
 
 
 def test_e2e_artifact_plus_numbers_mixed_delivery(tmp_path) -> None:
-    """场景 2：诗（制品本体）+ 行情（数字）混合交付——格子1 与格子4 并存。"""
+    """场景 2：诗（文件内容）与行情（数字）混合交付——两者都在事实块逐字在场。"""
     app, _capture = _build(tmp_path)
     try:
         (tmp_path / "ws" / "poem.md").write_text("《读李义山集》沧海月明珠有泪。\n", encoding="utf-8")
@@ -83,17 +76,12 @@ def test_e2e_artifact_plus_numbers_mixed_delivery(tmp_path) -> None:
         outcome = app.session.handle_turn("读一下 poem.md 把诗给我，再读 quote.md 告诉我最新价")
         assert outcome.status == "answered", f"status={outcome.status}: {outcome.text}"
 
-        payload = _last_delivered(app)
-        artifact_claims = [c for c in _claims_of(payload) if c.get("kind") == "artifact"]
-        assert "沧海月明珠有泪" in (outcome.text or ""), "诗没有在场"
-        assert "16.97" in (outcome.text or ""), "行情数字不在场"
-        if artifact_claims:
-            # 模型用了制品槽位：断言哈希与机读结构
-            assert artifact_claims[0].get("sha256"), "制品 claim 缺哈希"
-            assert "artifact" in [b.get("kind") for b in _blocks_of(payload)], "制品块缺失"
-        else:
-            # 模型槽位依从率波动（真实模型首验记录）：散文复述在场但无逐字保证
-            _log("[依从率] 本轮模型未用制品槽位（散文复述）——槽位依从率样本 +1")
+        delivery = _delivery_of(_last_delivered(app))
+        facts = delivery.get("facts") or ""
+        assert "沧海月明珠有泪" in facts, "诗没有在事实块里"
+        assert "16.97" in facts, "行情数字不在事实块里"
+        assert delivery.get("artifact_id"), "advice.delivered 缺 artifact_id"
+        _log(f"[facts] {facts[:200]}")
     finally:
         app.close()
         shutil.rmtree(tmp_path, ignore_errors=True)
@@ -110,19 +98,20 @@ def test_e2e_multi_turn_reread_same_topic(tmp_path) -> None:
 
         second = app.session.handle_turn("再读一遍 data.md，结合数据说说有什么经营风险")
         assert second.status == "answered", f"turn2 前置失败：{second.status}"
-        assert "16000" in (second.text or ""), "turn2 没有重新取到数据"
-
-        payload = _last_delivered(app)
-        claims = _claims_of(payload)
-        citations = (payload.get("evidence") or {}).get("citations") or []
-        assert claims or citations, "turn2 建议既无 claims 也无 citations（机读信号缺失）"
+        delivery = _delivery_of(_last_delivered(app))
+        assert "16000" in (delivery.get("facts") or ""), "turn2 没有重新取到数据（事实块缺数字）"
+        _log("[multi-turn reread] 数字在本轮事实块合法在场")
     finally:
         app.close()
         shutil.rmtree(tmp_path, ignore_errors=True)
 
 
-def test_e2e_handwritten_numbers_downgraded_to_unverified(tmp_path) -> None:
-    """场景 4（真实模型手写数字降档首验）：总结里的数字若为手写 → unverified + 免责注。"""
+def test_e2e_summarize_numbers_stay_in_facts(tmp_path) -> None:
+    """场景 4：总结任务——数字在事实块/证据里逐字在场，解读交付有效即可。
+
+    历史注记：本场景原断言"手写数字降档 unverified + 免责注"（D-057/D-058），
+    该机制随 thin-delivery 退役（D-060：解读不贴档位、不做数字对账）。
+    """
     app, _capture = _build(tmp_path)
     try:
         (tmp_path / "ws" / "data.md").write_text(
@@ -131,21 +120,12 @@ def test_e2e_handwritten_numbers_downgraded_to_unverified(tmp_path) -> None:
         outcome = app.session.handle_turn("读一下 data.md，给我总结三个要点")
         assert outcome.status == "answered", f"status={outcome.status}: {outcome.text}"
 
-        payload = _last_delivered(app)
-        delivery = payload.get("delivery") or {}
-        regime = delivery.get("regime")
-        assert regime in ("grounded", "unverified"), f"regime={regime}"
-        # 模型可合法选择不含数字的定性解读（数字留在证据/工件里）——交付本身有效即可
-        assert (outcome.text or "").strip(), "解读交付为空"
-
-        if regime == "unverified":
-            # 诚实软失败：降档必须带免责注（手写数字清单）
-            assert "未经核对" in (outcome.text or ""), "unverified 交付缺免责注"
-            prose_claims = [c for c in _claims_of(payload) if c.get("kind") == "prose_number"]
-            assert prose_claims, "unverified 但没有手写数字登记（claims 缺失）"
-            _log(f"[降档] regime=unverified，手写数字 {len(prose_claims)} 个已登记")
-        else:
-            _log("[全槽位] 模型完全槽位化，regime=grounded（依从率样本 +1）")
+        delivery = _delivery_of(_last_delivered(app))
+        assert (delivery.get("facts") or "").strip(), "事实块为空"
+        assert "16000" in (delivery.get("facts") or ""), "数字不在事实块里"
+        # 解读可为空（模型不可用/空草稿走 fallback），但整包交付必须有效
+        assert (outcome.text or "").strip(), "交付为空"
+        _log("[summarize] 数字在事实块在场，交付有效")
     finally:
         app.close()
         shutil.rmtree(tmp_path, ignore_errors=True)
@@ -165,11 +145,10 @@ def test_e2e_cancel_gated_run(tmp_path) -> None:
         cancelled = app.session.cancel_run(run_id, "用户取消")
         assert cancelled.status == "answered", f"取消失败：{cancelled.status}"
 
-        cancelled_events = [e for e in app.store.read() if e.type.value == "run.cancelled"]
+        cancelled_events = _events_of(app, "run.cancelled")
         assert cancelled_events, "没有 run.cancelled 事件（D-028 边界取消）"
         assert "取消" in (cancelled.text or ""), "取消通知不在场"
-        completed = [e for e in app.store.read() if e.type.value == "run.completed"]
-        assert not completed, "取消后不应出现 run.completed"
+        assert not _events_of(app, "run.completed"), "取消后不应出现 run.completed"
     finally:
         app.close()
         shutil.rmtree(tmp_path, ignore_errors=True)

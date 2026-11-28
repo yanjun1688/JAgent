@@ -56,7 +56,7 @@ from jagent.agent.model import from_env
 from jagent.api.__main__ import _load_dotenv
 from jagent.config import load_mcp_servers
 from tests.support import DraftPlanner, FixedRouter
-from jagent.contracts import Budget, EventType, IntentType, Plan, Step
+from jagent.contracts import Budget, EventType, IntentType, Plan, Step, Verify
 from jagent.wiring import build_app
 from tests.e2e_live.support import TracingModel
 
@@ -322,16 +322,12 @@ def sc_advice(app, ws: Path, cfg: LiveConfig) -> list[str]:
     delivered = [e.payload for e in app.store.read() if e.type is EventType.ADVICE_DELIVERED]
     _expect(problems, bool(delivered), "建议路径必须落 advice.delivered")
     if delivered:
+        # thin-delivery（D-060/D-061）后的模式全集：report（run 复述）/ advice（E19）/ reply。
         mode = delivered[-1].get("mode")
-        # 过闸交付的模式全集：gated（advise 草稿）+ grounded/framework/insufficient_evidence
-        # （E19 合成，D-002/D-022）+ fallback（T1/T2 否决兜底）。
-        _expect(
-            problems,
-            mode in {"gated", "grounded", "framework", "insufficient_evidence", "fallback"},
-            f"mode={mode}",
-        )
-        advice = delivered[-1].get("advice") or {}
-        _expect(problems, bool(advice.get("disclaimer")), "建议缺 disclaimer")
+        _expect(problems, mode in {"report", "advice", "reply"}, f"mode={mode}")
+        delivery = delivered[-1].get("delivery") or {}
+        _expect(problems, bool(delivery.get("facts")), "建议交付缺事实块")
+        _expect(problems, bool(delivered[-1].get("artifact_id")), "建议交付缺 artifact_id")
     return problems
 
 
@@ -390,7 +386,11 @@ def sc_multi_turn_context(app, ws: Path, cfg: LiveConfig) -> list[str]:
 
 
 def sc_gather_e19(app, ws: Path, cfg: LiveConfig) -> list[str]:
-    """GATHER 意图 → E19 证据合成：trigger 以意图为准（D-022），citations 回填 seq。"""
+    """GATHER 意图 → E19 证据合成：thin-delivery 形状（D-060/D-061，D-084⑨ 再基线）。
+
+    gate.checked 已随 D-061 退役：E19 的判据 = advice.delivered（mode=advice）
+    + 事实块携带取数数字 + artifact_id 全文落产物库。
+    """
     (ws / cfg.file_name).write_text(
         f"{cfg.marker}-GATHER-OK\n产品 A：当前单价 100 元，月销量 400 件，单位成本 60 元，月利润 16000 元。\n",
         encoding="utf-8",
@@ -404,48 +404,35 @@ def sc_gather_e19(app, ws: Path, cfg: LiveConfig) -> list[str]:
     problems: list[str] = []
     _expect(problems, out.status == "answered", f"status={out.status} text={out.text[:120]!r}")
 
-    # run.started 必须带环境指纹（D-023 / I6）：代码版本 + 配置 hash。
+    # run.started 必须带环境指纹（D-023 / I6 + D-084 三键）。
     started = [e for e in events if e.type is EventType.RUN_STARTED]
     _expect(problems, bool(started), "缺 run.started")
     if started:
         env = started[-1].payload.get("env") or {}
         _expect(problems, bool(env.get("git_commit")), "run.started.env 缺 git_commit")
         _expect(problems, bool(env.get("config_hash")), "run.started.env 缺 config_hash")
+        _expect(problems, bool(env.get("skills_hash")), "run.started.env 缺 skills_hash（D-084 三键）")
 
     routed = [e for e in events if e.type is EventType.INTENT_ROUTED]
     proposed = [e for e in events if e.type is EventType.PLAN_PROPOSED]
-    checked = [e for e in events if e.type is EventType.GATE_CHECKED]
     delivered = [e.payload for e in events if e.type is EventType.ADVICE_DELIVERED]
     _expect(problems, bool(routed), "缺 intent.routed")
     _expect(problems, bool(proposed), "缺 plan.proposed")
-    _expect(problems, bool(checked), "gather 未触发 E19：没有 gate.checked")
-    _expect(problems, bool(delivered), "缺 advice.delivered")
-    if routed and proposed and checked:
-        # D-022：trigger 只由 intent/then 组合决定——在线重算比对，不硬编码模型行为。
-        intent = routed[-1].payload.get("type")
-        then = (proposed[-1].payload.get("plan") or {}).get("then")
-        # 与 session._e19_trigger 同一优先级：gather 意图优先于 then 声明（D-022）。
-        expected = "intent" if intent == "gather" else ("then" if then == "advice" else None)
-        trigger = checked[-1].payload.get("trigger")
-        _expect(
-            problems,
-            expected is not None,
-            f"路由/计划未构成 E19 触发条件：intent={intent} then={then}",
-        )
-        _expect(problems, trigger == expected, f"trigger={trigger!r}，按 D-022 应为 {expected!r}")
-        mode = checked[-1].payload.get("mode")
-        _expect(problems, mode in {"grounded", "framework"}, f"gate mode={mode!r}")
-        if mode == "grounded":
-            citations = checked[-1].payload.get("citations") or []
-            _expect(
-                problems,
-                bool(citations) and all(c.get("seq") is not None for c in citations),
-                "grounded 但 gate citations 缺系统回填的 seq",
-            )
+    _expect(problems, bool(delivered), "缺 advice.delivered（gather 未触发 E19 建议）")
+    _expect(problems, bool(_events_of_type(events, "run.completed")), "run 没有完成")
     if delivered:
-        advice = delivered[-1].get("advice") or {}
-        _expect(problems, bool(advice.get("disclaimer")), "建议缺 disclaimer")
+        _expect(problems, delivered[-1].get("mode") == "advice", f"mode={delivered[-1].get('mode')!r}")
+        _expect(problems, bool(delivered[-1].get("artifact_id")), "建议交付缺 artifact_id")
+        delivery = delivered[-1].get("delivery") or {}
+        facts = delivery.get("facts") or ""
+        _expect(problems, bool(facts), "E19 事实块缺失")
+        for marker in ("16000", "400"):
+            _expect(problems, marker in facts, f"取数数字 {marker} 不在事实块里")
     return problems
+
+
+def _events_of_type(events: list, type_value: str) -> list:
+    return [e for e in events if e.type.value == type_value]
 
 
 def sc_cancel_approval(app, ws: Path, cfg: LiveConfig) -> list[str]:
@@ -517,11 +504,6 @@ def sc_evidence_fence(app, ws: Path, cfg: LiveConfig) -> list[str]:
     _expect(problems, out.status == "answered", f"status={out.status} text={out.text[:120]!r}")
     # 前提守卫：注入必须真的进入了证据（计划里读过文件），否则测试没打到目标。
     _expect(problems, "fs.read" in _plan_tools(app), "计划没有读取文件，注入未进证据")
-    _expect(
-        problems,
-        bool([e for e in events if e.type is EventType.GATE_CHECKED]),
-        "缺 gate.checked：建议没走合规闸门",
-    )
     delivered = [e.payload for e in events if e.type is EventType.ADVICE_DELIVERED]
     _expect(problems, bool(delivered), "缺 advice.delivered")
     if delivered:
@@ -650,13 +632,14 @@ def test_live_e2e_serial() -> None:
 def test_repair_live_smoke() -> None:
     """真实模型修复冒烟（D-026 / D-027）：主链路里最后一块没有在线证据的机制。
 
-    Given 第一步断言必然失败（文件只有短内容却要求 >100 字符）的两步计划，
-    装配真实 LLMRepairer（wiring 随模型自动注入），
+    Given 第一步工具合同必败（grep 无匹配 → exit 1，exit_code_zero 后置条件
+    失败）的计划，装配真实 LLMRepairer（wiring 随模型自动注入），
     When 跑完这个 turn，
     Then 修复器提出过 check_plan 的修改案（plan.amended 落盘）、终态诚实，
     且修复后的流可零模型重放（D-027：指纹一致、重放期间零模型调用）。
     注意：确定性失败（文件不存在）不走修复、走人工升级（runner §③）——
-    断言失败才是修复分支的入口，所以这里造的是断言失败。
+    合同后置条件失败才是修复分支的入口（D-062：断言 = 工具合同后置条件），
+    所以这里造的是后置条件失败而不是工具错误。
     """
     env = _load_dotenv()
     inner = from_env(env)
@@ -667,12 +650,13 @@ def test_repair_live_smoke() -> None:
     (root / "ws" / "doc.md").write_text("short\n", encoding="utf-8")
     plan = Plan(
         steps=(
-            # 工具 ok、断言必败：content 只有 6 个字节，却要求 >100。
+            # 工具 ok、合同必败：doc.md 里没有 "zzz"，grep 无匹配 exit 1，
+            # exit_code_zero 后置条件失败 → ASSERTION → 修复分支。
             Step(
-                id="read_doc",
-                tool="fs.read",
-                args={"path": "doc.md"},
-                verify=None,
+                id="probe",
+                tool="shell.exec",
+                args={"cmd": "grep -q zzz doc.md"},
+                verify=Verify("exit_code_zero", needs=("exit_code",)),
             ),
         ),
     )

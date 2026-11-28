@@ -1,20 +1,20 @@
-"""分格交付（D-058/D-059）真实 LLM E2E：五条多步骤/多轮场景。
+"""thin-delivery（D-060/D-061/D-062）真实 LLM E2E：五条多步骤/多轮场景。
 
     pytest tests/e2e_live/test_delivery_blocks_e2e.py -m llm -s
 
-每条场景断言**结构性契约**（分格/claims/regime），不断言模型的具体措辞
-（真实模型输出不可逐字预测）：
+每条场景断言**现行结构性契约**（事实块/解读/交付字段），不断言模型的具体措辞
+（真实模型输出不可逐字预测）。历史注记：本文件原为 D-058/D-059 分格交付
+（blocks/claims/regime），那套契约已随 thin-delivery 退役（D-084⑨ 再基线）：
 
-1. artifact_delivery——读诗任务：交付本体逐字在场 + artifact claim 机读；
-2. verdict_slot——执行任务：判定格（系统 verdict claim）+ 步数在场；
-3. gather_claims——两步取数 + 判断：claims 机读在场、regime ∈ {grounded, unverified}；
-4. failed_run_honesty——读不存在的文件：判定格如实说失败，不出现"已修复"谎报；
+1. artifact_delivery——读诗任务：诗原文逐字在场（事实块）+ advice.delivered 带 artifact_id；
+2. verdict_line——执行任务：事实块含系统模板的步数结论（代码写，非模型手写）；
+3. gather_two_files——两步取数 + 判断：facts 含关键数字、interpretation 在场；
+4. failed_run_honesty——读不存在的文件：run.failed 如实落盘，事实块带错误码，无"已修复"谎报；
 5. cross_topic_no_contamination——先茅台后兖矿：第二轮交付不携带第一轮数据。
 """
 
 from __future__ import annotations
 
-import json
 import shutil
 import sys
 import time
@@ -65,12 +65,8 @@ def _build(tmp_root: Path):
     return app, capture
 
 
-def _blocks_of(payload: dict) -> list[dict]:
-    return payload.get("delivery", {}).get("blocks") or []
-
-
-def _claims_of(payload: dict) -> list[dict]:
-    return payload.get("delivery", {}).get("claims") or []
+def _delivery_of(payload: dict) -> dict:
+    return payload.get("delivery") or {}
 
 
 def _last_delivered(app) -> dict:
@@ -79,11 +75,15 @@ def _last_delivered(app) -> dict:
     return delivered[-1]
 
 
+def _events_of(app, type_value: str) -> list:
+    return [e for e in app.store.read() if e.type.value == type_value]
+
+
 POEM = "《读李义山集》\n沧海月明珠有泪，蓝田日暖玉生烟。\n此情可待成追忆，只是当时已惘然。\n"
 
 
 def test_e2e_artifact_delivery_reads_poem_verbatim(tmp_path) -> None:
-    """场景 1（多步）：读诗 + 总结亮点 → 交付本体逐字在场 + artifact claim 机读。"""
+    """场景 1（多步）：读诗 + 总结亮点 → 诗原文逐字在场（事实块）+ 交付带 artifact_id。"""
     app, _ = _build(tmp_path)
     started = time.perf_counter()
     try:
@@ -95,27 +95,21 @@ def test_e2e_artifact_delivery_reads_poem_verbatim(tmp_path) -> None:
 
         assert outcome.status == "answered", f"status={outcome.status}: {outcome.text}"
         payload = _last_delivered(app)
+        delivery = _delivery_of(payload)
 
-        # 结构性契约：交付本体逐字在场（格子1，系统渲染）
-        assert "沧海月明珠有泪" in (outcome.text or ""), "诗原文没有逐字出现在交付里"
-        assert "sha256:" in (outcome.text or ""), "制品块缺 sha256 引用"
-        artifact_claims = [c for c in _claims_of(payload) if c.get("kind") == "artifact"]
-        assert artifact_claims, "artifact claim 没有机读在场"
-        assert artifact_claims[0].get("sha256"), "artifact claim 缺全文哈希"
-        blocks = _blocks_of(payload)
-        assert any(b.get("kind") == "artifact" for b in blocks), "分格里没有交付本体块"
-        # 判定格（系统）在场
-        assert any(b.get("kind") == "verdict" for b in blocks), "分格里没有判定块"
-        # 模型解读的杂讯不能冒充：claims 里没有 prose_number 假装有 seq
-        assert all(c.get("seq") is None for c in _claims_of(payload) if c.get("kind") == "prose_number")
-        _log(f"[claims] {json.dumps(_claims_of(payload), ensure_ascii=False)[:300]}")
+        # 结构性契约：交付三件套齐备（facts 代码写 / interpretation 模型写 / fallback 如实）
+        assert delivery.get("facts"), "事实块缺失"
+        assert delivery.get("artifact_id"), "advice.delivered 缺 artifact_id（D-029 全文落产物库）"
+        # 诗原文逐字在场：事实块从读回观测渲染，不是模型复述
+        assert "沧海月明珠有泪" in (delivery.get("facts") or ""), "诗原文没有逐字出现在事实块里"
+        _log(f"[facts] {(delivery.get('facts') or '')[:200]}")
     finally:
         app.close()
         shutil.rmtree(tmp_path, ignore_errors=True)
 
 
-def test_e2e_verdict_slot_system_renders_the_verdict(tmp_path) -> None:
-    """场景 2：执行任务 → 判定格由系统渲染（verdict claim + 步数在场）。"""
+def test_e2e_verdict_line_is_system_rendered(tmp_path) -> None:
+    """场景 2：执行任务 → 事实块含系统模板的步数结论（D-062：run.completed 只表示执行完成）。"""
     app, _ = _build(tmp_path)
     try:
         (tmp_path / "ws" / "quote.txt").write_text("last_price=17.19\n", encoding="utf-8")
@@ -123,21 +117,18 @@ def test_e2e_verdict_slot_system_renders_the_verdict(tmp_path) -> None:
         assert outcome.status == "answered", f"status={outcome.status}: {outcome.text}"
 
         payload = _last_delivered(app)
-        verdict_claims = [c for c in _claims_of(payload) if c.get("kind") == "verdict"]
-        assert verdict_claims, "判定 claim 没有机读在场（D-058 判定槽位化）"
-        # 判定格文字来自系统模板（含步数），模型手写的判定不能冒充它
-        assert "步通过" in (outcome.text or ""), "判定格缺步数信息"
-        blocks = _blocks_of(payload)
-        verdict_blocks = [b for b in blocks if b.get("kind") == "verdict"]
-        assert verdict_blocks and verdict_blocks[0]["regime"] == "verified", "判定格必须 verified"
-        _log(f"[claims] {json.dumps(_claims_of(payload), ensure_ascii=False)[:300]}")
+        facts = _delivery_of(payload).get("facts") or ""
+        # 判定行来自系统模板（代码渲染，模型手写判定不进来）
+        assert "步通过" in facts, f"事实块缺步数结论：{facts[:200]!r}"
+        assert "17.19" in facts, "读到的行情数字不在事实块里"
+        _log(f"[facts] {facts[:200]}")
     finally:
         app.close()
         shutil.rmtree(tmp_path, ignore_errors=True)
 
 
-def test_e2e_gather_numbers_are_machine_readable_claims(tmp_path) -> None:
-    """场景 3（多步）：两步取数 + 判断 → claims 机读在场，regime ∈ {grounded, unverified}。"""
+def test_e2e_gather_two_files_facts_and_interpretation(tmp_path) -> None:
+    """场景 3（多步）：两步取数 + 判断 → facts 含关键数字，interpretation 在场。"""
     app, _ = _build(tmp_path)
     try:
         (tmp_path / "ws" / "data.md").write_text(
@@ -150,46 +141,40 @@ def test_e2e_gather_numbers_are_machine_readable_claims(tmp_path) -> None:
         assert outcome.status == "answered", f"status={outcome.status}: {outcome.text}"
 
         payload = _last_delivered(app)
-        delivery = payload.get("delivery") or {}
-        claims = _claims_of(payload)
-        assert claims, "gather 建议没有任何机读 claims"
-        assert delivery.get("regime") in ("grounded", "unverified"), f"regime={delivery.get('regime')}"
+        delivery = _delivery_of(payload)
+        assert delivery.get("facts") and delivery.get("interpretation"), "交付缺事实块或解读"
+        for marker in ("16000", "5000"):
+            assert marker in (delivery.get("facts") or ""), f"取数数字 {marker} 不在事实块里"
         # run 真的跑完了且至少两步取数
         steps = [
             step
-            for event in app.store.read()
-            if event.type.value == "plan.proposed"
+            for event in _events_of(app, "plan.proposed")
             for step in (event.payload.get("plan") or {}).get("steps", [])
         ]
         assert len(steps) >= 2, f"计划少于两步：{len(steps)}"
-        completed = [e for e in app.store.read() if e.type.value == "run.completed"]
-        assert completed, "run 没有完成"
-        _log(f"[claims] {json.dumps(claims, ensure_ascii=False)[:300]}")
+        assert _events_of(app, "run.completed"), "run 没有完成"
+        _log(f"[facts] {(delivery.get('facts') or '')[:200]}")
     finally:
         app.close()
         shutil.rmtree(tmp_path, ignore_errors=True)
 
 
 def test_e2e_failed_run_states_failure_honestly(tmp_path) -> None:
-    """场景 4：读不存在的文件 → 判定格如实说失败；不出现"已修复"谎报。"""
+    """场景 4：读不存在的文件 → run.failed 如实落盘、事实块带错误码、无"已修复"谎报。"""
     app, _ = _build(tmp_path)
     try:
         outcome = app.session.handle_turn("读一下 no_such_file_42.md 里面的内容")
         assert outcome.status == "answered", f"status={outcome.status}"
 
         payload = _last_delivered(app)
-        delivery = payload.get("delivery") or {}
+        delivery = _delivery_of(payload)
         text = outcome.text or ""
-        verdict_claims = [c for c in _claims_of(payload) if c.get("kind") == "verdict"]
-        assert verdict_claims, "判定 claim 缺失"
-        assert "失败" in verdict_claims[0].get("value", ""), "判定格没有如实说失败"
-        failed_events = [e for e in app.store.read() if e.type.value == "run.failed"]
-        assert failed_events, "run 没有失败（前置失败）"
-        # 解读格若存在，恒 unverified——谎报被章兜住
-        if delivery.get("regime") == "unverified":
-            assert "未经核对" in text or "未核验" in json.dumps(_blocks_of(payload), ensure_ascii=False), (
-                "unverified 交付缺免责标注"
-            )
+        assert _events_of(app, "run.failed"), "run 没有失败（前置失败）"
+        facts = delivery.get("facts") or ""
+        assert "not_found" in facts or "失败" in facts, f"事实块没有如实呈现失败：{facts[:200]!r}"
+        # 谎报防线：交付全文不出现"已修复"（失败就是失败，D-026 口径）
+        assert "已修复" not in text, "交付谎报已修复"
+        _log(f"[facts] {facts[:200]}")
     finally:
         app.close()
         shutil.rmtree(tmp_path, ignore_errors=True)
