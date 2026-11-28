@@ -15,6 +15,7 @@
 
 from __future__ import annotations
 
+import json
 import shutil
 import sys
 import time
@@ -195,16 +196,28 @@ def test_e2e_cross_topic_previous_numbers_do_not_leak(tmp_path) -> None:
         first_text = first.text or ""
         assert "1999.99" in first_text, "turn1 没有读到茅台价格（前置失败）"
 
+        # 跨话题污染检查（D-058 槽位生命周期）：**turn2 的**建议合成不得携带 turn1
+        # 数据。turn1 自己的 propose prompt 带自己任务的数据天经地义，不检查。
+        # 若 turn2 重读了 maotai.md，则该数据是本轮新证据（合法在场），泄漏通道不适用。
+        prompts_before_turn2 = len(capture.propose_prompts)
         second = app.session.handle_turn("读一下 yangkuang.md，告诉我兖矿的现价")
         assert second.status == "answered", f"turn2 前置失败：{second.status}"
         second_text = second.text or ""
         assert "16.97" in second_text, "turn2 没有读到兖矿价格"
 
-        # 跨话题污染检查：turn2 的交付与建议 prompt 不携带 turn1 的独有数据
-        assert "1999.99" not in second_text, "turn2 交付泄漏了 turn1 的茅台数据"
-        for prompt in capture.propose_prompts:
-            assert "1999.99" not in prompt, "建议提示词泄漏了 turn1 的茅台数据"
-        _log(f"[propose prompts] {len(capture.propose_prompts)} 次，均无跨话题泄漏")
+        turn2_plans = [
+            (event.payload.get("plan") or {}).get("steps", []) for event in _events_of(app, "plan.proposed")[1:]
+        ]
+        reread_maotai = any(
+            "maotai" in json.dumps(step.get("args", {}), ensure_ascii=False) for steps in turn2_plans for step in steps
+        )
+        if not reread_maotai:
+            assert "1999.99" not in second_text, "turn2 交付泄漏了 turn1 的茅台数据"
+            for prompt in capture.propose_prompts[prompts_before_turn2:]:
+                assert "1999.99" not in prompt, "建议提示词泄漏了 turn1 的茅台数据（陈旧槽位）"
+            _log(f"[propose prompts] turn2 共 {len(capture.propose_prompts) - prompts_before_turn2} 次，均无跨话题泄漏")
+        else:
+            _log("[合法重读] turn2 计划重读了 maotai.md——数据是本轮新证据，泄漏通道不适用")
     finally:
         app.close()
         shutil.rmtree(tmp_path, ignore_errors=True)

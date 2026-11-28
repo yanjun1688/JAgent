@@ -113,7 +113,12 @@ def test_compound_request_one_shot() -> None:
         assert completed, "run 没有完成（缺 run.completed）"
         assert any(tool.startswith(("a_share.", "meta.")) for tool in tools), f"没有调用 MCP 工具：{tools}"
         assert delivered, "没有交付最终回复"
-        assert delivered[-1].get("advice", {}).get("disclaimer"), "回复缺 disclaimer"
+        # thin-delivery 交付契约（D-084⑨ 再基线）：三件套齐备，disclaimer 字段已随
+        # D-061 退役（系统声明按 propose 构造进入正文，不再是 payload 字段）。
+        delivery = delivered[-1].get("delivery") or {}
+        assert delivery.get("facts"), "回复缺事实块"
+        assert delivered[-1].get("mode") in {"report", "advice", "reply"}, f"mode={delivered[-1].get('mode')!r}"
+        assert delivered[-1].get("artifact_id"), "回复缺 artifact_id"
         assert (outcome.text or "").strip(), "最终回复为空"
     finally:
         app.close()
