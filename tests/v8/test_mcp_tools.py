@@ -249,3 +249,26 @@ def test_external_endpoint_honors_platform_proxy(monkeypatch: pytest.MonkeyPatch
     captured = _spy_post(monkeypatch)
     MCPClient("https://fuyao.aicubes.cn/mcp/meta").initialize()
     assert captured["kwargs"]["trust_env"] is True
+
+
+# --------------------------------------------------------------------------- #
+# D-084：capability hint 匹配按词边界——子串误伤把只读行情工具判成不可逆
+# --------------------------------------------------------------------------- #
+
+
+def test_capability_hints_are_word_bounded():
+    """Given 描述含 "offset"（分页），When 判定能力，Then "set" 子串不得误命中
+    ——现场：a_share.get_a_share_prices_snapshot 因描述出现 offset 被判
+    IRREVERSIBLE → LLMPlanner 强制 gated → mcp_quote 卡 waiting_human。"""
+    from jagent.contracts import SideEffect
+    from jagent.adapters.mcp import _tool_capability
+
+    side, _idem, readonly = _tool_capability(
+        {"name": "get_prices_snapshot", "description": "遍历全量 A 股代码表并按 limit/offset 分页返回"}
+    )
+    assert side is SideEffect.NONE and readonly is True
+
+    side2, _idem2, readonly2 = _tool_capability(
+        {"name": "set_config", "description": "set the config value on the server"}
+    )
+    assert side2 is not SideEffect.NONE and readonly2 is False

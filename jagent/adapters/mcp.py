@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, cast
@@ -232,6 +233,17 @@ def _extract(result: Mapping[str, Any]) -> tuple[bool, Any, str | None, str]:
 _READ_HINTS = ("read", "get", "list", "query", "echo", "fetch", "search", "describe", "status")
 _WRITE_HINTS = ("write", "create", "update", "delete", "remove", "set", "post", "put", "send", "exec", "run")
 
+#: hint 匹配用 alnum 分词精确比对（D-084）：裸子串会把 "offset" 里的 "set"、
+#: "budget" 里的 "get" 误命中——现场把只读行情快照判成 IRREVERSIBLE，模型被迫
+#: 卡审批；而 \b 词边界又被 snake_case 的下划线破坏（"get_prices" 里 get 后面
+#: 是 \w 字符，\bget\b 失配）。alnum 分词两个方向都正确。
+_WORDS_RE = re.compile(r"[a-z0-9]+")
+
+
+def _hint_hit(text: str, hints: tuple[str, ...]) -> bool:
+    words = set(_WORDS_RE.findall(text))
+    return any(hint in words for hint in hints)
+
 
 def _tool_capability(tool: Mapping[str, Any]) -> tuple[SideEffect, Idempotency, bool]:
     """deny-first：未声明能力的工具按最坏处理，不信任 MCP 元数据（RVW-04）。"""
@@ -240,8 +252,8 @@ def _tool_capability(tool: Mapping[str, Any]) -> tuple[SideEffect, Idempotency, 
         side = SideEffect(raw_side)
     else:
         text = f"{tool.get('name') or ''} {tool.get('description') or ''}".lower()
-        read_like = any(word in text for word in _READ_HINTS)
-        write_like = any(word in text for word in _WRITE_HINTS)
+        read_like = _hint_hit(text, _READ_HINTS)
+        write_like = _hint_hit(text, _WRITE_HINTS)
         side = SideEffect.NONE if read_like and not write_like else SideEffect.IRREVERSIBLE
     readonly = side is SideEffect.NONE
     idempotency = Idempotency.NATURAL if readonly else Idempotency.NONE
