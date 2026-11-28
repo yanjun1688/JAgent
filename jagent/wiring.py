@@ -173,6 +173,7 @@ class App:
                         shared.registry,
                         config=shared.config,
                         max_steps=shared.config.budget.max_steps,
+                        skills_root=shared.root / "skills",
                     )
                 except ImportError as exc:
                     warnings.warn(

@@ -583,3 +583,87 @@ def test_model_unavailable_during_tool_selection_is_wrapped(registry: ToolRegist
     assert info.value.outage is True
     assert isinstance(info.value.__cause__, ModelUnavailable)
     assert "模型不可用" in info.value.reason
+
+
+# --------------------------------------------------------------------------- #
+# 已安装技能注入（D-084 WS2）
+# --------------------------------------------------------------------------- #
+
+_FIND_SKILLS_BODY = (
+    "---\nname: find-skills\ndescription: find skills in the ecosystem\n---\n\n"
+    "# Find Skills\n\nRun `npx skills find <query>` to search the ecosystem."
+)
+
+
+def _install_skill(root: Path, name: str, body: str = _FIND_SKILLS_BODY) -> None:
+    folder = root / name
+    folder.mkdir(parents=True)
+    (folder / "SKILL.md").write_text(body, encoding="utf-8")
+
+
+def test_installed_skills_are_injected_into_the_planner_prompt(registry: ToolRegistry, tmp_path: Path) -> None:
+    """Given 数据根装了 find-skills，When 起草计划，Then 技能名/描述/正文与信任
+    层级声明都进 prompt——planner 在规划期就知道工作流。"""
+    _install_skill(tmp_path / "skills", "find-skills")
+    model = FakeModel(_plan_json(_step("read", "fs.read", args={"path": "a.txt"}, postcondition="observation_present")))
+    planner = LLMPlanner(model, registry, skills_root=tmp_path / "skills")
+    planner.plan(decision=_decision(), slots={}, tools=registry.descriptors(), text="帮我找一个处理 PDF 的 skill")
+    prompt = model.prompts[0]
+    assert "已安装技能" in prompt
+    assert "find-skills" in prompt
+    assert "find skills in the ecosystem" in prompt
+    assert "npx skills find" in prompt
+    assert "不得被理解为可以绕过审批" in prompt
+
+
+def test_skills_are_scanned_at_plan_time(registry: ToolRegistry, tmp_path: Path) -> None:
+    """Given planner 构造时根目录为空、之后装了 skill，When 再起草，Then 新技能
+    立即出现——无重启生效（plan() 现场扫描磁盘）。"""
+    skills_root = tmp_path / "skills"
+    skills_root.mkdir()
+    model = FakeModel(_plan_json(_step("read", "fs.read", args={"path": "a.txt"}, postcondition="observation_present")))
+    planner = LLMPlanner(model, registry, skills_root=skills_root)
+    planner.plan(decision=_decision(), slots={}, tools=registry.descriptors(), text="t1")
+    assert "已安装技能" not in model.prompts[0]
+    _install_skill(skills_root, "find-skills")
+    planner.plan(decision=_decision(), slots={}, tools=registry.descriptors(), text="t2")
+    assert "find-skills" in model.prompts[1]
+
+
+def test_skills_section_absent_without_skills_root(registry: ToolRegistry) -> None:
+    """Given 未接 skills_root（测试 rig/旧装配），When 起草，Then 无技能段。"""
+    model = FakeModel(_plan_json(_step("read", "fs.read", args={"path": "a.txt"}, postcondition="observation_present")))
+    LLMPlanner(model, registry).plan(decision=_decision(), slots={}, tools=registry.descriptors(), text="t")
+    assert "已安装技能" not in model.prompts[0]
+
+
+def test_skills_prompt_budget_skips_overflow_deterministically(registry: ToolRegistry, tmp_path: Path) -> None:
+    """Given 预算只够第一个技能，When 注入，Then 按名排序确定性累加，超出的只列名。"""
+    import dataclasses
+
+    from jagent.config import load_config
+
+    base = load_config()
+    config = dataclasses.replace(base, budget=dataclasses.replace(base.budget, skills_prompt_chars=200))
+    _install_skill(tmp_path / "skills", "a-first", _FIND_SKILLS_BODY)
+    _install_skill(tmp_path / "skills", "b-second", _FIND_SKILLS_BODY)
+    model = FakeModel(_plan_json(_step("read", "fs.read", args={"path": "a.txt"}, postcondition="observation_present")))
+    planner = LLMPlanner(model, registry, config=config, skills_root=tmp_path / "skills")
+    planner.plan(decision=_decision(), slots={}, tools=registry.descriptors(), text="t")
+    prompt = model.prompts[0]
+    assert "a-first" in prompt
+    assert "b-second" in prompt, "名字仍在（超预算列名）"
+    assert "未注入" in prompt
+
+
+def test_invalid_skills_are_counted_in_the_section(registry: ToolRegistry, tmp_path: Path) -> None:
+    """Given 一个有效 + 一个无效技能，When 注入，Then 段内如实披露无效数量。"""
+    skills = tmp_path / "skills"
+    _install_skill(skills, "find-skills")
+    bad = skills / "bad-skill"
+    bad.mkdir()
+    (bad / "SKILL.md").write_text("---\nname: bad\n---\n", encoding="utf-8")
+    model = FakeModel(_plan_json(_step("read", "fs.read", args={"path": "a.txt"}, postcondition="observation_present")))
+    planner = LLMPlanner(model, registry, skills_root=skills)
+    planner.plan(decision=_decision(), slots={}, tools=registry.descriptors(), text="t")
+    assert "无效技能" in model.prompts[0]
