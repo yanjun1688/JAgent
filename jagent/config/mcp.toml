@@ -1,0 +1,13 @@
+# MCP 服务清单（I6：旋钮是数据，D-082）。在此登记 JSON-RPC over HTTP 的 MCP 服务；
+# 加第三个服务改这里，不改代码。name 是工具名前缀（<name>.<raw_tool>）。
+# 鉴权 key 不进本文件：环境变量 JAGENT_MCP_API_KEY（.env）。
+# 清单为空 = MCP 关闭（启动日志如实显示 mcp=off）。改动需重启生效（I7）。
+schema = "mcp.servers.v1"
+
+[[server]]
+name = "meta"
+url = "https://fuyao.aicubes.cn/mcp/meta"
+
+[[server]]
+name = "a_share"
+url = "https://fuyao.aicubes.cn/mcp/a-share"

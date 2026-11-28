@@ -992,3 +992,20 @@ DEFAULT_PROTECT_RULES: tuple[ProtectRule, ...] = (
     ProtectRule(pattern=".env", reason="密钥与环境配置"),
     ProtectRule(pattern=".sandbox/home", reason="沙箱自身基建（子进程 HOME 收口目录）"),
 )
+
+
+# --------------------------------------------------------------------------- #
+# MCP 服务清单（D-082）：config/mcp.toml 的配置形状
+# --------------------------------------------------------------------------- #
+
+
+@dataclass(frozen=True)
+class McpServerConfig:
+    """一条 MCP 服务声明（``config/mcp.toml`` 的数据形状）。
+
+    只装清单事实（名字 + 端点），不装凭证——API key 是部署状态，走
+    ``JAGENT_MCP_API_KEY`` 环境变量；运行期持钥方是 ``adapters.mcp.McpServer``。
+    """
+
+    name: str
+    url: str

@@ -17,7 +17,7 @@ from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
 
-from .contracts import Budget, ProtectRule
+from .contracts import Budget, McpServerConfig, ProtectRule
 
 #: 包内配置目录（``jagent/config``）。按 ``__file__`` 解析，**不按 CWD**。
 CONFIG_ROOT = Path(__file__).resolve().parent / "config"
@@ -39,7 +39,7 @@ class ConfigError(RuntimeError):
 
 
 #: 非 prompt 的必需配置文件；缺失即拒绝启动（I6）。
-REQUIRED_FILES: tuple[str, ...] = ("eval/tasks.toml", "protect.toml")
+REQUIRED_FILES: tuple[str, ...] = ("eval/tasks.toml", "protect.toml", "mcp.toml")
 
 
 @dataclass(frozen=True)
@@ -125,6 +125,50 @@ def _load_protect(path: Path) -> tuple[ProtectRule, ...]:
             raise ConfigError(f"高危清单 {path} 第 {index} 条规则缺非空 reason")
         rules.append(ProtectRule(pattern=pattern.strip().strip("/"), reason=reason.strip()))
     return tuple(rules)
+
+
+def _load_mcp(path: Path) -> tuple[McpServerConfig, ...]:
+    """``mcp.toml`` → MCP 服务清单（D-082）。fail-closed：schema 不对、缺字段、
+    未知字段、服务名重复都拒绝启动。空 ``[[server]]`` 清单合法 = MCP 关闭。
+    服务名是工具名前缀（``<name>.<raw_tool>``），重名即工具名冲突。"""
+    try:
+        with path.open("rb") as handle:
+            data = tomllib.load(handle)
+    except (OSError, tomllib.TOMLDecodeError) as exc:
+        raise ConfigError(f"无法读取 MCP 服务清单 {path}：{exc}") from exc
+    if data.get("schema") != "mcp.servers.v1":
+        raise ConfigError(f'MCP 服务清单 {path} 的 schema 非法：期望 "mcp.servers.v1"，实际 {data.get("schema")!r}')
+    entries = data.get("server", [])
+    if not isinstance(entries, list):
+        raise ConfigError(f"MCP 服务清单 {path} 的 [[server]] 必须是表数组")
+    servers: list[McpServerConfig] = []
+    seen: set[str] = set()
+    for index, item in enumerate(entries):
+        if not isinstance(item, dict):
+            raise ConfigError(f"MCP 服务清单 {path} 第 {index} 条服务必须是表")
+        unknown = sorted(set(item) - {"name", "url"})
+        if unknown:
+            raise ConfigError(f"MCP 服务清单 {path} 第 {index} 条服务有未知字段：{unknown}")
+        name = item.get("name")
+        url = item.get("url")
+        if not isinstance(name, str) or not name.strip():
+            raise ConfigError(f"MCP 服务清单 {path} 第 {index} 条服务缺非空 name")
+        if not isinstance(url, str) or not url.strip():
+            raise ConfigError(f"MCP 服务清单 {path} 第 {index} 条服务缺非空 url")
+        if name in seen:
+            raise ConfigError(f"MCP 服务清单 {path} 服务名重复：{name}")
+        seen.add(name)
+        servers.append(McpServerConfig(name=name.strip(), url=url.strip()))
+    return tuple(servers)
+
+
+def load_mcp_servers(root: Path | None = None) -> tuple[McpServerConfig, ...]:
+    """读 MCP 服务清单；``root`` 是 config 目录，缺省为包内 ``config/``（不按 CWD）。
+
+    文件缺失由 :data:`REQUIRED_FILES` 在 :func:`load_config` 拦下；这里只管解析。
+    """
+    root = CONFIG_ROOT if root is None else Path(root).resolve()
+    return _load_mcp(root / "mcp.toml")
 
 
 def _load_prompts(root: Path) -> dict[str, str]:

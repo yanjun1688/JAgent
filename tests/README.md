@@ -11,7 +11,7 @@
 | `v8_redteam/` | 红队攻击性测试（RT-\*；含 `known_bug` strict-xfail——修一条解一条） | redteam 报告 |
 | `v8_review/` | 代码评审缺陷转正后的回归断言（生产代码不改） | 评审报告 |
 | `v8_hardening/` | G-05 恢复对账独立验收 | hardening 报告 |
-| `v8_config/` | prompt/budget/protect 外置与 config hash（I6） | brief §5.5 |
+| `v8_config/` | prompt/budget/protect/mcp 外置与 config hash（I6） | brief §5.5 |
 | `v8_eval/` | 评估体系：任务集 schema 校验、checks kind、评分/聚合、对照（D-035） | evaluation 规格 |
 | `v8_model/` | 模型端口层（超时/重试/outage） | ports |
 | `v8_arch/` | conformance 结构断言（已 re-baseline，随台账裁决更新；历史快照见 conformance 报告） | conformance |

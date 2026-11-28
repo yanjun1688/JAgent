@@ -408,6 +408,7 @@ LOCAL_ONLY_REFERENCE_ALLOWLIST: frozenset[tuple[str, str]] = frozenset(
         ("jagent/config/eval/tasks.toml", "docs"),  # 语料头注释：规格溯源标注
         ("jagent/config/eval/tasks.toml", "scripts"),  # 语料头注释：runner 溯源标注
         ("jagent/config/protect.toml", ".env"),  # 高危清单引用的保护目标名（D-054）——清单里写明保护 .env 才是登记本身
+        ("jagent/config/mcp.toml", ".env"),  # 服务清单指引凭证位置（D-082）——key 走 .env 的 JAGENT_MCP_API_KEY，不进清单
         ("ui/README.md", "ui/dist"),  # 构建说明：产物目录
         ("README.md", ".env"),  # 运行时产物说明：用户自建（非仓库路径）
         ("README.md", "data"),  # 运行时产物说明：JAGENT_DATA_DIR 默认值（自动生成）
