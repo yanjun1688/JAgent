@@ -1,12 +1,13 @@
 import { useState } from 'react'
 import { CheckCircle, Plus } from '@phosphor-icons/react'
 import { EnvironmentManager } from './EnvironmentManager'
+import { StandardsLibrary } from './StandardsLibrary'
 import { Wizard, wizardDone } from './Wizard'
 import { Led } from './Led'
 import type { SessionSummary } from '../lib/api'
 import { cx } from '../lib/cx'
 
-type WorkspaceTab = 'workbench' | 'environments'
+type WorkspaceTab = 'workbench' | 'environments' | 'standards'
 
 interface WorkspaceViewProps {
   /** 对话区（工作台中栏）：App 持有全部对话状态，这里只负责摆位。 */
@@ -57,6 +58,7 @@ export function WorkspaceView({
           [
             ['workbench', '工作台'],
             ['environments', '被测环境'],
+            ['standards', '标准库'],
           ] as const
         ).map(([key, label]) => (
           <button
@@ -74,11 +76,15 @@ export function WorkspaceView({
           </button>
         ))}
         <span className="ml-auto font-mono text-[10px] text-text-tertiary">
-          标准库 / 结论导出 / 资产地图：随 W3 / W4 / W5 上线
+          结论导出 / 资产地图：随 W4 / W5 上线
         </span>
       </nav>
 
-      {tab === 'environments' ? (
+      {tab === 'standards' ? (
+        <div className="min-h-0 flex-1 overflow-y-auto scroll-thin">
+          <StandardsLibrary />
+        </div>
+      ) : tab === 'environments' ? (
         <div className="min-h-0 flex-1 overflow-y-auto scroll-thin">
           <EnvironmentManager onChanged={onEnvironmentsChanged} />
         </div>

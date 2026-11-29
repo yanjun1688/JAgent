@@ -914,6 +914,9 @@ class Budget:
     #: 单个 HTTP 响应体的捕获上限（M2/W1）：观测与产物只收脱敏后的截断全文，
     #: 防响应炸弹；超限部分如实标记 body_truncated，不吞也不爆。
     http_body_max_chars: int = 200000
+    #: 用户确认标准注入 planner prompt 的总字符预算（M5/W3）：按场景名排序确定性
+    #: 累加，超出的只列名标"未注入"。0 = 完全不注入。
+    standards_prompt_chars: int = 12000
     #: 允许跳过"不可逆工具必须人工确认"的工具名。默认空 = 全部要确认。
     #: 产品里应该由用户在界面上逐次批准，而不是预先写死。
     auto_approve_tools: tuple[str, ...] = ()
@@ -956,6 +959,7 @@ class Budget:
             "observation_data_max_nodes",
             "skills_prompt_chars",
             "http_body_max_chars",
+            "standards_prompt_chars",
         ):
             value = values[key]
             if isinstance(value, bool) or not isinstance(value, int):

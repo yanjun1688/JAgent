@@ -318,6 +318,54 @@ export interface EnvironmentUpsert {
   note: string
 }
 
+export interface StandardAssertion {
+  predicate: string
+  step_id: string
+  field: string
+  expected: unknown
+}
+
+export interface StandardRow {
+  standard_id: string
+  env_id: string
+  scene: string
+  business: string
+  assertion: StandardAssertion
+  source_run_id: string
+  note: string
+  status: string
+  reason?: string
+}
+
+export interface StandardsPage {
+  standards: StandardRow[]
+}
+
+export interface StandardUpsert {
+  standard_id: string
+  env_id: string
+  scene: string
+  business: string
+  assertion: StandardAssertion
+  source_run_id: string
+  note: string
+  /** 编辑时可显式切状态（active/disabled）；缺省 = 保持原状态。 */
+  status?: string | null
+}
+
+export interface StandardVerdict {
+  standard_id: string
+  scene: string
+  business: string
+  verdict: string
+  detail: string
+}
+
+export interface StandardsReportView {
+  run_id: string
+  verdicts: StandardVerdict[]
+}
+
 export const api = {
   health: () => request<{ ok: boolean }>('/healthz'),
 
@@ -366,6 +414,18 @@ export const api = {
   activateEnvironment: (envId: string) =>
     post<{ status: string }>(`/api/environments/${encodeURIComponent(envId)}/activate`, {}),
   deactivateEnvironment: () => post<{ status: string }>('/api/environments/deactivate', {}),
+
+  /** 标准库（M5/W3）：CRUD + 求值投影 + 签发留痕。命中是评估事实，非验证。 */
+  listStandards: () => request<StandardsPage>('/api/standards'),
+  addStandard: (payload: StandardUpsert) => post<{ status: string }>('/api/standards', payload),
+  updateStandard: (standardId: string, payload: StandardUpsert) =>
+    put<{ status: string }>(`/api/standards/${encodeURIComponent(standardId)}`, payload),
+  deleteStandard: (standardId: string) =>
+    del<{ status: string }>(`/api/standards/${encodeURIComponent(standardId)}`),
+  evaluateRunStandards: (runId: string) =>
+    request<StandardsReportView>(`/api/runs/${encodeURIComponent(runId)}/standards`),
+  signVerdicts: (runId: string, entries: { standard_id: string; decision: string; reason: string }[]) =>
+    post<{ status: string }>('/api/standards/verdicts', { run_id: runId, entries }),
 
   /** Session metrics projection (D-031 S2); empty `sessionId` = all. */
   sessionMetrics: (sessionId = '') =>

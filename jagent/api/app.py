@@ -39,6 +39,18 @@ from ..environments import (
 )
 from ..metrics import run_metrics, session_metrics, session_summaries
 from ..skills import NAME_RE, SkillError, discover_skills, install_skill, remove_skill
+from ..standards import (
+    STANDARD_ID_RE,
+    StandardAssertion,
+    StandardError,
+    StandardRecord,
+    compare_reports,
+    delete_standard,
+    evaluate_run,
+    load_standards,
+    record_signed_verdicts,
+    save_standard,
+)
 from ..timeline import (
     build_timeline,
     run_verdict_label,
@@ -69,6 +81,9 @@ _SKILLS_LOCK = threading.Lock()
 
 #: 环境档案串行化（M1）：本地单用户，防两个请求同时写 environments 根。
 _ENVIRONMENTS_LOCK = threading.Lock()
+
+#: 标准档案串行化（M5/W3）：本地单用户，防两个请求同时写 standards 根。
+_STANDARDS_LOCK = threading.Lock()
 
 
 def _sse_line(entry: LogEntry) -> str:
@@ -163,6 +178,30 @@ class EnvUpsertRequest(BaseModel):
     note: str = ""
 
 
+class StandardAssertionRequest(BaseModel):
+    predicate: str = ""
+    step_id: str = ""
+    field: str = ""
+    expected: Any = None
+
+
+class StandardUpsertRequest(BaseModel):
+    standard_id: str = ""
+    env_id: str = ""
+    scene: str = ""
+    business: str = ""
+    assertion: StandardAssertionRequest = StandardAssertionRequest()
+    source_run_id: str = ""
+    note: str = ""
+    #: 编辑时可显式切状态（active/disabled）；缺省 = 保持原状态。
+    status: str | None = None
+
+
+class VerdictsRequest(BaseModel):
+    run_id: str = ""
+    entries: list[dict[str, Any]] = []
+
+
 def _record_from_request(env_id: str, payload: EnvUpsertRequest, *, status: str) -> EnvRecord:
     """请求模型 → 档案实体：env_id 以路径/显式入参为权威；校验交给存储层。"""
     return EnvRecord(
@@ -174,6 +213,25 @@ def _record_from_request(env_id: str, payload: EnvUpsertRequest, *, status: str)
         tls_allow_self_signed=payload.tls_allow_self_signed,
         note=payload.note,
         status=status,
+    )
+
+
+def _standard_from_request(standard_id: str, payload: StandardUpsertRequest, *, status: str) -> StandardRecord:
+    """请求模型 → 标准实体：id 以路径/显式入参为权威；status 缺省保持原值。"""
+    return StandardRecord(
+        standard_id=standard_id,
+        env_id=payload.env_id.strip(),
+        scene=payload.scene.strip(),
+        business=payload.business.strip(),
+        assertion=StandardAssertion(
+            predicate=payload.assertion.predicate.strip(),
+            step_id=payload.assertion.step_id.strip(),
+            field=payload.assertion.field.strip(),
+            expected=payload.assertion.expected,
+        ),
+        source_run_id=payload.source_run_id.strip(),
+        note=payload.note.strip(),
+        status=payload.status if payload.status in ("active", "disabled") else status,
     )
 
 
@@ -376,6 +434,115 @@ def create_app(  # noqa: C901 - 15 个路由闭包在此注册（装配已移出
             set_active(_env_data_root(), None)
         app_obj.refresh_environment()
         return JSONResponse({"status": "deactivated", "effect": "已取消绑定；http 调用将如实报未绑定。"})
+
+    # ------------------------------------------------------------------ #
+    # 标准库（M5/W3）：CRUD + run 求值 + 重跑差异 + 签发留痕。
+    # 求值是纯投影（事件流只读、零模型）；标准命中是评估事实，UI 不借
+    # "已验证"措辞；签发留痕落数据根文件（D-088 裁决，memory.md 先例）。
+    # ------------------------------------------------------------------ #
+
+    def _standards_root() -> Path:
+        return app_obj.root
+
+    @api.get("/api/standards")
+    def list_standards() -> JSONResponse:
+        with _STANDARDS_LOCK:
+            scan = load_standards(_standards_root())
+        rows: list[dict[str, Any]] = [
+            dict(record.to_json(), status="ok" if record.status == "active" else record.status) for record in scan.valid
+        ]
+        rows += [{"standard_id": item.standard_id, "status": "invalid", "reason": item.reason} for item in scan.invalid]
+        return JSONResponse({"standards": rows})
+
+    @api.post("/api/standards")
+    def add_standard(payload: StandardUpsertRequest) -> JSONResponse:
+        standard_id = payload.standard_id.strip()
+        if not STANDARD_ID_RE.match(standard_id) or standard_id.startswith("_"):
+            return _error(400, "标准 ID 只允许小写字母/数字/下划线/连字符，且不能以下划线开头。")
+        with _STANDARDS_LOCK:
+            if any(item.standard_id == standard_id for item in load_standards(_standards_root()).valid):
+                return _error(409, f"标准 {standard_id} 已存在；先删除或改用其他名字。")
+            try:
+                save_standard(
+                    _standards_root(),
+                    _standard_from_request(standard_id, payload, status="active"),
+                )
+            except StandardError as exc:
+                return _error(400, str(exc))
+        return JSONResponse({"status": "created", "standard_id": standard_id})
+
+    @api.put("/api/standards/{standard_id}")
+    def update_standard(standard_id: str, payload: StandardUpsertRequest) -> JSONResponse:
+        if not STANDARD_ID_RE.match(standard_id):
+            return _error(400, "标准 ID 只允许小写字母/数字/下划线/连字符。")
+        with _STANDARDS_LOCK:
+            existing = [item for item in load_standards(_standards_root()).valid if item.standard_id == standard_id]
+            if not existing:
+                return _error(404, f"没有找到标准 {standard_id}。")
+            try:
+                save_standard(
+                    _standards_root(),
+                    _standard_from_request(standard_id, payload, status=existing[0].status),
+                )
+            except StandardError as exc:
+                return _error(400, str(exc))
+        return JSONResponse({"status": "updated", "standard_id": standard_id})
+
+    @api.delete("/api/standards/{standard_id}")
+    def remove_standard(standard_id: str) -> JSONResponse:
+        with _STANDARDS_LOCK:
+            try:
+                delete_standard(_standards_root(), standard_id)
+            except StandardError as exc:
+                return _error(404, str(exc))
+        return JSONResponse({"status": "deleted", "standard_id": standard_id, "effect": "软删：档案保留，历史可查。"})
+
+    @api.get("/api/runs/{run_id}/standards")
+    def evaluate_run_standards(run_id: str) -> JSONResponse:
+        if app_obj.world.snapshot().runs.get(run_id) is None:
+            return _error(404, "没有找到这次任务。")
+        report = evaluate_run(_standards_root(), app_obj.store.read(run_id=run_id), run_id)
+        return JSONResponse(
+            {
+                "run_id": report.run_id,
+                "verdicts": [
+                    {
+                        "standard_id": verdict.standard_id,
+                        "scene": verdict.scene,
+                        "business": verdict.business,
+                        "verdict": verdict.verdict,
+                        "detail": verdict.detail,
+                    }
+                    for verdict in report.verdicts
+                ],
+            }
+        )
+
+    @api.get("/api/standards/compare")
+    def compare_standards(current: str = "", previous: str = "") -> JSONResponse:
+        for run_id in (current, previous):
+            if app_obj.world.snapshot().runs.get(run_id) is None:
+                return _error(404, f"没有找到任务 {run_id}。")
+        current_report = evaluate_run(_standards_root(), app_obj.store.read(run_id=current), current)
+        previous_report = evaluate_run(_standards_root(), app_obj.store.read(run_id=previous), previous)
+        return JSONResponse(compare_reports(current_report, previous_report))
+
+    @api.post("/api/standards/verdicts")
+    def sign_verdicts(payload: VerdictsRequest) -> JSONResponse:
+        with _STANDARDS_LOCK:
+            ledger = record_signed_verdicts(_standards_root(), payload.run_id, payload.entries)
+        return JSONResponse({"status": "recorded", "entries": len(payload.entries), "total": len(ledger)})
+
+    @api.get("/api/standards/verdicts")
+    def list_verdicts() -> JSONResponse:
+        path = _standards_root() / "standards" / "_verdicts.json"
+        if not path.is_file():
+            return JSONResponse({"verdicts": []})
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            data = []
+        return JSONResponse({"verdicts": data if isinstance(data, list) else []})
 
     @api.post("/runs/{run_id}/decision")
     def decide(run_id: str, payload: DecisionRequest) -> JSONResponse:
