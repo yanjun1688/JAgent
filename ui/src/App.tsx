@@ -1,12 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { StopCircle } from '@phosphor-icons/react'
-import { Header } from './components/Header'
+import { Header, type AppView } from './components/Header'
 import { DataFlowPanel } from './components/DataFlowPanel'
 import { ConversationPanel } from './components/ConversationPanel'
 import { ApprovalGate } from './components/ApprovalGate'
 import { CommandBar } from './components/CommandBar'
 import { LogsPanel } from './components/LogsPanel'
 import { Led } from './components/Led'
+import { WorkspaceView } from './components/WorkspaceView'
 import {
   api,
   ApiError,
@@ -64,6 +65,8 @@ function resultMeta(reply: ChatReply): { text: string; tone: Tone } | null {
 
 export default function App() {
   const [online, setOnline] = useState<boolean | null>(null)
+  const [view, setView] = useState<AppView>('workspace')
+  const [activeEnvName, setActiveEnvName] = useState<string | null>(null)
   const [sessionId, setSessionId] = useState(MAIN_SESSION)
   const [sessions, setSessions] = useState<SessionSummary[]>([])
   const [messages, setMessages] = useState<ChatMessage[]>(() => [
@@ -105,6 +108,19 @@ export default function App() {
     }
   }, [])
 
+  // 顶栏常显"当前被测环境"（PRD 铁律 6）：名字来自 M1 列表（脱敏视图）。
+  const refreshEnvironments = useCallback(async () => {
+    try {
+      const page = await api.listEnvironments()
+      const active = page.environments.find(
+        (row) => row.env_id === page.active && row.status === 'ok',
+      )
+      setActiveEnvName(active ? active.name || active.env_id : null)
+    } catch {
+      setActiveEnvName(null)
+    }
+  }, [])
+
   // The badge is a fact: probe now, then recover automatically when the
   // local service is started after the page was opened.
   useEffect(() => {
@@ -130,6 +146,10 @@ export default function App() {
   useEffect(() => {
     void refreshSessions()
   }, [refreshSessions])
+
+  useEffect(() => {
+    void refreshEnvironments()
+  }, [refreshEnvironments])
 
   // Keep the selected run current while it is alive. Terminal runs get one
   // extra read so a late approval/step change is still reflected.
@@ -338,6 +358,68 @@ export default function App() {
   const live = Boolean(runId) && (!run || !TERMINAL_STATUSES.has(run.status))
   const canCancel = live && !busy && !gate
 
+  // 对话区是两个视图共用的唯一主体（M8 零路由依赖）：前台摆进工作台，后台摆进三栏。
+  const conversationBody = (
+    <>
+      {/* 任务状态条：运行中的任务可以在这里取消（D-028） */}
+      <div className="flex shrink-0 items-center gap-3 border-b border-night-600 bg-night-800/50 px-4 py-1.5 sm:px-6">
+        <Led
+          tone={runStatusTone(run?.status)}
+          size="xs"
+          breathe={live && Boolean(runId)}
+        />
+        <span className="font-mono text-[10px] uppercase tracking-[0.14em] text-text-secondary">
+          {runId ? `${runStatusLabel(run?.status)} · ${runId}` : '对话待命 · 说一句话开始任务'}
+        </span>
+        {canCancel ? (
+          <button
+            type="button"
+            onClick={() => void cancelRun()}
+            disabled={busy}
+            className={cx(
+              'ml-auto flex items-center gap-1 border px-2 py-0.5 font-mono text-[10px]',
+              'border-led-bad/50 text-led-bad transition-colors duration-300 ease-base hover:bg-led-bad/10',
+              busy && 'cursor-not-allowed opacity-60',
+            )}
+            title="在步边界记账式取消；已完成/已失败的任务不可取消"
+          >
+            <StopCircle size={11} aria-hidden />
+            取消任务
+          </button>
+        ) : null}
+      </div>
+
+      <div className="flex min-h-0 flex-1 flex-col px-0 py-0">
+        <div className="flex min-h-0 flex-1 flex-col px-4 py-4 sm:px-6">
+          <ConversationPanel
+            messages={messages}
+            pending={pending}
+            busy={busy}
+            onChoice={choose}
+          />
+        </div>
+
+        {gate ? (
+          <ApprovalGate
+            key={`${gate.step_id}:${gate.what}`}
+            approval={gate}
+            busy={busy}
+            onDecide={(decision, comment) => void decide(decision, comment)}
+          />
+        ) : null}
+
+        <CommandBar
+          onSubmit={(text) => void send(text)}
+          busy={busy}
+          blocked={Boolean(gate)}
+          notice={notice}
+          noticeTone={noticeTone}
+          chips={IDLE_CHIPS}
+        />
+      </div>
+    </>
+  )
+
   return (
     <div className="crt grid-floor flex h-full flex-col bg-night-900">
       <a
@@ -354,72 +436,34 @@ export default function App() {
         sessionId={sessionId}
         onSelectSession={(id) => void selectSession(id)}
         onCreateSession={() => void createSession()}
+        view={view}
+        onViewChange={setView}
+        activeEnvName={activeEnvName}
       />
 
-      <div className="relative z-10 flex min-h-0 flex-1">
-        <DataFlowPanel runId={runId} live={live} run={run} />
+      {view === 'console' ? (
+        <div className="relative z-10 flex min-h-0 flex-1">
+          <DataFlowPanel runId={runId} live={live} run={run} />
 
-        <main id="main" className="flex min-h-0 min-w-0 flex-1 flex-col">
-          {/* 任务状态条：运行中的任务可以在这里取消（D-028） */}
-          <div className="flex shrink-0 items-center gap-3 border-b border-night-600 bg-night-800/50 px-4 py-1.5 sm:px-6">
-            <Led
-              tone={runStatusTone(run?.status)}
-              size="xs"
-              breathe={live && Boolean(runId)}
-            />
-            <span className="font-mono text-[10px] uppercase tracking-[0.14em] text-text-secondary">
-              {runId ? `${runStatusLabel(run?.status)} · ${runId}` : '对话待命 · 说一句话开始任务'}
-            </span>
-            {canCancel ? (
-              <button
-                type="button"
-                onClick={() => void cancelRun()}
-                disabled={busy}
-                className={cx(
-                  'ml-auto flex items-center gap-1 border px-2 py-0.5 font-mono text-[10px]',
-                  'border-led-bad/50 text-led-bad transition-colors duration-300 ease-base hover:bg-led-bad/10',
-                  busy && 'cursor-not-allowed opacity-60',
-                )}
-                title="在步边界记账式取消；已完成/已失败的任务不可取消"
-              >
-                <StopCircle size={11} aria-hidden />
-                取消任务
-              </button>
-            ) : null}
-          </div>
+          <main id="main" className="flex min-h-0 min-w-0 flex-1 flex-col">
+            {conversationBody}
+          </main>
 
-          <div className="flex min-h-0 flex-1 flex-col px-0 py-0">
-            <div className="flex min-h-0 flex-1 flex-col px-4 py-4 sm:px-6">
-              <ConversationPanel
-                messages={messages}
-                pending={pending}
-                busy={busy}
-                onChoice={choose}
-              />
-            </div>
-
-            {gate ? (
-              <ApprovalGate
-                key={`${gate.step_id}:${gate.what}`}
-                approval={gate}
-                busy={busy}
-                onDecide={(decision, comment) => void decide(decision, comment)}
-              />
-            ) : null}
-
-            <CommandBar
-              onSubmit={(text) => void send(text)}
-              busy={busy}
-              blocked={Boolean(gate)}
-              notice={notice}
-              noticeTone={noticeTone}
-              chips={IDLE_CHIPS}
-            />
-          </div>
-        </main>
-
-        <LogsPanel sessionId={sessionId} />
-      </div>
+          <LogsPanel sessionId={sessionId} />
+        </div>
+      ) : (
+        <div className="relative z-10 flex min-h-0 flex-1">
+          <WorkspaceView
+            sessions={sessions}
+            sessionId={sessionId}
+            onSelectSession={(id) => void selectSession(id)}
+            onCreateSession={() => void createSession()}
+            onEnvironmentsChanged={() => void refreshEnvironments()}
+          >
+            {conversationBody}
+          </WorkspaceView>
+        </div>
+      )}
     </div>
   )
 }

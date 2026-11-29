@@ -279,6 +279,45 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 const post = <T,>(path: string, body: unknown): Promise<T> =>
   request<T>(path, { method: 'POST', body: JSON.stringify(body) })
 
+const put = <T,>(path: string, body: unknown): Promise<T> =>
+  request<T>(path, { method: 'PUT', body: JSON.stringify(body) })
+
+const del = <T,>(path: string): Promise<T> => request<T>(path, { method: 'DELETE' })
+
+/** 被测环境（D-086 W1）：API 恒脱敏视图——auth.value 永远是 `***`。 */
+export interface EnvironmentAuth {
+  type: string
+  value: string
+}
+
+export interface EnvironmentRow {
+  env_id: string
+  name: string
+  base_url: string
+  auth: EnvironmentAuth
+  headers: Record<string, string>
+  tls_allow_self_signed: boolean
+  note: string
+  status: string
+  /** 仅 invalid 行携带原因。 */
+  reason?: string
+}
+
+export interface EnvironmentsPage {
+  environments: EnvironmentRow[]
+  active: string | null
+}
+
+export interface EnvironmentUpsert {
+  env_id: string
+  name: string
+  base_url: string
+  auth: EnvironmentAuth
+  headers: Record<string, string>
+  tls_allow_self_signed: boolean
+  note: string
+}
+
 export const api = {
   health: () => request<{ ok: boolean }>('/healthz'),
 
@@ -316,6 +355,17 @@ export const api = {
   /** Sessions (D-034). New conversations register their stack on creation. */
   listSessions: () => request<SessionsPage>('/api/sessions'),
   createSession: () => post<{ session_id: string }>('/api/sessions', {}),
+
+  /** 被测环境管理（M1/W1）：CRUD + 激活绑定。激活触发后端重建工具表。 */
+  listEnvironments: () => request<EnvironmentsPage>('/api/environments'),
+  addEnvironment: (payload: EnvironmentUpsert) => post<{ status: string }>('/api/environments', payload),
+  updateEnvironment: (envId: string, payload: EnvironmentUpsert) =>
+    put<{ status: string }>(`/api/environments/${encodeURIComponent(envId)}`, payload),
+  deleteEnvironment: (envId: string) =>
+    del<{ status: string }>(`/api/environments/${encodeURIComponent(envId)}`),
+  activateEnvironment: (envId: string) =>
+    post<{ status: string }>(`/api/environments/${encodeURIComponent(envId)}/activate`, {}),
+  deactivateEnvironment: () => post<{ status: string }>('/api/environments/deactivate', {}),
 
   /** Session metrics projection (D-031 S2); empty `sessionId` = all. */
   sessionMetrics: (sessionId = '') =>

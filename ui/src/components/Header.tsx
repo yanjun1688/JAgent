@@ -1,10 +1,12 @@
 import { useEffect, useRef, useState } from 'react'
-import { ChatCircleDots, Moon, Plus, Sun } from '@phosphor-icons/react'
+import { ChatCircleDots, TerminalWindow, MonitorPlay, Moon, Plus, Sun } from '@phosphor-icons/react'
 import { Led } from './Led'
 import { runStatusLabel, runStatusTone } from '../lib/kernel'
 import type { SessionSummary } from '../lib/api'
 import { saveTheme, type Theme } from '../lib/theme'
 import { cx } from '../lib/cx'
+
+export type AppView = 'workspace' | 'console'
 
 interface HeaderProps {
   status: string | null
@@ -14,6 +16,11 @@ interface HeaderProps {
   sessionId: string
   onSelectSession: (id: string) => void
   onCreateSession: () => void
+  /** 双视图（M8）：workspace=产品前台，console=排障后台。 */
+  view: AppView
+  onViewChange: (view: AppView) => void
+  /** 顶栏常显"当前被测环境"（PRD 铁律 6：测错对象是最贵的事故）。 */
+  activeEnvName: string | null
 }
 
 function sessionTitle(session: SessionSummary | undefined): string {
@@ -33,6 +40,9 @@ export function Header({
   sessionId,
   onSelectSession,
   onCreateSession,
+  view,
+  onViewChange,
+  activeEnvName,
 }: HeaderProps) {
   const tone = runStatusTone(status)
   const [open, setOpen] = useState(false)
@@ -73,6 +83,30 @@ export function Header({
         <div className="hidden h-6 w-px bg-night-500 sm:block" />
 
         <div className="flex min-w-0 items-center gap-3">
+          <div className="flex shrink-0 border border-night-500">
+            {(
+              [
+                ['workspace', '工作台', <MonitorPlay key="w" size={12} aria-hidden />],
+                ['console', '后台', <TerminalWindow key="c" size={12} aria-hidden />],
+              ] as const
+            ).map(([key, label, icon]) => (
+              <button
+                key={key}
+                type="button"
+                onClick={() => onViewChange(key)}
+                title={key === 'workspace' ? '产品视角前台（工作台/被测环境）' : '排障视角后台（星图/日志/事件链）'}
+                className={cx(
+                  'flex items-center gap-1.5 px-2 py-1 text-xs transition-colors duration-300 ease-base',
+                  view === key
+                    ? 'bg-night-600 text-text-primary'
+                    : 'text-text-secondary hover:text-text-primary',
+                )}
+              >
+                {icon}
+                {label}
+              </button>
+            ))}
+          </div>
           <span className="flex shrink-0 items-center gap-2 border border-night-500 bg-night-700 px-2 py-1">
             <Led
               tone={tone}
@@ -81,7 +115,18 @@ export function Header({
             />
             <span className="text-xs text-text-secondary">[{runStatusLabel(status)}]</span>
           </span>
-          <span className="hidden truncate text-xs text-text-tertiary md:inline">
+          <span
+            className="hidden shrink-0 items-center gap-1.5 border border-night-500 bg-night-700 px-2 py-1 sm:inline-flex"
+            title={activeEnvName ? '当前被测目标（切换去「被测环境」页）' : '尚未绑定被测环境'}
+          >
+            <span className="font-mono text-[10px] uppercase tracking-[0.14em] text-text-tertiary">
+              当前被测
+            </span>
+            <span className={cx('text-xs', activeEnvName ? 'text-neon-cyan' : 'text-text-tertiary')}>
+              {activeEnvName ?? '未绑定'}
+            </span>
+          </span>
+          <span className="hidden truncate text-xs text-text-tertiary lg:inline">
             不可逆的操作会先停下来，等你确认
           </span>
         </div>
