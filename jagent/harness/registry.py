@@ -737,10 +737,16 @@ def build_tool_registry(
     protect: tuple[ProtectRule, ...] | None = None,
     *,
     external_bundles: Iterable[ToolBundle] = (),
+    http_bundles: Iterable[ToolBundle] = (),
 ) -> ToolRegistry:
-    """装配期一次性构建注册表；内置优先，外部重名跳过。"""
+    """装配期一次性构建注册表；内置优先，http 内建族重名即装配错误，外部重名跳过。"""
     bundles = builtin_tool_bundles(workspace, protect)
     names = {bundle.spec.name for bundle in bundles}
+    for bundle in http_bundles:
+        if bundle.spec.name in names:
+            raise DuplicateToolError(f"duplicate builtin tool: {bundle.spec.name!r}")
+        bundles.append(bundle)
+        names.add(bundle.spec.name)
     for bundle in external_bundles:
         if bundle.spec.name in names:
             logger.warning("external tool %s skipped: reserved or duplicate alias", bundle.spec.name)

@@ -300,14 +300,15 @@ def create_app(  # noqa: C901 - 15 个路由闭包在此注册（装配已移出
     # 生效语义由工具装配承载（M2）：绑定变更在下一个 run 生效，无热切换。
     # ------------------------------------------------------------------ #
 
-    def _environments_root() -> Path:
-        return app_obj.root / "environments"
+    def _env_data_root() -> Path:
+        """环境档案的数据根（``environments/`` 的父目录）——load/save 系列自己拼子目录。"""
+        return app_obj.root
 
     @api.get("/api/environments")
     def list_environments() -> JSONResponse:
         with _ENVIRONMENTS_LOCK:
-            scan = load_environments(_environments_root())
-            active = active_env_id(_environments_root())
+            scan = load_environments(_env_data_root())
+            active = active_env_id(_env_data_root())
         rows: list[dict[str, Any]] = [
             dict(masked_view(record), status="ok" if record.status == "active" else record.status)
             for record in scan.valid
@@ -321,11 +322,11 @@ def create_app(  # noqa: C901 - 15 个路由闭包在此注册（装配已移出
         if not ENV_ID_RE.match(env_id) or env_id.startswith("_"):
             return _error(400, "环境名只允许小写字母/数字/下划线/连字符，且不能以下划线开头。")
         with _ENVIRONMENTS_LOCK:
-            if any(item.env_id == env_id for item in load_environments(_environments_root()).valid):
+            if any(item.env_id == env_id for item in load_environments(_env_data_root()).valid):
                 return _error(409, f"环境 {env_id} 已存在；先删除或改用其他名字。")
             try:
                 save_environment(
-                    _environments_root(),
+                    _env_data_root(),
                     _record_from_request(env_id, payload, status="active"),
                 )
             except EnvironmentError as exc:
@@ -337,12 +338,12 @@ def create_app(  # noqa: C901 - 15 个路由闭包在此注册（装配已移出
         if not ENV_ID_RE.match(env_id):
             return _error(400, "环境名只允许小写字母/数字/下划线/连字符。")
         with _ENVIRONMENTS_LOCK:
-            existing = [item for item in load_environments(_environments_root()).valid if item.env_id == env_id]
+            existing = [item for item in load_environments(_env_data_root()).valid if item.env_id == env_id]
             if not existing:
                 return _error(404, f"没有找到环境 {env_id}。")
             try:
                 save_environment(
-                    _environments_root(),
+                    _env_data_root(),
                     _record_from_request(env_id, payload, status=existing[0].status),
                 )
             except EnvironmentError as exc:
@@ -353,7 +354,7 @@ def create_app(  # noqa: C901 - 15 个路由闭包在此注册（装配已移出
     def remove_environment(env_id: str) -> JSONResponse:
         with _ENVIRONMENTS_LOCK:
             try:
-                delete_environment(_environments_root(), env_id)
+                delete_environment(_env_data_root(), env_id)
             except EnvironmentError as exc:
                 return _error(404, str(exc))
         return JSONResponse({"status": "deleted", "env_id": env_id, "effect": "软删：档案保留，历史可查。"})
@@ -362,17 +363,19 @@ def create_app(  # noqa: C901 - 15 个路由闭包在此注册（装配已移出
     def activate_environment(env_id: str) -> JSONResponse:
         with _ENVIRONMENTS_LOCK:
             try:
-                set_active(_environments_root(), env_id)
+                set_active(_env_data_root(), env_id)
             except EnvironmentError as exc:
                 status = 404 if "不存在" in str(exc) else 400
                 return _error(status, str(exc))
-        return JSONResponse({"status": "activated", "env_id": env_id})
+        app_obj.refresh_environment()
+        return JSONResponse({"status": "activated", "env_id": env_id, "effect": "下一次执行即用新被测目标。"})
 
     @api.post("/api/environments/deactivate")
     def deactivate_environment() -> JSONResponse:
         with _ENVIRONMENTS_LOCK:
-            set_active(_environments_root(), None)
-        return JSONResponse({"status": "deactivated"})
+            set_active(_env_data_root(), None)
+        app_obj.refresh_environment()
+        return JSONResponse({"status": "deactivated", "effect": "已取消绑定；http 调用将如实报未绑定。"})
 
     @api.post("/runs/{run_id}/decision")
     def decide(run_id: str, payload: DecisionRequest) -> JSONResponse:

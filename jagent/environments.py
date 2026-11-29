@@ -26,6 +26,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
+from . import logsupport
 from .logsupport import redact_headers
 
 ENVIRONMENTS_SCHEMA_VERSION = 1
@@ -244,6 +245,22 @@ def resolve(root: str | Path, env_id: str) -> ResolvedEnvironment:
     if record.status != _STATUS_ACTIVE:
         raise EnvironmentError(f"环境 {env_id!r} 已删除（status={record.status}），不可绑定")
     return _resolve_record(record)
+
+
+def resolve_active(root: str | Path) -> ResolvedEnvironment | None:
+    """当前绑定环境的解析结果；未绑定 → None，绑定存在但不可解析 → 告警 + None。
+
+    None 不是静默降级：工具调用时如实报 ``env_not_bound``（人话指引）；
+    告警保证"用户以为已绑定"不会无声成立。装配期消费（M2 工具注入）。
+    """
+    env_id = active_env_id(root)
+    if env_id is None:
+        return None
+    try:
+        return resolve(root, env_id)
+    except EnvironmentError as exc:
+        logsupport.warn("environment binding unresolvable", env=env_id, detail=str(exc))
+        return None
 
 
 def _resolve_record(record: EnvRecord) -> ResolvedEnvironment:

@@ -21,6 +21,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from .adapters.http_tools import HTTP_TOOL_NAMES, http_tool_bundles
 from .adapters.mcp import McpServer, discover_mcp_tools
 from .agent.planner import UnavailablePlanner
 from .agent.router import AskRouter
@@ -28,12 +29,13 @@ from .app.runner import Runner, RunnerDeps
 from .app.session import Session, SessionDeps, SessionIdentity
 from .config import Config, load_config, runtime_env
 from .contracts import Budget
+from .environments import resolve_active
 from .harness.artifacts import ArtifactStore
 from .harness.executor import Executor
 from .harness.fold import World, fold
 from .harness.human import HumanCenter
 from .harness.ownership import owner_session_id
-from .harness.registry import ToolRegistry, build_tool_registry, builtin_tool_bundles
+from .harness.registry import ToolBundle, ToolRegistry, build_tool_registry, builtin_tool_bundles
 from .harness.repair import HeuristicRepairer
 from .harness.report import Reporter
 from .harness.store import EventStore
@@ -90,6 +92,12 @@ class SessionStack:
         """reload 后重绑投影：writer.world 是 Session/Runner/Executor 的世界入口。"""
         self.writer.world = world
 
+    def rebind_registry(self, registry: ToolRegistry) -> None:
+        """环境绑定变更后重绑工具表：合同快照按 ToolSpec 静态字段比对，spec 不变
+        → 在途 run 的契约复核仍通过；绑定（闭包捕获的 resolved env）即新目标。"""
+        self.executor.registry = registry
+        self.runner.registry = registry
+
 
 @dataclass
 class App:
@@ -105,6 +113,10 @@ class App:
     artifacts: Any = None
     #: 本次装配注册进来的 MCP 工具名（空 = 没接 MCP）。只用于观察，不参与判定。
     mcp_tools: tuple[str, ...] = ()
+    #: 外部（MCP）工具 bundles：环境绑定变更重建注册表时原样带上（D-079 装配边界）。
+    mcp_bundles: tuple[ToolBundle, ...] = ()
+    #: http 工具的传输注入点（测试用 MockTransport；生产 = None 走真实网络）。
+    http_transport: Any = None
 
     # ------------------------------------------------------------ 会话管理 --
     def stack_for(self, session_id: str | None = None) -> SessionStack:
@@ -276,6 +288,29 @@ class App:
         return self.stack_for().runner.repairer
 
     # -------------------------------------------------------------- 生命周期 --
+    def refresh_environment(self) -> None:
+        """环境绑定/档案变更后重建工具表：装配期重解析，所有会话栈重绑。
+
+        无热切换语义（I7）：变更由显式管理动作（激活/修改环境 API）触发，
+        下一次工具调用即用新绑定；重建只换绑定闭包，ToolSpec 合同字段不变，
+        在途 run 的契约快照复核不受影响。
+        """
+        registry = build_tool_registry(
+            self.shared.workspace,
+            protect=self.shared.config.protect,
+            external_bundles=self.mcp_bundles,
+            http_bundles=http_tool_bundles(
+                resolve_active(self.root),
+                self.shared.budget,
+                self.shared.config.redact,
+                transport=self.http_transport,
+            ),
+        )
+        self.shared.registry = registry
+        self.registry = registry
+        for stack in self.stacks.values():
+            stack.rebind_registry(registry)
+
     def reload(self) -> World:
         """从事件日志重建世界（重放）。零模型调用；所有会话栈重绑投影。"""
         with self.stack_for().writer.commit(), self.world.lock:
@@ -305,6 +340,8 @@ class BuildOptions:
     mcp_servers: Sequence[McpServer] | None = None
     config: Config | None = None
     summarizer: Any = None
+    #: http 工具传输注入点（测试/FakeTransport；生产 = None）：装配期依赖注入。
+    http_transport: Any = None
 
 
 def build_app(root: str | Path, *, options: BuildOptions | None = None) -> App:
@@ -344,14 +381,19 @@ def build_app(root: str | Path, *, options: BuildOptions | None = None) -> App:
     store = EventStore(root / "events.db")
     world = fold(store.read())
     artifacts = ArtifactStore(root / "artifacts")
+    budget = budget or config.budget
     mcp_bundles = discover_mcp_tools(mcp_servers) if mcp_servers else []
-    registry = build_tool_registry(workspace, protect=config.protect, external_bundles=mcp_bundles)
-    # MCP 是工具层的外部工具提供方：装配进同一个 registry，内置优先。
-    builtin_names = {bundle.spec.name for bundle in builtin_tool_bundles(workspace, config.protect)}
+    http_bundles = http_tool_bundles(resolve_active(root), budget, config.redact, transport=options.http_transport)
+    registry = build_tool_registry(
+        workspace, protect=config.protect, external_bundles=mcp_bundles, http_bundles=http_bundles
+    )
+    # 内置族（fs/shell + http）优先；MCP 是工具层的外部提供方，重名跳过。
+    builtin_names = {bundle.spec.name for bundle in builtin_tool_bundles(workspace, config.protect)} | set(
+        HTTP_TOOL_NAMES
+    )
     mcp_tools: tuple[str, ...] = tuple(name for name in registry.names() if name not in builtin_names)
     verifier = Verifier()
     reporter = Reporter()
-    budget = budget or config.budget
     #: 本次启动的代码/配置指纹：算一次，注入 Runner；每个 run 直接抄进 run.started。
     #: 重放只读事件里的这份 fingerprint，不再碰配置文件。
     env = runtime_env(config)
@@ -403,6 +445,8 @@ def build_app(root: str | Path, *, options: BuildOptions | None = None) -> App:
         root=root,
         artifacts=artifacts,
         mcp_tools=mcp_tools,
+        mcp_bundles=tuple(mcp_bundles),
+        http_transport=options.http_transport,
     )
     app.stack_for(SESSION_ID)  # 缺省会话装配（s_main，向后兼容）
     return app

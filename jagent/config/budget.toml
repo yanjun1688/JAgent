@@ -24,4 +24,6 @@ observation_data_total_chars = 8000
 observation_data_max_nodes = 256
 # 已安装 skill 正文注入 planner prompt 的总字符预算（D-084）：按名排序确定性累加。
 skills_prompt_chars = 20000
+# 单个 HTTP 响应体的捕获上限（M2/W1）：防响应炸弹，超限如实标记 body_truncated。
+http_body_max_chars = 200000
 auto_approve_tools = []
