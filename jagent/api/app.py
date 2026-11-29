@@ -25,6 +25,18 @@ from ..adapters.mcp import McpServer
 from ..app.outcome import TurnOutcome
 from ..audit import run_verification
 from ..contracts import Result, RunStateError, RunStatus
+from ..environments import (
+    ENV_ID_RE,
+    AuthSpec,
+    EnvironmentError,
+    EnvRecord,
+    active_env_id,
+    delete_environment,
+    load_environments,
+    masked_view,
+    save_environment,
+    set_active,
+)
 from ..metrics import run_metrics, session_metrics, session_summaries
 from ..skills import NAME_RE, SkillError, discover_skills, install_skill, remove_skill
 from ..timeline import (
@@ -54,6 +66,9 @@ SERVER_ERROR_TEXT = "服务出错了，请重试"
 
 #: 安装/移除串行化（D-084）：本地单用户，防两个请求同时写 skills 根。
 _SKILLS_LOCK = threading.Lock()
+
+#: 环境档案串行化（M1）：本地单用户，防两个请求同时写 environments 根。
+_ENVIRONMENTS_LOCK = threading.Lock()
 
 
 def _sse_line(entry: LogEntry) -> str:
@@ -131,6 +146,35 @@ class CancelRequest(BaseModel):
 class SkillInstallRequest(BaseModel):
     repo: str = ""
     skill: str = ""
+
+
+class EnvAuthRequest(BaseModel):
+    type: str = "none"
+    value: str = ""
+
+
+class EnvUpsertRequest(BaseModel):
+    env_id: str = ""
+    name: str = ""
+    base_url: str = ""
+    auth: EnvAuthRequest = EnvAuthRequest()
+    headers: dict[str, str] = {}
+    tls_allow_self_signed: bool = False
+    note: str = ""
+
+
+def _record_from_request(env_id: str, payload: EnvUpsertRequest, *, status: str) -> EnvRecord:
+    """请求模型 → 档案实体：env_id 以路径/显式入参为权威；校验交给存储层。"""
+    return EnvRecord(
+        env_id=env_id,
+        name=payload.name.strip(),
+        base_url=payload.base_url.strip(),
+        auth=AuthSpec(type=payload.auth.type.strip(), value=payload.auth.value),
+        headers=dict(payload.headers),
+        tls_allow_self_signed=payload.tls_allow_self_signed,
+        note=payload.note,
+        status=status,
+    )
 
 
 def create_app(  # noqa: C901 - 15 个路由闭包在此注册（装配已移出到 bootstrap）；路由拆分属后续
@@ -249,6 +293,86 @@ def create_app(  # noqa: C901 - 15 个路由闭包在此注册（装配已移出
         with _SKILLS_LOCK:
             remove_skill(skills_root, name)
         return JSONResponse({"status": "removed", "effect": "下一轮对话生效，无需重启。"})
+
+    # ------------------------------------------------------------------ #
+    # 被测环境管理（M1，PRD 原则 7）：CRUD + 激活绑定。管理面只碰数据根文件；
+    # 返回是脱敏视图（auth 值恒 ***）——凭据唯一出口在 environments.resolve。
+    # 生效语义由工具装配承载（M2）：绑定变更在下一个 run 生效，无热切换。
+    # ------------------------------------------------------------------ #
+
+    def _environments_root() -> Path:
+        return app_obj.root / "environments"
+
+    @api.get("/api/environments")
+    def list_environments() -> JSONResponse:
+        with _ENVIRONMENTS_LOCK:
+            scan = load_environments(_environments_root())
+            active = active_env_id(_environments_root())
+        rows: list[dict[str, Any]] = [
+            dict(masked_view(record), status="ok" if record.status == "active" else record.status)
+            for record in scan.valid
+        ]
+        rows += [{"env_id": item.env_id, "status": "invalid", "reason": item.reason} for item in scan.invalid]
+        return JSONResponse({"environments": rows, "active": active})
+
+    @api.post("/api/environments")
+    def add_environment(payload: EnvUpsertRequest) -> JSONResponse:
+        env_id = payload.env_id.strip()
+        if not ENV_ID_RE.match(env_id) or env_id.startswith("_"):
+            return _error(400, "环境名只允许小写字母/数字/下划线/连字符，且不能以下划线开头。")
+        with _ENVIRONMENTS_LOCK:
+            if any(item.env_id == env_id for item in load_environments(_environments_root()).valid):
+                return _error(409, f"环境 {env_id} 已存在；先删除或改用其他名字。")
+            try:
+                save_environment(
+                    _environments_root(),
+                    _record_from_request(env_id, payload, status="active"),
+                )
+            except EnvironmentError as exc:
+                return _error(400, str(exc))
+        return JSONResponse({"status": "created", "env_id": env_id, "effect": "激活后对被测目标生效。"})
+
+    @api.put("/api/environments/{env_id}")
+    def update_environment(env_id: str, payload: EnvUpsertRequest) -> JSONResponse:
+        if not ENV_ID_RE.match(env_id):
+            return _error(400, "环境名只允许小写字母/数字/下划线/连字符。")
+        with _ENVIRONMENTS_LOCK:
+            existing = [item for item in load_environments(_environments_root()).valid if item.env_id == env_id]
+            if not existing:
+                return _error(404, f"没有找到环境 {env_id}。")
+            try:
+                save_environment(
+                    _environments_root(),
+                    _record_from_request(env_id, payload, status=existing[0].status),
+                )
+            except EnvironmentError as exc:
+                return _error(400, str(exc))
+        return JSONResponse({"status": "updated", "env_id": env_id})
+
+    @api.delete("/api/environments/{env_id}")
+    def remove_environment(env_id: str) -> JSONResponse:
+        with _ENVIRONMENTS_LOCK:
+            try:
+                delete_environment(_environments_root(), env_id)
+            except EnvironmentError as exc:
+                return _error(404, str(exc))
+        return JSONResponse({"status": "deleted", "env_id": env_id, "effect": "软删：档案保留，历史可查。"})
+
+    @api.post("/api/environments/{env_id}/activate")
+    def activate_environment(env_id: str) -> JSONResponse:
+        with _ENVIRONMENTS_LOCK:
+            try:
+                set_active(_environments_root(), env_id)
+            except EnvironmentError as exc:
+                status = 404 if "不存在" in str(exc) else 400
+                return _error(status, str(exc))
+        return JSONResponse({"status": "activated", "env_id": env_id})
+
+    @api.post("/api/environments/deactivate")
+    def deactivate_environment() -> JSONResponse:
+        with _ENVIRONMENTS_LOCK:
+            set_active(_environments_root(), None)
+        return JSONResponse({"status": "deactivated"})
 
     @api.post("/runs/{run_id}/decision")
     def decide(run_id: str, payload: DecisionRequest) -> JSONResponse:
