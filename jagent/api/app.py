@@ -38,6 +38,9 @@ from ..environments import (
     set_active,
 )
 from ..export import build_export
+from ..knowledge import coverage as knowledge_coverage
+from ..knowledge import list_chapters, read_chapter, read_index
+from ..knowledge import update_env as knowledge_update
 from ..metrics import run_metrics, session_metrics, session_summaries
 from ..skills import NAME_RE, SkillError, discover_skills, install_skill, remove_skill
 from ..standards import (
@@ -533,6 +536,44 @@ def create_app(  # noqa: C901 - 15 个路由闭包在此注册（装配已移出
         with _STANDARDS_LOCK:
             ledger = record_signed_verdicts(_standards_root(), payload.run_id, payload.entries)
         return JSONResponse({"status": "recorded", "entries": len(payload.entries), "total": len(ledger)})
+
+    # ------------------------------------------------------------------ #
+    # 知识档案（M7/W5）：读端点即投影再物化（纯投影，事件流只读）。
+    # 资产地图 = 索引页；差集 = 已知路径中本次未触及（不冒充资产全集）。
+    # ------------------------------------------------------------------ #
+
+    def _knowledge_env(env_id: str) -> str | None:
+        if env_id:
+            return env_id
+        active = active_env_id(app_obj.root)
+        return active
+
+    @api.get("/api/knowledge")
+    def knowledge_page(env_id: str = "") -> JSONResponse:
+        target = _knowledge_env(env_id)
+        if not target:
+            return _error(404, "没有激活的被测环境：先创建并激活环境，探索后知识档案会建立。")
+        knowledge_update(app_obj.root, app_obj.store.read(), target, app_obj.shared.config.redact)
+        index = read_index(app_obj.root, target)
+        if index is None:
+            return _error(404, "该环境还没有知识档案：探索一次后它会自动建立。")
+        return JSONResponse({"env_id": target, "index": index, "chapters": list(list_chapters(app_obj.root, target))})
+
+    @api.get("/api/knowledge/{env_id}/{name}")
+    def knowledge_chapter(env_id: str, name: str) -> JSONResponse:
+        content = read_chapter(app_obj.root, env_id, name)
+        if content is None:
+            return _error(404, "没有这个章节文件（名字受白名单限制）。")
+        return JSONResponse({"env_id": env_id, "file": name, "content": content})
+
+    @api.get("/api/knowledge/coverage")
+    def knowledge_coverage_view(env_id: str = "", run_id: str = "") -> JSONResponse:
+        target = _knowledge_env(env_id)
+        if not target:
+            return _error(404, "没有激活的被测环境。")
+        if app_obj.world.snapshot().runs.get(run_id) is None:
+            return _error(404, "没有找到这次任务。")
+        return JSONResponse(knowledge_coverage(app_obj.root, target, app_obj.store.read(run_id=run_id)))
 
     @api.get("/api/runs/{run_id}/export")
     def export_run(run_id: str) -> JSONResponse:

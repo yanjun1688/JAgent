@@ -334,6 +334,8 @@ export interface StandardRow {
   source_run_id: string
   note: string
   status: string
+  /** 可选关联路径（W5 裁决 A）：知识档案章节按它自动引用本标准。 */
+  path: string
   reason?: string
 }
 
@@ -349,6 +351,7 @@ export interface StandardUpsert {
   assertion: StandardAssertion
   source_run_id: string
   note: string
+  path: string
   /** 编辑时可显式切状态（active/disabled）；缺省 = 保持原状态。 */
   status?: string | null
 }
@@ -371,6 +374,13 @@ export interface RunExport {
   run_id: string
   one_pager: string
   evidence_package: string
+}
+
+/** 知识档案（M7/W5）：每环境一本书（索引 + 章节，数据根 markdown）。 */
+export interface KnowledgePage {
+  env_id: string
+  index: string
+  chapters: string[]
 }
 
 export const api = {
@@ -436,6 +446,14 @@ export const api = {
 
   /** 导出（M6/W4）：终态 run 的一页结论与证据包。 */
   runExport: (runId: string) => request<RunExport>(`/api/runs/${encodeURIComponent(runId)}/export`),
+
+  /** 知识档案（M7/W5）：读端点即投影再物化——资产地图 = 索引页 + 章节。 */
+  knowledgePage: (envId?: string) =>
+    request<KnowledgePage>(`/api/knowledge${envId ? `?env_id=${encodeURIComponent(envId)}` : ''}`),
+  knowledgeChapter: (envId: string, name: string) =>
+    request<{ env_id: string; file: string; content: string }>(
+      `/api/knowledge/${encodeURIComponent(envId)}/${encodeURIComponent(name)}`,
+    ),
 
   /** Session metrics projection (D-031 S2); empty `sessionId` = all. */
   sessionMetrics: (sessionId = '') =>

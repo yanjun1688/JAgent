@@ -23,7 +23,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from .contracts import Budget
+from .contracts import Budget, event_parts
 from .environments import load_environments
 from .logsupport import redact_personal
 from .standards import StandardsReport, evaluate_run
@@ -39,12 +39,24 @@ class ExportBundle:
     evidence_package: str
 
 
-def build_export(root: str | Path, events: Any, run_id: str, redact_rules: Any, budget: Budget) -> ExportBundle:
-    """从事件流构建导出物。``events`` = store.read(run_id=...)（Event 流或等价 dict 流）。"""
+def build_export(
+    root: str | Path,
+    events: Any,
+    run_id: str,
+    redact_rules: Any,
+    budget: Budget,
+    env_id: str | None = None,
+) -> ExportBundle:
+    """从事件流构建导出物。``events`` = store.read(run_id=...)（Event 流或等价 dict 流）。
+
+    ``env_id`` 提供且该环境已有知识档案时，覆盖说明升级为"未探索区域"
+    （已知路径中本次未触及——M7 联动）；无档案保持执行面覆盖。
+    """
     facts = _collect_facts(events)
     report = evaluate_run(root, events, run_id)
+    unexplored = _unexplored_paths(root, env_id, events)
     one_pager = _one_pager(facts, report)
-    package = _evidence_package(root, facts, report, budget)
+    package = _evidence_package(root, facts, report, budget, unexplored)
     # 防御纵深：工具边界已脱敏，成文后再过一遍 PII 规则（规则随 config 演进，
     # 历史观测按当时规则脱敏；导出按当前规则兜底——rebuild 即生效）。
     return ExportBundle(
@@ -83,13 +95,6 @@ class _RunFacts:
     declared_ids: tuple[str, ...]
 
 
-def _event_parts(event: Any) -> tuple[str, dict[str, Any]]:
-    if isinstance(event, dict):
-        return str(event.get("type", "")), dict(event.get("payload") or {})
-    event_type = getattr(event, "type", None)
-    return str(getattr(event_type, "value", event_type) or ""), dict(getattr(event, "payload", None) or {})
-
-
 #: 终态事件 → verdict 人话；除 completed 外都带 reason。
 _TERMINAL_EVENTS = {"run.completed": "completed", "run.failed": "failed", "run.cancelled": "cancelled"}
 
@@ -113,7 +118,7 @@ def _collect_facts(events: Any) -> _RunFacts:
     run_id = ""
 
     for event in events:
-        event_type, payload = _event_parts(event)
+        event_type, payload = event_parts(event)
         if event_type == "run.started":
             run_id = str(payload.get("run_id", "") or run_id)
             env = payload.get("env")
@@ -237,7 +242,60 @@ def _coverage_block(facts: _RunFacts) -> str:
 # --------------------------------------------------------------------------- #
 
 
-def _evidence_package(root: str | Path, facts: _RunFacts, report: StandardsReport, budget: Budget) -> str:
+def _unexplored_block(unexplored: list[str]) -> list[str]:
+    """未探索区域行（M7 联动）：空 = 不出现（执行面覆盖原样保留）。"""
+    if not unexplored:
+        return []
+    return [f"- 未探索区域（已知路径中本次未触及 {len(unexplored)} 条）：{'、'.join(unexplored)}"]
+
+
+def _step_record_lines(step: _StepFacts, clip: int) -> list[str]:
+    """逐步执行记录的单步渲染（证据包第 3 段；未执行步一行带过）。"""
+    if not step.status:
+        gated_note = "（gated，需人批）" if step.gated else ""
+        return [f"- ○ {step.step_id}（{step.tool}）：未执行{gated_note}"]
+    marker = "✓" if step.status == "ok" else "✗"
+    gated_mark = " [写操作·已批]" if step.gated else ""
+    lines = [
+        f"- {marker} {step.step_id}（{step.tool}）{gated_mark}",
+        f"  - 冻结 args：{json.dumps(step.args, ensure_ascii=False, sort_keys=True)}",
+    ]
+    if step.verification:
+        lines.append(f"  - 验证等级：{step.verification}")
+    if step.status != "ok":
+        lines.append(f"  - 失败：{step.error_code} — {step.error_message[:clip]}")
+    else:
+        observations_text = json.dumps(step.observations, ensure_ascii=False, default=str)
+        if len(observations_text) > clip:
+            observations_text = (
+                observations_text[:clip] + f"…（截断 {len(observations_text) - clip} 字符，全文见产物库）"
+            )
+        lines.append(f"  - 观测：{observations_text}")
+    if step.artifact_refs:
+        lines.append(f"  - 产物引用：{'、'.join(step.artifact_refs)}")
+    return lines
+
+
+def _unexplored_paths(root: str | Path, env_id: str | None, events: Any) -> list[str]:
+    """已知路径中本次未触及（M7 联动）；未建档 / 未提供 env_id → 空（执行面覆盖）。"""
+    if not env_id:
+        return []
+    try:
+        from .knowledge import coverage
+
+        result = coverage(root, env_id, events)
+        return list(result["unexplored"])
+    except Exception:  # noqa: BLE001 - 知识档案损坏不阻塞导出，降级执行面
+        return []
+
+
+def _evidence_package(
+    root: str | Path,
+    facts: _RunFacts,
+    report: StandardsReport,
+    budget: Budget,
+    unexplored: list[str],
+) -> str:
     executed, failed_pending, plain_pending = _coverage(facts)
     clip = max(1, int(budget.evidence_clip_chars))
     lines: list[str] = [f"# 证据包 · {facts.run_id}", ""]
@@ -272,30 +330,12 @@ def _evidence_package(root: str | Path, facts: _RunFacts, report: StandardsRepor
     # 3. 逐步执行记录
     lines += ["", "## 3. 逐步执行记录", ""]
     for step in facts.steps:
-        if not step.status:
-            gated_note = "（gated，需人批）" if step.gated else ""
-            lines.append(f"- ○ {step.step_id}（{step.tool}）：未执行{gated_note}")
-            continue
-        marker = "✓" if step.status == "ok" else "✗"
-        gated_mark = " [写操作·已批]" if step.gated else ""
-        lines.append(f"- {marker} {step.step_id}（{step.tool}）{gated_mark}")
-        lines.append(f"  - 冻结 args：{json.dumps(step.args, ensure_ascii=False, sort_keys=True)}")
-        if step.verification:
-            lines.append(f"  - 验证等级：{step.verification}")
-        if step.status != "ok":
-            lines.append(f"  - 失败：{step.error_code} — {step.error_message[:clip]}")
-        else:
-            observations_text = json.dumps(step.observations, ensure_ascii=False, default=str)
-            if len(observations_text) > clip:
-                observations_text = (
-                    observations_text[:clip] + f"…（截断 {len(observations_text) - clip} 字符，全文见产物库）"
-                )
-            lines.append(f"  - 观测：{observations_text}")
-        if step.artifact_refs:
-            lines.append(f"  - 产物引用：{'、'.join(step.artifact_refs)}")
+        lines += _step_record_lines(step, clip)
 
     # 4. 覆盖说明
     lines += ["", "## 4. 覆盖说明", "", _coverage_block(facts)]
+    if unexplored:
+        lines.append(f"- 未探索区域（已知路径中本次未触及 {len(unexplored)} 条）：{'、'.join(unexplored)}")
 
     # 5. 复现指引
     lines += ["", "## 5. 复现指引", ""]

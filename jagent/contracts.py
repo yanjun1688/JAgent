@@ -204,6 +204,16 @@ def payload_run_id(event: Event | EventDraft) -> str | None:
     return value if isinstance(value, str) and value else None
 
 
+def event_parts(event: "Event | EventDraft | dict[str, Any]") -> tuple[str, dict[str, Any]]:
+    """投影的统一事件读取口（能修一处不修两处）：Event 对象 / EventDraft /
+    等价 dict → ``(type 文本, payload)``。测试夹具常用 dict 流，投影层不应
+    各写一套判型。"""
+    if isinstance(event, dict):
+        return str(event.get("type", "")), dict(event.get("payload") or {})
+    event_type = getattr(event, "type", None)
+    return str(getattr(event_type, "value", event_type) or ""), dict(getattr(event, "payload", None) or {})
+
+
 def is_turn_chain_boundary(event: Event) -> bool:
     """追问（needs_input）不是对话链边界：之前的槽位仍属同一条澄清链。"""
 

@@ -22,6 +22,7 @@ interface FormState {
   field: string
   expected_text: string
   source_run_id: string
+  path: string
   note: string
 }
 
@@ -35,6 +36,7 @@ const EMPTY_FORM: FormState = {
   field: 'body_json.',
   expected_text: '',
   source_run_id: '',
+  path: '',
   note: '',
 }
 
@@ -85,6 +87,7 @@ export function StandardsLibrary() {
       field: row.assertion.field,
       expected_text: JSON.stringify(row.assertion.expected ?? ''),
       source_run_id: row.source_run_id,
+      path: row.path,
       note: row.note,
     })
     setError(null)
@@ -109,6 +112,7 @@ export function StandardsLibrary() {
         expected: expected.value,
       },
       source_run_id: form.source_run_id.trim(),
+      path: form.path.trim(),
       note: form.note.trim(),
     }
     setBusy(true)
@@ -140,6 +144,7 @@ export function StandardsLibrary() {
         assertion: row.assertion,
         source_run_id: row.source_run_id,
         note: row.note,
+        path: row.path,
         status: nextStatus,
       })
       setNotice(`标准 ${row.standard_id} 已${nextStatus === 'active' ? '启用' : '停用'}。`)
@@ -279,6 +284,15 @@ export function StandardsLibrary() {
               value={form.source_run_id}
               onChange={(event) => setForm({ ...form, source_run_id: event.target.value })}
               placeholder="run_xxxx"
+              className={cx(inputClass, 'font-mono text-xs')}
+            />
+          </label>
+          <label className="flex flex-col gap-1 text-xs text-text-secondary">
+            关联路径（可选，如 /users）：知识档案章节按它自动引用本标准
+            <input
+              value={form.path}
+              onChange={(event) => setForm({ ...form, path: event.target.value })}
+              placeholder="/users"
               className={cx(inputClass, 'font-mono text-xs')}
             />
           </label>

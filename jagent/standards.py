@@ -23,9 +23,11 @@ from __future__ import annotations
 import json
 import re
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
+
+from .contracts import event_parts
 
 STANDARDS_SCHEMA_VERSION = 1
 
@@ -47,6 +49,7 @@ _EXPECTED_KEYS = frozenset(
         "source_run_id",
         "note",
         "status",
+        "path",
     }
 )
 _VERDICTS_FILE = "_verdicts.json"
@@ -82,6 +85,8 @@ class StandardRecord:
     source_run_id: str
     note: str = ""
     status: str = "active"
+    #: 可选关联路径（M5/W5 裁决 A）：知识档案章节按它自动引用本标准。
+    path: str = ""
     schema_version: int = STANDARDS_SCHEMA_VERSION
 
     def to_json(self) -> dict[str, Any]:
@@ -100,6 +105,7 @@ class StandardRecord:
             "source_run_id": self.source_run_id,
             "note": self.note,
             "status": self.status,
+            "path": self.path,
         }
 
 
@@ -240,16 +246,7 @@ def delete_standard(root: str | Path, standard_id: str) -> None:
 
 
 def _replace_status(record: StandardRecord, status: str) -> StandardRecord:
-    return StandardRecord(
-        standard_id=record.standard_id,
-        env_id=record.env_id,
-        scene=record.scene,
-        business=record.business,
-        assertion=record.assertion,
-        source_run_id=record.source_run_id,
-        note=record.note,
-        status=status,
-    )
+    return replace(record, status=status)
 
 
 def record_signed_verdicts(root: str | Path, run_id: str, entries: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -293,7 +290,7 @@ def evaluate_run(root: str | Path, events: Any, run_id: str) -> StandardsReport:
     """
     observations_by_step: dict[str, dict[str, Any]] = {}
     for event in events:
-        event_type, payload = _event_parts(event)
+        event_type, payload = event_parts(event)
         if event_type != "step.finished" or payload.get("status") != "ok":
             continue
         step_id = payload.get("step_id")
@@ -333,14 +330,6 @@ def compare_reports(current: StandardsReport, previous: StandardsReport) -> dict
 # --------------------------------------------------------------------------- #
 # 内部
 # --------------------------------------------------------------------------- #
-
-
-def _event_parts(event: Any) -> tuple[str, dict[str, Any]]:
-    """Event 对象与测试用 dict 的统一读取口。"""
-    if isinstance(event, dict):
-        return str(event.get("type", "")), dict(event.get("payload") or {})
-    event_type = getattr(event, "type", None)
-    return str(getattr(event_type, "value", event_type) or ""), dict(getattr(event, "payload", None) or {})
 
 
 def _evaluate_one(record: StandardRecord, observations_by_step: dict[str, dict[str, Any]]) -> StandardVerdict:
@@ -462,6 +451,7 @@ def _standard_from_json(data: Any, standard_id: str) -> tuple[StandardRecord | N
         source_run_id=data["source_run_id"],
         note=data["note"],
         status=data["status"],
+        path=str(data.get("path") or ""),
     )
     reasons = _validate(record)
     if reasons:

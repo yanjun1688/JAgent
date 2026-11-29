@@ -208,6 +208,9 @@ def _http_fn(
         data: dict[str, Any] = {
             "status": response.status_code,
             "url": str(request.url),
+            "env_id": resolved.env_id,
+            "method": method,
+            "path": path,
             "request_headers": redact_headers(dict(request.headers)),
             "response_headers": redact_headers(dict(response.headers)),
             "body": _redact_body(raw_body, redact_rules),

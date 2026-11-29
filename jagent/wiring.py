@@ -22,6 +22,7 @@ from pathlib import Path
 from typing import Any
 
 from .adapters.http_tools import HTTP_TOOL_NAMES, http_tool_bundles
+from .adapters.knowledge_tools import KnowledgeReader, knowledge_read_bundle
 from .adapters.mcp import McpServer, discover_mcp_tools
 from .agent.planner import UnavailablePlanner
 from .agent.router import AskRouter
@@ -300,12 +301,21 @@ class App:
             self.shared.workspace,
             protect=self.shared.config.protect,
             external_bundles=self.mcp_bundles,
-            http_bundles=http_tool_bundles(
-                resolve_active(self.root),
-                self.shared.budget,
-                self.shared.config.redact,
-                transport=self.http_transport,
-            ),
+            extra_bundles=[
+                *http_tool_bundles(
+                    resolve_active(self.root),
+                    self.shared.budget,
+                    self.shared.config.redact,
+                    transport=self.http_transport,
+                ),
+                knowledge_read_bundle(
+                    KnowledgeReader(
+                        root=self.root,
+                        redact_rules=self.shared.config.redact,
+                        load_events=self.shared.store.read,
+                    )
+                ),
+            ],
         )
         self.shared.registry = registry
         self.registry = registry
@@ -385,10 +395,16 @@ def build_app(root: str | Path, *, options: BuildOptions | None = None) -> App:
     budget = budget or config.budget
     mcp_bundles = discover_mcp_tools(mcp_servers) if mcp_servers else []
     http_bundles = http_tool_bundles(resolve_active(root), budget, config.redact, transport=options.http_transport)
-    registry = build_tool_registry(
-        workspace, protect=config.protect, external_bundles=mcp_bundles, http_bundles=http_bundles
+    knowledge_bundle = knowledge_read_bundle(
+        KnowledgeReader(root=root, redact_rules=config.redact, load_events=store.read)
     )
-    # 内置族（fs/shell + http）优先；MCP 是工具层的外部提供方，重名跳过。
+    registry = build_tool_registry(
+        workspace,
+        protect=config.protect,
+        external_bundles=mcp_bundles,
+        extra_bundles=[*http_bundles, knowledge_bundle],
+    )
+    # 内置族（fs/shell + http + knowledge）优先；MCP 是工具层的外部提供方，重名跳过。
     builtin_names = {bundle.spec.name for bundle in builtin_tool_bundles(workspace, config.protect)} | set(
         HTTP_TOOL_NAMES
     )
