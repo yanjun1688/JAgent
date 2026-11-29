@@ -11,13 +11,14 @@ prompt / budget 是数据，不是代码：启动时从**包内** ``jagent/confi
 from __future__ import annotations
 
 import hashlib
+import re
 import subprocess
 import tomllib
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
 
-from .contracts import Budget, McpServerConfig, ProtectRule
+from .contracts import Budget, McpServerConfig, PiiPattern, ProtectRule, RedactRules
 
 #: 包内配置目录（``jagent/config``）。按 ``__file__`` 解析，**不按 CWD**。
 CONFIG_ROOT = Path(__file__).resolve().parent / "config"
@@ -39,7 +40,7 @@ class ConfigError(RuntimeError):
 
 
 #: 非 prompt 的必需配置文件；缺失即拒绝启动（I6）。
-REQUIRED_FILES: tuple[str, ...] = ("eval/tasks.toml", "protect.toml", "mcp.toml")
+REQUIRED_FILES: tuple[str, ...] = ("eval/tasks.toml", "protect.toml", "mcp.toml", "redact.toml")
 
 
 @dataclass(frozen=True)
@@ -54,6 +55,8 @@ class Config:
     budget: Budget
     #: fs.delete 的高危目标保护清单（D-054）：命中即 protected_target，审批不能覆盖。
     protect: tuple[ProtectRule, ...]
+    #: PII 保守白名单（M3 / PRD 铁律 10）：进真相前的观测脱敏规则。
+    redact: RedactRules
     hash: str
 
 
@@ -76,11 +79,13 @@ def load_config(root: Path | None = None) -> Config:
     if missing_files:
         raise ConfigError(f"缺少必需配置：{', '.join(missing_files)}（目录 {root}）")
     protect = _load_protect(root / "protect.toml")
+    redact = _load_redact(root / "redact.toml")
     return Config(
         root=root,
         prompts=prompts,
         budget=budget,
         protect=protect,
+        redact=redact,
         hash=_hash(root),
     )
 
@@ -169,6 +174,70 @@ def load_mcp_servers(root: Path | None = None) -> tuple[McpServerConfig, ...]:
     """
     root = CONFIG_ROOT if root is None else Path(root).resolve()
     return _load_mcp(root / "mcp.toml")
+
+
+def _load_redact(path: Path) -> RedactRules:
+    """``redact.toml`` → PII 保守白名单（M3）。fail-closed：schema 不对、缺字段、
+    未知字段、正则编不过、模式名重复都拒绝启动。空 ``[pii]`` 清单合法 =
+    "PII 识别显式关闭"（与 mcp.toml 空清单同族，不是缺配置）。"""
+    try:
+        with path.open("rb") as handle:
+            data = tomllib.load(handle)
+    except (OSError, tomllib.TOMLDecodeError) as exc:
+        raise ConfigError(f"无法读取脱敏规则 {path}：{exc}") from exc
+    if data.get("schema") != "redact.rules.v1":
+        raise ConfigError(f'脱敏规则 {path} 的 schema 非法：期望 "redact.rules.v1"，实际 {data.get("schema")!r}')
+    pii = data.get("pii", {})
+    if not isinstance(pii, dict):
+        raise ConfigError(f"脱敏规则 {path} 的 [pii] 必须是表")
+    unknown_top = sorted(set(pii) - {"fields", "pattern"})
+    if unknown_top:
+        raise ConfigError(f"脱敏规则 {path} 的 [pii] 有未知字段：{unknown_top}")
+    return RedactRules(
+        pii_patterns=_load_redact_patterns(path, pii.get("pattern", [])),
+        pii_fields=_load_redact_fields(path, pii.get("fields", [])),
+    )
+
+
+def _load_redact_fields(path: Path, raw_fields: object) -> frozenset[str]:
+    """``pii.fields`` → 小写字段名集合：每项必须是非空字符串（精确匹配白名单）。"""
+    if not isinstance(raw_fields, list):
+        raise ConfigError(f"脱敏规则 {path} 的 pii.fields 必须是字符串数组")
+    fields: set[str] = set()
+    for index, name in enumerate(raw_fields):
+        if not isinstance(name, str) or not name.strip():
+            raise ConfigError(f"脱敏规则 {path} 的 pii.fields 第 {index} 项必须是非空字段名")
+        fields.add(name.strip().lower())
+    return frozenset(fields)
+
+
+def _load_redact_patterns(path: Path, raw_patterns: object) -> tuple[PiiPattern, ...]:
+    """``[[pii.pattern]]`` → 编译后的模式表；正则在这里编（坏正则启动即拒）。"""
+    if not isinstance(raw_patterns, list):
+        raise ConfigError(f"脱敏规则 {path} 的 [[pii.pattern]] 必须是表数组")
+    patterns: list[PiiPattern] = []
+    seen: set[str] = set()
+    for index, item in enumerate(raw_patterns):
+        if not isinstance(item, dict):
+            raise ConfigError(f"脱敏规则 {path} 的第 {index} 条模式必须是表")
+        unknown = sorted(set(item) - {"name", "regex"})
+        if unknown:
+            raise ConfigError(f"脱敏规则 {path} 的第 {index} 条模式有未知字段：{unknown}")
+        name = item.get("name")
+        regex = item.get("regex")
+        if not isinstance(name, str) or not name.strip():
+            raise ConfigError(f"脱敏规则 {path} 的第 {index} 条模式缺非空 name")
+        if not isinstance(regex, str) or not regex.strip():
+            raise ConfigError(f"脱敏规则 {path} 的第 {index} 条模式缺非空 regex")
+        if name.strip() in seen:
+            raise ConfigError(f"脱敏规则 {path} 模式名重复：{name.strip()!r}（审计溯源要求一一对应）")
+        seen.add(name.strip())
+        try:
+            compiled = re.compile(regex)
+        except re.error as exc:
+            raise ConfigError(f"脱敏规则 {path} 的模式 {name.strip()!r} 正则编不过：{exc}") from exc
+        patterns.append(PiiPattern(name=name.strip(), regex=compiled))
+    return tuple(patterns)
 
 
 def _load_prompts(root: Path) -> dict[str, str]:

@@ -26,18 +26,62 @@ from __future__ import annotations
 
 import logging
 import re
+from collections.abc import Mapping
 from typing import Any
 
-from .contracts import canonical_json
+from .contracts import RedactRules, canonical_json
 
 _SECRET_ASSIGNMENT = re.compile(r"(?i)\b([a-z_]*(?:key|token|secret|password))\s*[=:]\s*(\"[^\"]*\"|'[^']*'|\S+)")
 _SECRET_BEARER = re.compile(r"(?i)\b(?:bearer|basic)\s+[A-Za-z0-9._~+/=-]{6,}|\bsk-[A-Za-z0-9_-]{8,}")
+
+#: 统一脱敏标记：观测、产物、日志三处同串，下游与测试都以它为信号。
+REDACTED = "<redacted>"
+
+#: 凭证类 header（协议事实，不是策略旋钮）：按名整值替换，不靠正则猜值。
+#: 自由文本里的 Cookie 值/随机 token 无法靠模式可靠识别——结构化 header 在
+#: 这里兜住（M3），自由文本不承诺（规格里的诚实边界）。
+CREDENTIAL_HEADERS: frozenset[str] = frozenset(
+    {"authorization", "proxy-authorization", "cookie", "set-cookie", "www-authenticate"}
+)
 
 
 def redact(text: str) -> str:
     """统一脱敏：日志与永久产物共用一份规则（D-064），不在各 sink 各写一遍。"""
 
-    return _SECRET_ASSIGNMENT.sub(r"\1=<redacted>", _SECRET_BEARER.sub("<redacted>", text))
+    return _SECRET_ASSIGNMENT.sub(rf"\1={REDACTED}", _SECRET_BEARER.sub(REDACTED, text))
+
+
+def redact_headers(headers: Mapping[str, Any]) -> dict[str, str]:
+    """结构化脱敏（M3）：凭证类 header 按**名**整值替换；其余值转 str 原样保留。
+
+    与 :func:`redact` 的分工：这条管"已经分好字段的输入"（HTTP 响应头），
+    整值替换保证任何形状的凭证值（中文/空格/多值）都不残留。
+    """
+    out: dict[str, str] = {}
+    for name, value in headers.items():
+        key = str(name)
+        text = value if isinstance(value, str) else str(value)
+        out[key] = REDACTED if key.lower() in CREDENTIAL_HEADERS else text
+    return out
+
+
+def redact_personal(value: Any, rules: RedactRules) -> Any:
+    """PII 保守白名单脱敏（M3）：dict 按字段名规则整值掩码，字符串走模式替换，
+    其余类型原样返回。输入不被就地修改；空规则 = 恒等（显式关闭是合法形态）。
+    """
+    if isinstance(value, dict):
+        return {
+            str(key): (REDACTED if str(key).lower() in rules.pii_fields else redact_personal(item, rules))
+            for key, item in value.items()
+        }
+    if isinstance(value, (list, tuple)):
+        return [redact_personal(item, rules) for item in value]
+    if isinstance(value, str):
+        text = value
+        for pattern in rules.pii_patterns:
+            text = pattern.regex.sub(REDACTED, text)
+        return text
+    return value
 
 
 #: 执行链路统一 logger：面板与控制台同源，格式收敛在这一处。

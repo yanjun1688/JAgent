@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 from dataclasses import dataclass, field, fields
 from enum import StrEnum
 from typing import Any
@@ -1013,3 +1014,33 @@ class McpServerConfig:
 
     name: str
     url: str
+
+
+# --------------------------------------------------------------------------- #
+# 脱敏规则（M3 / PRD 铁律 10）：config/redact.toml 的配置形状
+# --------------------------------------------------------------------------- #
+
+
+@dataclass(frozen=True)
+class PiiPattern:
+    """一条 PII 识别模式：``name`` 供审计溯源（run 指纹可归因到具体规则），``regex`` 是识别本体。
+
+    事件是 append-only（I1）——PII 一旦进观测就是真相源，事后无法撤回；
+    所以这些模式必须在数据进真相**之前**由工具边界应用（M2），不是导出时补救。
+    """
+
+    name: str
+    regex: re.Pattern[str]
+
+
+@dataclass(frozen=True)
+class RedactRules:
+    """PII 保守白名单（用户裁决 D-086：手机号/邮箱/证件号 + 常见字段名起步）。
+
+    全部是数据（I6），从 ``config/redact.toml`` 装载；空规则 = 显式关闭 PII
+    识别，是正当部署形态。字段名规则做**精确匹配**（保守白名单语义，
+    ``user_phone`` 这类变体不命中——宁可漏给披露字段兜底，不做模糊猜测）。
+    """
+
+    pii_patterns: tuple[PiiPattern, ...] = ()
+    pii_fields: frozenset[str] = frozenset()
