@@ -37,6 +37,7 @@ from ..environments import (
     save_environment,
     set_active,
 )
+from ..export import build_export
 from ..metrics import run_metrics, session_metrics, session_summaries
 from ..skills import NAME_RE, SkillError, discover_skills, install_skill, remove_skill
 from ..standards import (
@@ -532,6 +533,22 @@ def create_app(  # noqa: C901 - 15 个路由闭包在此注册（装配已移出
         with _STANDARDS_LOCK:
             ledger = record_signed_verdicts(_standards_root(), payload.run_id, payload.entries)
         return JSONResponse({"status": "recorded", "entries": len(payload.entries), "total": len(ledger)})
+
+    @api.get("/api/runs/{run_id}/export")
+    def export_run(run_id: str) -> JSONResponse:
+        """导出投影（M6/W4）：一页结论 + 五段式证据包（纯投影，脱敏兜底在导出层）。"""
+        if app_obj.world.snapshot().runs.get(run_id) is None:
+            return _error(404, "没有找到这次任务。")
+        bundle = build_export(
+            app_obj.root,
+            app_obj.store.read(run_id=run_id),
+            run_id,
+            app_obj.shared.config.redact,
+            app_obj.shared.budget,
+        )
+        return JSONResponse(
+            {"run_id": bundle.run_id, "one_pager": bundle.one_pager, "evidence_package": bundle.evidence_package}
+        )
 
     @api.get("/api/standards/verdicts")
     def list_verdicts() -> JSONResponse:

@@ -366,6 +366,13 @@ export interface StandardsReportView {
   verdicts: StandardVerdict[]
 }
 
+/** 导出投影（M6/W4）：一页结论 + 五段式证据包（markdown 文本，已脱敏）。 */
+export interface RunExport {
+  run_id: string
+  one_pager: string
+  evidence_package: string
+}
+
 export const api = {
   health: () => request<{ ok: boolean }>('/healthz'),
 
@@ -426,6 +433,9 @@ export const api = {
     request<StandardsReportView>(`/api/runs/${encodeURIComponent(runId)}/standards`),
   signVerdicts: (runId: string, entries: { standard_id: string; decision: string; reason: string }[]) =>
     post<{ status: string }>('/api/standards/verdicts', { run_id: runId, entries }),
+
+  /** 导出（M6/W4）：终态 run 的一页结论与证据包。 */
+  runExport: (runId: string) => request<RunExport>(`/api/runs/${encodeURIComponent(runId)}/export`),
 
   /** Session metrics projection (D-031 S2); empty `sessionId` = all. */
   sessionMetrics: (sessionId = '') =>

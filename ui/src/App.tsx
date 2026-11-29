@@ -5,6 +5,7 @@ import { DataFlowPanel } from './components/DataFlowPanel'
 import { ConversationPanel } from './components/ConversationPanel'
 import { ApprovalGate } from './components/ApprovalGate'
 import { CommandBar } from './components/CommandBar'
+import { ExportModal } from './components/ExportModal'
 import { LogsPanel } from './components/LogsPanel'
 import { Led } from './components/Led'
 import { WorkspaceView } from './components/WorkspaceView'
@@ -80,6 +81,7 @@ export default function App() {
   const [runId, setRunId] = useState<string | null>(null)
   const [run, setRun] = useState<RunView | null>(null)
   const [gate, setGate] = useState<ApprovalView | null>(null)
+  const [exportRunId, setExportRunId] = useState<string | null>(null)
   const nextId = useRef(2)
 
   const pushMessage = useCallback(
@@ -387,6 +389,19 @@ export default function App() {
             取消任务
           </button>
         ) : null}
+        {/* 导出入口（M6/W4，PRD S5）：run 终态后可取一页结论 / 证据包 */}
+        {runId && !live ? (
+          <span className={cx('flex gap-1.5', canCancel ? '' : 'ml-auto')}>
+            <button
+              type="button"
+              onClick={() => setExportRunId(runId)}
+              className="border border-neon-cyan/50 px-2 py-0.5 font-mono text-[10px] text-neon-cyan transition-colors duration-300 ease-base hover:bg-neon-cyan/10"
+              title="一页结论（汇报）+ 证据包（开发复现），已脱敏"
+            >
+              导出
+            </button>
+          </span>
+        ) : null}
       </div>
 
       <div className="flex min-h-0 flex-1 flex-col px-0 py-0">
@@ -451,7 +466,9 @@ export default function App() {
 
           <LogsPanel sessionId={sessionId} />
         </div>
-      ) : (
+      ) : null}
+      {exportRunId ? <ExportModal runId={exportRunId} onClose={() => setExportRunId(null)} /> : null}
+      {view === 'workspace' ? (
         <div className="relative z-10 flex min-h-0 flex-1">
           <WorkspaceView
             sessions={sessions}
@@ -463,7 +480,7 @@ export default function App() {
             {conversationBody}
           </WorkspaceView>
         </div>
-      )}
+      ) : null}
     </div>
   )
 }
