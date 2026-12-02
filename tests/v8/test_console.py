@@ -169,6 +169,17 @@ def test_console_view_is_empty_before_any_event() -> None:
     assert view["flow"]["folded"] == 0
 
 
+def test_step_rows_accept_fold_string_status() -> None:
+    """fold 把状态转移值原样存成字符串（`step.status = to`），投影必须两种都吃。"""
+
+    run = _run(
+        (Step(id="s1", tool="fs.read", args={"path": "a.txt"}),),
+        {"s1": StepState(id="s1", status="passed")},  # type: ignore[arg-type]
+    )
+    rows = step_rows(run)
+    assert rows[0]["status"] == "passed"
+
+
 def test_activity_marks_the_components_the_flow_touched() -> None:
     run = _run(
         (Step(id="s1", tool="fs.read", args={"path": "a.txt"}),),

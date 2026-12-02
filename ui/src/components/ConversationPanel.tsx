@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+﻿import { useEffect, useRef, useState } from 'react'
 import type { ChatReply } from '../lib/api'
 import type { ChatMessage } from '../lib/chat'
 import { cx } from '../lib/cx'
@@ -29,7 +29,7 @@ function FactsCard({ text }: { text: string }) {
   const shown = open ? lines : lines.slice(0, 6)
   return (
     <div className="w-full max-w-[85%] border border-night-500 bg-black/60 px-3 py-2">
-      <div className="mb-1 flex items-center justify-between font-mono text-[10px] uppercase tracking-[0.16em] text-text-tertiary">
+      <div className="mb-1 flex items-center justify-between font-mono text-xs uppercase tracking-[0.16em] text-text-tertiary">
         <span>事实（代码写）</span>
         {lines.length > 6 ? (
           <button
@@ -76,16 +76,16 @@ export function ConversationPanel({ messages, pending, busy, onChoice }: Convers
                       breathe={message.tone === 'warn' || message.tone === 'human'}
                     />
                   )}
-                  <span className="font-display text-[10px] uppercase tracking-[0.2em] text-text-tertiary">
+                  <span className="font-display text-xs uppercase tracking-[0.2em] text-text-tertiary">
                     {mine ? 'YOU' : 'JAGENT'}
                   </span>
-                  <span className="font-mono text-[10px] tabular-nums text-text-tertiary">
+                  <span className="font-mono text-xs tabular-nums text-text-tertiary">
                     {timeOf(message.at)}
                   </span>
                 </div>
                 {message.facts ? <FactsCard text={message.facts} /> : null}
                 {message.facts && message.text ? (
-                  <span className="font-mono text-[10px] uppercase tracking-[0.14em] text-led-warn">
+                  <span className="font-mono text-xs uppercase tracking-[0.14em] text-led-warn">
                     模型解读（未校验）
                   </span>
                 ) : null}
@@ -103,14 +103,14 @@ export function ConversationPanel({ messages, pending, busy, onChoice }: Convers
                   </div>
                 ) : null}
                 {message.facts && message.text ? (
-                  <p className="max-w-[85%] text-[10px] leading-relaxed text-text-tertiary">
+                  <p className="max-w-[85%] text-xs leading-relaxed text-text-tertiary">
                     模型解读未经语义校验，可能出错；请对照左栏“工具原始返回”自行核对。
                   </p>
                 ) : null}
                 {message.meta ? (
                   <span
                     className={cx(
-                      'font-mono text-[10px]',
+                      'font-mono text-xs',
                       message.tone === 'bad'
                         ? 'text-led-bad'
                         : message.tone === 'warn'
@@ -130,7 +130,7 @@ export function ConversationPanel({ messages, pending, busy, onChoice }: Convers
           {busy ? (
             <li className="flex items-center gap-2">
               <Led tone="flow" size="xs" breathe />
-              <span className="font-display text-[10px] uppercase tracking-[0.2em] text-text-tertiary">
+              <span className="font-display text-xs uppercase tracking-[0.2em] text-text-tertiary">
                 JAGENT 处理中
               </span>
               <span className="animate-caret font-mono text-sm text-neon-cyan">▊</span>
@@ -139,7 +139,7 @@ export function ConversationPanel({ messages, pending, busy, onChoice }: Convers
 
           {choices.length > 0 ? (
             <li className="animate-neon-in flex flex-col gap-2 border border-led-warn/50 bg-night-800 px-3 py-3 shadow-[0_0_18px_rgb(var(--led-warn)/0.08)]">
-              <p className="font-mono text-[10px] uppercase tracking-[0.16em] text-led-warn">
+              <p className="font-mono text-xs uppercase tracking-[0.16em] text-led-warn">
                 请选择一项 · {pending?.slot}
               </p>
               <div className="flex flex-wrap gap-2">

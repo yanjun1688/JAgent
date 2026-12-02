@@ -1,4 +1,4 @@
-import { useState } from 'react'
+﻿import { useState } from 'react'
 import { CheckCircle, X } from '@phosphor-icons/react'
 import { cx } from '../lib/cx'
 
@@ -59,10 +59,10 @@ export function Wizard({
   }
 
   return (
-    <div className="absolute inset-0 z-30 flex items-center justify-center bg-night-900/80 px-4">
-      <div className="w-full max-w-[560px] border border-neon-cyan/40 bg-night-800 shadow-2xl">
+    <div className="absolute inset-0 z-30 flex items-center justify-center bg-black/70 px-4">
+      <div className="w-full max-w-[560px] border border-night-500 bg-night-800">
         <div className="flex items-center justify-between border-b border-night-600 px-4 py-2.5">
-          <span className="font-display text-sm font-bold tracking-wide text-text-primary">
+          <span className="text-sm font-semibold text-text-primary">
             第一次用？三步开工
           </span>
           <button
@@ -90,7 +90,7 @@ export function Wizard({
         <div className="px-4 py-4">
           <h3 className="text-sm font-bold text-text-primary">{STEPS[step].title}</h3>
           <p className="mt-2 text-sm leading-6 text-text-secondary">{STEPS[step].body}</p>
-          <p className="mt-2 font-mono text-[11px] text-text-tertiary">{STEPS[step].hint}</p>
+          <p className="mt-2 font-mono text-xs text-text-tertiary">{STEPS[step].hint}</p>
         </div>
         <div className="flex items-center gap-2 border-t border-night-600 px-4 py-2.5">
           {step > 0 ? (

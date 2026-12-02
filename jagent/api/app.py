@@ -25,7 +25,7 @@ from ..adapters.mcp import McpServer
 from ..app.outcome import TurnOutcome
 from ..audit import run_verification
 from ..console import console_view
-from ..contracts import Result, RunStateError, RunStatus
+from ..contracts import Result, RunStateError, RunStatus, payload_run_id
 from ..environments import (
     ENV_ID_RE,
     AuthSpec,
@@ -690,6 +690,13 @@ def create_app(  # noqa: C901 - 15 个路由闭包在此注册（装配已移出
     def list_runs(limit: int = Query(50, ge=1, le=200)) -> JSONResponse:
         # 投影在另一线程被 Writer 改写：先持世界锁拍快照，再拼载荷（D-045）。
         snapshot = [(run.run_id, run.status, run.result) for run in app_obj.world.snapshot_runs()]
+        # 一次扫描算完每条 run 的最后 seq：此前按 run 逐个 read() 会重复读全表
+        # 并重复校验哈希链，run 一多就是 O(runs × events)。
+        updated: dict[str, int] = {}
+        for event in app_obj.store.read():
+            run_id = payload_run_id(event)
+            if run_id is not None and event.seq > updated.get(run_id, 0):
+                updated[run_id] = event.seq
         rows: list[dict[str, Any]] = []
         for run_id, status, result in snapshot:
             rows.append(
@@ -697,7 +704,7 @@ def create_app(  # noqa: C901 - 15 个路由闭包在此注册（装配已移出
                     "run_id": run_id,
                     "status": status,
                     "summary": result.summary if result is not None else "",
-                    "updated_seq": _run_updated_seq(app_obj, run_id),
+                    "updated_seq": updated.get(run_id, 0),
                 }
             )
         rows.sort(key=lambda row: (row["updated_seq"], row["run_id"]), reverse=True)
@@ -941,16 +948,6 @@ def _pending_question(app_obj: App, run_id: str) -> dict[str, Any] | None:
         "options": list(question.options),
         "slot": question.slot,
     }
-
-
-def _run_updated_seq(app_obj: App, run_id: str) -> int:
-    """这条 run 最后一条事件的 seq；没有事件时回 0。
-
-    列表接口要按"最近动过"排序，而 RunState 只记了创建时的 seq，所以
-    这里按 run_id 读一次增量（store 已有索引）。MVP 的 run 数量很小。
-    """
-    events = app_obj.store.read(run_id=run_id)
-    return events[-1].seq if events else 0
 
 
 def _public_payload(payload: dict[str, Any]) -> dict[str, Any]:

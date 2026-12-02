@@ -76,6 +76,7 @@ def test_topology_lists_groups_components_phases_and_invariants() -> None:
     assert [phase["id"] for phase in view["phases"]] == list(PHASES)
     assert len(view["invariants"]) == 3
     assert {item["layer"] for item in view["components"]} == {"core", "impl", "external"}
+    assert all(item["short"] for item in view["components"])
 
 
 def test_turn_window_starts_at_turn_received_and_stops_before_next_turn() -> None:

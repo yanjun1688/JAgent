@@ -51,10 +51,10 @@ export function KnowledgeMap() {
   }
 
   return (
-    <div className="mx-auto flex w-full max-w-[1100px] flex-col gap-4 px-4 py-4 sm:px-6">
-      <header className="flex items-baseline gap-3">
-        <h1 className="font-display text-lg font-bold tracking-wide text-text-primary">资产地图</h1>
-        <span className="text-xs text-text-tertiary">
+    <div className="mx-auto flex w-full max-w-[1400px] flex-col gap-4">
+      <header className="flex flex-wrap items-baseline gap-3">
+        <h1 className="text-lg font-semibold text-text-primary">资产地图</h1>
+        <span className="text-sm text-text-secondary">
           当前被测环境已探测接口的档案（索引 + 章节，读时自动再物化）。"未探索区域"在导出的覆盖说明里如实披露。
         </span>
       </header>

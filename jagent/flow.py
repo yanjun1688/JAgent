@@ -39,12 +39,14 @@ class Group:
 class Component:
     """一个部件（架构图上的框 + 少量实现层节点）。
 
+    ``short`` 是流表"路由"列用的短名（两三个字，横向放得下）。
     ``layer``：core = 架构图上的组件；impl = 实现层（Writer/Runner）；
     external = 用户与模型。前端按 layer 决定画法，不改语义。
     """
 
     id: str
     label: str
+    short: str
     group: str
     layer: str = "core"
 
@@ -57,25 +59,25 @@ GROUPS: tuple[Group, ...] = (
 )
 
 COMPONENTS: tuple[Component, ...] = (
-    Component("session", "Session 会话", "entry"),
-    Component("router", "Router 意图", "entry"),
-    Component("clarify", "Clarify 追问", "entry"),
-    Component("propose", "Propose 建议", "entry"),
-    Component("planner", "Planner 计划", "loop"),
-    Component("executor", "Executor 执行", "loop"),
-    Component("verifier", "Verifier 验证", "loop"),
-    Component("classifier", "失败分类", "loop"),
-    Component("repair", "Repair 重规划", "loop"),
-    Component("reporter", "Reporter 报告", "loop"),
-    Component("human", "人工确认", "base"),
-    Component("eventlog", "Event Log 事件库", "base"),
-    Component("artifacts", "Artifact 产物库", "base"),
-    Component("statemachine", "状态机", "base"),
-    Component("registry", "Tool Registry 工具表", "base"),
-    Component("writer", "Writer 写入门禁", "base", "impl"),
-    Component("runner", "Runner 执行环", "base", "impl"),
-    Component("user", "用户", "external", "external"),
-    Component("model", "LLM 模型", "external", "external"),
+    Component("session", "Session 会话", "Session", "entry"),
+    Component("router", "Router 意图", "Router", "entry"),
+    Component("clarify", "Clarify 追问", "Clarify", "entry"),
+    Component("propose", "Propose 建议", "Propose", "entry"),
+    Component("planner", "Planner 计划", "Planner", "loop"),
+    Component("executor", "Executor 执行", "Executor", "loop"),
+    Component("verifier", "Verifier 验证", "Verifier", "loop"),
+    Component("classifier", "失败分类", "失败分类", "loop"),
+    Component("repair", "Repair 重规划", "Repair", "loop"),
+    Component("reporter", "Reporter 报告", "Reporter", "loop"),
+    Component("human", "人工确认", "人工确认", "base"),
+    Component("eventlog", "Event Log 事件库", "事件库", "base"),
+    Component("artifacts", "Artifact 产物库", "产物库", "base"),
+    Component("statemachine", "状态机", "状态机", "base"),
+    Component("registry", "Tool Registry 工具表", "工具表", "base"),
+    Component("writer", "Writer 写入门禁", "Writer", "base", "impl"),
+    Component("runner", "Runner 执行环", "Runner", "base", "impl"),
+    Component("user", "用户", "用户", "external", "external"),
+    Component("model", "LLM 模型", "LLM", "external", "external"),
 )
 
 #: 右侧"不变量"区：宪法里三句最硬的约束（展示事实，不是新规则）。
@@ -185,7 +187,14 @@ def topology() -> dict[str, Any]:
     return {
         "groups": [{"id": group.id, "label": group.label} for group in GROUPS],
         "components": [
-            {"id": item.id, "label": item.label, "group": item.group, "layer": item.layer} for item in COMPONENTS
+            {
+                "id": item.id,
+                "label": item.label,
+                "short": item.short,
+                "group": item.group,
+                "layer": item.layer,
+            }
+            for item in COMPONENTS
         ],
         "phases": [{"id": phase, "label": PHASE_LABEL[phase]} for phase in PHASES],
         "invariants": list(INVARIANTS),
@@ -239,7 +248,9 @@ def _brief_turn(kind: EventType, payload: dict[str, Any]) -> str | None:
 
 def _brief_plan(kind: EventType, payload: dict[str, Any]) -> str | None:
     if kind is EventType.PLAN_PROPOSED:
-        return _clip(f"草稿 v{payload.get('version')} · attempt {payload.get('attempt')}")
+        version = payload.get("version")
+        label = f"草稿 v{version}" if version else "草稿"
+        return _clip(f"{label} · attempt {payload.get('attempt')}")
     if kind is EventType.PLAN_REJECTED:
         return _clip(_text(payload.get("summary")) or "草稿不合格")
     if kind is EventType.PLAN_FROZEN:
@@ -269,12 +280,22 @@ def _brief_step(kind: EventType, payload: dict[str, Any]) -> str | None:
         return _clip(f"{_text(payload.get('mime'))} · {payload.get('bytes')}B")
     if kind is EventType.APPROVAL_REQUESTED:
         return _clip(f"{_text(payload.get('step_id'))} · 等确认")
+    if kind is EventType.APPROVAL_RECEIVED:
+        return _clip(_text(payload.get("decision")))
     if kind is EventType.APPROVAL_RESOLVED:
         return _clip(f"{_text(payload.get('decision'))} · applied={payload.get('applied')}")
     return None
 
 
 def _brief_run(kind: EventType, payload: dict[str, Any]) -> str | None:
+    if kind is EventType.RUN_STARTED:
+        return _clip(f"kind={payload.get('kind')}")
+    if kind is EventType.RUN_SUSPENDED:
+        return _clip(f"停在 {payload.get('at_step')}")
+    if kind is EventType.RUN_RESUMED:
+        return _clip(f"从 seq {payload.get('from_seq')} 续跑")
+    if kind is EventType.TURN_ENDED:
+        return _clip(f"outcome={payload.get('outcome')}")
     if kind is EventType.RUN_COMPLETED:
         return _clip(_text((payload.get("result") or {}).get("summary")))
     if kind is EventType.RUN_FAILED:

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+﻿import { useEffect, useState } from 'react'
 import { CheckCircle, Warning, X } from '@phosphor-icons/react'
 import { api, ApiError, type VerifyView } from '../lib/api'
 import { stepStatusLabel, stepStatusTone, verificationLabel } from '../lib/kernel'
@@ -57,7 +57,7 @@ export function VerifyDrawer({ runId, onClose }: VerifyDrawerProps) {
           <h2 className="font-display text-sm font-medium uppercase tracking-[0.16em] text-text-primary">
             验证对账
           </h2>
-          <span className="font-mono text-[10px] uppercase tracking-[0.14em] text-text-tertiary">
+          <span className="font-mono text-xs uppercase tracking-[0.14em] text-text-tertiary">
             claimed vs evidence · D-032
           </span>
           <button
@@ -87,7 +87,7 @@ export function VerifyDrawer({ runId, onClose }: VerifyDrawerProps) {
                   <span className={view.consistent ? 'text-led-ok' : 'text-led-bad'}>
                     {view.consistent ? '声称与证据一致' : '对账发现问题'}
                   </span>
-                  <span className="ml-auto font-mono text-[10px] text-text-tertiary">
+                  <span className="ml-auto font-mono text-xs text-text-tertiary">
                     {VERDICT_LABEL[view.claimed.verdict] ?? view.claimed.verdict}
                   </span>
                 </p>
@@ -108,7 +108,7 @@ export function VerifyDrawer({ runId, onClose }: VerifyDrawerProps) {
               </div>
 
               <div>
-                <p className="mb-2 font-mono text-[10px] uppercase tracking-[0.16em] text-text-tertiary">
+                <p className="mb-2 font-mono text-xs uppercase tracking-[0.16em] text-text-tertiary">
                   步骤证据（{view.steps.length}）
                 </p>
                 <div className="flex flex-col gap-2">
@@ -121,17 +121,17 @@ export function VerifyDrawer({ runId, onClose }: VerifyDrawerProps) {
                           <span className="min-w-0 flex-1 truncate text-sm text-text-primary">
                             {step.step_id}
                           </span>
-                          <span className="font-mono text-[10px] text-text-tertiary">
+                          <span className="font-mono text-xs text-text-tertiary">
                             {step.tool} · 尝试×{step.attempts}
                           </span>
-                          <span className="font-mono text-[10px] uppercase text-text-secondary">
+                          <span className="font-mono text-xs uppercase text-text-secondary">
                             {stepStatusLabel(step.status)}
                           </span>
                         </div>
-                        <pre className="mt-1 max-h-24 overflow-auto whitespace-pre-wrap break-words font-mono text-[10px] leading-relaxed text-text-tertiary scroll-thin [overflow-wrap:anywhere]">
+                        <pre className="mt-1 max-h-24 overflow-auto whitespace-pre-wrap break-words font-mono text-xs leading-relaxed text-text-tertiary scroll-thin [overflow-wrap:anywhere]">
                           {JSON.stringify(step.args)}
                         </pre>
-                        <div className="mt-1 flex flex-wrap items-center gap-2 text-[10px]">
+                        <div className="mt-1 flex flex-wrap items-center gap-2 text-xs">
                           <span
                             className={cx(
                               'font-mono',
@@ -158,10 +158,10 @@ export function VerifyDrawer({ runId, onClose }: VerifyDrawerProps) {
               </div>
 
               <div>
-                <p className="mb-2 font-mono text-[10px] uppercase tracking-[0.16em] text-text-tertiary">
+                <p className="mb-2 font-mono text-xs uppercase tracking-[0.16em] text-text-tertiary">
                   模型调用（{view.model_calls.length}）
                 </p>
-                <ul className="flex flex-col gap-1 font-mono text-[10px] text-text-tertiary">
+                <ul className="flex flex-col gap-1 font-mono text-xs text-text-tertiary">
                   {view.model_calls.slice(-12).map((call, index) => (
                     <li key={index}>
                       {String(call.purpose ?? '?')} · {String(call.model ?? '?')} ·{' '}

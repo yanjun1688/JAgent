@@ -138,6 +138,96 @@ export interface RunsPage {
   runs: RunRow[]
 }
 
+// --------------------------------------------------------------------------- //
+// 运行台（U1 投影）：turn 的环 / 步骤 / 事件流 / 部件活跃度
+// --------------------------------------------------------------------------- //
+
+export interface ConsolePhase {
+  id: string
+  label: string
+  count: number
+  active: boolean
+}
+
+export interface ConsoleStep {
+  id: string
+  tool: string
+  arg: string
+  gated: boolean
+  required: boolean
+  status: string
+  verification: string
+  attempts: number
+  dispatched: boolean
+  finished: boolean
+  verified: boolean
+  approval: string
+  error_code: string
+}
+
+export interface FlowRow {
+  seq: number
+  at: number
+  type: string
+  phase: string
+  src: string
+  dst: string
+  verb: string
+  tone: string
+  brief: string
+  bytes: number
+  delta_ms: number | null
+  key: boolean
+}
+
+export interface ConsoleActivity {
+  seq: number
+  at: number
+  tone: string
+  phase: string
+}
+
+export interface ConsoleLoop {
+  phases: ConsolePhase[]
+  events: number
+  round: number
+  settled: number
+  total: number
+  debt: number
+  duration_s: number
+  status: string
+}
+
+export interface ConsoleView {
+  run_id: string
+  goal: string
+  started_at: number
+  last_at: number
+  approval_labels: Record<string, string>
+  loop: ConsoleLoop
+  steps: ConsoleStep[]
+  flow: { rows: FlowRow[]; folded: number }
+  activity: Record<string, ConsoleActivity>
+  terminal: { status: string; summary: string; verdict: string }
+  unmapped_components: string[]
+  empty: boolean
+}
+
+export interface FlowComponent {
+  id: string
+  label: string
+  short: string
+  group: string
+  layer: string
+}
+
+export interface FlowTopology {
+  groups: { id: string; label: string }[]
+  components: FlowComponent[]
+  phases: { id: string; label: string }[]
+  invariants: string[]
+}
+
 export type Decision = 'approve' | 'reject'
 
 // --------------------------------------------------------------------------- //
@@ -151,6 +241,8 @@ export interface SessionSummary {
   first_at: number
   last_at: number
   title: string
+  /** 该任务最近一次 run（点任务时直接把这个 run 放上运行台）。 */
+  last_run_id?: string
 }
 
 export interface SessionsPage {
@@ -436,6 +528,13 @@ export const api = {
   /** Events already folded into a readable chain plus star map nodes. */
   timeline: (runId: string) =>
     request<TimelineView>(`/api/runs/${encodeURIComponent(runId)}/timeline`),
+
+  /** 运行台单快照（环/步骤/事件流/部件活跃度）；一次轮询只读一个端点。 */
+  consoleView: (runId: string) =>
+    request<ConsoleView>(`/api/runs/${encodeURIComponent(runId)}/console`),
+
+  /** 部件拓扑是静态骨架，前端缓存一次。 */
+  flowTopology: () => request<FlowTopology>('/api/flow/topology'),
 
   /** Sessions (D-034). New conversations register their stack on creation. */
   listSessions: () => request<SessionsPage>('/api/sessions'),

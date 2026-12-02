@@ -130,6 +130,7 @@ def session_summaries(events: Iterable[Event]) -> list[dict[str, Any]]:
                 "first_at": event.at,
                 "last_at": event.at,
                 "title": "",
+                "last_run_id": "",
             },
         )
         entry["last_at"] = event.at
@@ -137,9 +138,12 @@ def session_summaries(events: Iterable[Event]) -> list[dict[str, Any]]:
             entry["turns"] += 1
             text = str(event.payload.get("text") or "").strip()
             if text and not entry["title"]:
-                entry["title"] = text[:40]
+                entry["title"] = " ".join(text.split())[:40]
         elif event.type is EventType.RUN_STARTED:
             entry["runs"] += 1
+            run_id = payload_run_id(event)
+            if run_id:
+                entry["last_run_id"] = run_id
     return sorted(per.values(), key=lambda item: item["last_at"], reverse=True)
 
 

@@ -1,20 +1,27 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { StopCircle } from '@phosphor-icons/react'
-import { Header, type AppView } from './components/Header'
-import { DataFlowPanel } from './components/DataFlowPanel'
 import { ConversationPanel } from './components/ConversationPanel'
 import { ApprovalGate } from './components/ApprovalGate'
-import { CommandBar } from './components/CommandBar'
+import { EnvironmentManager } from './components/EnvironmentManager'
 import { ExportModal } from './components/ExportModal'
-import { LogsPanel } from './components/LogsPanel'
+import { KnowledgeMap } from './components/KnowledgeMap'
+import { ConclusionPanel } from './components/ConclusionPanel'
 import { Led } from './components/Led'
-import { WorkspaceView } from './components/WorkspaceView'
+import { LogsPanel } from './components/LogsPanel'
+import { StandardsLibrary } from './components/StandardsLibrary'
+import { VerifyDrawer } from './components/VerifyDrawer'
+import { Wizard, wizardDone } from './components/Wizard'
+import { CommandDeck } from './console/CommandDeck'
+import { ConsoleScreen } from './console/ConsoleScreen'
+import { Drawer } from './console/Drawer'
+import { TopBar, type DrawerKey, type NavKey } from './console/TopBar'
+import { useConsole } from './console/useConsole'
 import {
   api,
   ApiError,
   type ApprovalView,
   type ChatReply,
   type Decision,
+  type FlowTopology,
   type RunView,
   type SessionSummary,
 } from './lib/api'
@@ -23,7 +30,7 @@ import { runStatusLabel, runStatusTone, type Tone } from './lib/kernel'
 import { cx } from './lib/cx'
 
 const GREETING =
-  '你好，我是 JAgent。告诉我你想完成什么，我会拆成步骤去做。遇到不可逆的操作，我会先停下来，把具体命令和参数给你看，等你点头。'
+  '你好，我是 JAgent。告诉我你想测什么，我会拆成步骤去做；遇到不可逆的操作，我会先停下来把命令和参数给你看，等你点头。'
 
 const IDLE_CHIPS = ['跑回归测试', '看一下当前目录里有什么', '帮我评估这个方案的风险']
 const TERMINAL_STATUSES = new Set(['completed', 'failed', 'cancelled'])
@@ -66,7 +73,9 @@ function resultMeta(reply: ChatReply): { text: string; tone: Tone } | null {
 
 export default function App() {
   const [online, setOnline] = useState<boolean | null>(null)
-  const [view, setView] = useState<AppView>('workspace')
+  const [nav, setNav] = useState<NavKey>('console')
+  const [drawer, setDrawer] = useState<DrawerKey | null>(null)
+  const [wizardOpen, setWizardOpen] = useState(() => !wizardDone())
   const [activeEnvName, setActiveEnvName] = useState<string | null>(null)
   const [sessionId, setSessionId] = useState(MAIN_SESSION)
   const [sessions, setSessions] = useState<SessionSummary[]>([])
@@ -78,11 +87,17 @@ export default function App() {
   const [notice, setNotice] = useState<string | null>(null)
   const [noticeTone, setNoticeTone] = useState<Tone>('ok')
   const [lastInput, setLastInput] = useState('')
-  const [runId, setRunId] = useState<string | null>(null)
+  // 深链：?run=run_xxx 直接打开某次运行（排障/分享截图用；缺省走当前对话）。
+  const [runId, setRunId] = useState<string | null>(
+    () => new URLSearchParams(window.location.search).get('run'),
+  )
   const [run, setRun] = useState<RunView | null>(null)
   const [gate, setGate] = useState<ApprovalView | null>(null)
   const [exportRunId, setExportRunId] = useState<string | null>(null)
+  const [topology, setTopology] = useState<FlowTopology | null>(null)
+  const [now, setNow] = useState(() => Date.now() / 1000)
   const nextId = useRef(2)
+  const { view: consoleView, error: consoleError } = useConsole(runId)
 
   const pushMessage = useCallback(
     (role: ChatMessage['role'], text: string, extra?: Pick<ChatMessage, 'meta' | 'tone' | 'facts'>) => {
@@ -106,25 +121,21 @@ export default function App() {
       const page = await api.listSessions()
       setSessions(page.sessions)
     } catch {
-      // Same: the picker is secondary.
+      // 任务菜单是次要信息，读不到就保留上一次。
     }
   }, [])
 
-  // 顶栏常显"当前被测环境"（PRD 铁律 6）：名字来自 M1 列表（脱敏视图）。
+  // 顶栏常显"当前被测目标"（PRD 铁律 6）：名字来自 M1 列表（脱敏视图）。
   const refreshEnvironments = useCallback(async () => {
     try {
       const page = await api.listEnvironments()
-      const active = page.environments.find(
-        (row) => row.env_id === page.active && row.status === 'ok',
-      )
+      const active = page.environments.find((row) => row.env_id === page.active && row.status === 'ok')
       setActiveEnvName(active ? active.name || active.env_id : null)
     } catch {
       setActiveEnvName(null)
     }
   }, [])
 
-  // The badge is a fact: probe now, then recover automatically when the
-  // local service is started after the page was opened.
   useEffect(() => {
     let cancelled = false
     const probe = () => {
@@ -152,6 +163,13 @@ export default function App() {
   useEffect(() => {
     void refreshEnvironments()
   }, [refreshEnvironments])
+
+  useEffect(() => {
+    api
+      .flowTopology()
+      .then(setTopology)
+      .catch(() => setTopology(null))
+  }, [])
 
   // Keep the selected run current while it is alive. Terminal runs get one
   // extra read so a late approval/step change is still reflected.
@@ -193,18 +211,24 @@ export default function App() {
     }
   }, [runId])
 
+  const live = Boolean(runId) && (!run || !TERMINAL_STATUSES.has(run.status))
+
+  useEffect(() => {
+    if (!live) return
+    const timer = window.setInterval(() => setNow(Date.now() / 1000), 1000)
+    return () => window.clearInterval(timer)
+  }, [live])
+
   const applyReply = useCallback(
     (reply: ChatReply, sentText: string | null) => {
       if (sentText !== null) setLastInput(sentText)
 
       const meta = resultMeta(reply)
       const tone: Tone =
-        meta?.tone ??
-        (reply.status === 'waiting_human' || reply.status === 'needs_input' ? 'warn' : 'ok')
+        meta?.tone ?? (reply.status === 'waiting_human' || reply.status === 'needs_input' ? 'warn' : 'ok')
       const facts = reply.delivery?.facts?.trim() ?? ''
       const interpretation = reply.delivery?.interpretation?.trim() ?? ''
-      // 只有事实块、没有解读（模型不可用 / 空草稿 / 指令句）：仍要显示事实，
-      // 用一句系统话占住气泡，不能因为正文为空把整条回复丢掉。
+      // 只有事实块、没有解读（模型不可用 / 空草稿 / 指令句）：仍要显示事实。
       const body =
         interpretation ||
         (facts ? '本次只有事实块，模型没有给出解读。' : '') ||
@@ -267,8 +291,7 @@ export default function App() {
       if (busy) return
       const slot = pending?.slot?.trim()
       const previous = lastInput.trim()
-      // A choice answers the *previous* utterance; that is exactly what the
-      // session expects (`{text, answers: {slot: value}}`).
+      // A choice answers the *previous* utterance; that is what the session expects.
       if (!slot || !previous) {
         void send(value)
         return
@@ -336,12 +359,18 @@ export default function App() {
   const selectSession = useCallback(
     (id: string) => {
       if (id === sessionId) return
+      const target = sessions.find((session) => session.session_id === id)
       setSessionId(id)
       resetConversationView()
-      notify(`已切换到 ${id}；记忆跨对话共享，对话历史各自独立。`, 'ok')
+      // 任务 = 会话：点任务就把该会话最近一次 run 放上运行台（没有 run 则保持空态）。
+      if (target?.last_run_id) {
+        setRunId(target.last_run_id)
+        setNav('console')
+      }
+      notify(`已切换到 ${id}；记忆跨任务共享，对话历史各自独立。`, 'ok')
       void refreshSessions()
     },
-    [notify, refreshSessions, resetConversationView, sessionId],
+    [notify, refreshSessions, resetConversationView, sessionId, sessions],
   )
 
   const createSession = useCallback(async () => {
@@ -349,7 +378,7 @@ export default function App() {
       const { session_id } = await api.createSession()
       setSessionId(session_id)
       resetConversationView()
-      notify(`新对话 ${session_id} 已就绪，说一句话开始。`, 'ok')
+      notify(`新任务 ${session_id} 已就绪，说一句话开始。`, 'ok')
       void refreshSessions()
     } catch (error) {
       notify(describeError(error), 'bad')
@@ -357,132 +386,151 @@ export default function App() {
   }, [notify, refreshSessions, resetConversationView])
 
   const headerStatus = busy ? 'running' : (run?.status ?? (pending ? 'needs_input' : null))
-  const live = Boolean(runId) && (!run || !TERMINAL_STATUSES.has(run.status))
   const canCancel = live && !busy && !gate
+  const startedAt = consoleView?.started_at ?? 0
+  // 终态 run 的 T+ 冻结在它的真实时长上；只有运行中才跟着墙上时钟走。
+  const elapsedNow = live ? now : startedAt + (consoleView?.loop.duration_s ?? 0)
 
-  // 对话区是两个视图共用的唯一主体（M8 零路由依赖）：前台摆进工作台，后台摆进三栏。
-  const conversationBody = (
-    <>
-      {/* 任务状态条：运行中的任务可以在这里取消（D-028） */}
-      <div className="flex shrink-0 items-center gap-3 border-b border-night-600 bg-night-800/50 px-4 py-1.5 sm:px-6">
-        <Led
-          tone={runStatusTone(run?.status)}
-          size="xs"
-          breathe={live && Boolean(runId)}
-        />
-        <span className="font-mono text-[10px] uppercase tracking-[0.14em] text-text-secondary">
-          {runId ? `${runStatusLabel(run?.status)} · ${runId}` : '对话待命 · 说一句话开始任务'}
-        </span>
-        {canCancel ? (
-          <button
-            type="button"
-            onClick={() => void cancelRun()}
-            disabled={busy}
-            className={cx(
-              'ml-auto flex items-center gap-1 border px-2 py-0.5 font-mono text-[10px]',
-              'border-led-bad/50 text-led-bad transition-colors duration-300 ease-base hover:bg-led-bad/10',
-              busy && 'cursor-not-allowed opacity-60',
-            )}
-            title="在步边界记账式取消；已完成/已失败的任务不可取消"
-          >
-            <StopCircle size={11} aria-hidden />
-            取消任务
-          </button>
-        ) : null}
-        {/* 导出入口（M6/W4，PRD S5）：run 终态后可取一页结论 / 证据包 */}
-        {runId && !live ? (
-          <span className={cx('flex gap-1.5', canCancel ? '' : 'ml-auto')}>
-            <button
-              type="button"
-              onClick={() => setExportRunId(runId)}
-              className="border border-neon-cyan/50 px-2 py-0.5 font-mono text-[10px] text-neon-cyan transition-colors duration-300 ease-base hover:bg-neon-cyan/10"
-              title="一页结论（汇报）+ 证据包（开发复现），已脱敏"
-            >
-              导出
-            </button>
-          </span>
-        ) : null}
-      </div>
+  const openDrawer = (key: DrawerKey) => {
+    if (key === 'verify' && !runId) {
+      notify('还没有可对账的任务：先跑一次。', 'warn')
+      return
+    }
+    setDrawer((current) => (current === key ? null : key))
+  }
 
-      <div className="flex min-h-0 flex-1 flex-col px-0 py-0">
-        <div className="flex min-h-0 flex-1 flex-col px-4 py-4 sm:px-6">
-          <ConversationPanel
-            messages={messages}
-            pending={pending}
-            busy={busy}
-            onChoice={choose}
-          />
-        </div>
-
-        {gate ? (
-          <ApprovalGate
-            key={`${gate.step_id}:${gate.what}`}
-            approval={gate}
-            busy={busy}
-            onDecide={(decision, comment) => void decide(decision, comment)}
-          />
-        ) : null}
-
-        <CommandBar
-          onSubmit={(text) => void send(text)}
-          busy={busy}
-          blocked={Boolean(gate)}
-          notice={notice}
-          noticeTone={noticeTone}
-          chips={IDLE_CHIPS}
-        />
-      </div>
-    </>
-  )
+  const page = (() => {
+    if (nav === 'conclusion') {
+      return <ConclusionPanel runId={runId} live={live} onRerun={(text) => void send(text)} />
+    }
+    if (nav === 'standards') return <StandardsLibrary />
+    if (nav === 'environments') return <EnvironmentManager onChanged={() => void refreshEnvironments()} />
+    if (nav === 'knowledge') return <KnowledgeMap />
+    return null
+  })()
 
   return (
-    <div className="crt grid-floor flex h-full flex-col bg-night-900">
+    <div className="relative flex h-full flex-col bg-night-900">
       <a
         href="#main"
         className="sr-only focus:not-sr-only focus:absolute focus:left-4 focus:top-4 focus:z-50 focus:bg-night-700 focus:px-3 focus:py-2 focus:text-sm"
       >
-        跳到对话
+        跳到主内容
       </a>
 
-      <Header
-        status={headerStatus}
+      <TopBar
         online={online}
+        status={headerStatus}
+        runId={runId}
+        nav={nav}
+        onNav={setNav}
+        envName={activeEnvName}
         sessions={sessions}
         sessionId={sessionId}
         onSelectSession={(id) => void selectSession(id)}
         onCreateSession={() => void createSession()}
-        view={view}
-        onViewChange={setView}
-        activeEnvName={activeEnvName}
+        startedAt={startedAt}
+        now={elapsedNow}
+        drawer={drawer}
+        onDrawer={openDrawer}
+        waiting={Boolean(pending || gate)}
       />
 
-      {view === 'console' ? (
-        <div className="relative z-10 flex min-h-0 flex-1">
-          <DataFlowPanel runId={runId} live={live} run={run} />
-
-          <main id="main" className="flex min-h-0 min-w-0 flex-1 flex-col">
-            {conversationBody}
-          </main>
-
-          <LogsPanel sessionId={sessionId} />
-        </div>
-      ) : null}
-      {exportRunId ? <ExportModal runId={exportRunId} onClose={() => setExportRunId(null)} /> : null}
-      {view === 'workspace' ? (
-        <div className="relative z-10 flex min-h-0 flex-1">
-          <WorkspaceView
-            sessions={sessions}
-            sessionId={sessionId}
-            onSelectSession={(id) => void selectSession(id)}
-            onCreateSession={() => void createSession()}
-            onEnvironmentsChanged={() => void refreshEnvironments()}
-            runId={runId}
-            live={live}
+      <main id="main" className="flex min-h-0 flex-1 flex-col">
+        {nav === 'console' ? (
+          <ConsoleScreen
+            view={consoleView}
+            topology={topology}
+            error={consoleError}
+            loading={Boolean(runId) && !consoleView && !consoleError}
+            onOpenConclusion={() => setNav('conclusion')}
+            onExport={() => runId && setExportRunId(runId)}
             onRerun={(text) => void send(text)}
-          >
-            {conversationBody}
-          </WorkspaceView>
-        </div>
+            onGoEnvironments={() => setNav('environments')}
+            canExport={Boolean(runId) && !live}
+          />
+        ) : (
+          <div className="min-h-0 flex-1 overflow-y-auto scroll-thin">
+            <div className="mx-auto w-full max-w-[1400px] px-6 py-6">
+              {page}
+              {nav === 'conclusion' && !runId ? (
+                <p className="mt-4 text-sm text-text-tertiary">
+                  还没有任务结论：在运行台说一句话，任务结束后这里会有一页结论。
+                </p>
+              ) : null}
+            </div>
+          </div>
+        )}
+      </main>
+
+      {gate ? (
+        <ApprovalGate
+          key={`${gate.step_id}:${gate.what}`}
+          approval={gate}
+          busy={busy}
+          onDecide={(decision, comment) => void decide(decision, comment)}
+        />
+      ) : null}
+
+      <CommandDeck
+        onSubmit={(text) => void send(text)}
+        busy={busy}
+        blocked={Boolean(gate)}
+        notice={busy && !notice ? '执行中：每一步都会落事件，运行台会实时更新。' : notice}
+        noticeTone={noticeTone}
+        chips={IDLE_CHIPS}
+        choices={pending?.choices ?? []}
+        onChoice={choose}
+        onCancel={canCancel ? () => void cancelRun() : undefined}
+      />
+
+      {drawer === 'conversation' ? (
+        <Drawer
+          title="对话"
+          subtitle={runId ? `${runStatusLabel(run?.status)} · ${runId}` : '待命'}
+          onClose={() => setDrawer(null)}
+        >
+          {canCancel ? (
+            <div className="flex shrink-0 items-center gap-2 border-b border-night-500 px-4 py-1.5">
+              <Led tone={runStatusTone(run?.status)} size="xs" breathe={live} />
+              <span className="font-mono text-xs text-text-secondary">
+                {runStatusLabel(run?.status)} · {runId}
+              </span>
+              <button
+                type="button"
+                onClick={() => void cancelRun()}
+                disabled={busy}
+                className={cx(
+                  'ml-auto border border-led-bad/50 px-2 py-0.5 font-mono text-xs text-led-bad',
+                  'transition-colors duration-300 ease-base hover:bg-led-bad/10',
+                  busy && 'cursor-not-allowed opacity-60',
+                )}
+                title="在步边界记账式取消；已完成/已失败的任务不可取消"
+              >
+                取消任务
+              </button>
+            </div>
+          ) : null}
+          <ConversationPanel messages={messages} pending={pending} busy={busy} onChoice={choose} />
+        </Drawer>
+      ) : null}
+
+      {drawer === 'logs' ? (
+        <Drawer title="日志" subtitle="SSE · 业务链路" onClose={() => setDrawer(null)} wide>
+          <LogsPanel sessionId={sessionId} />
+        </Drawer>
+      ) : null}
+
+      {drawer === 'verify' && runId ? <VerifyDrawer runId={runId} onClose={() => setDrawer(null)} /> : null}
+
+      {exportRunId ? <ExportModal runId={exportRunId} onClose={() => setExportRunId(null)} /> : null}
+
+      {wizardOpen ? (
+        <Wizard
+          onGoEnvironments={() => setNav('environments')}
+          onGoWorkbench={() => setNav('console')}
+          onClose={() => setWizardOpen(false)}
+        />
       ) : null}
     </div>
   )

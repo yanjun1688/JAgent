@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+﻿import { useCallback, useEffect, useState } from 'react'
 import { Download, X } from '@phosphor-icons/react'
 import { api, ApiError, type RunExport } from '../lib/api'
 import { cx } from '../lib/cx'
@@ -119,7 +119,7 @@ export function ExportModal({ runId, onClose }: { runId: string; onClose: () => 
             <pre className="whitespace-pre-wrap font-mono text-xs leading-5 text-text-secondary">{text}</pre>
           )}
         </div>
-        <div className="border-t border-night-600 px-4 py-2 text-[10px] text-text-tertiary">
+        <div className="border-t border-night-600 px-4 py-2 text-xs text-text-tertiary">
           凭据与个人数据已按规则脱敏；机械规则外模式的残留由使用方评估后外发（PRD 铁律 10）。
         </div>
       </div>

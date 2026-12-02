@@ -62,6 +62,7 @@ export function StandardsLibrary() {
   const [error, setError] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+  const [formOpen, setFormOpen] = useState(false)
 
   const reload = useCallback(async () => {
     try {
@@ -77,6 +78,7 @@ export function StandardsLibrary() {
 
   const startEdit = (row: StandardRow) => {
     setEditing(row.standard_id)
+    setFormOpen(true)
     setForm({
       standard_id: row.standard_id,
       env_id: row.env_id,
@@ -123,6 +125,7 @@ export function StandardsLibrary() {
       setNotice(editing ? `标准 ${editing} 已更新。` : `标准 ${payload.standard_id} 已入库；下次起草自动沿用。`)
       setForm(EMPTY_FORM)
       setEditing(null)
+      setFormOpen(false)
       await reload()
     } catch (cause) {
       setError(describeError(cause))
@@ -178,12 +181,23 @@ export function StandardsLibrary() {
     'w-full border border-night-500 bg-night-800 px-2 py-1.5 text-sm text-text-primary placeholder:text-text-tertiary focus:border-neon-cyan/60 focus:outline-none'
 
   return (
-    <div className="mx-auto flex w-full max-w-[1100px] flex-col gap-4 px-4 py-4 sm:px-6">
-      <header className="flex items-baseline gap-3">
-        <h1 className="font-display text-lg font-bold tracking-wide text-text-primary">标准库</h1>
-        <span className="text-xs text-text-tertiary">
-          标准 = 你确认过的判定标准（期望）；下次起草自动沿用，确认次数随使用递减。命中是评估结果，不是"已验证"。
+    <div className="mx-auto flex w-full max-w-[1400px] flex-col gap-4">
+      <header className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+        <h1 className="text-lg font-semibold text-text-primary">标准库</h1>
+        <span className="text-sm text-text-secondary">
+          标准 = 你确认过的判定标准（期望）；下次起草自动沿用。命中是评估结果，不是"已验证"。
         </span>
+        <button
+          type="button"
+          onClick={() => {
+            setEditing(null)
+            setForm(EMPTY_FORM)
+            setFormOpen((open) => !open)
+          }}
+          className="ml-auto border border-night-500 px-3 py-1.5 text-sm text-text-secondary transition-colors duration-300 ease-base hover:border-neon-cyan hover:text-text-primary"
+        >
+          {formOpen ? '收起表单' : '手工添加标准'}
+        </button>
       </header>
 
       {error ? (
@@ -195,10 +209,11 @@ export function StandardsLibrary() {
         <p className="border border-led-ok/40 bg-led-ok/10 px-3 py-2 text-sm text-led-ok">{notice}</p>
       ) : null}
 
-      <section className="border border-night-500 bg-night-800/50">
-        <h2 className="border-b border-night-600 px-3 py-2 font-mono text-[11px] uppercase tracking-[0.14em] text-text-secondary">
-          {editing ? `编辑标准 · ${editing}` : '手工添加标准'}
-        </h2>
+      {formOpen ? (
+        <section className="border border-night-500 bg-night-800">
+          <h2 className="border-b border-night-600 px-3 py-2 text-xs text-text-secondary">
+            {editing ? `编辑标准 · ${editing}` : '手工添加标准'}
+          </h2>
         <div className="grid gap-3 px-3 py-3 sm:grid-cols-2">
           <label className="flex flex-col gap-1 text-xs text-text-secondary">
             标准 ID（小写字母/数字/下划线/连字符）
@@ -327,10 +342,11 @@ export function StandardsLibrary() {
             </button>
           ) : null}
         </div>
-      </section>
+        </section>
+      ) : null}
 
-      <section className="border border-night-500 bg-night-800/50">
-        <h2 className="border-b border-night-600 px-3 py-2 font-mono text-[11px] uppercase tracking-[0.14em] text-text-secondary">
+      <section className="border border-night-500 bg-night-800">
+        <h2 className="border-b border-night-600 px-3 py-2 text-xs text-text-secondary">
           标准清单（{rows.length}）
         </h2>
         {rows.length === 0 ? (
@@ -352,21 +368,21 @@ export function StandardsLibrary() {
                   </span>
                   <span className="text-xs text-text-secondary">{row.scene}</span>
                   <span className="text-xs text-text-secondary">{row.business}</span>
-                  <span className="font-mono text-[10px] text-text-tertiary">
+                  <span className="font-mono text-xs text-text-tertiary">
                     {row.assertion?.predicate} @ {row.assertion?.step_id}
                   </span>
                   {row.status === 'disabled' ? (
-                    <span className="border border-night-500 px-1.5 py-0.5 font-mono text-[10px] text-text-tertiary">
+                    <span className="border border-night-500 px-1.5 py-0.5 font-mono text-xs text-text-tertiary">
                       已停用
                     </span>
                   ) : null}
                   {row.status === 'deleted' ? (
-                    <span className="border border-night-500 px-1.5 py-0.5 font-mono text-[10px] text-text-tertiary">
+                    <span className="border border-night-500 px-1.5 py-0.5 font-mono text-xs text-text-tertiary">
                       已删除
                     </span>
                   ) : null}
                   {row.status === 'invalid' ? (
-                    <span className="flex items-center gap-1 border border-led-bad/50 px-1.5 py-0.5 font-mono text-[10px] text-led-bad">
+                    <span className="flex items-center gap-1 border border-led-bad/50 px-1.5 py-0.5 font-mono text-xs text-led-bad">
                       <Warning size={10} aria-hidden /> {row.reason}
                     </span>
                   ) : null}
@@ -376,7 +392,7 @@ export function StandardsLibrary() {
                         type="button"
                         onClick={() => void toggleDisabled(row)}
                         disabled={busy}
-                        className="border border-night-500 px-2 py-0.5 text-[11px] text-text-secondary hover:text-text-primary disabled:opacity-60"
+                        className="border border-night-500 px-2 py-0.5 text-xs text-text-secondary hover:text-text-primary disabled:opacity-60"
                         title="停用 = 退出评估与沿用；历史保留"
                       >
                         {row.status === 'active' ? '停用' : '启用'}
@@ -386,7 +402,7 @@ export function StandardsLibrary() {
                       <button
                         type="button"
                         onClick={() => startEdit(row)}
-                        className="border border-night-500 px-2 py-0.5 text-[11px] text-text-secondary hover:text-text-primary"
+                        className="border border-night-500 px-2 py-0.5 text-xs text-text-secondary hover:text-text-primary"
                       >
                         编辑
                       </button>
@@ -396,7 +412,7 @@ export function StandardsLibrary() {
                         type="button"
                         onClick={() => void remove(row.standard_id)}
                         disabled={busy}
-                        className="flex items-center gap-1 border border-led-bad/40 px-2 py-0.5 text-[11px] text-led-bad hover:bg-led-bad/10 disabled:opacity-60"
+                        className="flex items-center gap-1 border border-led-bad/40 px-2 py-0.5 text-xs text-led-bad hover:bg-led-bad/10 disabled:opacity-60"
                         title="软删：档案保留，历史可查"
                       >
                         <Trash size={11} aria-hidden />
@@ -405,7 +421,7 @@ export function StandardsLibrary() {
                     ) : null}
                   </span>
                 </div>
-                <p className="mt-1 font-mono text-[10px] text-text-tertiary">来源：{row.source_run_id}</p>
+                <p className="mt-1 font-mono text-xs text-text-tertiary">来源：{row.source_run_id}</p>
               </li>
             ))}
           </ul>

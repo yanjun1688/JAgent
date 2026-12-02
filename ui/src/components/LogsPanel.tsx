@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+﻿import { useEffect, useMemo, useRef, useState } from 'react'
 import { Pause, Play, Trash } from '@phosphor-icons/react'
 import type { LogEntry, SessionMetrics } from '../lib/api'
 import { api } from '../lib/api'
@@ -128,7 +128,7 @@ export function LogsPanel({ sessionId }: LogsPanelProps) {
             TOK <span className="text-text-primary">{compact(tokens)}</span>
           </span>
         </div>
-        <p className="mt-1 font-mono text-[10px] text-text-tertiary">
+        <p className="mt-1 font-mono text-xs text-text-tertiary">
           * 完成率 = 完成 / (完成 + 失败)，不含取消
         </p>
       </div>
@@ -141,13 +141,13 @@ export function LogsPanel({ sessionId }: LogsPanelProps) {
           )}
           aria-hidden
         />
-        <span className="font-mono text-[10px] uppercase tracking-[0.16em] text-text-tertiary">
+        <span className="font-mono text-xs uppercase tracking-[0.16em] text-text-tertiary">
           {live ? 'LIVE · 业务链' : 'RECONNECTING'}
         </span>
         <button
           type="button"
           onClick={() => setPaused((value) => !value)}
-          className="ml-auto flex items-center gap-1 border border-night-500 px-1.5 py-0.5 font-mono text-[10px] text-text-secondary transition-colors duration-200 hover:bg-night-700"
+          className="ml-auto flex items-center gap-1 border border-night-500 px-1.5 py-0.5 font-mono text-xs text-text-secondary transition-colors duration-200 hover:bg-night-700"
         >
           {paused ? <Play size={10} /> : <Pause size={10} />}
           {paused ? '继续' : '暂停'}
@@ -155,7 +155,7 @@ export function LogsPanel({ sessionId }: LogsPanelProps) {
         <button
           type="button"
           onClick={() => setLogs([])}
-          className="flex items-center gap-1 border border-night-500 px-1.5 py-0.5 font-mono text-[10px] text-text-secondary transition-colors duration-200 hover:bg-night-700"
+          className="flex items-center gap-1 border border-night-500 px-1.5 py-0.5 font-mono text-xs text-text-secondary transition-colors duration-200 hover:bg-night-700"
         >
           <Trash size={10} />
           清屏

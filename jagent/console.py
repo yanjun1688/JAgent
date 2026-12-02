@@ -66,9 +66,15 @@ def _approval_state(step: Any, state: Any, pending_gate: str | None) -> str:
     return "waiting"
 
 
+def _enum_text(value: Any) -> str:
+    """事件投影里 status 可能是 StrEnum，也可能是裸字符串（fold 原样存转移值）。"""
+
+    return value.value if hasattr(value, "value") else str(value)
+
+
 def _step_row(step: Any, state: Any, pending_gate: str | None) -> dict[str, Any]:
-    status = state.status.value if state is not None else StepStatus.PENDING.value
-    verification = state.verification if state is not None else "not_applicable"
+    status = _enum_text(state.status) if state is not None else StepStatus.PENDING.value
+    verification = _enum_text(state.verification) if state is not None else "not_applicable"
     return {
         "id": step.id,
         "tool": getattr(step, "tool", ""),
@@ -108,8 +114,8 @@ def step_rows(run: RunState) -> list[dict[str, Any]]:
                 "arg": "",
                 "gated": False,
                 "required": True,
-                "status": state.status.value,
-                "verification": state.verification,
+                "status": _enum_text(state.status),
+                "verification": _enum_text(state.verification),
                 "attempts": state.attempts,
                 "dispatched": state.started_seq > 0,
                 "finished": state.finished_seq > 0,
@@ -181,7 +187,7 @@ def console_view(events: list[Event], run: RunState) -> dict[str, Any]:
             "total": total,
             "debt": max(0, total - settled) + pending_approvals,
             "duration_s": duration_s,
-            "status": run.status.value,
+            "status": _enum_text(run.status),
         },
         "steps": steps,
         "flow": {
@@ -190,9 +196,9 @@ def console_view(events: list[Event], run: RunState) -> dict[str, Any]:
         },
         "activity": activity,
         "terminal": {
-            "status": run.status.value,
+            "status": _enum_text(run.status),
             "summary": result.summary if result is not None else "",
-            "verdict": result.verdict.value if result is not None else "",
+            "verdict": _enum_text(result.verdict) if result is not None else "",
         },
         "unmapped_components": other_components,
         "empty": not rows,
