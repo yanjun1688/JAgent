@@ -358,8 +358,15 @@ export default function App() {
 
   const selectSession = useCallback(
     (id: string) => {
-      if (id === sessionId) return
       const target = sessions.find((session) => session.session_id === id)
+      if (id === sessionId) {
+        // 同一个任务：不重置对话，只把它的最近 run 放回运行台。
+        if (target?.last_run_id) {
+          setRunId(target.last_run_id)
+          setNav('console')
+        }
+        return
+      }
       setSessionId(id)
       resetConversationView()
       // 任务 = 会话：点任务就把该会话最近一次 run 放上运行台（没有 run 则保持空态）。
