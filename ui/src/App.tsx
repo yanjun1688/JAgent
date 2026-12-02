@@ -476,6 +476,9 @@ export default function App() {
             onSelectSession={(id) => void selectSession(id)}
             onCreateSession={() => void createSession()}
             onEnvironmentsChanged={() => void refreshEnvironments()}
+            runId={runId}
+            live={live}
+            onRerun={(text) => void send(text)}
           >
             {conversationBody}
           </WorkspaceView>

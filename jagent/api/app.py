@@ -51,6 +51,7 @@ from ..standards import (
     compare_reports,
     delete_standard,
     evaluate_run,
+    load_signed_verdicts,
     load_standards,
     record_signed_verdicts,
     save_standard,
@@ -533,8 +534,13 @@ def create_app(  # noqa: C901 - 15 个路由闭包在此注册（装配已移出
 
     @api.post("/api/standards/verdicts")
     def sign_verdicts(payload: VerdictsRequest) -> JSONResponse:
-        with _STANDARDS_LOCK:
-            ledger = record_signed_verdicts(_standards_root(), payload.run_id, payload.entries)
+        if app_obj.world.snapshot().runs.get(payload.run_id) is None:
+            return _error(404, "没有找到这次任务。")
+        try:
+            with _STANDARDS_LOCK:
+                ledger = record_signed_verdicts(_standards_root(), payload.run_id, payload.entries)
+        except StandardError as exc:
+            return _error(400, str(exc))
         return JSONResponse({"status": "recorded", "entries": len(payload.entries), "total": len(ledger)})
 
     # ------------------------------------------------------------------ #
@@ -593,14 +599,12 @@ def create_app(  # noqa: C901 - 15 个路由闭包在此注册（装配已移出
 
     @api.get("/api/standards/verdicts")
     def list_verdicts() -> JSONResponse:
-        path = _standards_root() / "standards" / "_verdicts.json"
-        if not path.is_file():
-            return JSONResponse({"verdicts": []})
         try:
-            data = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            data = []
-        return JSONResponse({"verdicts": data if isinstance(data, list) else []})
+            with _STANDARDS_LOCK:
+                data = load_signed_verdicts(_standards_root())
+        except StandardError as exc:
+            return _error(409, str(exc))
+        return JSONResponse({"verdicts": data})
 
     @api.post("/runs/{run_id}/decision")
     def decide(run_id: str, payload: DecisionRequest) -> JSONResponse:

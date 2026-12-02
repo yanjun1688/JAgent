@@ -54,6 +54,9 @@ _EXPECTED_KEYS = frozenset(
 )
 _VERDICTS_FILE = "_verdicts.json"
 
+#: 签发决定白名单（PRD S5：逐条 [签发]/[驳回并写原因]）。
+VERDICT_DECISIONS: tuple[str, ...] = ("signed", "rejected")
+
 
 class StandardError(RuntimeError):
     """标准档案管理失败（管理面操作，消息给人读）。"""
@@ -249,21 +252,57 @@ def _replace_status(record: StandardRecord, status: str) -> StandardRecord:
     return replace(record, status=status)
 
 
+def load_signed_verdicts(root: str | Path) -> list[dict[str, Any]]:
+    """读签发账本（数据根文件，D-088 裁决）：缺文件 = 合法零态；损坏 fail-closed。
+
+    不静默清空——账本是对外展示的签发历史，损坏时继续追加或返回空列表都会
+    制造"没有签发过"的假象（I1 纪律在管理面的同款延伸）。
+    """
+    path = Path(root) / "standards" / _VERDICTS_FILE
+    if not path.is_file():
+        return []
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise StandardError(f"签发账本已损坏，拒绝读写：{path.name}（{type(exc).__name__}）。") from exc
+    if not isinstance(data, list):
+        raise StandardError(f"签发账本格式非法（不是列表），拒绝读写：{path.name}。")
+    return data
+
+
+def _validate_verdict_entries(entries: list[dict[str, Any]]) -> None:
+    """签发条目形状校验：决定值白名单 + 逐条标准 id / 原因，fail-closed。"""
+    reasons: list[str] = []
+    if not isinstance(entries, list) or not entries:
+        reasons.append("签发条目不能为空。")
+    else:
+        for index, entry in enumerate(entries):
+            label = f"第 {index + 1} 条"
+            if not isinstance(entry, dict):
+                reasons.append(f"{label}不是对象。")
+                continue
+            standard_id = entry.get("standard_id")
+            if not isinstance(standard_id, str) or not standard_id.strip():
+                reasons.append(f"{label}缺 standard_id。")
+            decision = entry.get("decision")
+            if decision not in VERDICT_DECISIONS:
+                reasons.append(f"{label}决定值 {decision!r} 非法（只允许 signed/rejected）。")
+            reason = entry.get("reason", "")
+            if not isinstance(reason, str):
+                reasons.append(f"{label}原因必须是文本。")
+    if reasons:
+        raise StandardError("；".join(reasons))
+
+
 def record_signed_verdicts(root: str | Path, run_id: str, entries: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """签发留痕（D-088 裁决：数据根文件，memory.md 先例）——append-only 列表。
 
     ``entries`` 形如 ``[{"standard_id": ..., "decision": "signed|rejected",
     "reason": ...}]``。签名是对测试结论的正式决定，逐条带原因（PRD S5）。
+    损坏账本拒绝追加，非法决定值拒绝落盘。
     """
-    path = Path(root) / "standards" / _VERDICTS_FILE
-    data: list[Any] = []
-    if path.is_file():
-        try:
-            loaded = json.loads(path.read_text(encoding="utf-8"))
-            if isinstance(loaded, list):
-                data = loaded
-        except (OSError, ValueError):
-            data = []
+    _validate_verdict_entries(entries)
+    data = load_signed_verdicts(root)
     data.append(
         {
             "run_id": run_id,
@@ -271,6 +310,7 @@ def record_signed_verdicts(root: str | Path, run_id: str, entries: list[dict[str
             "entries": entries,
         }
     )
+    path = Path(root) / "standards" / _VERDICTS_FILE
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     return data

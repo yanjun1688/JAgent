@@ -369,6 +369,26 @@ export interface StandardsReportView {
   verdicts: StandardVerdict[]
 }
 
+/** 签发账本（append-only，数据根文件；损坏时 API 返回 409，不静默当空账本）。 */
+export interface VerdictLedgerEntry {
+  standard_id: string
+  decision: string
+  reason: string
+}
+
+export interface VerdictLedgerRecord {
+  run_id: string
+  at: string
+  entries: VerdictLedgerEntry[]
+}
+
+/** 重跑差异三态：只列差异，不判断原因。 */
+export interface StandardsDiff {
+  passed: string[]
+  new_failures: string[]
+  invalidated: string[]
+}
+
 /** 导出投影（M6/W4）：一页结论 + 五段式证据包（markdown 文本，已脱敏）。 */
 export interface RunExport {
   run_id: string
@@ -441,8 +461,13 @@ export const api = {
     del<{ status: string }>(`/api/standards/${encodeURIComponent(standardId)}`),
   evaluateRunStandards: (runId: string) =>
     request<StandardsReportView>(`/api/runs/${encodeURIComponent(runId)}/standards`),
-  signVerdicts: (runId: string, entries: { standard_id: string; decision: string; reason: string }[]) =>
+  signVerdicts: (runId: string, entries: VerdictLedgerEntry[]) =>
     post<{ status: string }>('/api/standards/verdicts', { run_id: runId, entries }),
+  listVerdicts: () => request<{ verdicts: VerdictLedgerRecord[] }>('/api/standards/verdicts'),
+  compareStandards: (current: string, previous: string) =>
+    request<StandardsDiff>(
+      `/api/standards/compare?current=${encodeURIComponent(current)}&previous=${encodeURIComponent(previous)}`,
+    ),
 
   /** 导出（M6/W4）：终态 run 的一页结论与证据包。 */
   runExport: (runId: string) => request<RunExport>(`/api/runs/${encodeURIComponent(runId)}/export`),

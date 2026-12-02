@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { CheckCircle, Plus } from '@phosphor-icons/react'
+import { ConclusionPanel } from './ConclusionPanel'
 import { EnvironmentManager } from './EnvironmentManager'
 import { KnowledgeMap } from './KnowledgeMap'
 import { StandardsLibrary } from './StandardsLibrary'
@@ -8,7 +9,7 @@ import { Led } from './Led'
 import type { SessionSummary } from '../lib/api'
 import { cx } from '../lib/cx'
 
-type WorkspaceTab = 'workbench' | 'environments' | 'standards' | 'knowledge'
+type WorkspaceTab = 'workbench' | 'environments' | 'standards' | 'knowledge' | 'conclusion'
 
 interface WorkspaceViewProps {
   /** 对话区（工作台中栏）：App 持有全部对话状态，这里只负责摆位。 */
@@ -19,6 +20,10 @@ interface WorkspaceViewProps {
   onCreateSession: () => void
   /** 顶栏常显"当前被测环境"的数据源变化时通知 App 重新拉取。 */
   onEnvironmentsChanged: () => void
+  /** 结论页（PRD S5）：判定与签发都从事件/账本现取，App 不缓存第二套状态。 */
+  runId: string | null
+  live: boolean
+  onRerun: (text: string) => void
 }
 
 function sessionTitle(session: SessionSummary | undefined): string {
@@ -40,6 +45,9 @@ export function WorkspaceView({
   onSelectSession,
   onCreateSession,
   onEnvironmentsChanged,
+  runId,
+  live,
+  onRerun,
 }: WorkspaceViewProps) {
   const [tab, setTab] = useState<WorkspaceTab>('workbench')
   const [wizardOpen, setWizardOpen] = useState(() => !wizardDone())
@@ -61,6 +69,7 @@ export function WorkspaceView({
             ['environments', '被测环境'],
             ['standards', '标准库'],
             ['knowledge', '资产地图'],
+            ['conclusion', '结论页'],
           ] as const
         ).map(([key, label]) => (
           <button
@@ -77,12 +86,11 @@ export function WorkspaceView({
             {label}
           </button>
         ))}
-        <span className="ml-auto font-mono text-[10px] text-text-tertiary">
-          标准签发与回归对照：随后续 wave 上线
-        </span>
       </nav>
 
-      {tab === 'standards' ? (
+      {tab === 'conclusion' ? (
+        <ConclusionPanel runId={runId} live={live} onRerun={onRerun} />
+      ) : tab === 'standards' ? (
         <div className="min-h-0 flex-1 overflow-y-auto scroll-thin">
           <StandardsLibrary />
         </div>

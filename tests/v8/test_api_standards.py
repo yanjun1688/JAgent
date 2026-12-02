@@ -192,3 +192,123 @@ def test_compare_endpoint_lists_differences(client: tuple[TestClient, Any, str])
     ).json()
     assert diff["passed"] == ["order_paid"]
     assert diff["new_failures"] == [] and diff["invalidated"] == []
+
+
+def test_sign_verdict_rejects_unknown_decision(client: tuple[TestClient, Any, str]) -> None:
+    """Given 签发决定值不在 signed/rejected，When 提交签发，Then 400 且账本不落盘。"""
+    test_client, app_obj, run_id = client
+    response = test_client.post(
+        "/api/standards/verdicts",
+        json={"run_id": run_id, "entries": [{"standard_id": "ghost_step", "decision": "maybe", "reason": ""}]},
+    )
+    assert response.status_code == 400
+    assert not (app_obj.root / "standards" / "_verdicts.json").exists()
+
+
+def test_sign_rejected_decision_is_recorded(client: tuple[TestClient, Any, str]) -> None:
+    """Given 驳回决定，When 提交签发，Then 账本逐条保留 decision 与原因。"""
+    test_client, app_obj, run_id = client
+    response = test_client.post(
+        "/api/standards/verdicts",
+        json={"run_id": run_id, "entries": [{"standard_id": "ghost_step", "decision": "rejected", "reason": "证据不足"}]},
+    )
+    assert response.status_code == 200
+    ledger = test_client.get("/api/standards/verdicts").json()["verdicts"]
+    assert ledger[-1]["entries"][0]["decision"] == "rejected"
+    assert ledger[-1]["entries"][0]["reason"] == "证据不足"
+    assert "证据不足" in (app_obj.root / "standards" / "_verdicts.json").read_text(encoding="utf-8")
+
+
+def test_corrupt_verdict_ledger_fails_closed(client: tuple[TestClient, Any, str]) -> None:
+    """Given 账本文件损坏，When 签发/读取，Then 拒绝追加且不把历史当空账本。"""
+    test_client, app_obj, run_id = client
+    path = app_obj.root / "standards" / "_verdicts.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("{not json", encoding="utf-8")
+    before = path.read_bytes()
+    signed = test_client.post(
+        "/api/standards/verdicts",
+        json={"run_id": run_id, "entries": [{"standard_id": "ghost_step", "decision": "signed", "reason": ""}]},
+    )
+    assert signed.status_code == 400
+    assert path.read_bytes() == before
+    listed = test_client.get("/api/standards/verdicts")
+    assert listed.status_code == 409
+
+
+def test_empty_verdict_ledger_is_zero_state(client: tuple[TestClient, Any, str]) -> None:
+    """Given 尚无账本文件，When 读取，Then 合法零态 []。"""
+    test_client, _, _ = client
+    assert test_client.get("/api/standards/verdicts").json() == {"verdicts": []}
+
+
+def test_compare_rejects_unknown_run(client: tuple[TestClient, Any, str]) -> None:
+    """Given 差异端点引用不存在的 run，When 对照，Then 404 而非空差异。"""
+    test_client, _, run_id = client
+    assert test_client.get(
+        f"/api/standards/compare?current=missing_run&previous={run_id}"
+    ).status_code == 404
+    assert test_client.get("/api/standards/compare?current=&previous=").status_code == 404
+
+
+def _second_run(app_obj: Any, steps: tuple[Step, ...]) -> str:
+    """用另一份草稿再跑一次真实旅程（同一 transport，事件流独立）。"""
+    app_obj.session.planner = DraftPlanner([Plan(steps=steps)])
+    outcome = app_obj.session.handle_turn("再跑一遍")
+    if outcome.status is RunStatus.WAITING_HUMAN:
+        app_obj.session_for_run(outcome.run_id).resume_run(outcome.run_id, "approve")
+    return outcome.run_id
+
+
+def test_compare_lists_new_failures(client: tuple[TestClient, Any, str]) -> None:
+    """Given 上次命中、这次状态码变了，When 对照，Then 新失败一栏非空。"""
+    test_client, app_obj, run_id = client
+    standard = _payload(
+        "status_probe",
+        assertion={"predicate": "status_eq", "step_id": "confirm", "field": "", "expected": 200},
+    )
+    assert test_client.post("/api/standards", json=standard).status_code == 200
+    contract = Verify(postcondition="observation_present", params={"name": "status"})
+    second = _second_run(
+        app_obj,
+        (
+            Step(id="confirm", tool="http.read", args={"method": "GET", "path": "/orders/MISSING"}, verify=contract),
+        ),
+    )
+    diff = test_client.get(
+        f"/api/standards/compare?current={second}&previous={run_id}"
+    ).json()
+    assert diff["new_failures"] == ["status_probe"]
+    assert diff["passed"] == [] and diff["invalidated"] == []
+
+
+def test_compare_lists_invalidated(client: tuple[TestClient, Any, str]) -> None:
+    """Given 上次命中、这次引用的步没跑，When 对照，Then 标准失效一栏非空。"""
+    test_client, app_obj, run_id = client
+    standard = _payload(
+        "status_probe",
+        assertion={"predicate": "status_eq", "step_id": "confirm", "field": "", "expected": 200},
+    )
+    assert test_client.post("/api/standards", json=standard).status_code == 200
+    contract = Verify(postcondition="observation_present", params={"name": "status"})
+    second = _second_run(
+        app_obj,
+        (
+            Step(id="probe", tool="http.read", args={"method": "GET", "path": "/orders"}, verify=contract),
+        ),
+    )
+    diff = test_client.get(
+        f"/api/standards/compare?current={second}&previous={run_id}"
+    ).json()
+    assert diff["invalidated"] == ["status_probe"]
+
+
+def test_sign_verdict_rejects_unknown_run(client: tuple[TestClient, Any, str]) -> None:
+    """Given 签发请求引用不存在的 run，When 提交，Then 404 且账本不落盘。"""
+    test_client, app_obj, _ = client
+    response = test_client.post(
+        "/api/standards/verdicts",
+        json={"run_id": "ghost_run", "entries": [{"standard_id": "ghost_step", "decision": "signed", "reason": ""}]},
+    )
+    assert response.status_code == 404
+    assert not (app_obj.root / "standards" / "_verdicts.json").exists()
