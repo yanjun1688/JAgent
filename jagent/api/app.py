@@ -24,6 +24,7 @@ from pydantic import BaseModel
 from ..adapters.mcp import McpServer
 from ..app.outcome import TurnOutcome
 from ..audit import run_verification
+from ..console import console_view
 from ..contracts import Result, RunStateError, RunStatus
 from ..environments import (
     ENV_ID_RE,
@@ -38,6 +39,7 @@ from ..environments import (
     set_active,
 )
 from ..export import build_export
+from ..flow import topology
 from ..knowledge import coverage as knowledge_coverage
 from ..knowledge import list_chapters, read_chapter, read_index
 from ..knowledge import update_env as knowledge_update
@@ -758,6 +760,25 @@ def create_app(  # noqa: C901 - 15 个路由闭包在此注册（装配已移出
                 "nodes": timeline_nodes(items),
             }
         )
+
+    @api.get("/api/flow/topology")
+    def flow_topology() -> JSONResponse:
+        """运行台的静态骨架：部件分组 / 相位 / 不变量（前端缓存一次）。"""
+
+        return JSONResponse(topology())
+
+    @api.get("/api/runs/{run_id}/console")
+    def run_console(run_id: str) -> JSONResponse:
+        """一次 turn 的运行台视图（环/步骤/事件流/部件活跃度，单快照）。
+
+        读全量事件再按 turn 窗口过滤：受理/计划/交付是 turn 级事件，按
+        run 过滤会让前两相永远空（见 `flow.turn_window`）。
+        """
+
+        run = app_obj.world.snapshot().runs.get(run_id)
+        if run is None:
+            return _error(404, "没有找到这次任务。")
+        return JSONResponse(console_view(list(app_obj.store.read()), run))
 
     @api.get("/api/logs")
     def recent_logs(after: int = Query(-1, ge=-1)) -> JSONResponse:
