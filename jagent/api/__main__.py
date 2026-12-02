@@ -54,13 +54,34 @@ def _load_dotenv() -> dict[str, str]:
     return merged
 
 
-def _probe(model: Any) -> bool:
-    """起服务前试一次模型。配额耗尽/网络不通时宁可先说清楚，也不要让用户踩坑。"""
+def _probe(model: Any) -> tuple[bool, str]:
+    """起服务前试一次模型。返回 (是否可用, 失败原因)。
+
+    失败原因要带出来：只写"模型不可用"会让"没读 .env"和"读到了但连不上"
+    看起来一样（用户现场就踩过这个）。原因里的密钥先过统一脱敏。
+    """
+
     try:
         model.complete(system="只回答一个词。", prompt="ok", temperature=0.0)
-        return True
-    except Exception:
-        return False
+        return True, ""
+    except Exception as exc:
+        from ..logsupport import redact
+
+        detail = redact(f"{type(exc).__name__}: {exc}").strip()
+        return False, detail[:200] or type(exc).__name__
+
+
+def _missing_model_keys(env: dict[str, str]) -> list[str]:
+    """缺哪几组模型配置（按规范键名报，不报值）。"""
+
+    from ..agent.model import API_KEY_ENVS, BASE_URL_ENVS, MODEL_ENVS
+
+    groups = (
+        ("LLM_BASE_URL", BASE_URL_ENVS),
+        ("LLM_API_KEY", API_KEY_ENVS),
+        ("LLM_MODEL_NAME", MODEL_ENVS),
+    )
+    return [label for label, names in groups if not any(env.get(name, "").strip() for name in names)]
 
 
 def main() -> None:
@@ -78,16 +99,49 @@ def main() -> None:
     env_source = _DOTENV_SOURCE
 
     model = None
+    model_state = "template"
+    model_note = ""
+    shadowed: list[str] = []
     try:
-        from ..agent.model import from_env
+        from ..agent.model import (
+            API_KEY_ENVS,
+            BASE_URL_ENVS,
+            DISABLE_THINKING_ENVS,
+            MAX_TOKENS_ENVS,
+            MODEL_ENVS,
+            TIMEOUT_ENVS,
+            from_env,
+        )
 
+        # 同名真实环境变量优先于 .env（部署纪律）。本地踩坑时最常见的就是
+        # shell / IDE 里残留一个空值或旧值，把 .env 挡住了——把名字报出来。
+        shadowed = [
+            name
+            for name in (
+                *BASE_URL_ENVS,
+                *API_KEY_ENVS,
+                *MODEL_ENVS,
+                *TIMEOUT_ENVS,
+                *MAX_TOKENS_ENVS,
+                *DISABLE_THINKING_ENVS,
+            )
+            if os.environ.get(name, "").strip()
+        ]
         candidate = from_env(env)
-        if candidate is not None and _probe(candidate):
-            model = candidate
-        elif candidate is not None:
-            logging.getLogger(__name__).warning("模型不可用（配额/网络/鉴权），本次以模板模式启动。")
-    except Exception:  # 模型层没装好也要能起服务，降级为模板
+        if candidate is None:
+            missing = _missing_model_keys(env)
+            model_note = f"（缺 {', '.join(missing) or '模型配置'}）"
+        else:
+            ok, reason = _probe(candidate)
+            if ok:
+                model = candidate
+                model_state = f"on:{candidate.model}"
+                model_note = f" @ {candidate.base_url}"
+            else:
+                model_note = f"（探测失败：{reason}）"
+    except Exception as exc:  # 模型层没装好也要能起服务，降级为模板
         model = None
+        model_note = f"（模型层异常：{type(exc).__name__}）"
 
     # MCP 是工具层的外部工具源：服务清单来自 config/mcp.toml，key 走 .env；
     # 连不上就跳过，缺 key 警告后整体关闭，不影响服务启动。
@@ -109,10 +163,12 @@ def main() -> None:
     # 启动面（部署三件套的可见性）：绑的地址、.env 从哪读的、数据根绝对路径、
     # 面板模式——任何一项不符合预期，启动日志第一行就能看见。
     log.info(
-        "JAgent 已启动 http://%s:%d (model=%s, mcp=%s, data=%s, env=%s, ui=%s, logs=%s)",
+        "JAgent 已启动 http://%s:%d (model=%s%s, shell覆盖=%s, mcp=%s, data=%s, env=%s, ui=%s, logs=%s)",
         host,
         port,
-        "on" if model else "template",
+        model_state,
+        model_note,
+        ",".join(shadowed) or "无",
         mcp_note,
         Path(root).resolve(),
         env_source,
