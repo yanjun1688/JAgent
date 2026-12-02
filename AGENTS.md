@@ -41,6 +41,8 @@ jagent/
 ├─ audit.py            运行验证视图（D-032：声称 vs 证据）
 ├─ evaluation.py       评估投影（D-035：任务集校验 / checks / 四维指标 / pass^k / 对照，纯派生）
 ├─ timeline.py         run 时间线投影（D-060 前端 P0，纯派生）
+├─ flow.py + console.py 运行台投影：turn 窗口/路由/19 部件 + 单快照（I1/I2 纯派生）
+├─ conversation.py     会话消息投影（对话历史，只读）
 ├─ harness/            store fold statemachine writer artifacts executor verify
 │                      repair human report fingerprint reconcile registry sandbox
 │                      contract_snapshot（契约快照）observability（S1）
@@ -51,7 +53,7 @@ jagent/
 tests/                 见 tests/README.md（各目录职责与落点）
 scripts/               check_invariants.py kernel_demo.py verify_run.py run_eval.py
 ui/                    控制面板（读 /api，不维护第二套状态）
-  src/console/         运行台：五相环/步骤/事件流/部件拓扑/命令台（消费 /api/runs/{id}/console 单快照）
+  src/console/         对话 + 左右运行轨道 + 过程详情抽屉（消费 /api/runs/{id}/console 单快照）
 docs/                  现行规格平铺（见下）+ waves/（wave 过程文档）+ Agent Roadmap/（教材）
 data/                  运行时数据（gitignored）
 ```
