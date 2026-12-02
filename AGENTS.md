@@ -18,6 +18,8 @@
 - **严格 TDD+BDD**：先红后绿；测试与产品代码同标准，测试比功能代码更重要；
 - 纠错先复述前提、指出具体哪不成立、给依据、给替代方案；事实/推断/偏好分层；禁止编造来源。
 
+-- 阐述规则：擅长用ASD-STE100来解释问题。
+
 ## 2. 硬约束（全文见 constitution，违反即返工）
 
 1. **事件是真相**：append-only；终态不可改写（拒绝也落事件）；状态是 fold；重放零模型调用；
@@ -48,7 +50,8 @@ jagent/
 └─ api/                create_app + __main__（离线服务 :8021）
 tests/                 见 tests/README.md（各目录职责与落点）
 scripts/               check_invariants.py kernel_demo.py verify_run.py run_eval.py
-ui/                    控制面板原型（读 /api，不维护第二套状态）
+ui/                    控制面板（读 /api，不维护第二套状态）
+  src/console/         运行台：五相环/步骤/事件流/部件拓扑/命令台（消费 /api/runs/{id}/console 单快照）
 docs/                  现行规格平铺（见下）+ waves/（wave 过程文档）+ Agent Roadmap/（教材）
 data/                  运行时数据（gitignored）
 ```
