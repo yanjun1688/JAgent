@@ -167,6 +167,8 @@ def console_view(events: list[Event], run: RunState) -> dict[str, Any]:
     result = run.result
     return {
         "run_id": run.run_id,
+        #: 这次 run 所属会话：对话页用它在深链/刷新时把历史消息接回来。
+        "session_id": window[0].session_id if window else None,
         "goal": goal_of(window),
         "started_at": started_at,
         "last_at": rows[-1]["at"] if rows else 0.0,

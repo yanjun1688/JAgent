@@ -26,6 +26,7 @@ from ..app.outcome import TurnOutcome
 from ..audit import run_verification
 from ..console import console_view
 from ..contracts import Result, RunStateError, RunStatus, payload_run_id
+from ..conversation import session_messages as project_session_messages
 from ..environments import (
     ENV_ID_RE,
     AuthSpec,
@@ -307,6 +308,12 @@ def create_app(  # noqa: C901 - 15 个路由闭包在此注册（装配已移出
     @api.get("/api/sessions")
     def list_sessions() -> JSONResponse:
         return JSONResponse({"sessions": session_summaries(app_obj.store.read())})
+
+    @api.get("/api/sessions/{session_id}/messages")
+    def session_messages(session_id: str, limit: int = Query(200, ge=1, le=1000)) -> JSONResponse:
+        """会话消息（只读投影）：对话页刷新/切任务时把历史接回来。"""
+
+        return JSONResponse({"messages": project_session_messages(app_obj.store.read(), session_id, limit)})
 
     # ------------------------------------------------------------------ #
     # 技能管理（D-084）：live 扫描 + 安装/移除。生效语义 = 下一轮对话（planner

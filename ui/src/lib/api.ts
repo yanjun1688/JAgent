@@ -200,6 +200,8 @@ export interface ConsoleLoop {
 
 export interface ConsoleView {
   run_id: string
+  /** 这次 run 所属会话；对话页用它把历史接回来。 */
+  session_id: string | null
   goal: string
   started_at: number
   last_at: number
@@ -247,6 +249,19 @@ export interface SessionSummary {
 
 export interface SessionsPage {
   sessions: SessionSummary[]
+}
+
+/** 会话消息投影：用户原话 + 助手回复（只读，来自事件流）。 */
+export interface ConversationMessage {
+  role: 'user' | 'agent'
+  text: string
+  facts: string
+  at: number
+  seq: number
+}
+
+export interface SessionMessagesPage {
+  messages: ConversationMessage[]
 }
 
 // --------------------------------------------------------------------------- //
@@ -539,6 +554,11 @@ export const api = {
   /** Sessions (D-034). New conversations register their stack on creation. */
   listSessions: () => request<SessionsPage>('/api/sessions'),
   createSession: () => post<{ session_id: string }>('/api/sessions', {}),
+  /** 会话历史消息（只读投影）：刷新/切任务时把对话接回来。 */
+  sessionMessages: (sessionId: string, limit = 200) =>
+    request<SessionMessagesPage>(
+      `/api/sessions/${encodeURIComponent(sessionId)}/messages?limit=${limit}`,
+    ),
 
   /** 被测环境管理（M1/W1）：CRUD + 激活绑定。激活触发后端重建工具表。 */
   listEnvironments: () => request<EnvironmentsPage>('/api/environments'),

@@ -63,6 +63,29 @@ def test_completed_run_claims_match_evidence(tmp_path) -> None:
         app.close()
 
 
+def test_steps_keep_plan_order_not_alphabetical(tmp_path) -> None:
+    """验证视图的步骤顺序 = 计划顺序，不是字符串排序（step_10 不在 step_2 前）。"""
+
+    plan = Plan(
+        steps=(
+            Step(id="step_10", tool="fs.list", args={}),
+            Step(id="step_2", tool="fs.list", args={}),
+            Step(id="step_1", tool="fs.list", args={}),
+        ),
+    )
+    app = build_app(
+        tmp_path,
+        options=BuildOptions(planner=DraftPlanner([plan]), router=FixedRouter(IntentType.EXECUTE)),
+    )
+    try:
+        app.session.handle_turn("按顺序列目录")
+        run_id = next(iter(app.world.runs))
+        view = run_verification(app.store.read(), run_id)
+        assert [step["step_id"] for step in view["steps"]] == ["step_10", "step_2", "step_1"]
+    finally:
+        app.close()
+
+
 def test_failed_run_exposes_the_failure_evidence(tmp_path) -> None:
     """Given 一个合同失败的 run（命令退出码 3，合同要求 0），
     When 核对，Then 声称 failed、失败步骤的分类与观测可查——失败原因可追溯。"""

@@ -1,4 +1,4 @@
-﻿import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { ChatReply } from '../lib/api'
 import type { ChatMessage } from '../lib/chat'
 import { cx } from '../lib/cx'
@@ -26,22 +26,30 @@ function timeOf(at: number): string {
 function FactsCard({ text }: { text: string }) {
   const [open, setOpen] = useState(false)
   const lines = text.split('\n')
+  // 事实块可能是一行长 JSON（文件清单/响应体）：按字符数也判定"长"，
+  // 折叠时用高度裁切，避免一整屏都是原始返回。
+  const long = lines.length > 6 || text.length > 800
   const shown = open ? lines : lines.slice(0, 6)
   return (
     <div className="w-full max-w-[85%] border border-night-500 bg-black/60 px-3 py-2">
       <div className="mb-1 flex items-center justify-between font-mono text-xs uppercase tracking-[0.16em] text-text-tertiary">
         <span>事实（代码写）</span>
-        {lines.length > 6 ? (
+        {long ? (
           <button
             type="button"
             onClick={() => setOpen((value) => !value)}
             className="border border-night-500 px-1.5 py-0.5 text-text-secondary transition-colors duration-200 hover:bg-night-700"
           >
-            {open ? '收起' : `展开 ${lines.length - 6} 行`}
+            {open ? '收起' : '展开事实'}
           </button>
         ) : null}
       </div>
-      <pre className="whitespace-pre-wrap break-words font-mono text-xs leading-relaxed text-text-secondary">
+      <pre
+        className={cx(
+          'whitespace-pre-wrap break-words font-mono text-xs leading-relaxed text-text-secondary [overflow-wrap:anywhere]',
+          open ? 'max-h-96 overflow-auto scroll-thin' : 'max-h-28 overflow-hidden',
+        )}
+      >
         {shown.join('\n')}
       </pre>
     </div>
@@ -92,7 +100,7 @@ export function ConversationPanel({ messages, pending, busy, onChoice }: Convers
                 {message.text ? (
                   <div
                     className={cx(
-                      'max-w-[85%] whitespace-pre-wrap break-words px-3 py-2 text-[15px] leading-7',
+                      'max-w-[85%] whitespace-pre-wrap break-words px-3 py-2 text-base leading-7',
                       '[overflow-wrap:anywhere]',
                       mine
                         ? 'border border-neon-cyan/50 bg-neon-cyan/10 text-text-primary'

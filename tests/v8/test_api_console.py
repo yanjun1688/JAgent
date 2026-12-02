@@ -41,6 +41,7 @@ def test_console_and_topology_endpoints(tmp_path: Path) -> None:
             assert outcome.run_id
             response = client.get(f"/api/runs/{outcome.run_id}/console")
             topology = client.get("/api/flow/topology")
+            messages = client.get("/api/sessions/s_main/messages")
             missing = client.get("/api/runs/run_missing/console")
     finally:
         app_obj.close()
@@ -50,7 +51,13 @@ def test_console_and_topology_endpoints(tmp_path: Path) -> None:
 
     assert response.status_code == 200
     body = response.json()
+    assert body["session_id"] == "s_main"
     assert body["goal"] == "读一下 notes.txt"
+    assert messages.status_code == 200
+    assert any(
+        message["role"] == "user" and "notes" in message["text"]
+        for message in messages.json()["messages"]
+    )
     assert body["loop"]["events"] >= 6
     assert body["flow"]["rows"][0]["type"] == "turn.received"
     assert body["steps"][0]["id"] == "read"

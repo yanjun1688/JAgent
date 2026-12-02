@@ -17,6 +17,8 @@ interface CommandDeckProps {
   onChoice: (value: string) => void
   /** 运行中显示取消入口；不造"暂停"这种运行时没有的动作。 */
   onCancel?: () => void
+  /** 对话页：命令台收窄到和消息列同宽。 */
+  compact?: boolean
 }
 
 /**
@@ -33,6 +35,7 @@ export function CommandDeck({
   choices,
   onChoice,
   onCancel,
+  compact = false,
 }: CommandDeckProps) {
   const [value, setValue] = useState('')
   const inputId = useId()
@@ -68,7 +71,12 @@ export function CommandDeck({
 
   return (
     <footer className="shrink-0 border-t border-night-500 bg-night-900">
-      <div className="mx-auto flex w-full max-w-[1400px] flex-col gap-2 px-4 py-3">
+      <div
+        className={cx(
+          'mx-auto flex w-full flex-col gap-2 px-4 py-3',
+          compact ? 'max-w-[1000px]' : 'max-w-[1400px]',
+        )}
+      >
         <p aria-live="polite" className={cx('min-h-5 text-sm', blocked ? TONE_TEXT.warn : notice ? TONE_TEXT[noticeTone] : 'text-text-tertiary')}>
           {blocked
             ? '先处理上面的确认：批准或拒绝之后，我们再继续。'

@@ -167,7 +167,8 @@ def run_verification(events: Iterable[Event], run_id: str) -> dict[str, Any]:  #
             if status == StepStatus.PASSED and entry["verified"] != "pass":
                 problems.append(f"声称 completed 但步骤 {step_id} 验证结果缺失或未通过")
 
-    steps.sort(key=lambda item: item["step_id"])
+    # 步骤顺序 = 计划顺序（DAG 的读法），不按字符串排序：step_10 不能排到
+    # step_2 前面——那会让"逐步核对"看到的顺序和实际执行顺序不一致。
 
     if claimed_verdict == RunStatus.FAILED and not fail_reason:
         problems.append("声称 failed 但没有可追溯的失败原因")

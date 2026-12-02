@@ -1,17 +1,18 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { ConversationPanel } from './components/ConversationPanel'
 import { ApprovalGate } from './components/ApprovalGate'
 import { EnvironmentManager } from './components/EnvironmentManager'
 import { ExportModal } from './components/ExportModal'
 import { KnowledgeMap } from './components/KnowledgeMap'
 import { ConclusionPanel } from './components/ConclusionPanel'
-import { Led } from './components/Led'
 import { LogsPanel } from './components/LogsPanel'
 import { StandardsLibrary } from './components/StandardsLibrary'
 import { VerifyDrawer } from './components/VerifyDrawer'
 import { Wizard, wizardDone } from './components/Wizard'
 import { CommandDeck } from './console/CommandDeck'
-import { ConsoleScreen } from './console/ConsoleScreen'
+import { ConsoleDrawer } from './console/ConsoleDrawer'
+import { ConsoleMain } from './console/ConsoleMain'
+import { ConversationScreen } from './console/ConversationScreen'
+import { RunLoopRail, RunTopologyRail } from './console/RunRails'
 import { Drawer } from './console/Drawer'
 import { TopBar, type DrawerKey, type NavKey } from './console/TopBar'
 import { useConsole } from './console/useConsole'
@@ -26,8 +27,7 @@ import {
   type SessionSummary,
 } from './lib/api'
 import type { ChatMessage } from './lib/chat'
-import { runStatusLabel, runStatusTone, type Tone } from './lib/kernel'
-import { cx } from './lib/cx'
+import { type Tone } from './lib/kernel'
 
 const GREETING =
   '你好，我是 JAgent。告诉我你想测什么，我会拆成步骤去做；遇到不可逆的操作，我会先停下来把命令和参数给你看，等你点头。'
@@ -73,7 +73,8 @@ function resultMeta(reply: ChatReply): { text: string; tone: Tone } | null {
 
 export default function App() {
   const [online, setOnline] = useState<boolean | null>(null)
-  const [nav, setNav] = useState<NavKey>('console')
+  const [nav, setNav] = useState<NavKey>('conversation')
+  const [consoleOpen, setConsoleOpen] = useState(false)
   const [drawer, setDrawer] = useState<DrawerKey | null>(null)
   const [wizardOpen, setWizardOpen] = useState(() => !wizardDone())
   const [activeEnvName, setActiveEnvName] = useState<string | null>(null)
@@ -97,6 +98,8 @@ export default function App() {
   const [topology, setTopology] = useState<FlowTopology | null>(null)
   const [now, setNow] = useState(() => Date.now() / 1000)
   const nextId = useRef(2)
+  //: ?run= 深链：等 console view 报出它所属会话后切过去；只切一次。
+  const bootRun = useRef<string | null>(runId)
   const { view: consoleView, error: consoleError } = useConsole(runId)
 
   const pushMessage = useCallback(
@@ -170,6 +173,46 @@ export default function App() {
       .then(setTopology)
       .catch(() => setTopology(null))
   }, [])
+
+  // 深链 ?run=：console view 带 run 所属会话；只切一次，之后以用户操作为准。
+  useEffect(() => {
+    const target = consoleView?.session_id
+    if (!bootRun.current || !target) return
+    bootRun.current = null
+    if (target !== sessionId) setSessionId(target)
+  }, [consoleView?.session_id, sessionId])
+
+  // 会话历史：刷新/切任务时把对话接回来（只读投影，来自事件流）。
+  useEffect(() => {
+    let cancelled = false
+    const target = sessionId
+    api
+      .sessionMessages(target)
+      .then((page) => {
+        if (cancelled) return
+        if (page.messages.length === 0) {
+          setMessages([
+            { id: nextId.current++, role: 'agent', text: GREETING, at: Date.now(), meta: '从一句话开始' },
+          ])
+          return
+        }
+        setMessages(
+          page.messages.map((message) => ({
+            id: nextId.current++,
+            role: message.role === 'user' ? ('you' as const) : ('agent' as const),
+            text: message.text,
+            at: message.at * 1000,
+            ...(message.facts ? { facts: message.facts } : {}),
+          })),
+        )
+      })
+      .catch(() => {
+        // 历史读不到不影响新对话；保留当前消息。
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [sessionId])
 
   // Keep the selected run current while it is alive. Terminal runs get one
   // extra read so a late approval/step change is still reflected.
@@ -269,6 +312,9 @@ export default function App() {
       if (choiceLabel) pushMessage('you', choiceLabel, { meta: '你的选择' })
       else pushMessage('you', trimmed)
 
+      // 从任何页面发消息，都回到对话：回复必须在眼皮底下。
+      setNav('conversation')
+      setConsoleOpen(false)
       setPending(null)
       setNotice(null)
       setBusy(true)
@@ -363,7 +409,8 @@ export default function App() {
         // 同一个任务：不重置对话，只把它的最近 run 放回运行台。
         if (target?.last_run_id) {
           setRunId(target.last_run_id)
-          setNav('console')
+          setNav('conversation')
+          setConsoleOpen(true)
         }
         return
       }
@@ -372,7 +419,8 @@ export default function App() {
       // 任务 = 会话：点任务就把该会话最近一次 run 放上运行台（没有 run 则保持空态）。
       if (target?.last_run_id) {
         setRunId(target.last_run_id)
-        setNav('console')
+        setNav('conversation')
+        setConsoleOpen(true)
       }
       notify(`已切换到 ${id}；记忆跨任务共享，对话历史各自独立。`, 'ok')
       void refreshSessions()
@@ -410,11 +458,13 @@ export default function App() {
     if (nav === 'conclusion') {
       return <ConclusionPanel runId={runId} live={live} onRerun={(text) => void send(text)} />
     }
-    if (nav === 'standards') return <StandardsLibrary />
+    if (nav === 'standards') return <StandardsLibrary runId={runId} sceneHint={consoleView?.goal ?? ''} />
     if (nav === 'environments') return <EnvironmentManager onChanged={() => void refreshEnvironments()} />
     if (nav === 'knowledge') return <KnowledgeMap />
     return null
   })()
+
+  const sessionTitle = sessions.find((session) => session.session_id === sessionId)?.title || sessionId
 
   return (
     <div className="relative flex h-full flex-col bg-night-900">
@@ -440,35 +490,66 @@ export default function App() {
         now={elapsedNow}
         drawer={drawer}
         onDrawer={openDrawer}
+        consoleOpen={consoleOpen}
+        onConsole={() => setConsoleOpen((open) => !open)}
         waiting={Boolean(pending || gate)}
       />
 
       <main id="main" className="flex min-h-0 flex-1 flex-col">
-        {nav === 'console' ? (
-          <ConsoleScreen
-            view={consoleView}
-            topology={topology}
-            error={consoleError}
-            loading={Boolean(runId) && !consoleView && !consoleError}
-            onOpenConclusion={() => setNav('conclusion')}
-            onExport={() => runId && setExportRunId(runId)}
-            onRerun={(text) => void send(text)}
-            onGoEnvironments={() => setNav('environments')}
-            canExport={Boolean(runId) && !live}
-          />
+        {nav === 'conversation' ? (
+          <div className="flex min-h-0 flex-1">
+            <RunLoopRail view={consoleView} topology={topology} />
+            <ConversationScreen
+              messages={messages}
+              pending={pending}
+              busy={busy}
+              onChoice={choose}
+              sessionTitle={sessionTitle}
+              runId={runId}
+              runStatus={run?.status ?? null}
+              live={live}
+              onCancel={canCancel ? () => void cancelRun() : undefined}
+            />
+            <RunTopologyRail view={consoleView} topology={topology} />
+          </div>
         ) : (
           <div className="min-h-0 flex-1 overflow-y-auto scroll-thin">
             <div className="mx-auto w-full max-w-[1400px] px-6 py-6">
               {page}
               {nav === 'conclusion' && !runId ? (
                 <p className="mt-4 text-sm text-text-tertiary">
-                  还没有任务结论：在运行台说一句话，任务结束后这里会有一页结论。
+                  还没有任务结论：在对话里说一句话，任务结束后这里会有一页结论。
                 </p>
               ) : null}
             </div>
           </div>
         )}
       </main>
+
+      {consoleOpen ? (
+        <ConsoleDrawer runId={runId} status={run?.status ?? null} onClose={() => setConsoleOpen(false)}>
+          <ConsoleMain
+            view={consoleView}
+            topology={topology}
+            error={consoleError}
+            loading={Boolean(runId) && !consoleView && !consoleError}
+            onOpenConclusion={() => {
+              setConsoleOpen(false)
+              setNav('conclusion')
+            }}
+            onExport={() => runId && setExportRunId(runId)}
+            onRerun={(text) => {
+              setConsoleOpen(false)
+              void send(text)
+            }}
+            onGoEnvironments={() => {
+              setConsoleOpen(false)
+              setNav('environments')
+            }}
+            canExport={Boolean(runId) && !live}
+          />
+        </ConsoleDrawer>
+      ) : null}
 
       {gate ? (
         <ApprovalGate
@@ -489,42 +570,12 @@ export default function App() {
         choices={pending?.choices ?? []}
         onChoice={choose}
         onCancel={canCancel ? () => void cancelRun() : undefined}
+        compact={nav === 'conversation'}
       />
-
-      {drawer === 'conversation' ? (
-        <Drawer
-          title="对话"
-          subtitle={runId ? `${runStatusLabel(run?.status)} · ${runId}` : '待命'}
-          onClose={() => setDrawer(null)}
-        >
-          {canCancel ? (
-            <div className="flex shrink-0 items-center gap-2 border-b border-night-500 px-4 py-1.5">
-              <Led tone={runStatusTone(run?.status)} size="xs" breathe={live} />
-              <span className="font-mono text-xs text-text-secondary">
-                {runStatusLabel(run?.status)} · {runId}
-              </span>
-              <button
-                type="button"
-                onClick={() => void cancelRun()}
-                disabled={busy}
-                className={cx(
-                  'ml-auto border border-led-bad/50 px-2 py-0.5 font-mono text-xs text-led-bad',
-                  'transition-colors duration-300 ease-base hover:bg-led-bad/10',
-                  busy && 'cursor-not-allowed opacity-60',
-                )}
-                title="在步边界记账式取消；已完成/已失败的任务不可取消"
-              >
-                取消任务
-              </button>
-            </div>
-          ) : null}
-          <ConversationPanel messages={messages} pending={pending} busy={busy} onChoice={choose} />
-        </Drawer>
-      ) : null}
 
       {drawer === 'logs' ? (
         <Drawer title="日志" subtitle="SSE · 业务链路" onClose={() => setDrawer(null)} wide>
-          <LogsPanel sessionId={sessionId} />
+          <LogsPanel sessionId={sessionId} runId={runId} />
         </Drawer>
       ) : null}
 
@@ -535,7 +586,7 @@ export default function App() {
       {wizardOpen ? (
         <Wizard
           onGoEnvironments={() => setNav('environments')}
-          onGoWorkbench={() => setNav('console')}
+          onGoWorkbench={() => setNav('conversation')}
           onClose={() => setWizardOpen(false)}
         />
       ) : null}

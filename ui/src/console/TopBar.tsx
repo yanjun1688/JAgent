@@ -1,7 +1,8 @@
-import { useEffect, useRef, useState } from 'react'
+﻿import { useEffect, useRef, useState } from 'react'
 import {
   ChatCircleDots,
   Plus,
+  Pulse,
   ShieldCheck,
   TerminalWindow,
 } from '@phosphor-icons/react'
@@ -11,11 +12,11 @@ import { runStatusLabel, runStatusTone } from '../lib/kernel'
 import { cx } from '../lib/cx'
 import { Led } from '../components/Led'
 
-export type NavKey = 'console' | 'conclusion' | 'standards' | 'environments' | 'knowledge'
-export type DrawerKey = 'conversation' | 'logs' | 'verify'
+export type NavKey = 'conversation' | 'conclusion' | 'standards' | 'environments' | 'knowledge'
+export type DrawerKey = 'logs' | 'verify'
 
 export const NAV_ITEMS: { key: NavKey; label: string }[] = [
-  { key: 'console', label: '运行台' },
+  { key: 'conversation', label: '对话' },
   { key: 'conclusion', label: '结论' },
   { key: 'standards', label: '标准库' },
   { key: 'environments', label: '被测环境' },
@@ -37,7 +38,10 @@ interface TopBarProps {
   now: number
   drawer: DrawerKey | null
   onDrawer: (drawer: DrawerKey) => void
-  /** 有待处理对话（追问/审批）时给对话按钮一个小标记。 */
+  /** 运行台抽屉状态与开关：环/步骤/事件流/拓扑在右上角抽屉里。 */
+  consoleOpen: boolean
+  onConsole: () => void
+  /** 有待处理对话（追问/审批）时给"对话"一个标记。 */
   waiting: boolean
 }
 
@@ -65,6 +69,8 @@ export function TopBar({
   now,
   drawer,
   onDrawer,
+  consoleOpen,
+  onConsole,
   waiting,
 }: TopBarProps) {
   const [menu, setMenu] = useState(false)
@@ -113,6 +119,9 @@ export function TopBar({
             )}
           >
             {item.label}
+            {item.key === 'conversation' && waiting ? (
+              <span aria-hidden className="absolute right-1 top-2 h-1.5 w-1.5 rounded-full bg-led-warn" />
+            ) : null}
             {nav === item.key ? (
               <span aria-hidden className="absolute inset-x-2 bottom-0 h-px bg-neon-cyan" />
             ) : null}
@@ -121,7 +130,7 @@ export function TopBar({
       </nav>
 
       <div className="ml-auto flex shrink-0 items-center gap-3">
-        <span className="hidden items-center gap-2 lg:flex" title="当前被测目标（切换去「被测环境」页）">
+        <span className="hidden items-center gap-2 2xl:flex" title="当前被测目标（切换去「被测环境」页）">
           <span className="rule-label">被测</span>
           <span className={cx('max-w-40 truncate text-xs', envName ? 'text-text-primary' : 'text-text-tertiary')}>
             {envName ?? '未绑定'}
@@ -132,14 +141,29 @@ export function TopBar({
           {startedAt ? fmtElapsed(startedAt, now) : 'T+00:00'}
         </span>
 
-        <div className="flex items-center">
+        <div className="flex items-center gap-1.5">
+          <button
+            type="button"
+            onClick={onConsole}
+            aria-pressed={consoleOpen}
+            title="打开过程详情（目标 / 步骤 / 事件流 / 结论）"
+            className={cx(
+              'flex h-9 items-center gap-1.5 border px-2 transition-colors duration-300 ease-base',
+              consoleOpen
+                ? 'border-neon-cyan bg-night-700 text-text-primary'
+                : 'border-night-500 text-text-secondary hover:text-text-primary',
+            )}
+          >
+            <Pulse size={15} aria-hidden />
+            <span className="hidden text-xs xl:inline">过程详情</span>
+          </button>
+
           {(
             [
-              ['conversation', '对话', ChatCircleDots, waiting],
-              ['logs', '日志', TerminalWindow, false],
-              ['verify', '验证', ShieldCheck, false],
+              ['logs', '日志', TerminalWindow],
+              ['verify', '验证', ShieldCheck],
             ] as const
-          ).map(([key, label, Icon, dot]) => (
+          ).map(([key, label, Icon]) => (
             <button
               key={key}
               type="button"
@@ -147,15 +171,11 @@ export function TopBar({
               title={`打开${label}抽屉`}
               aria-pressed={drawer === key}
               className={cx(
-                'relative flex h-9 w-9 items-center justify-center border border-night-500 transition-colors duration-300 ease-base',
-                'first:border-r-0 last:border-l-0',
+                'flex h-9 w-9 items-center justify-center border border-night-500 transition-colors duration-300 ease-base',
                 drawer === key ? 'bg-night-700 text-text-primary' : 'text-text-secondary hover:text-text-primary',
               )}
             >
               <Icon size={15} aria-hidden />
-              {dot ? (
-                <span aria-hidden className="absolute right-1 top-1 h-1.5 w-1.5 rounded-full bg-led-warn" />
-              ) : null}
             </button>
           ))}
         </div>
