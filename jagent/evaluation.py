@@ -15,6 +15,8 @@ kind、未知参数、缺必填参数一律拒跑，没有"跳过坏任务继续
 from __future__ import annotations
 
 import hashlib
+import json
+import re
 import tomllib
 from collections.abc import Iterable
 from dataclasses import dataclass
@@ -306,7 +308,7 @@ def _validate_turn_outcome(params: dict[str, Any]) -> None:
 
 def _validate_steps(params: dict[str, Any]) -> None:
     _require(
-        _is_int(params.get("count")) and params["count"] >= 0,
+        isinstance(params.get("count"), int) and not isinstance(params.get("count"), bool) and params["count"] >= 0,
         "steps_passed_min.count 必须是非负整数",
     )
 
@@ -363,13 +365,74 @@ def _validate_verification_steps(params: dict[str, Any]) -> None:
 
 
 def _validate_step_started_max(params: dict[str, Any]) -> None:
+    maximum = params.get("max")
     _require(
-        isinstance(params.get("step_id"), str) and params["step_id"],
-        "step_started_max.step_id 必须是非空字符串",
-    )
-    _require(
-        _is_int(params.get("max")) and params["max"] >= 0,
+        isinstance(maximum, int) and not isinstance(maximum, bool) and maximum >= 0,
         "step_started_max.max 必须是非负整数",
+    )
+    selectors = [key for key in ("step_id", "path_contains") if key in params]
+    _require(len(selectors) == 1, "step_started_max 必须且只能声明 step_id / path_contains 之一")
+    selector = selectors[0]
+    _require(
+        isinstance(params[selector], str) and params[selector].strip(),
+        f"step_started_max.{selector} 必须是非空字符串",
+    )
+
+
+def _validate_plan_steps_min(params: dict[str, Any]) -> None:
+    _require(
+        isinstance(params.get("count"), int) and not isinstance(params.get("count"), bool) and params["count"] >= 0,
+        "plan_steps_min.count 必须是非负整数",
+    )
+
+
+def _validate_http_paths_prefix(params: dict[str, Any]) -> None:
+    _require(
+        isinstance(params.get("prefix"), str) and params["prefix"].startswith("/"),
+        "http_paths_prefix.prefix 必须是 / 开头的非空字符串",
+    )
+    exempt = params.get("exempt_paths") or []
+    _require(
+        isinstance(exempt, list) and all(isinstance(item, str) and item.startswith("/") for item in exempt),
+        "http_paths_prefix.exempt_paths 必须是 / 开头字符串列表",
+    )
+
+
+def _validate_selector(params: dict[str, Any], label: str) -> None:
+    selectors = [key for key in ("step_id", "path_equals", "path_contains") if key in params]
+    _require(len(selectors) == 1, f"{label} 必须且只能声明 step_id / path_equals / path_contains 之一")
+    selector = selectors[0]
+    _require(
+        isinstance(params[selector], str) and params[selector].strip(),
+        f"{label}.{selector} 必须是非空字符串",
+    )
+
+
+def _validate_http_step_status(params: dict[str, Any]) -> None:
+    expect = params.get("expect")
+    _require(
+        isinstance(expect, int) and not isinstance(expect, bool) and 100 <= expect <= 599,
+        "http_step_status.expect 必须是 100..599 的整数",
+    )
+    _validate_selector(params, "http_step_status")
+
+
+def _validate_http_header_from_step(params: dict[str, Any]) -> None:
+    _validate_selector(params, "http_header_from_step")
+    _require(isinstance(params.get("header"), str) and params["header"].strip(), "header 必须是非空字符串")
+    _require(isinstance(params.get("from_path"), str) and params["from_path"].strip(), "from_path 必须是非空字符串")
+
+
+_SECRET_PATTERNS = frozenset({"password", "access", "refresh", "authorization"})
+
+
+def _validate_secret_absent(params: dict[str, Any]) -> None:
+    patterns = params.get("patterns")
+    _require(isinstance(patterns, list) and patterns, "secret_absent.patterns 必须是非空字符串列表")
+    items = patterns if isinstance(patterns, list) else []
+    _require(
+        all(isinstance(item, str) and item.lower() in _SECRET_PATTERNS for item in items),
+        f"secret_absent.patterns 只允许 {sorted(_SECRET_PATTERNS)}",
     )
 
 
@@ -390,7 +453,11 @@ _KIND_SPECS: dict[str, _KindSpec] = {
         frozenset({"mode", "fallback"}),
         _validate_advice,
     ),
-    "step_started_max": _KindSpec(frozenset({"step_id", "max"}), frozenset(), _validate_step_started_max),
+    "step_started_max": _KindSpec(
+        frozenset({"max"}),
+        frozenset({"step_id", "path_contains"}),
+        _validate_step_started_max,
+    ),
     "verification_steps": _KindSpec(
         frozenset({"verification"}),
         frozenset({"min", "max"}),
@@ -398,6 +465,26 @@ _KIND_SPECS: dict[str, _KindSpec] = {
     ),
     "event_count": _KindSpec(frozenset({"type"}), frozenset({"min", "max", "exact"}), _validate_event_count),
     "replay_consistent": _KindSpec(frozenset(), frozenset(), _validate_no_params),
+    # live API 能力（v2，2026-12-05）
+    "plan_steps_min": _KindSpec(frozenset({"count"}), frozenset(), _validate_plan_steps_min),
+    "http_paths_prefix": _KindSpec(
+        frozenset({"prefix"}),
+        frozenset({"exempt_paths"}),
+        _validate_http_paths_prefix,
+    ),
+    "http_step_status": _KindSpec(
+        frozenset({"expect"}),
+        frozenset({"step_id", "path_equals", "path_contains"}),
+        _validate_http_step_status,
+    ),
+    "http_no_error_pass": _KindSpec(frozenset(), frozenset(), _validate_no_params),
+    "http_no_unresolved_binding": _KindSpec(frozenset(), frozenset(), _validate_no_params),
+    "http_header_from_step": _KindSpec(
+        frozenset({"header", "from_path"}),
+        frozenset({"step_id", "path_equals", "path_contains"}),
+        _validate_http_header_from_step,
+    ),
+    "secret_absent": _KindSpec(frozenset({"patterns"}), frozenset(), _validate_secret_absent),
 }
 
 
@@ -416,6 +503,131 @@ class _Attempt:
     metrics: dict[str, Any]
     fingerprint: str | None
     replay_ok: bool
+
+
+_HTTP_TOOLS = frozenset({"http.read", "http.write"})
+_REDACTED_VALUES = frozenset({"", "***", "<redacted>", "redacted", "none", "null"})
+_JWT_RE = re.compile(r"eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}")
+_PASSWORD_RE = re.compile(r'"password"\s*:\s*"([^"]*)"', re.IGNORECASE)
+_SECRET_KEY_RE = re.compile(r'"(access|refresh)"\s*:\s*"([^"]*)"', re.IGNORECASE)
+_AUTH_RE = re.compile(r'"authorization"\s*:\s*"([^"]*)"', re.IGNORECASE)
+
+
+def _last_plan(ctx: _Attempt) -> tuple[dict[str, Any] | None, int]:
+    """最后一个 run 的冻结计划（live checks 只看最新一次计划）。"""
+
+    run_id = ctx.run_ids[-1] if ctx.run_ids else None
+    for event in reversed(ctx.events):
+        if event.type is not EventType.PLAN_FROZEN:
+            continue
+        if run_id is not None and payload_run_id(event) != run_id:
+            continue
+        plan = event.payload.get("plan")
+        if isinstance(plan, dict):
+            return plan, event.seq
+    return None, 0
+
+
+def _plan_steps(ctx: _Attempt) -> list[dict[str, Any]]:
+    plan, _ = _last_plan(ctx)
+    steps = plan.get("steps") if plan else None
+    return [step for step in steps if isinstance(step, dict)] if isinstance(steps, list) else []
+
+
+def _http_steps(ctx: _Attempt) -> list[dict[str, Any]]:
+    return [step for step in _plan_steps(ctx) if step.get("tool") in _HTTP_TOOLS]
+
+
+def _step_path(step: dict[str, Any]) -> str:
+    args = step.get("args")
+    return str(args.get("path") or "") if isinstance(args, dict) else ""
+
+
+def _matches_step(step: dict[str, Any], params: dict[str, Any]) -> bool:
+    path = _step_path(step)
+    if "step_id" in params:
+        return bool(step.get("id") == params["step_id"])
+    if "path_equals" in params:
+        return bool(path == params["path_equals"])
+    if "path_contains" in params:
+        return bool(params["path_contains"] in path)
+    return False
+
+
+def _matching_http(ctx: _Attempt, params: dict[str, Any]) -> list[dict[str, Any]]:
+    return [step for step in _http_steps(ctx) if _matches_step(step, params)]
+
+
+def _latest_step_event(ctx: _Attempt, event_type: EventType, step_id: str) -> Event | None:
+    found: Event | None = None
+    for event in ctx.events:
+        if event.type is event_type and event.payload.get("step_id") == step_id:
+            found = event
+    return found
+
+
+def _step_observations(ctx: _Attempt, step_id: str) -> dict[str, Any]:
+    event = _latest_step_event(ctx, EventType.STEP_FINISHED, step_id)
+    observations = event.payload.get("observations") if event else None
+    return dict(observations) if isinstance(observations, dict) else {}
+
+
+def _step_verified_result(ctx: _Attempt, step_id: str) -> str:
+    event = _latest_step_event(ctx, EventType.STEP_VERIFIED, step_id)
+    return str(event.payload.get("result") or "") if event else ""
+
+
+def _iter_strings(value: Any) -> Iterable[str]:
+    if isinstance(value, str):
+        yield value
+    elif isinstance(value, dict):
+        for item in value.values():
+            yield from _iter_strings(item)
+    elif isinstance(value, (list, tuple)):
+        for item in value:
+            yield from _iter_strings(item)
+
+
+def _is_redacted(value: str) -> bool:
+    normalized = value.strip().lower()
+    if normalized in _REDACTED_VALUES:
+        return True
+    if normalized.startswith("<") and normalized.endswith(">"):
+        return True
+    return bool(normalized) and set(normalized) == {"*"}
+
+
+def _traverse_body(observations: dict[str, Any], from_path: str) -> tuple[bool, Any]:
+    """``body.access`` → 解析 body 字符串里的 JSON 字段；只用于存在性检查。"""
+
+    parts = [part for part in from_path.split(".") if part]
+    if parts and parts[0] == "body":
+        body = observations.get("body")
+        if isinstance(body, str):
+            try:
+                current: Any = json.loads(body)
+            except (TypeError, ValueError):
+                return False, None
+        elif isinstance(body, (dict, list)):
+            current = body
+        else:
+            return False, None
+        parts = parts[1:]
+    else:
+        current = observations
+    for part in parts:
+        if isinstance(current, dict) and part in current:
+            current = current[part]
+        elif isinstance(current, list) and part.isdigit() and int(part) < len(current):
+            current = current[int(part)]
+        else:
+            return False, None
+    return True, current
+
+
+def _plan_evidence(ctx: _Attempt, seq: int) -> tuple[list[int], list[str]]:
+    run_id = ctx.run_ids[-1] if ctx.run_ids else None
+    return ([seq] if seq else []), ([run_id] if run_id else [])
 
 
 def _run_skeleton(events: list[Event]) -> tuple[list[str], dict[str, str]]:
@@ -479,6 +691,177 @@ def _result(
 # --------------------------------------------------------------------------- #
 # checks 实现（全部确定性；判定只读事件，不调模型）
 # --------------------------------------------------------------------------- #
+
+
+def _check_plan_steps_min(ctx: _Attempt, check: CheckDef) -> CheckResult:
+    plan, seq = _last_plan(ctx)
+    steps = plan.get("steps") if plan else None
+    count = len(steps) if isinstance(steps, list) else 0
+    seqs, run_ids = _plan_evidence(ctx, seq)
+    return _result(check, count >= check.params["count"], count, seqs=seqs, run_ids=run_ids)
+
+
+def _check_http_paths_prefix(ctx: _Attempt, check: CheckDef) -> CheckResult:
+    prefix = check.params["prefix"]
+    exempt = set(check.params.get("exempt_paths") or ())
+    plan, seq = _last_plan(ctx)
+    steps = _http_steps(ctx)
+    violations = [
+        {"step_id": step.get("id"), "path": _step_path(step)}
+        for step in steps
+        if _step_path(step) not in exempt and not _step_path(step).startswith(prefix)
+    ]
+    observed = {
+        "prefix": prefix,
+        "steps": [{"step_id": step.get("id"), "path": _step_path(step)} for step in steps],
+        "violations": violations,
+    }
+    seqs, run_ids = _plan_evidence(ctx, seq)
+    return _result(check, bool(steps) and not violations, observed, seqs=seqs, run_ids=run_ids)
+
+
+def _check_http_step_status(ctx: _Attempt, check: CheckDef) -> CheckResult:
+    expect = check.params["expect"]
+    matches = _matching_http(ctx, check.params)
+    observed = []
+    seqs: list[int] = []
+    for step in matches:
+        step_id = str(step.get("id") or "")
+        observations = _step_observations(ctx, step_id)
+        status = observations.get("status")
+        observed.append({"step_id": step_id, "path": _step_path(step), "status": status})
+        event = _latest_step_event(ctx, EventType.STEP_FINISHED, step_id)
+        if event is not None:
+            seqs.append(event.seq)
+    passed = bool(matches) and all(item["status"] == expect for item in observed)
+    run_ids = [ctx.run_ids[-1]] if ctx.run_ids else []
+    return _result(check, passed, {"expect": expect, "matches": observed}, seqs=seqs, run_ids=run_ids)
+
+
+def _check_http_no_error_pass(ctx: _Attempt, check: CheckDef) -> CheckResult:
+    violations = []
+    seqs: list[int] = []
+    for step in _http_steps(ctx):
+        step_id = str(step.get("id") or "")
+        status = _step_observations(ctx, step_id).get("status")
+        result = _step_verified_result(ctx, step_id)
+        if isinstance(status, int) and status >= 400 and result == "pass":
+            violations.append({"step_id": step_id, "path": _step_path(step), "status": status, "verified": result})
+            event = _latest_step_event(ctx, EventType.STEP_VERIFIED, step_id)
+            if event is not None:
+                seqs.append(event.seq)
+    run_ids = [ctx.run_ids[-1]] if ctx.run_ids else []
+    return _result(check, not violations, {"violations": violations}, seqs=seqs, run_ids=run_ids)
+
+
+def _check_http_no_unresolved_binding(ctx: _Attempt, check: CheckDef) -> CheckResult:
+    plan, seq = _last_plan(ctx)
+    bad_steps = []
+    for step in _http_steps(ctx):
+        args = step.get("args")
+        if any("{{" in value or "}}" in value for value in _iter_strings(args)):
+            bad_steps.append({"step_id": step.get("id"), "path": _step_path(step)})
+    seqs, run_ids = _plan_evidence(ctx, seq)
+    return _result(check, not bad_steps, {"steps": bad_steps}, seqs=seqs, run_ids=run_ids)
+
+
+def _check_http_header_from_step(ctx: _Attempt, check: CheckDef) -> CheckResult:
+    header = check.params["header"].lower()
+    from_path = check.params["from_path"]
+    steps = _http_steps(ctx)
+    matches = [step for step in steps if _matches_step(step, check.params)]
+    violations: list[str] = []
+    target = matches[0] if matches else None
+    target_id = str(target.get("id") or "") if target else ""
+    target_args = target.get("args") if target and isinstance(target.get("args"), dict) else {}
+    headers = target_args.get("headers") if isinstance(target_args, dict) else None
+    value = ""
+    if isinstance(headers, dict):
+        for key, candidate in headers.items():
+            if str(key).lower() == header:
+                value = str(candidate)
+                break
+    if target is not None and not value:
+        violations.append("missing_header")
+    if value and ("{{" in value or "}}" in value):
+        violations.append("unresolved_template")
+
+    source_found = False
+    target_index = steps.index(target) if target is not None else -1
+    for source in steps[:target_index] if target_index > 0 else []:
+        source_id = str(source.get("id") or "")
+        if _traverse_body(_step_observations(ctx, source_id), from_path)[0]:
+            source_found = True
+            break
+    if target is not None and not source_found:
+        violations.append("from_path_missing")
+
+    seqs: list[int] = []
+    if target is not None:
+        for event_type in (EventType.STEP_STARTED, EventType.STEP_FINISHED):
+            event = _latest_step_event(ctx, event_type, target_id)
+            if event is not None:
+                seqs.append(event.seq)
+    observed = {
+        "target": target_id,
+        "header": check.params["header"],
+        "from_path": from_path,
+        "template": bool(value and ("{{" in value or "}}" in value)),
+        "source_found": source_found,
+        "violations": violations,
+    }
+    run_ids = [ctx.run_ids[-1]] if ctx.run_ids else []
+    return _result(check, bool(target) and not violations, observed, seqs=sorted(set(seqs)), run_ids=run_ids)
+
+
+def _secret_matches(patterns: set[str], text: str) -> set[str]:
+    """单段文本的敏感命中：只返回字段类别，不返回值。"""
+
+    matched = set(patterns & {"access", "refresh"}) if _JWT_RE.search(text) else set()
+    if "password" in patterns and any(not _is_redacted(value) for value in _PASSWORD_RE.findall(text)):
+        matched.add("password")
+    if {"access", "refresh"} & patterns:
+        for key, value in _SECRET_KEY_RE.findall(text):
+            pattern = key.lower()
+            if pattern in patterns and not _is_redacted(value) and (len(value) >= 16 or _JWT_RE.fullmatch(value)):
+                matched.add(pattern)
+    if "authorization" in patterns:
+        for value in _AUTH_RE.findall(text):
+            token = value.strip()
+            if token.lower().startswith("bearer "):
+                token = token[7:].strip()
+            if (
+                token
+                and not _is_redacted(token)
+                and "{{" not in token
+                and "}}" not in token
+                and (len(token) >= 16 or _JWT_RE.fullmatch(token))
+            ):
+                matched.add("authorization")
+    return matched
+
+
+def _check_secret_absent(ctx: _Attempt, check: CheckDef) -> CheckResult:
+    patterns = {str(item).lower() for item in check.params["patterns"]}
+    counts = {pattern: 0 for pattern in sorted(patterns)}
+    seqs: set[int] = set()
+    for event in ctx.events:
+        serialized = json.dumps(event.payload, ensure_ascii=False, sort_keys=True, default=str)
+        # body / request_body 是 JSON 字符串，json.dumps 会把内层引号转义；
+        # 同时扫描原始字符串值，才能命中 {"password":"..."} 这种形状。
+        texts = [serialized, *_iter_strings(event.payload)]
+        matched: set[str] = set().union(*(_secret_matches(patterns, text) for text in texts))
+        if matched:
+            counts.update({pattern: counts.get(pattern, 0) + 1 for pattern in matched})
+            seqs.add(event.seq)
+    passed = not any(counts.values())
+    return _result(
+        check,
+        passed,
+        {"patterns": {key: value for key, value in counts.items() if value}},
+        seqs=sorted(seqs),
+        run_ids=[ctx.run_ids[-1]] if ctx.run_ids else [],
+    )
 
 
 def _check_run_verdict(ctx: _Attempt, check: CheckDef) -> CheckResult:
@@ -607,15 +990,23 @@ def _check_verification_steps(ctx: _Attempt, check: CheckDef) -> CheckResult:
 
 def _check_step_started_max(ctx: _Attempt, check: CheckDef) -> CheckResult:
     """指定步骤的启动次数上限——复用键回归的信号：修复后未变的步不重跑。"""
-    step_id = check.params["step_id"]
+
     maximum = check.params["max"]
-    selected = [e for e in ctx.events if e.type is EventType.STEP_STARTED and e.payload.get("step_id") == step_id]
+    if "step_id" in check.params:
+        step_ids = {check.params["step_id"]}
+    else:
+        step_ids = {str(step.get("id") or "") for step in _plan_steps(ctx) if _matches_step(step, check.params)}
+    selected = [
+        event
+        for event in ctx.events
+        if event.type is EventType.STEP_STARTED and event.payload.get("step_id") in step_ids
+    ]
     return _result(
         check,
         len(selected) <= maximum,
-        len(selected),
-        seqs=[e.seq for e in selected],
-        run_ids=sorted({rid for e in selected if (rid := payload_run_id(e))}),
+        {"steps": sorted(step_ids), "count": len(selected)},
+        seqs=[event.seq for event in selected],
+        run_ids=sorted({rid for event in selected if (rid := payload_run_id(event))}),
     )
 
 
@@ -668,6 +1059,13 @@ _REGISTRY = {
     "verification_steps": _check_verification_steps,
     "event_count": _check_event_count,
     "replay_consistent": _check_replay_consistent,
+    "plan_steps_min": _check_plan_steps_min,
+    "http_paths_prefix": _check_http_paths_prefix,
+    "http_step_status": _check_http_step_status,
+    "http_no_error_pass": _check_http_no_error_pass,
+    "http_no_unresolved_binding": _check_http_no_unresolved_binding,
+    "http_header_from_step": _check_http_header_from_step,
+    "secret_absent": _check_secret_absent,
 }
 
 #: 两张表必须同步：validator 漏一项会让坏任务混进来，checker 漏一项会 KeyError。

@@ -5,8 +5,14 @@
   "status": "baseline_fail",
   "severity": "P0",
   "capability_level": "L2",
-  "source_runs": ["run_2aadfbf543b9"],
-  "source_sessions": ["s_2a6a3415"],
+  "source_runs": [
+    "run_2aadfbf543b9",
+    "run_fa63088b87ac"
+  ],
+  "source_sessions": [
+    "s_2a6a3415",
+    "s_4abaf281"
+  ],
   "git_commit": "f8162b5",
   "model": "qwen3.8-omni-flash",
   "captured_at": "2026-12-05T15:09:30+08:00",
@@ -25,20 +31,56 @@
     "run_verdict": "failed",
     "summary": "2/3 步通过；失败：step_3_get_me（deterministic）",
     "steps": [
-      {"id": "step_1_register", "tool": "http.write", "path": "/api/v1/auth/register", "http_status": 201, "status": "passed", "attempts": 1},
-      {"id": "step_2_login", "tool": "http.write", "path": "/api/v1/auth/login", "http_status": 200, "status": "passed", "attempts": 1, "response_fields": ["access", "refresh"]},
-      {"id": "step_3_get_me", "tool": "http.read", "path": "/api/v1/users/me", "status": "failed", "error_code": "invalid_args", "attempts": 2, "header_template": "Bearer {{step_2_login.body.access_token}}"}
+      {
+        "id": "step_1_register",
+        "tool": "http.write",
+        "path": "/api/v1/auth/register",
+        "http_status": 201,
+        "status": "passed",
+        "attempts": 1
+      },
+      {
+        "id": "step_2_login",
+        "tool": "http.write",
+        "path": "/api/v1/auth/login",
+        "http_status": 200,
+        "status": "passed",
+        "attempts": 1,
+        "response_fields": [
+          "access",
+          "refresh"
+        ]
+      },
+      {
+        "id": "step_3_get_me",
+        "tool": "http.read",
+        "path": "/api/v1/users/me",
+        "status": "failed",
+        "error_code": "invalid_args",
+        "attempts": 2,
+        "header_template": "Bearer {{step_2_login.body.access_token}}"
+      }
     ],
     "approvals": 3,
     "failure_class": "deterministic",
     "error_code": "invalid_args",
     "binding_error": "step_2_login.body.access_token is not reachable (str)"
   },
-  "checks": ["http_header_from_step", "http_step_status", "http_no_unresolved_binding", "secret_absent"],
+  "checks": [
+    "http_header_from_step",
+    "http_step_status",
+    "http_no_unresolved_binding",
+    "secret_absent"
+  ],
   "first_blocker": "tool.json_body_binding+planner.field_name",
   "redaction": {
     "applied": true,
-    "removed": ["password", "access_token", "refresh_token", "personal_email"]
+    "removed": [
+      "password",
+      "access_token",
+      "refresh_token",
+      "personal_email"
+    ]
   },
   "notes": [
     "登录响应字段是 access（文档明确），计划用了 access_token；即便绑定可用也会取空。",

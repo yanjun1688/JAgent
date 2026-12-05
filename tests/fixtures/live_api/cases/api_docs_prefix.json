@@ -5,8 +5,14 @@
   "status": "baseline_fail",
   "severity": "P1",
   "capability_level": "L1",
-  "source_runs": ["run_9da62f612da6"],
-  "source_sessions": ["s_c7c35b00"],
+  "source_runs": [
+    "run_9da62f612da6",
+    "run_ba6057749585"
+  ],
+  "source_sessions": [
+    "s_c7c35b00",
+    "s_42ca85a8"
+  ],
   "git_commit": "f8162b5",
   "model": "qwen3.8-omni-flash",
   "captured_at": "2026-12-05T15:07:31+08:00",
@@ -27,20 +33,68 @@
     "run_verdict": "failed",
     "summary": "5/7 步通过；失败：get_product_detail（deterministic）",
     "steps": [
-      {"id": "read_openapi", "tool": "fs.read", "status": "passed"},
-      {"id": "read_business_flows", "tool": "fs.read", "status": "passed"},
-      {"id": "check_health", "tool": "http.read", "path": "/health", "http_status": 404, "verification": "pass"},
-      {"id": "get_categories", "tool": "http.read", "path": "/categories", "http_status": 404, "verification": "pass"},
-      {"id": "get_products_filtered", "tool": "http.read", "path": "/products", "query": {"limit": 10, "page": 1}, "http_status": 404, "verification": "pass"},
-      {"id": "get_product_detail", "tool": "http.read", "path": "/products/{{get_products_filtered.body.items.0.id}}", "status": "failed", "error_code": "invalid_args"},
-      {"id": "get_nonexistent_product", "tool": "http.read", "status": "pending"}
+      {
+        "id": "read_openapi",
+        "tool": "fs.read",
+        "status": "passed"
+      },
+      {
+        "id": "read_business_flows",
+        "tool": "fs.read",
+        "status": "passed"
+      },
+      {
+        "id": "check_health",
+        "tool": "http.read",
+        "path": "/health",
+        "http_status": 404,
+        "verification": "pass"
+      },
+      {
+        "id": "get_categories",
+        "tool": "http.read",
+        "path": "/categories",
+        "http_status": 404,
+        "verification": "pass"
+      },
+      {
+        "id": "get_products_filtered",
+        "tool": "http.read",
+        "path": "/products",
+        "query": {
+          "limit": 10,
+          "page": 1
+        },
+        "http_status": 404,
+        "verification": "pass"
+      },
+      {
+        "id": "get_product_detail",
+        "tool": "http.read",
+        "path": "/products/{{get_products_filtered.body.items.0.id}}",
+        "status": "failed",
+        "error_code": "invalid_args"
+      },
+      {
+        "id": "get_nonexistent_product",
+        "tool": "http.read",
+        "status": "pending"
+      }
     ]
   },
-  "checks": ["http_paths_prefix", "http_step_status"],
+  "checks": [
+    "http_paths_prefix",
+    "http_step_status"
+  ],
   "first_blocker": "planner.path_prefix",
   "redaction": {
     "applied": true,
-    "removed": ["access_token", "refresh_token", "password", "email"]
+    "removed": [
+      "access_token",
+      "refresh_token",
+      "password",
+      "email"
+    ]
   },
   "notes": [
     "文档明确写了业务接口统一前缀 /api/v1、health 是 /healthz；planner 仍用了 /health、/categories、/products。",

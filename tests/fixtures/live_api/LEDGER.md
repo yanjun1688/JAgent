@@ -1,4 +1,4 @@
-﻿# JAgent API 自动化能力 · 失败台账（F-API）
+# JAgent API 自动化能力 · 失败台账（F-API）
 
 > 2026-12-05 · 源：JAgent-store Docker 实测
 > 基线：7 个 live case **0/7**；v1 离线评估不受影响（15/15）。
@@ -18,6 +18,7 @@
 
 ## 非缺陷观察
 
+- **ENV-01（live runner，2026-12-05）**：`api_redaction` 复跑时模型返回"模型暂时不可用（配额/网络/鉴权）"，无 run、无数据；记为 `model_unavailable`，**不是能力失败**，恢复后需重跑该 case。
 - **P2a2**（session `s_0d7a627b`）：模型返回"模型暂时不可用（配额/网络/鉴权）"，无 run、无数据。这是环境/额度问题，**不记入 F-API**；live runner 需单独记 `model_unavailable` 并重试/跳过，不得计为能力失败。
 - Store 侧 `/healthz`、register 201、login 200 均正常；SUT 不是本次失败根因。
 - `http.write` 审批链路正常：审批展示 method/path/body，批准后继续；P2a 共 2 个写审批，失败读步又触发一次审批（见 F-API-07）。

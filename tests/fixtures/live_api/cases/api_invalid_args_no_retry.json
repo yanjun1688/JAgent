@@ -5,8 +5,14 @@
   "status": "baseline_fail",
   "severity": "P1",
   "capability_level": "L2",
-  "source_runs": ["run_2aadfbf543b9"],
-  "source_sessions": ["s_2a6a3415"],
+  "source_runs": [
+    "run_2aadfbf543b9",
+    "run_5a1c8edf641b"
+  ],
+  "source_sessions": [
+    "s_2a6a3415",
+    "s_1dbf523c"
+  ],
   "git_commit": "f8162b5",
   "model": "qwen3.8-omni-flash",
   "captured_at": "2026-12-05T15:09:30+08:00",
@@ -26,11 +32,18 @@
     "approval_after_failure": true,
     "retry_args_same": true
   },
-  "checks": ["step_started_max"],
+  "checks": [
+    "step_started_max"
+  ],
   "first_blocker": "runner.invalid_args_retry",
   "redaction": {
     "applied": true,
-    "removed": ["password", "access_token", "refresh_token", "personal_email"]
+    "removed": [
+      "password",
+      "access_token",
+      "refresh_token",
+      "personal_email"
+    ]
   },
   "notes": [
     "invalid_args 是确定性错误；runner 又请求了一次人工审批并原样重试，第二次仍 invalid_args。",

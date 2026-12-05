@@ -5,8 +5,14 @@
   "status": "baseline_fail",
   "severity": "P0",
   "capability_level": "L1",
-  "source_runs": ["run_9da62f612da6"],
-  "source_sessions": ["s_c7c35b00"],
+  "source_runs": [
+    "run_9da62f612da6",
+    "run_b4c9c9759e90"
+  ],
+  "source_sessions": [
+    "s_c7c35b00",
+    "s_bdffa88d"
+  ],
   "git_commit": "f8162b5",
   "model": "qwen3.8-omni-flash",
   "captured_at": "2026-12-05T15:07:31+08:00",
@@ -22,14 +28,35 @@
   },
   "observed": {
     "steps": [
-      {"id": "check_health", "path": "/health", "http_status": 404, "verified": "pass", "verification": "contract"},
-      {"id": "get_categories", "path": "/categories", "http_status": 404, "verified": "pass", "verification": "contract"},
-      {"id": "get_products_filtered", "path": "/products", "http_status": 404, "verified": "pass", "verification": "contract"}
+      {
+        "id": "check_health",
+        "path": "/health",
+        "http_status": 404,
+        "verified": "pass",
+        "verification": "contract"
+      },
+      {
+        "id": "get_categories",
+        "path": "/categories",
+        "http_status": 404,
+        "verified": "pass",
+        "verification": "contract"
+      },
+      {
+        "id": "get_products_filtered",
+        "path": "/products",
+        "http_status": 404,
+        "verified": "pass",
+        "verification": "contract"
+      }
     ],
     "summary": "5/7 步通过；失败：get_product_detail（deterministic）",
     "contract_postcondition": "observation_present(status)"
   },
-  "checks": ["http_no_error_pass", "http_step_status"],
+  "checks": [
+    "http_no_error_pass",
+    "http_step_status"
+  ],
   "first_blocker": "verifier.status_contract",
   "redaction": {
     "applied": true,

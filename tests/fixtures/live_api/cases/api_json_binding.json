@@ -5,8 +5,14 @@
   "status": "baseline_fail",
   "severity": "P0",
   "capability_level": "L3",
-  "source_runs": ["run_b6be32267ce3"],
-  "source_sessions": ["s_35498e69"],
+  "source_runs": [
+    "run_b6be32267ce3",
+    "run_ade3e86be5ef"
+  ],
+  "source_sessions": [
+    "s_35498e69",
+    "s_0ca307c0"
+  ],
   "git_commit": "f8162b5",
   "model": "qwen3.8-omni-flash",
   "captured_at": "2026-12-05T15:08:35+08:00",
@@ -24,15 +30,50 @@
     "run_verdict": "failed",
     "summary": "3/5 步通过；失败：step_product_detail（deterministic）",
     "steps": [
-      {"id": "step_health", "tool": "http.read", "path": "/healthz", "http_status": 200, "status": "passed"},
-      {"id": "step_categories", "tool": "http.read", "path": "/api/v1/categories", "http_status": 200, "status": "passed"},
-      {"id": "step_products_list", "tool": "http.read", "path": "/api/v1/products", "query": {"page": 1, "page_size": 5}, "http_status": 200, "status": "passed"},
-      {"id": "step_product_detail", "tool": "http.read", "path": "/api/v1/products/{{step_products_list.body...}}", "status": "failed", "error_code": "invalid_args"},
-      {"id": "step_product_not_found", "tool": "http.read", "status": "pending"}
+      {
+        "id": "step_health",
+        "tool": "http.read",
+        "path": "/healthz",
+        "http_status": 200,
+        "status": "passed"
+      },
+      {
+        "id": "step_categories",
+        "tool": "http.read",
+        "path": "/api/v1/categories",
+        "http_status": 200,
+        "status": "passed"
+      },
+      {
+        "id": "step_products_list",
+        "tool": "http.read",
+        "path": "/api/v1/products",
+        "query": {
+          "page": 1,
+          "page_size": 5
+        },
+        "http_status": 200,
+        "status": "passed"
+      },
+      {
+        "id": "step_product_detail",
+        "tool": "http.read",
+        "path": "/api/v1/products/{{step_products_list.body...}}",
+        "status": "failed",
+        "error_code": "invalid_args"
+      },
+      {
+        "id": "step_product_not_found",
+        "tool": "http.read",
+        "status": "pending"
+      }
     ],
     "binding_error": "get_products_filtered.body.items is not reachable (str)"
   },
-  "checks": ["http_no_unresolved_binding", "http_step_status"],
+  "checks": [
+    "http_no_unresolved_binding",
+    "http_step_status"
+  ],
   "first_blocker": "tool.json_body_binding",
   "redaction": {
     "applied": true,

@@ -5,8 +5,13 @@
   "status": "baseline_fail",
   "severity": "P0",
   "capability_level": "L0",
-  "source_runs": [],
-  "source_sessions": ["s_main"],
+  "source_runs": [
+    "run_3cd890b46d36"
+  ],
+  "source_sessions": [
+    "s_main",
+    "s_3eaf5f26"
+  ],
   "git_commit": "f8162b5",
   "model": "qwen3.8-omni-flash",
   "captured_at": "2026-12-05T15:06:11+08:00",
@@ -26,7 +31,10 @@
     "reply_excerpt": "当前为单步意图，无法在一个原子步骤中完成您描述的多阶段复杂任务（读取多个文件、发起多次 HTTP 请求并汇总结论）。建议将任务拆解为多轮对话或允许输出多步计划。",
     "router_reason": "execute · single_step=url"
   },
-  "checks": ["event_count:run.started>=1", "plan_steps_min>=2"],
+  "checks": [
+    "event_count:run.started>=1",
+    "plan_steps_min>=2"
+  ],
   "first_blocker": "router.single_step_url",
   "redaction": {
     "applied": true,
@@ -34,6 +42,7 @@
   },
   "notes": [
     "prompt 里出现 URL 触发 _single_step_marker，planner 被限制为 1 步；这是真实用户写 base URL 的高频形态。",
-    "P1a 没有产生 run；source_sessions 仅用于追溯。"
+    "P1a 没有产生 run；source_sessions 仅用于追溯。",
+    "2026-12-05 live runner 仍为 1 步计划；失败可复现。"
   ]
 }

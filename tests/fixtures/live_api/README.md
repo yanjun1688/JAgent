@@ -1,4 +1,4 @@
-# Live API 能力评估（v2 草案）
+﻿# Live API 能力评估（v2 草案）
 
 > 这组文件沉淀 2026-12-05 对 JAgent-store 的实测失败，用来回答：
 > **JAgent 换模型/改 planner/改 HTTP 工具后，API 自动化能力是变好还是变坏？**
@@ -20,7 +20,8 @@
 
 ## 当前基线
 
-- 7 个 case：**0/7 通过**（2026-12-05，`f8162b5`，`qwen3.8-omni-flash`）。
+- 7 个 case：**0/7 通过**（2026-12-05 手工基线，`f8162b5`，`qwen3.8-omni-flash`）。
+- live runner 首次基线（2026-12-05）：**0 passed / 6 failed / 1 model_unavailable**；`api_redaction` 复跑时模型暂时不可用，无 run。
 - 源 run：`run_9da62f612da6` / `run_b6be32267ce3` / `run_2aadfbf543b9`；
   P1a 无 run（source session `s_main`）。
 - v1 离线评估不受影响：仍为 15/15，`config_hash` 不变。
@@ -58,28 +59,28 @@
 - `source_runs`/`source_sessions` 只作追溯；不参与判定。
 - case 的 `checks` 只写**不变量**，不写模型散文或精确步骤 id（步骤 id 由模型生成，runner 按 path/tool 选择）。
 
-## live_api.toml 的 check 声明（待实现）
+## live_api.toml 的 check 声明（已实现）
 
 | kind | 用途 | 状态 |
 |---|---|---|
-| `plan_steps_min` | 多步意图至少 N 步 | 待加 registry |
-| `http_paths_prefix` | 业务路径必须带 `/api/v1`（health 例外） | 待加 |
-| `http_step_status` | 按 path 选步骤，断言 HTTP 状态 | 待加 |
-| `http_no_error_pass` | 4xx/5xx 不能 `verification=pass` | 待加 |
-| `http_no_unresolved_binding` | 参数里不能残留 `{{...}}` | 待加 |
-| `http_header_from_step` | 下游 header 来自上游 JSON 字段（如 `access`） | 待加 |
-| `secret_absent` | 事件/证据/导出无 password/token/JWT | 待加 |
+| `plan_steps_min` | 多步意图至少 N 步 | 已实现 |
+| `http_paths_prefix` | 业务路径必须带 `/api/v1`（health 例外） | 已实现 |
+| `http_step_status` | 按 path 选步骤，断言 HTTP 状态 | 已实现 |
+| `http_no_error_pass` | 4xx/5xx 不能 `verification=pass` | 已实现 |
+| `http_no_unresolved_binding` | 参数里不能残留 `{{...}}` | 已实现 |
+| `http_header_from_step` | 下游 header 来自上游 JSON 字段（如 `access`） | 已实现 |
+| `secret_absent` | 事件/证据/导出无 password/token/JWT | 已实现 |
 | `event_count` / `run_verdict` / `step_started_max` | 复用 v1 | 已有 |
 
 > live runner 对已有 kind 增加 **path 选择器**（例如 `step_started_max` 用
 > `path_contains` 定位步骤），v1 的 `step_id` 形式保持兼容；`${unique_email}` /
 > `${test_password}` 由 runner 在执行时替换，仓库里不存真实值。
 
-`live_api.toml` 目前是**草案**：现有 `jagent.evaluation.load_tasks` 只认 `eval.tasks.v1`，不会加载它；加 check kind 和 live runner 是下一步（需要改 `jagent/evaluation.py` 和新增本地脚本，等 planner 重构稳定后做）。
+`live_api.toml` 由本地 runner 读取；`jagent.evaluation.load_tasks` 只认 v1 的 `eval.tasks.v1`，不会自动加载它。新增 check kind 已在 `jagent/evaluation.py` 实现，unit 测试见 `tests/v8_eval/test_live_api_checks.py`。
 
-## 运行方式（待 runner）
+## 运行方式（runner 已实现，本地 gitignored）
 
-计划中的 live runner：
+本地 live runner（`scripts/` 下，gitignored，未进公开树）：
 
 1. 检查 `order-service-api` healthy、`8100/healthz`、JAgent active env；
 2. 每个 case 独立 session，发 `turns`；`waiting_human` 时代批（记录次数）；
