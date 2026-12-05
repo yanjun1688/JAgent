@@ -54,6 +54,21 @@ def test_successful_run_has_all_five_phases_and_nodes(tmp_path) -> None:
     assert all(item["status"] != "live" for item in items), "历史 run 的节点不许永远闪"
 
 
+def test_successful_run_delivery_node_comes_from_advice_delivered(tmp_path) -> None:
+    """交付节点必须来自 advice.delivered，并带出最终解读，不是只靠 run.completed。"""
+    app = _app(tmp_path, _plan())
+    try:
+        out = app.session.handle_turn("读一下 a.txt")
+        items = build_timeline(app.store.read(), out.run_id or "")
+    finally:
+        app.close()
+
+    deliveries = [item for item in items if item["title"] == "交付（report）"]
+    assert len(deliveries) == 1
+    assert deliveries[0]["phase"] == "deliver"
+    assert deliveries[0]["detail"]
+
+
 def test_failed_run_marks_the_step_and_the_delivery(tmp_path) -> None:
     app = _app(tmp_path, _plan(failing=True))
     try:

@@ -472,6 +472,12 @@ def test_classify_three_branches() -> None:
     assert classify(StepOutcome(ok=False, error_code="timeout"), VerifyOutcome(passed=False)) is FailureClass.TRANSIENT
 
 
+def test_classify_tool_failure_without_error_code_is_deterministic() -> None:
+    """工具失败但没有 error_code：不能归成 assertion，否则会走无意义的 repair。"""
+
+    assert classify(StepOutcome(ok=False, error_code=None), VerifyOutcome(passed=False)) is FailureClass.DETERMINISTIC
+
+
 # --------------------------------------------------------------------------- #
 # 步骤间取值：{{step_id.path}}
 # --------------------------------------------------------------------------- #

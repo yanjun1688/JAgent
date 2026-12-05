@@ -383,6 +383,9 @@ class Session:
             {
                 "advice": {"body": delivery.text},
                 "mode": "report",
+                # 交付发生在 run 终态之后（I8），不能带 run_id：I1 会把终态 run 上的
+                # 任何事件吸收成 run.transition_rejected。这里只留只读引用，供审计关联。
+                "run_ref": outcome.run_id or "",
                 "delivery": delivery_dict(delivery),
                 "artifact_id": artifact_id,
             },
@@ -647,6 +650,7 @@ class Session:
             {
                 "advice": {"body": delivery.text},
                 "mode": "advice",
+                "run_ref": run_id or "",
                 "artifact_id": artifact_id,
                 "delivery": delivery_dict(delivery),
             },

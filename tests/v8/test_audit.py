@@ -63,6 +63,28 @@ def test_completed_run_claims_match_evidence(tmp_path) -> None:
         app.close()
 
 
+def test_completed_run_exposes_delivery_in_audit(tmp_path) -> None:
+    """最终交付必须能从 run 证据视图查回来，而不是只能按 session 猜。"""
+    app = build_app(
+        tmp_path,
+        options=BuildOptions(
+            planner=DraftPlanner([_write_plan(), ReplyDraft(text="写好了。")]),
+            router=FixedRouter(IntentType.EXECUTE),
+            budget=Budget(auto_approve_tools=("fs.write",)),
+        ),
+    )
+    try:
+        out = app.session.handle_turn("写 done.txt")
+        assert out.run_id
+        view = run_verification(app.store.read(), out.run_id)
+        assert view["delivery"]["mode"] == "report"
+        assert view["delivery"]["text"] == out.delivery.text
+        assert view["delivery"]["text"]
+        assert view["delivery"]["artifact_id"]
+    finally:
+        app.close()
+
+
 def test_steps_keep_plan_order_not_alphabetical(tmp_path) -> None:
     """验证视图的步骤顺序 = 计划顺序，不是字符串排序（step_10 不在 step_2 前）。"""
 

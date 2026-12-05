@@ -6,9 +6,18 @@ from pathlib import Path
 
 import pytest
 
-from jagent.contracts import ApprovalResolution, EventType, Plan, RunStateError, plan_to_dict
+from jagent.contracts import (
+    ApprovalResolution,
+    Budget,
+    EventType,
+    Plan,
+    RunStateError,
+    RunStatus,
+    Step,
+    plan_to_dict,
+)
 from jagent.config import load_config
-from jagent.wiring import build_app
+from jagent.wiring import BuildOptions, build_app
 
 SESSION = "s_main"
 
@@ -34,9 +43,28 @@ def test_resolve_detail_distinguishes_applied_duplicate_and_expired(tmp_path: Pa
     assert app.human.resolve_detail("r_states", token, "approve") is ApprovalResolution.APPLIED
     assert app.human.resolve_detail("r_states", token, "approve") is ApprovalResolution.DUPLICATE
 
+    resolved = [e for e in app.store.read(run_id="r_states") if e.type is EventType.APPROVAL_RESOLVED]
+    assert resolved and all(e.payload.get("step_id") == "s1" for e in resolved)
+
     expired = _seed_run(app, "r_expired", ttl_s=-1)
     assert app.human.resolve_detail("r_expired", expired, "approve") is ApprovalResolution.EXPIRED
+    expired_resolved = [e for e in app.store.read(run_id="r_expired") if e.type is EventType.APPROVAL_RESOLVED]
+    assert expired_resolved and expired_resolved[-1].payload.get("step_id") == "s1"
     app.close()
+
+
+def test_gated_step_is_not_auto_approved(tmp_path: Path) -> None:
+    """gated 是步骤级硬闸门：auto_approve_tools 不能覆盖它。"""
+    app = build_app(
+        tmp_path,
+        options=BuildOptions(budget=Budget(auto_approve_tools=("shell.exec",))),
+    )
+    plan = Plan(steps=(Step(id="s1", tool="shell.exec", args={"cmd": "echo hi"}, gated=True),))
+    try:
+        outcome = app.runner.start_and_run(plan)
+        assert outcome.status is RunStatus.WAITING_HUMAN
+    finally:
+        app.close()
 
 
 def test_duplicate_resume_is_rejected_instead_of_waiting(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

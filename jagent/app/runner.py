@@ -162,7 +162,7 @@ class Runner:
         #: 本次启动的代码/配置指纹（I6）。装配处算一次传进来；直接构造 Runner 的
         #: 测试/工具没有注入时，按包内配置算一次，保证 run.started 永远带 env。
         self.env: dict[str, str] = dict(deps.env) if deps.env is not None else runtime_env(load_config())
-        #: 不询问就能执行的不可逆工具。默认空 => 每个不可逆步骤都要人点头。
+        #: 非 gated 的不可逆工具可免批；gated 步骤仍必须人批（硬闸门优先）。
         self.auto_approve = deps.auto_approve
         #: skill 数据根（D-084）：run start 时采样 skills_hash，装完即准确。
         self.skills_root = Path(deps.skills_root) if deps.skills_root is not None else None
@@ -177,6 +177,7 @@ class Runner:
         self._cancel_requested: dict[str, str] = {}
 
     def _needs_approval(self, step: Step) -> bool:
+        """gated 是步骤级硬闸门，优先于 auto_approve_tools；后者只覆盖非 gated 的不可逆工具。"""
         if step.gated:
             return True
         if self.registry is None:
@@ -189,6 +190,8 @@ class Runner:
 
     # ------------------------------------------------------------------ api --
     def start_and_run(self, plan: Plan, *, kind: str = "execute") -> RunOutcome:
+        """冻结并执行计划。**不调用 plancheck**：调用方必须传入已校验的计划；直接调用时
+        ``verify=None`` 会按 execution_only 执行（D-062 的边界，不是隐藏后门）。"""
         run_id = "run_" + uuid.uuid4().hex[:12]
         snap = self._snapshot()
         env = dict(self.env)

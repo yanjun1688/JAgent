@@ -106,7 +106,7 @@ def test_mcp_tool_is_opaque_and_execution_only_by_default() -> None:
         "data": Provenance.DATA,
     }
     # 没有合同：计划只能省略 verify（execution_only）。
-    assert check_plan(Plan(steps=(Step(id="s1", tool="fake.echo"),)), {"fake.echo": spec}) == []
+    assert check_plan(Plan(steps=(Step(id="s1", tool="fake.echo", args={"q": "hi"}),)), {"fake.echo": spec}) == []
 
 
 def test_output_schema_enables_optional_schema_valid() -> None:

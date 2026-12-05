@@ -204,6 +204,16 @@ def payload_run_id(event: Event | EventDraft) -> str | None:
     return value if isinstance(value, str) and value else None
 
 
+def payload_run_ref(event: Event | EventDraft) -> str | None:
+    """交付事件的只读 run 引用（不是 run 身份，不参与守卫/折叠）。
+
+    交付发生在 run 终态之后，不能带 ``run_id``（I1 会把终态 run 上的任何事件拒绝）；
+    ``advice.delivered`` 用 ``run_ref`` 让审计/时间线能按 run 找到最终交付。
+    """
+    value = event.payload.get("run_ref")
+    return value if isinstance(value, str) and value else None
+
+
 def event_parts(event: "Event | EventDraft | dict[str, Any]") -> tuple[str, dict[str, Any]]:
     """投影的统一事件读取口（能修一处不修两处）：Event 对象 / EventDraft /
     等价 dict → ``(type 文本, payload)``。测试夹具常用 dict 流，投影层不应
@@ -660,8 +670,10 @@ ERROR_CLASS: dict[str, FailureClass] = {
 
 
 def classify_error(error_code: str | None) -> FailureClass:
+    # 工具失败但没有 error_code：这是工具实现缺陷/未知错误，不是"计划断言失败"。
+    # 归成 assertion 会把它送进 repair，掩盖真实故障；fail-safe 归 deterministic。
     if error_code is None:
-        return FailureClass.ASSERTION
+        return FailureClass.DETERMINISTIC
     return ERROR_CLASS.get(error_code, FailureClass.DETERMINISTIC)
 
 
@@ -927,7 +939,8 @@ class Budget:
     #: 用户确认标准注入 planner prompt 的总字符预算（M5/W3）：按场景名排序确定性
     #: 累加，超出的只列名标"未注入"。0 = 完全不注入。
     standards_prompt_chars: int = 12000
-    #: 允许跳过"不可逆工具必须人工确认"的工具名。默认空 = 全部要确认。
+    #: 允许跳过审批的工具名；只对 ``gated=False`` 的不可逆工具生效。
+    #: ``gated=True`` 是步骤级硬闸门，优先级更高，本名单不能覆盖它。
     #: 产品里应该由用户在界面上逐次批准，而不是预先写死。
     auto_approve_tools: tuple[str, ...] = ()
 

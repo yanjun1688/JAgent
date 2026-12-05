@@ -37,12 +37,12 @@ from jagent.harness.registry import build_default_registry
 JAGENT = pathlib.Path(__file__).resolve().parents[2] / "jagent"
 
 #: §0.1 的 15 个框 + §0.2 的 Session（合规闸门随 D-061 退役）。
-#: 注：Clarify Loop 与 Propose 已并入 planner 的 clarify / advice 两种草稿模式
-#: （模板建议层删除后不再有独立模块），两者的认领文件同为 agent/llm_planner.py。
+#: 注：Clarify Loop 的实现已拆到 planner 的内部模块 planning/modes.py；
+#: Propose 是独立的 agent/propose.py（E4/E19），不再由 planner 认领。
 COMPONENTS: dict[str, str] = {
     "1 Router": "agent/router.py",
-    "2 Clarify Loop": "agent/llm_planner.py",
-    "3 Propose": "agent/llm_planner.py",
+    "2 Clarify Loop": "agent/planning/modes.py",
+    "3 Propose": "agent/propose.py",
     "4 输出建议": "agent/delivery.py",
     "5 Planner": "agent/planner.py",
     "6 Executor": "harness/executor.py",

@@ -100,11 +100,19 @@ class HumanCenter:
             raise ValueError(f"unknown decision {decision!r}; expected one of {sorted(DECISIONS)}")
 
         approval = self._approval_of(run_id)
+        # token 成功后 approval 会被清空；重复解析仍要能回答“这是哪个 step 的审批”。
+        step_id = str((approval or {}).get("step_id") or self._step_for_token(run_id, token))
         if approval is None or approval.get("token") != token:
             # 未知 token / 已经解析过 / 被新的请求覆盖：都是 duplicate，不是错误。
             self._writer.emit(
                 EventType.APPROVAL_RESOLVED,
-                {"token": token, "applied": False, "duplicate": True, "decision": decision},
+                {
+                    "token": token,
+                    "step_id": step_id,
+                    "applied": False,
+                    "duplicate": True,
+                    "decision": decision,
+                },
                 run_id=run_id,
             )
             return ApprovalResolution.DUPLICATE
@@ -116,7 +124,13 @@ class HumanCenter:
             if approval is None or approval.get("token") != token:
                 self._writer.emit(
                     EventType.APPROVAL_RESOLVED,
-                    {"token": token, "applied": False, "duplicate": True, "decision": decision},
+                    {
+                        "token": token,
+                        "step_id": step_id,
+                        "applied": False,
+                        "duplicate": True,
+                        "decision": decision,
+                    },
                     run_id=run_id,
                 )
                 return ApprovalResolution.DUPLICATE
@@ -127,6 +141,7 @@ class HumanCenter:
                     EventType.APPROVAL_RESOLVED,
                     {
                         "token": token,
+                        "step_id": step_id,
                         "applied": False,
                         "duplicate": False,
                         "decision": decision,
@@ -142,6 +157,7 @@ class HumanCenter:
                     EventType.APPROVAL_RESOLVED,
                     {
                         "token": token,
+                        "step_id": step_id,
                         "applied": False,
                         "duplicate": False,
                         "decision": decision,
@@ -158,7 +174,13 @@ class HumanCenter:
             )
             self._writer.emit(
                 EventType.APPROVAL_RESOLVED,
-                {"token": token, "applied": True, "duplicate": False, "decision": decision},
+                {
+                    "token": token,
+                    "step_id": step_id,
+                    "applied": True,
+                    "duplicate": False,
+                    "decision": decision,
+                },
                 run_id=run_id,
             )
             # 拒绝不是恢复：`reject` 之后 run 该不该结束由调用方决定（Session 会置 skipped +
@@ -181,6 +203,13 @@ class HumanCenter:
         return None if approval is None else dict(approval)
 
     # --------------------------------------------------------------- helper --
+    def _step_for_token(self, run_id: str, token: str) -> str:
+        """从审批请求事实里找回 token 对应的 step（approval 清空后仍可审计）。"""
+        for event in reversed(self._writer.store.read(run_id=run_id)):
+            if event.type is EventType.APPROVAL_REQUESTED and event.payload.get("token") == token:
+                return str(event.payload.get("step_id") or "")
+        return ""
+
     def _approval_direct(self, run_id: str) -> dict[str, Any] | None:
         """绕过可 patch 的 _approval_of，直接读投影中的审批（CAS 复查用）。"""
         run = self._writer.world.runs.get(run_id)

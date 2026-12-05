@@ -313,6 +313,37 @@ def test_plancheck_requires_a_postcondition_when_the_tool_declares_one() -> None
     assert "POSTCONDITION_REQUIRED" in codes, f"省略合同未被 plancheck 拦截：{codes}"
 
 
+def test_plancheck_rejects_missing_required_args() -> None:
+    """工具声明了必填参数时，草稿缺参数要在规划期被拒绝，而不是执行时才报 invalid_args。"""
+    spec = build_default_registry(Path(".")).get("fs.read")
+    plan = Plan(steps=(Step(id="s1", tool="fs.read", args={}, verify=Verify("observation_present")),))
+    codes = {issue.code for issue in check_plan(plan, {"fs.read": spec})}
+    assert "ARGS_REQUIRED" in codes, f"缺少必填参数未被 plancheck 拦截：{codes}"
+
+
+def test_plancheck_rejects_wrongly_typed_args() -> None:
+    spec = build_default_registry(Path(".")).get("fs.read")
+    plan = Plan(steps=(Step(id="s1", tool="fs.read", args={"path": 123}, verify=Verify("observation_present")),))
+    codes = {issue.code for issue in check_plan(plan, {"fs.read": spec})}
+    assert "ARGS_INVALID" in codes, f"参数类型错误未被 plancheck 拦截：{codes}"
+
+
+def test_plancheck_skips_type_check_for_templated_args() -> None:
+    """`{{step.path}}` 在规划期还是字符串，不能拿最终类型去误杀模板引用。"""
+    spec = build_default_registry(Path(".")).get("fs.read")
+    plan = Plan(
+        steps=(
+            Step(
+                id="s1",
+                tool="fs.read",
+                args={"path": "{{step_0.path}}", "max_lines": "{{step_0.lines}}"},
+                verify=Verify("observation_present"),
+            ),
+        )
+    )
+    assert check_plan(plan, {"fs.read": spec}) == []
+
+
 def test_plancheck_rejects_an_undeclared_postcondition() -> None:
     spec = build_default_registry(Path(".")).get("fs.read")
     plan = Plan(

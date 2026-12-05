@@ -11,7 +11,16 @@ from __future__ import annotations
 import json
 from typing import Any, Iterable
 
-from .contracts import Event, EventType, RunStatus, StepStatus, VerificationKind, is_legal_transition, payload_run_id
+from .contracts import (
+    Event,
+    EventType,
+    RunStatus,
+    StepStatus,
+    VerificationKind,
+    is_legal_transition,
+    payload_run_id,
+    payload_run_ref,
+)
 
 #: 五段分区（左侧星图的背景区域）。
 PHASES = ("intake", "plan", "execute", "verify", "deliver")
@@ -114,7 +123,9 @@ def build_timeline(events: Iterable[Event], run_id: str) -> list[dict[str, Any]]
 
     items: list[dict[str, Any]] = []
     for event in events:
-        if payload_run_id(event) != run_id:
+        if payload_run_id(event) != run_id and not (
+            event.type is EventType.ADVICE_DELIVERED and payload_run_ref(event) == run_id
+        ):
             continue
         kind = event.type
         payload = event.payload or {}
@@ -293,7 +304,8 @@ def build_timeline(events: Iterable[Event], run_id: str) -> list[dict[str, Any]]
                     event,
                     phase="deliver",
                     title=f"交付（{payload.get('mode') or '?'}）",
-                    detail=str(delivery.get("interpretation") or ""),
+                    # 有模型解读就展示解读；没有时展示事实块，不能让交付节点空着。
+                    detail=str(delivery.get("interpretation") or delivery.get("facts") or delivery.get("text") or ""),
                     node=True,
                 )
             )

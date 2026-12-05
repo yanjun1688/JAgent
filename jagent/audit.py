@@ -21,6 +21,7 @@ from .contracts import (
     VerificationKind,
     is_legal_transition,
     payload_run_id,
+    payload_run_ref,
     plan_from_dict,
 )
 from .harness.ownership import owner_session_id
@@ -50,11 +51,16 @@ def run_verification(events: Iterable[Event], run_id: str) -> dict[str, Any]:  #
       不带 run_id）；
     - ``session_model_calls``：同会话全部模型调用（与 run 无关，D-031⑤ token 归会话级）；
       作用域由 ``model_calls_scope`` 声明；
+    - ``delivery``：本轮 run 的最终交付（mode / text / artifact_id）；没有交付时为 None；
     - ``consistent`` / ``problems``：声称与证据的对账结论——completed 必须所有
       必需步骤 passed 且断言通过；failed 必须有可追溯的失败原因。
     """
     events = list(events)
-    in_run = [e for e in events if payload_run_id(e) == run_id]
+    in_run = [
+        e
+        for e in events
+        if payload_run_id(e) == run_id or (e.type is EventType.ADVICE_DELIVERED and payload_run_ref(e) == run_id)
+    ]
     if not in_run:
         return {}
 
@@ -92,6 +98,7 @@ def run_verification(events: Iterable[Event], run_id: str) -> dict[str, Any]:  #
     invalidated: list[dict[str, Any]] = []
     model_calls: list[dict[str, Any]] = []
     session_model_calls: list[dict[str, Any]] = []
+    deliveries: list[dict[str, Any]] = []
     for event in events:
         kind = event.type
         payload = event.payload
@@ -120,6 +127,18 @@ def run_verification(events: Iterable[Event], run_id: str) -> dict[str, Any]:  #
             invalidated.append({"step_id": payload.get("step_id"), "reason": payload.get("reason")})
         elif kind is EventType.MODEL_CALLED and payload_run_id(event) == run_id:
             model_calls.append(dict(payload))
+        elif kind is EventType.ADVICE_DELIVERED and payload_run_ref(event) == run_id:
+            raw_delivery = payload.get("delivery")
+            raw_advice = payload.get("advice")
+            delivery: dict[str, Any] = raw_delivery if isinstance(raw_delivery, dict) else {}
+            advice: dict[str, Any] = raw_advice if isinstance(raw_advice, dict) else {}
+            deliveries.append(
+                {
+                    "mode": payload.get("mode"),
+                    "text": str(delivery.get("text") or advice.get("body") or ""),
+                    "artifact_id": payload.get("artifact_id"),
+                }
+            )
         # 独立的 if（不是 elif）：同一调用可同时进 run 归属与会话归属两个视图。
         # 生产路径 model.called 不带 run_id，故只进这里——router/planner/reporter 可见。
         if kind is EventType.MODEL_CALLED and session_id is not None and event.session_id == session_id:
@@ -195,6 +214,7 @@ def run_verification(events: Iterable[Event], run_id: str) -> dict[str, Any]:  #
         "model_calls": model_calls,
         "session_model_calls": session_model_calls,
         "model_calls_scope": MODEL_CALLS_SCOPE,
+        "delivery": deliveries[-1] if deliveries else None,
         "invalidations": invalidated,
         "consistent": not problems,
         "problems": problems,

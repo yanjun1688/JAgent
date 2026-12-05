@@ -3,6 +3,7 @@
 一次失败只有两种来源，分类只有三条出口：
 
 - 工具没成功 → 查 `contracts.ERROR_CLASS` 拿到 `transient` / `deterministic`；
+  工具失败但没有 error_code 也归 `deterministic`（工具实现/未知错误，不能当计划问题）；
 - 工具成功了但断言不过 → `assertion`（该改参数或改计划，不该盲目重试）；
 - 两边都没失败 → `None`（没有失败可分类）。
 

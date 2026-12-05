@@ -15,11 +15,18 @@ D-062 之后没有 `verify.expr`。一条验证声明只能是：
 
 `needs ⊆ provides` 仍保留：断言/步骤想读的观测，必须是该工具真的会产出的。
 `evidence_requires` 同理：`step_id` 必须存在，`field` 必须是该步工具声明过的观测名。
+
+`args` 也按工具 `args_schema` 做规划期检查：必填键缺失直接拒；非模板参数做类型校验。
+含 ``{{step.path}}`` 的参数在规划期还是字符串，类型校验跳过，避免误杀模板引用。
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass
+from typing import Any
+
+import jsonschema
+from jsonschema.exceptions import SchemaError, ValidationError
 
 from ..contracts import POSTCONDITION_PARAMS, Plan, PostconditionSpec, ToolSpec, Verify, is_trusted_observation
 
@@ -39,6 +46,54 @@ def _declared(spec: ToolSpec, postcondition: str) -> PostconditionSpec | None:
         if item.id == postcondition:
             return item
     return None
+
+
+def _has_template(value: Any) -> bool:
+    """参数里是否还有 ``{{step.path}}`` 引用。
+
+    规划期模板值仍是字符串，最终可能是 integer/object；此时只能查必填键，
+    不能拿最终类型去误杀模板引用。
+    """
+    if isinstance(value, str):
+        return "{{" in value and "}}" in value
+    if isinstance(value, dict):
+        return any(_has_template(item) for item in value.values())
+    if isinstance(value, (list, tuple)):
+        return any(_has_template(item) for item in value)
+    return False
+
+
+def _check_args(step: Any, spec: ToolSpec) -> list[PlanIssue]:
+    """按工具 args_schema 做规划期参数检查（必填 + 非模板类型）。"""
+    schema = spec.args_schema
+    if not isinstance(schema, dict) or not schema:
+        return []
+    args = step.args if isinstance(step.args, dict) else {}
+    issues: list[PlanIssue] = []
+
+    required = schema.get("required")
+    if isinstance(required, list):
+        missing = [str(name) for name in required if isinstance(name, str) and name not in args]
+        if missing:
+            issues.append(
+                PlanIssue(
+                    "ARGS_REQUIRED",
+                    step.id,
+                    f"{spec.name} 缺少必填参数 {missing}；当前参数：{sorted(args)}",
+                )
+            )
+
+    if _has_template(args):
+        return issues
+
+    try:
+        jsonschema.validate(instance=args, schema=schema)
+    except ValidationError as exc:
+        path = ".".join(str(part) for part in exc.absolute_path) or "args"
+        issues.append(PlanIssue("ARGS_INVALID", step.id, f"{spec.name} 参数 {path}: {exc.message}"))
+    except SchemaError as exc:
+        issues.append(PlanIssue("ARGS_SCHEMA_INVALID", step.id, f"{spec.name} 的 args_schema 非法：{exc.message}"))
+    return issues
 
 
 def _check_params(
@@ -135,6 +190,8 @@ def check_plan(  # noqa: C901 - 预存复杂度热点（架构审计 §3 P1-1 Go
         if spec is None:
             issues.append(PlanIssue("UNKNOWN_TOOL", step.id, f"工具 {step.tool!r} 未注册"))
             continue
+
+        issues.extend(_check_args(step, spec))
 
         for dep in step.depends_on:
             if dep not in {s.id for s in plan.steps}:
