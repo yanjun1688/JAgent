@@ -99,6 +99,17 @@ def test_root_falls_back_to_bundled_page_without_ui_dist(tmp_path: Path, monkeyp
     assert "assets/" not in response.text
 
 
+@pytest.mark.skipif(
+    not (api_module.UI_DIST / "index.html").is_file(),
+    reason="ui-admin/dist 是本地构建产物（不入库）",
+)
+def test_spa_deep_link_serves_index(client: TestClient) -> None:
+    response = client.get("/specs")
+    assert response.status_code == 200
+    assert response.headers["content-type"].startswith("text/html")
+    assert "assets/" in response.text
+
+
 def test_cross_origin_reads_are_not_granted(client: TestClient) -> None:
     """D-064：UI 与 API 同源，不再需要通配 CORS；外部站点不得借浏览器读日志/接口。"""
 

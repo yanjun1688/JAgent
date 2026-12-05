@@ -18,7 +18,6 @@ from typing import TYPE_CHECKING, Any
 from fastapi import FastAPI, Query, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
-from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 from ..adapters.mcp import McpServer
@@ -838,9 +837,18 @@ def create_app(  # noqa: C901 - 15 个路由闭包在此注册（装配已移出
 
     # 静态页必须在所有 API 路由之后挂载，否则 "/" 会把 /healthz、/chat、
     # /runs/* 一起吃掉。构建产物存在时优先用它；否则退回内置单文件页。
+    # SPA 深链（/specs、/plans、/test-runs）也必须返回 index.html，
+    # 否则刷新页面会 404。
     register_test_platform_routes(api, app_obj)
     if (UI_DIST / "index.html").is_file():
-        api.mount("/", StaticFiles(directory=UI_DIST, html=True), name="ui")
+        ui_root = UI_DIST.resolve()
+
+        @api.get("/{path:path}")
+        def ui(path: str) -> FileResponse:
+            candidate = (ui_root / path).resolve()
+            if path and candidate.is_file() and candidate.is_relative_to(ui_root):
+                return FileResponse(candidate)
+            return FileResponse(ui_root / "index.html")
     else:
 
         @api.get("/")
