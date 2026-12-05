@@ -12,12 +12,23 @@ import re
 from pathlib import Path
 from typing import Any
 
+from ..agent.model import ModelCallFailed
 from ..ports import ModelPort, ModelUnavailable
 from .plans import PlanError, fallback_design, normalize_plan
 from .specs import get_business_rules, get_operations, get_spec
 
 _MAX_OPERATIONS_FOR_PROMPT = 80
 _MAX_RULES_CHARS = 20_000
+_QUOTA_STATUS = {401, 402, 403, 429}
+_QUOTA_WORDS = ("quota", "insufficient", "balance", "rate limit", "too many requests", "额度", "余额", "token")
+
+
+class ModelQuotaExceededError(RuntimeError):
+    """模型额度/鉴权耗尽：停止真实 LLM 评估，不退回模板继续跑。"""
+
+    code = "model_quota_exhausted"
+
+
 _SYSTEM = """你是接口测试设计器。只输出严格 JSON，不要 Markdown，不要解释。
 规则：
 - 只能使用给定 operations 里的 operation_id、method、path。
@@ -64,6 +75,13 @@ def _extract_json(text: str) -> dict[str, Any]:
     return data
 
 
+def _is_quota_failure(exc: ModelCallFailed) -> bool:
+    if exc.status_code in _QUOTA_STATUS:
+        return True
+    body = str(exc.body or "").lower()
+    return any(word in body for word in _QUOTA_WORDS)
+
+
 def design_plan(
     root: str | Path,
     *,
@@ -100,6 +118,11 @@ def design_plan(
                 "prompt_hash": hashlib.sha256(prompt.encode("utf-8")).hexdigest()[:16],
                 "source_run_id": None,
             }
+        except ModelCallFailed as exc:
+            if _is_quota_failure(exc):
+                raise ModelQuotaExceededError(str(exc)) from exc
+            warnings.append(f"模型调用失败，已退回模板：{exc}")
+            plan = None
         except (ModelUnavailable, PlanError, ValueError, TypeError) as exc:
             warnings.append(f"模型草案不可用，已退回模板：{type(exc).__name__}: {exc}")
             plan = None

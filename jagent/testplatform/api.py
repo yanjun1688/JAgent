@@ -13,7 +13,8 @@ from fastapi import FastAPI
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
-from .designer import design_plan
+from .designer import ModelQuotaExceededError, design_plan
+from .llm_spec import LLMSpecError, parse_with_llm
 from .plans import (
     PlanError,
     approve_plan,
@@ -25,7 +26,16 @@ from .plans import (
     update_plan,
 )
 from .runner import TestPlatformError, get_test_run, list_test_runs, run_plan
-from .specs import SpecError, delete_spec, get_operations, get_spec, ingest_spec, list_specs
+from .specs import (
+    SpecError,
+    delete_spec,
+    get_business_rules,
+    get_operations,
+    get_spec,
+    ingest_spec,
+    list_specs,
+    update_business_rules,
+)
 
 if TYPE_CHECKING:
     from ..wiring import App
@@ -46,6 +56,10 @@ class DesignRequest(BaseModel):
     intent: str = ""
 
 
+class BusinessRulesRequest(BaseModel):
+    business_rules: str = ""
+
+
 class PlanCreateRequest(BaseModel):
     spec_id: str = ""
     plan: dict[str, Any] = {}
@@ -60,6 +74,8 @@ def _error(status: int, code: str, message: str) -> JSONResponse:
 
 
 def _wrap(exc: Exception) -> JSONResponse:
+    if isinstance(exc, ModelQuotaExceededError):
+        return _error(503, exc.code, "模型额度或鉴权已耗尽；真实 LLM 评估已停止，请更换模型/额度后重试。")
     if isinstance(exc, (SpecError, PlanError, TestPlatformError)):
         code = getattr(exc, "code", "invalid_request")
         message = str(exc)
@@ -91,8 +107,26 @@ def register_test_platform_routes(api: FastAPI, app_obj: App) -> None:  # noqa: 
                     business_rules=payload.business_rules,
                     format=payload.format,
                 )
-        except SpecError as exc:
-            return _wrap(exc)
+        except SpecError as deterministic:
+            if app_obj.shared.model is None:
+                return _wrap(deterministic)
+            try:
+                meta = parse_with_llm(
+                    root,
+                    content=payload.content,
+                    name=payload.name,
+                    env_id=payload.env_id,
+                    business_rules=payload.business_rules,
+                    model=app_obj.shared.model,
+                )
+            except ModelQuotaExceededError as exc:
+                return _wrap(exc)
+            except LLMSpecError as llm_error:
+                return _error(
+                    400,
+                    "spec_parse_failed",
+                    f"结构化解析失败：{deterministic}；LLM 解析失败：{llm_error}",
+                )
         return JSONResponse({"status": "created", "spec": meta})
 
     @api.get("/api/specs/{spec_id}")
@@ -108,6 +142,22 @@ def register_test_platform_routes(api: FastAPI, app_obj: App) -> None:  # noqa: 
             return JSONResponse({"operations": get_operations(root, spec_id)})
         except SpecError as exc:
             return _wrap(exc)
+
+    @api.get("/api/specs/{spec_id}/business-rules")
+    def specs_business_rules(spec_id: str) -> JSONResponse:
+        try:
+            return JSONResponse({"business_rules": get_business_rules(root, spec_id)})
+        except SpecError as exc:
+            return _wrap(exc)
+
+    @api.put("/api/specs/{spec_id}/business-rules")
+    def specs_update_business_rules(spec_id: str, payload: BusinessRulesRequest) -> JSONResponse:
+        try:
+            with _LOCK:
+                meta = update_business_rules(root, spec_id, payload.business_rules)
+        except SpecError as exc:
+            return _wrap(exc)
+        return JSONResponse({"status": "updated", "spec": meta})
 
     @api.delete("/api/specs/{spec_id}")
     def specs_delete(spec_id: str) -> JSONResponse:
@@ -127,7 +177,7 @@ def register_test_platform_routes(api: FastAPI, app_obj: App) -> None:  # noqa: 
                 intent=payload.intent,
                 model=app_obj.shared.model,
             )
-        except (SpecError, PlanError) as exc:
+        except (SpecError, PlanError, ModelQuotaExceededError) as exc:
             return _wrap(exc)
         return JSONResponse(result)
 

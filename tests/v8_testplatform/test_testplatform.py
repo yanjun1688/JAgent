@@ -7,8 +7,11 @@ import json
 import httpx
 import pytest
 
+from jagent.agent.model import ModelCallFailed
 from jagent.environments import AuthSpec, EnvRecord, save_environment
-from jagent.testplatform.designer import design_plan
+from jagent.ports import ModelReply
+from jagent.testplatform.designer import ModelQuotaExceededError, design_plan
+from jagent.testplatform.llm_spec import parse_with_llm
 from jagent.testplatform.plans import (
     PlanError,
     fallback_design,
@@ -63,6 +66,74 @@ def _ingest(root, content=None, env_id="demo"):
 
 def _read_plan(root, spec_id):
     return fallback_design(root, spec_id=spec_id, intent="只读冒烟")
+
+
+def test_plan_accepts_path_parameter_placeholder(tmp_path):
+    content = {
+        "openapi": "3.0.0",
+        "info": {"title": "Detail", "version": "1"},
+        "paths": {
+            "/api/v1/products/{id}": {
+                "get": {
+                    "operationId": "product_detail",
+                    "responses": {"200": {"description": "ok"}},
+                }
+            }
+        },
+    }
+    meta = _ingest(tmp_path, content)
+    plan = normalize_plan(
+        tmp_path,
+        {
+            "plan_id": "detail_plan",
+            "steps": [
+                {
+                    "id": "product_detail",
+                    "operation_id": "product_detail",
+                    "request": {
+                        "method": "GET",
+                        "path": "/api/v1/products/${steps.list.token}",
+                    },
+                    "assertions": [{"target": "status", "op": "eq", "expected": 200}],
+                }
+            ],
+        },
+        spec_id=meta["spec_id"],
+    )
+    assert plan["steps"][0]["request"]["path"].endswith("${steps.list.token}")
+
+
+def test_extract_path_accepts_jsonpath_brackets(tmp_path):
+    content = {
+        "openapi": "3.0.0",
+        "info": {"title": "List", "version": "1"},
+        "paths": {
+            "/api/v1/products": {
+                "get": {
+                    "operationId": "products",
+                    "responses": {"200": {"description": "ok"}},
+                }
+            }
+        },
+    }
+    meta = _ingest(tmp_path, content)
+    plan = normalize_plan(
+        tmp_path,
+        {
+            "plan_id": "extract_plan",
+            "steps": [
+                {
+                    "id": "products",
+                    "operation_id": "products",
+                    "request": {"method": "GET", "path": "/api/v1/products"},
+                    "extract": {"first_id": "results[0].id"},
+                    "assertions": [{"target": "status", "op": "eq", "expected": 200}],
+                }
+            ],
+        },
+        spec_id=meta["spec_id"],
+    )
+    assert plan["steps"][0]["extract"]["first_id"] == "results.0.id"
 
 
 def test_parse_swagger2_base_path(tmp_path):
@@ -299,3 +370,47 @@ def test_design_without_model_falls_back(tmp_path):
     result = design_plan(tmp_path, spec_id=meta["spec_id"], intent="只读", model=None)
     assert result["plan"]["provenance"]["origin"] == "template"
     assert result["warnings"]
+
+
+def test_design_stops_on_quota(tmp_path):
+    meta = _ingest(tmp_path)
+
+    class QuotaModel:
+        def complete(self, *, system: str, prompt: str, temperature: float = 0.0):
+            raise ModelCallFailed("quota", status_code=429, body="insufficient quota")
+
+    with pytest.raises(ModelQuotaExceededError):
+        design_plan(tmp_path, spec_id=meta["spec_id"], intent="只读", model=QuotaModel())
+
+
+def test_llm_parses_unstructured_document(tmp_path):
+    class ParseModel:
+        def complete(self, *, system: str, prompt: str, temperature: float = 0.0):
+            return ModelReply(
+                text=json.dumps(
+                    {
+                        "summary": {"title": "Legacy API", "version": "1"},
+                        "operations": [
+                            {
+                                "operation_id": "health",
+                                "method": "GET",
+                                "path": "/healthz",
+                                "summary": "health",
+                                "responses": {"200": {"description": "ok"}},
+                            }
+                        ],
+                    }
+                )
+            )
+
+    meta = parse_with_llm(
+        tmp_path,
+        content="# Legacy API\nGET /healthz returns 200.",
+        name="Legacy",
+        env_id="demo",
+        business_rules="health 必须 200",
+        model=ParseModel(),
+    )
+    assert meta["format"] == "llm"
+    assert meta["operation_count"] == 1
+    assert get_operations(tmp_path, meta["spec_id"])[0]["path"] == "/healthz"

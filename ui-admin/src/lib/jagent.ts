@@ -671,6 +671,12 @@ export const api = {
   deleteSpec: (specId: string) => del<{ status: string }>(`/api/specs/${encodeURIComponent(specId)}`),
   specOperations: (specId: string) =>
     request<OperationsPage>(`/api/specs/${encodeURIComponent(specId)}/operations`),
+  businessRules: (specId: string) =>
+    request<{ business_rules: string }>(`/api/specs/${encodeURIComponent(specId)}/business-rules`),
+  updateBusinessRules: (specId: string, businessRules: string) =>
+    put<{ status: string; spec: SpecMeta }>(`/api/specs/${encodeURIComponent(specId)}/business-rules`, {
+      business_rules: businessRules,
+    }),
 
   /** AI 只产出 draft；保存后仍需 approve 才能 run。 */
   designPlan: (specId: string, intent: string) =>

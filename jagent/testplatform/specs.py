@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import re
@@ -289,6 +290,44 @@ def ingest_spec(
     return meta
 
 
+def save_parsed_spec(
+    root: str | Path,
+    *,
+    content: str,
+    name: str,
+    env_id: str,
+    operations: list[dict[str, Any]],
+    summary: dict[str, Any],
+    format: str,
+    business_rules: str = "",
+) -> dict[str, Any]:
+    """保存由人/LLM 解析出的 OperationIndex（用于非 OpenAPI 文档）。"""
+    if not operations:
+        raise SpecError("没有解析出可用 operation。")
+    digest = hashlib.sha256(content.encode("utf-8")).hexdigest()
+    spec_id = f"spec_{digest[:12]}"
+    directory = _spec_dir(root, spec_id)
+    meta = {
+        "spec_id": spec_id,
+        "name": name.strip() or summary.get("title") or spec_id,
+        "env_id": env_id.strip(),
+        "format": format,
+        "sha256": digest,
+        "summary": summary,
+        "operation_count": len(operations),
+        "business_rules_file": "business_rules.md" if business_rules.strip() else "",
+    }
+    _atomic_write(directory / "meta.json", json.dumps(meta, ensure_ascii=False, indent=2) + "\n")
+    _atomic_write(
+        directory / "operations.json",
+        json.dumps({"operations": operations}, ensure_ascii=False, indent=2) + "\n",
+    )
+    _atomic_write(directory / "source.txt", content)
+    if business_rules.strip():
+        _atomic_write(directory / "business_rules.md", business_rules.strip() + "\n")
+    return meta
+
+
 def list_specs(root: str | Path) -> list[dict[str, Any]]:
     base = _data_root(root) / "specs"
     if not base.is_dir():
@@ -338,6 +377,23 @@ def get_business_rules(root: str | Path, spec_id: str) -> str:
         return path.read_text(encoding="utf-8")
     except OSError:
         return ""
+
+
+def update_business_rules(root: str | Path, spec_id: str, text: str) -> dict[str, Any]:
+    """人工编辑业务规则；这是 V8 测试平台里人维护的主要输入。"""
+    meta = get_spec(root, spec_id)
+    directory = _spec_dir(root, spec_id)
+    name = "business_rules.md"
+    path = directory / name
+    if text.strip():
+        _atomic_write(path, text.strip() + "\n")
+        meta["business_rules_file"] = name
+    else:
+        with contextlib.suppress(FileNotFoundError):
+            path.unlink()
+        meta["business_rules_file"] = ""
+    _atomic_write(directory / "meta.json", json.dumps(meta, ensure_ascii=False, indent=2) + "\n")
+    return meta
 
 
 def delete_spec(root: str | Path, spec_id: str) -> None:

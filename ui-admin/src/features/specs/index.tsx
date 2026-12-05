@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react'
+﻿import { useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { FileJson, Plus, Trash2 } from 'lucide-react'
 import { toast } from 'sonner'
@@ -55,6 +55,10 @@ export function Specs() {
   const [businessRules, setBusinessRules] = useState('')
   const [formError, setFormError] = useState<string | null>(null)
   const [selected, setSelected] = useState<SpecMeta | null>(null)
+  const [rulesSpec, setRulesSpec] = useState<SpecMeta | null>(null)
+  const [rulesText, setRulesText] = useState('')
+  const [rulesError, setRulesError] = useState<string | null>(null)
+  const [rulesOpen, setRulesOpen] = useState(false)
 
   const envs = environments.data?.environments ?? []
   const active = environments.data?.active ?? ''
@@ -95,6 +99,31 @@ export function Specs() {
     },
     onError: (error) => toast.error(errorText(error)),
   })
+
+  const saveRules = useMutation({
+    mutationFn: () => api.updateBusinessRules(rulesSpec!.spec_id, rulesText),
+    onSuccess: () => {
+      toast.success('业务规则已保存；下一次 AI 设计会读取它')
+      setRulesOpen(false)
+      setRulesSpec(null)
+      setRulesError(null)
+      void queryClient.invalidateQueries({ queryKey: ['specs'] })
+    },
+    onError: (error) => setRulesError(errorText(error)),
+  })
+
+  async function openRules(spec: SpecMeta) {
+    setRulesSpec(spec)
+    setRulesOpen(true)
+    setRulesText('')
+    setRulesError(null)
+    try {
+      const result = await api.businessRules(spec.spec_id)
+      setRulesText(result.business_rules)
+    } catch (error) {
+      setRulesError(errorText(error))
+    }
+  }
 
   return (
     <>
@@ -152,6 +181,9 @@ export function Specs() {
                     <TableCell className='text-sm'>{row.operation_count}</TableCell>
                     <TableCell>
                       <div className='flex justify-end gap-1'>
+                        <Button variant='ghost' size='sm' onClick={() => void openRules(row)}>
+                          业务规则
+                        </Button>
                         <Button variant='ghost' size='sm' onClick={() => setSelected(row)}>
                           接口
                         </Button>
@@ -182,7 +214,7 @@ export function Specs() {
           <DialogHeader>
             <DialogTitle>导入 API 文档</DialogTitle>
             <DialogDescription>
-              支持 OpenAPI 3、Swagger 2、Postman Collection v2（JSON/YAML）。业务规则会随文档保存，供 AI 设计测试使用。
+              支持 OpenAPI 3、Swagger 2、Postman Collection v2（JSON/YAML），以及 Markdown/纯文本（LLM 解析）。业务规则会随文档保存，供 AI 设计测试使用。
             </DialogDescription>
           </DialogHeader>
           <div className='grid gap-4 py-2'>
@@ -223,7 +255,7 @@ export function Specs() {
                 <input
                   ref={fileRef}
                   type='file'
-                  accept='.json,.yaml,.yml'
+                  accept='.json,.yaml,.yml,.md,.txt'
                   className='block w-full text-sm text-muted-foreground'
                   onChange={(event) => {
                     const file = event.target.files?.[0]
@@ -258,6 +290,34 @@ export function Specs() {
             </Button>
             <Button onClick={() => save.mutate()} disabled={save.isPending || !content.trim()}>
               {save.isPending ? '解析中…' : '导入'}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={rulesOpen} onOpenChange={setRulesOpen}>
+        <DialogContent className='max-h-[92vh] overflow-y-auto sm:max-w-3xl'>
+          <DialogHeader>
+            <DialogTitle>业务规则 · {rulesSpec?.name || rulesSpec?.spec_id}</DialogTitle>
+            <DialogDescription>
+              这里是人维护的测试意图：业务不变量、金额/库存规则、认证流程。AI 设计会读取它，但不会改它。
+            </DialogDescription>
+          </DialogHeader>
+          <div className='space-y-2 py-2'>
+            <Textarea
+              rows={16}
+              value={rulesText}
+              onChange={(event) => setRulesText(event.target.value)}
+              placeholder='例如：下单金额 = 小计 + 运费；支付成功后订单状态必须是 paid；取消已支付订单需要退款。'
+            />
+            {rulesError ? <p className='text-sm text-destructive'>{rulesError}</p> : null}
+          </div>
+          <DialogFooter>
+            <Button variant='outline' onClick={() => setRulesOpen(false)}>
+              取消
+            </Button>
+            <Button onClick={() => saveRules.mutate()} disabled={saveRules.isPending}>
+              {saveRules.isPending ? '保存中…' : '保存业务规则'}
             </Button>
           </DialogFooter>
         </DialogContent>

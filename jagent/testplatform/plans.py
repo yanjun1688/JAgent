@@ -22,6 +22,8 @@ _WRITE_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
 _HTTP_METHODS = {"GET", "HEAD", "OPTIONS", "POST", "PUT", "PATCH", "DELETE"}
 _STATUS_OPS = {"eq", "ne", "in", "lt", "lte", "gt", "gte"}
 _JSON_OPS = {"eq", "ne", "exists", "contains", "type", "lt", "lte", "gt", "gte"}
+#: 模板草案只选公开只读接口；认证/私有资源交给 AI 设计或人工补充。
+_PRIVATE_PATH_HINTS = ("/auth/", "/users/", "/cart", "/addresses", "/orders", "/admin")
 _HEADER_OPS = {"eq", "ne", "exists", "contains"}
 MAX_STEPS = 50
 
@@ -55,6 +57,16 @@ def _as_dict(value: Any) -> dict[str, Any]:
     return value if isinstance(value, dict) else {}
 
 
+def _path_matches(template: str, actual: str) -> bool:
+    if template == actual:
+        return True
+    if "{" not in template:
+        return False
+    parts = re.split(r"\{[^/{}]+\}", template)
+    pattern = r"[^/]+".join(re.escape(part) for part in parts)
+    return re.fullmatch(pattern, actual) is not None
+
+
 def _normalize_request(raw: Any, operation: dict[str, Any]) -> dict[str, Any]:
     request = _as_dict(raw)
     method = str(request.get("method") or operation.get("method") or "").upper()
@@ -67,7 +79,7 @@ def _normalize_request(raw: Any, operation: dict[str, Any]) -> dict[str, Any]:
     if not path.startswith("/"):
         raise PlanError(f"path 必须以 / 开头：{path!r}")
     expected_path = str(operation.get("path") or "")
-    if expected_path and path != expected_path:
+    if expected_path and not _path_matches(expected_path, path):
         raise PlanError(f"path {path} 与 operation {operation.get('operation_id')} 的 {expected_path} 不一致")
     query_raw = request.get("query")
     query: dict[str, Any] = query_raw if isinstance(query_raw, dict) else {}
@@ -115,8 +127,12 @@ def _normalize_extract_path(raw: Any) -> str:
     text = str(raw).strip()
     for prefix in ("$.", "json.", "body_json.", "body."):
         if text.startswith(prefix):
-            return text[len(prefix) :]
-    return text
+            text = text[len(prefix) :]
+            break
+    # JSONPath 的 results[0].id / results['id'] 统一成点路径，交给运行时 _lookup。
+    text = re.sub(r"\[(\d+)\]", r".\1", text)
+    text = re.sub(r"\[['\"]([^'\"]+)['\"]\]", r".\1", text)
+    return text.strip(".")
 
 
 def _normalize_step(raw: Any, operations: dict[str, dict[str, Any]], used: set[str]) -> dict[str, Any]:
@@ -295,8 +311,8 @@ def fallback_design(
         if method not in {"GET", "HEAD", "OPTIONS"}:
             continue
         path = str(operation.get("path") or "")
-        if "{" in path or operation.get("security"):
-            # 模板草案不猜路径参数，也不假装已经认证；交给 AI 设计或人工补。
+        if "{" in path or operation.get("security") or any(hint in path for hint in _PRIVATE_PATH_HINTS):
+            # 模板草案不猜路径参数、不假装已认证；交给 AI 设计或人工补。
             continue
         operation_id = str(operation.get("operation_id") or "")
         if not operation_id or not STEP_ID_RE.match(operation_id):

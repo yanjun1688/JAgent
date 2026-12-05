@@ -37,6 +37,17 @@ def test_spec_design_and_plan_routes(tmp_path):
     spec = created.json()["spec"]
     assert spec["operation_count"] == 1
 
+    rules = client.get(f"/api/specs/{spec['spec_id']}/business-rules")
+    assert rules.status_code == 200
+    assert "健康检查" in rules.json()["business_rules"]
+
+    updated = client.put(
+        f"/api/specs/{spec['spec_id']}/business-rules",
+        json={"business_rules": "健康检查必须返回 200，且 body.status == ok。"},
+    )
+    assert updated.status_code == 200
+    assert "健康检查必须返回 200" in client.get(f"/api/specs/{spec['spec_id']}/business-rules").json()["business_rules"]
+
     design = client.post(
         "/api/test-plans/design",
         json={"spec_id": spec["spec_id"], "intent": "只读冒烟"},
