@@ -14,6 +14,8 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
 from .designer import ModelQuotaExceededError, design_plan
+from .explore import explore
+from .llm_common import LLMJsonError, ModelUnavailableError
 from .llm_spec import LLMSpecError, parse_with_llm
 from .plans import (
     PlanError,
@@ -25,6 +27,7 @@ from .plans import (
     save_plan,
     update_plan,
 )
+from .repair import explain_run, suggest_repair
 from .runner import TestPlatformError, get_test_run, list_test_runs, run_plan
 from .specs import (
     SpecError,
@@ -69,6 +72,11 @@ class PlanRunRequest(BaseModel):
     approve_writes: bool = False
 
 
+class ExploreRequest(BaseModel):
+    spec_id: str = ""
+    intent: str = ""
+
+
 def _error(status: int, code: str, message: str) -> JSONResponse:
     return JSONResponse(status_code=status, content={"error": {"code": code, "message": message}})
 
@@ -76,6 +84,10 @@ def _error(status: int, code: str, message: str) -> JSONResponse:
 def _wrap(exc: Exception) -> JSONResponse:
     if isinstance(exc, ModelQuotaExceededError):
         return _error(503, exc.code, "模型额度或鉴权已耗尽；真实 LLM 评估已停止，请更换模型/额度后重试。")
+    if isinstance(exc, ModelUnavailableError):
+        return _error(503, exc.code, "没有可用的模型；真实 LLM 能力已停止。")
+    if isinstance(exc, LLMJsonError):
+        return _error(502, exc.code, f"模型返回的结构不可用：{exc}")
     if isinstance(exc, (SpecError, PlanError, TestPlatformError)):
         code = getattr(exc, "code", "invalid_request")
         message = str(exc)
@@ -247,6 +259,35 @@ def register_test_platform_routes(api: FastAPI, app_obj: App) -> None:  # noqa: 
             return JSONResponse({"test_run": get_test_run(root, test_run_id)})
         except TestPlatformError as exc:
             return _wrap(exc)
+
+    @api.post("/api/test-runs/{test_run_id}/explain")
+    def test_runs_explain(test_run_id: str) -> JSONResponse:
+        try:
+            result = explain_run(root, test_run_id, app_obj.shared.model)
+        except (TestPlatformError, ModelQuotaExceededError, ModelUnavailableError, LLMJsonError) as exc:
+            return _wrap(exc)
+        return JSONResponse({"explanation": result})
+
+    @api.post("/api/test-runs/{test_run_id}/repair")
+    def test_runs_repair(test_run_id: str) -> JSONResponse:
+        try:
+            result = suggest_repair(root, test_run_id, app_obj.shared.model)
+        except (TestPlatformError, ModelQuotaExceededError, ModelUnavailableError, LLMJsonError) as exc:
+            return _wrap(exc)
+        return JSONResponse({"repair": result})
+
+    @api.post("/api/explore")
+    def explore_create(payload: ExploreRequest) -> JSONResponse:
+        try:
+            result = explore(
+                root,
+                spec_id=payload.spec_id,
+                intent=payload.intent,
+                model=app_obj.shared.model,
+            )
+        except (SpecError, ModelQuotaExceededError, ModelUnavailableError, LLMJsonError) as exc:
+            return _wrap(exc)
+        return JSONResponse(result)
 
 
 __all__ = ["register_test_platform_routes"]

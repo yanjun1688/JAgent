@@ -18,6 +18,7 @@ import { Route as errors503RouteImport } from './routes/(errors)/503'
 import { Route as AuthenticatedIndexRouteImport } from './routes/_authenticated/index'
 import { Route as AuthenticatedSettingsRouteRouteImport } from './routes/_authenticated/settings/route'
 import { Route as AuthenticatedEnvironmentsIndexRouteImport } from './routes/_authenticated/environments/index'
+import { Route as AuthenticatedExploreIndexRouteImport } from './routes/_authenticated/explore/index'
 import { Route as AuthenticatedKnowledgeIndexRouteImport } from './routes/_authenticated/knowledge/index'
 import { Route as AuthenticatedLogsIndexRouteImport } from './routes/_authenticated/logs/index'
 import { Route as AuthenticatedPlansIndexRouteImport } from './routes/_authenticated/plans/index'
@@ -78,6 +79,12 @@ const AuthenticatedEnvironmentsIndexRoute =
   AuthenticatedEnvironmentsIndexRouteImport.update({
     id: '/environments/',
     path: '/environments/',
+    getParentRoute: () => AuthenticatedRouteRoute,
+  } as any)
+const AuthenticatedExploreIndexRoute =
+  AuthenticatedExploreIndexRouteImport.update({
+    id: '/explore/',
+    path: '/explore/',
     getParentRoute: () => AuthenticatedRouteRoute,
   } as any)
 const AuthenticatedKnowledgeIndexRoute =
@@ -179,6 +186,7 @@ export interface FileRoutesByFullPath {
   '/tasks/$sessionId': typeof AuthenticatedTasksSessionIdRoute
   '/tasks/create': typeof AuthenticatedTasksCreateRoute
   '/environments/': typeof AuthenticatedEnvironmentsIndexRoute
+  '/explore/': typeof AuthenticatedExploreIndexRoute
   '/knowledge/': typeof AuthenticatedKnowledgeIndexRoute
   '/logs/': typeof AuthenticatedLogsIndexRoute
   '/plans/': typeof AuthenticatedPlansIndexRoute
@@ -203,6 +211,7 @@ export interface FileRoutesByTo {
   '/tasks/$sessionId': typeof AuthenticatedTasksSessionIdRoute
   '/tasks/create': typeof AuthenticatedTasksCreateRoute
   '/environments': typeof AuthenticatedEnvironmentsIndexRoute
+  '/explore': typeof AuthenticatedExploreIndexRoute
   '/knowledge': typeof AuthenticatedKnowledgeIndexRoute
   '/logs': typeof AuthenticatedLogsIndexRoute
   '/plans': typeof AuthenticatedPlansIndexRoute
@@ -230,6 +239,7 @@ export interface FileRoutesById {
   '/_authenticated/tasks/$sessionId': typeof AuthenticatedTasksSessionIdRoute
   '/_authenticated/tasks/create': typeof AuthenticatedTasksCreateRoute
   '/_authenticated/environments/': typeof AuthenticatedEnvironmentsIndexRoute
+  '/_authenticated/explore/': typeof AuthenticatedExploreIndexRoute
   '/_authenticated/knowledge/': typeof AuthenticatedKnowledgeIndexRoute
   '/_authenticated/logs/': typeof AuthenticatedLogsIndexRoute
   '/_authenticated/plans/': typeof AuthenticatedPlansIndexRoute
@@ -257,6 +267,7 @@ export interface FileRouteTypes {
     | '/tasks/$sessionId'
     | '/tasks/create'
     | '/environments/'
+    | '/explore/'
     | '/knowledge/'
     | '/logs/'
     | '/plans/'
@@ -281,6 +292,7 @@ export interface FileRouteTypes {
     | '/tasks/$sessionId'
     | '/tasks/create'
     | '/environments'
+    | '/explore'
     | '/knowledge'
     | '/logs'
     | '/plans'
@@ -307,6 +319,7 @@ export interface FileRouteTypes {
     | '/_authenticated/tasks/$sessionId'
     | '/_authenticated/tasks/create'
     | '/_authenticated/environments/'
+    | '/_authenticated/explore/'
     | '/_authenticated/knowledge/'
     | '/_authenticated/logs/'
     | '/_authenticated/plans/'
@@ -391,6 +404,13 @@ declare module '@tanstack/react-router' {
       path: '/environments'
       fullPath: '/environments/'
       preLoaderRoute: typeof AuthenticatedEnvironmentsIndexRouteImport
+      parentRoute: typeof AuthenticatedRouteRoute
+    }
+    '/_authenticated/explore/': {
+      id: '/_authenticated/explore/'
+      path: '/explore'
+      fullPath: '/explore/'
+      preLoaderRoute: typeof AuthenticatedExploreIndexRouteImport
       parentRoute: typeof AuthenticatedRouteRoute
     }
     '/_authenticated/knowledge/': {
@@ -526,6 +546,7 @@ interface AuthenticatedRouteRouteChildren {
   AuthenticatedTasksSessionIdRoute: typeof AuthenticatedTasksSessionIdRoute
   AuthenticatedTasksCreateRoute: typeof AuthenticatedTasksCreateRoute
   AuthenticatedEnvironmentsIndexRoute: typeof AuthenticatedEnvironmentsIndexRoute
+  AuthenticatedExploreIndexRoute: typeof AuthenticatedExploreIndexRoute
   AuthenticatedKnowledgeIndexRoute: typeof AuthenticatedKnowledgeIndexRoute
   AuthenticatedLogsIndexRoute: typeof AuthenticatedLogsIndexRoute
   AuthenticatedPlansIndexRoute: typeof AuthenticatedPlansIndexRoute
@@ -544,6 +565,7 @@ const AuthenticatedRouteRouteChildren: AuthenticatedRouteRouteChildren = {
   AuthenticatedTasksSessionIdRoute: AuthenticatedTasksSessionIdRoute,
   AuthenticatedTasksCreateRoute: AuthenticatedTasksCreateRoute,
   AuthenticatedEnvironmentsIndexRoute: AuthenticatedEnvironmentsIndexRoute,
+  AuthenticatedExploreIndexRoute: AuthenticatedExploreIndexRoute,
   AuthenticatedKnowledgeIndexRoute: AuthenticatedKnowledgeIndexRoute,
   AuthenticatedLogsIndexRoute: AuthenticatedLogsIndexRoute,
   AuthenticatedPlansIndexRoute: AuthenticatedPlansIndexRoute,

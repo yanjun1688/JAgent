@@ -1,7 +1,8 @@
 import { useState } from 'react'
-import { useQuery } from '@tanstack/react-query'
-import { Activity } from 'lucide-react'
-import { api, type TestRun } from '@/lib/jagent'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { Activity, Sparkles, Wand2 } from 'lucide-react'
+import { toast } from 'sonner'
+import { api, type AiAnalysis, type TestPlan, type TestRun } from '@/lib/jagent'
 import { AppHeader } from '@/components/layout/app-header'
 import { Main } from '@/components/layout/main'
 import { PageHeader } from '@/components/page-header'
@@ -26,9 +27,49 @@ import {
 } from '@/components/ui/table'
 
 export function TestRuns() {
+  const queryClient = useQueryClient()
   const query = useQuery({ queryKey: ['test-runs'], queryFn: () => api.listTestRuns() })
   const [selected, setSelected] = useState<TestRun | null>(null)
+  const [analysis, setAnalysis] = useState<AiAnalysis | null>(null)
+  const [repairPlan, setRepairPlan] = useState<TestPlan | null>(null)
+  const [repairWarnings, setRepairWarnings] = useState<string[]>([])
   const rows = query.data?.test_runs ?? []
+
+  const explain = useMutation({
+    mutationFn: (runId: string) => api.explainTestRun(runId),
+    onSuccess: (result) => {
+      setAnalysis(result.explanation.analysis)
+      setRepairPlan(null)
+      setRepairWarnings([])
+    },
+    onError: (error) => toast.error(errorText(error)),
+  })
+
+  const repair = useMutation({
+    mutationFn: (runId: string) => api.repairTestRun(runId),
+    onSuccess: (result) => {
+      setAnalysis(result.repair.analysis)
+      setRepairPlan(result.repair.plan)
+      setRepairWarnings(result.repair.warnings)
+    },
+    onError: (error) => toast.error(errorText(error)),
+  })
+
+  const saveRepair = useMutation({
+    mutationFn: (plan: TestPlan) => api.createPlan(plan.spec_id, plan),
+    onSuccess: () => {
+      toast.success('修复草案已保存为新的测试计划 draft')
+      void queryClient.invalidateQueries({ queryKey: ['test-plans'] })
+    },
+    onError: (error) => toast.error(errorText(error)),
+  })
+
+  function openRun(run: TestRun) {
+    setSelected(run)
+    setAnalysis(null)
+    setRepairPlan(null)
+    setRepairWarnings([])
+  }
 
   return (
     <>
@@ -70,7 +111,7 @@ export function TestRuns() {
                     </TableCell>
                     <TableCell className='text-sm'>{run.duration_ms}ms</TableCell>
                     <TableCell>
-                      <Button variant='ghost' size='sm' onClick={() => setSelected(run)}>
+                      <Button variant='ghost' size='sm' onClick={() => openRun(run)}>
                         查看
                       </Button>
                     </TableCell>
@@ -91,6 +132,46 @@ export function TestRuns() {
             </DialogDescription>
           </DialogHeader>
           {selected ? <RunDetail run={selected} /> : null}
+          {selected ? (
+            <div className='mt-4 space-y-3 border-t pt-4'>
+              <div className='flex flex-wrap gap-2'>
+                <Button
+                  variant='outline'
+                  size='sm'
+                  onClick={() => explain.mutate(selected.test_run_id)}
+                  disabled={explain.isPending}
+                >
+                  <Sparkles className='size-4' />
+                  {explain.isPending ? '分析中…' : 'AI 解释'}
+                </Button>
+                <Button
+                  size='sm'
+                  onClick={() => repair.mutate(selected.test_run_id)}
+                  disabled={repair.isPending}
+                >
+                  <Wand2 className='size-4' />
+                  {repair.isPending ? '修复建议生成中…' : 'AI 修复建议'}
+                </Button>
+              </div>
+              {analysis ? <AnalysisView analysis={analysis} /> : null}
+              {repairWarnings.map((warning) => (
+                <p key={warning} className='text-xs text-amber-600'>
+                  {warning}
+                </p>
+              ))}
+              {repairPlan ? (
+                <div className='space-y-2'>
+                  <div className='flex items-center justify-between gap-2'>
+                    <span className='text-sm font-medium'>{repairPlan.name}（draft）</span>
+                    <Button size='sm' onClick={() => saveRepair.mutate(repairPlan)} disabled={saveRepair.isPending}>
+                      保存为测试计划
+                    </Button>
+                  </div>
+                  <PlanPreview plan={repairPlan} />
+                </div>
+              ) : null}
+            </div>
+          ) : null}
         </DialogContent>
       </Dialog>
     </>
@@ -140,4 +221,63 @@ function RunDetail({ run }: { run: TestRun }) {
       </div>
     </div>
   )
+}
+
+function AnalysisView({ analysis }: { analysis: AiAnalysis }) {
+  return (
+    <div className='rounded-xl border bg-muted/30 p-3 text-sm'>
+      <div className='flex flex-wrap items-center gap-2'>
+        <span className='font-medium'>AI 分析</span>
+        <span className='rounded bg-background px-2 py-0.5 font-mono text-xs'>{analysis.classification}</span>
+      </div>
+      {analysis.summary ? <p className='mt-2 text-muted-foreground'>{analysis.summary}</p> : null}
+      <ul className='mt-2 space-y-1'>
+        {analysis.findings.map((finding, index) => (
+          <li key={`${finding.evidence}-${index}`} className='text-xs'>
+            <span className='font-medium'>{finding.conclusion || finding.title || 'finding'}</span>
+            {finding.evidence ? <span className='text-muted-foreground'> · {finding.evidence}</span> : null}
+            {finding.confidence ? <span className='text-muted-foreground'> · {finding.confidence}</span> : null}
+          </li>
+        ))}
+      </ul>
+    </div>
+  )
+}
+
+function PlanPreview({ plan }: { plan: TestPlan }) {
+  return (
+    <div className='overflow-hidden rounded-xl border'>
+      <Table>
+        <TableHeader>
+          <TableRow>
+            <TableHead>步骤</TableHead>
+            <TableHead>请求</TableHead>
+            <TableHead>断言</TableHead>
+          </TableRow>
+        </TableHeader>
+        <TableBody>
+          {plan.steps.map((step) => (
+            <TableRow key={step.id}>
+              <TableCell className='font-mono text-xs'>{step.id}</TableCell>
+              <TableCell className='font-mono text-xs'>
+                {step.request.method} {step.request.path}
+              </TableCell>
+              <TableCell className='text-xs'>
+                {step.assertions.map((assertion) => (
+                  <div key={`${assertion.target}-${assertion.op}`}>
+                    {assertion.target} {assertion.op} {JSON.stringify(assertion.expected)}
+                  </div>
+                ))}
+              </TableCell>
+            </TableRow>
+          ))}
+        </TableBody>
+      </Table>
+    </div>
+  )
+}
+
+function errorText(error: unknown): string {
+  if (error instanceof Error) return error.message
+  return '操作失败，请重试。'
 }

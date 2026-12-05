@@ -11,7 +11,9 @@ from jagent.agent.model import ModelCallFailed
 from jagent.environments import AuthSpec, EnvRecord, save_environment
 from jagent.ports import ModelReply
 from jagent.testplatform.designer import ModelQuotaExceededError, design_plan
+from jagent.testplatform.explore import explore
 from jagent.testplatform.llm_spec import parse_with_llm
+from jagent.testplatform.repair import explain_run, suggest_repair
 from jagent.testplatform.plans import (
     PlanError,
     fallback_design,
@@ -92,7 +94,7 @@ def test_plan_accepts_path_parameter_placeholder(tmp_path):
                     "operation_id": "product_detail",
                     "request": {
                         "method": "GET",
-                        "path": "/api/v1/products/${steps.list.token}",
+                        "path": "/api/v1/products/abc",
                     },
                     "assertions": [{"target": "status", "op": "eq", "expected": 200}],
                 }
@@ -100,7 +102,39 @@ def test_plan_accepts_path_parameter_placeholder(tmp_path):
         },
         spec_id=meta["spec_id"],
     )
-    assert plan["steps"][0]["request"]["path"].endswith("${steps.list.token}")
+    assert plan["steps"][0]["request"]["path"] == "/api/v1/products/abc"
+
+
+def test_plan_rejects_undefined_variable(tmp_path):
+    content = {
+        "openapi": "3.0.0",
+        "info": {"title": "Detail", "version": "1"},
+        "paths": {
+            "/api/v1/products/{id}": {
+                "get": {
+                    "operationId": "product_detail",
+                    "responses": {"200": {"description": "ok"}},
+                }
+            }
+        },
+    }
+    meta = _ingest(tmp_path, content)
+    with pytest.raises(PlanError):
+        normalize_plan(
+            tmp_path,
+            {
+                "plan_id": "bad_var",
+                "steps": [
+                    {
+                        "id": "product_detail",
+                        "operation_id": "product_detail",
+                        "request": {"method": "GET", "path": "/api/v1/products/${product_id}"},
+                        "assertions": [{"target": "status", "op": "eq", "expected": 200}],
+                    }
+                ],
+            },
+            spec_id=meta["spec_id"],
+        )
 
 
 def test_extract_path_accepts_jsonpath_brackets(tmp_path):
@@ -414,3 +448,114 @@ def test_llm_parses_unstructured_document(tmp_path):
     assert meta["format"] == "llm"
     assert meta["operation_count"] == 1
     assert get_operations(tmp_path, meta["spec_id"])[0]["path"] == "/healthz"
+
+
+def _failed_run(tmp_path):
+    meta = _ingest(tmp_path)
+    _env(tmp_path)
+    plan = _read_plan(tmp_path, meta["spec_id"])
+    plan["status"] = "approved"
+    save_plan(tmp_path, plan)
+
+    def handler(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(500, json={"error": "boom"})
+
+    run = run_plan(tmp_path, plan["plan_id"], transport=httpx.MockTransport(handler))
+    return plan, run
+
+
+def test_explain_and_repair_with_fake_model(tmp_path):
+    plan, run = _failed_run(tmp_path)
+
+    class RepairModel:
+        def complete(self, *, system: str, prompt: str, temperature: float = 0.0):
+            return ModelReply(
+                text=json.dumps(
+                    {
+                        "classification": "api_bug",
+                        "summary": "接口返回 500",
+                        "findings": [{"evidence": "HTTP 500", "conclusion": "服务异常", "confidence": "high"}],
+                        "plan": plan,
+                    }
+                )
+            )
+
+    explanation = explain_run(tmp_path, run["test_run_id"], RepairModel())
+    assert explanation["analysis"]["classification"] == "api_bug"
+
+    repaired = suggest_repair(tmp_path, run["test_run_id"], RepairModel())
+    assert repaired["plan"]["provenance"]["origin"] == "ai_repair"
+    assert repaired["plan"]["status"] == "draft"
+    assert repaired["assertion_changes"] == []
+
+
+def test_explore_returns_candidate_draft(tmp_path):
+    meta = _ingest(tmp_path)
+
+    class ExploreModel:
+        def complete(self, *, system: str, prompt: str, temperature: float = 0.0):
+            return ModelReply(
+                text=json.dumps(
+                    {
+                        "findings": [
+                            {"title": "列表可达性", "business": "商品列表", "risk": "medium", "evidence": "GET"}
+                        ],
+                        "plan": {
+                            "steps": [
+                                {
+                                    "id": "products",
+                                    "operation_id": "list_products",
+                                    "request": {"method": "GET", "path": "/api/v1/products"},
+                                    "assertions": [{"target": "status", "op": "eq", "expected": 200}],
+                                }
+                            ]
+                        },
+                    }
+                )
+            )
+
+    result = explore(tmp_path, spec_id=meta["spec_id"], intent="探索商品列表", model=ExploreModel())
+    assert result["findings"][0]["title"] == "列表可达性"
+    assert result["plan"]["status"] == "draft"
+    assert result["plan"]["provenance"]["origin"] == "ai_explore"
+
+
+def test_explore_retries_after_invalid_candidate(tmp_path):
+    meta = _ingest(tmp_path)
+    calls = {"count": 0}
+
+    class RetryModel:
+        def complete(self, *, system: str, prompt: str, temperature: float = 0.0):
+            calls["count"] += 1
+            if calls["count"] == 1:
+                plan = {
+                    "steps": [
+                        {
+                            "id": "products",
+                            "operation_id": "list_products",
+                            "request": {
+                                "method": "GET",
+                                "path": "/api/v1/products",
+                                "headers": {"X-Run": "${missing}"},
+                            },
+                            "assertions": [{"target": "status", "op": "eq", "expected": 200}],
+                        }
+                    ]
+                }
+            else:
+                plan = {
+                    "steps": [
+                        {
+                            "id": "products",
+                            "operation_id": "list_products",
+                            "request": {"method": "GET", "path": "/api/v1/products"},
+                            "assertions": [{"target": "status", "op": "eq", "expected": 200}],
+                        }
+                    ]
+                }
+            return ModelReply(text=json.dumps({"findings": [], "plan": plan}))
+
+    result = explore(tmp_path, spec_id=meta["spec_id"], intent="重试", model=RetryModel())
+    assert calls["count"] == 2
+    assert result["plan"] is not None
+    assert result["warnings"]

@@ -21,11 +21,44 @@ STEP_ID_RE = re.compile(r"^[a-z][a-z0-9_-]{0,63}$")
 _WRITE_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
 _HTTP_METHODS = {"GET", "HEAD", "OPTIONS", "POST", "PUT", "PATCH", "DELETE"}
 _STATUS_OPS = {"eq", "ne", "in", "lt", "lte", "gt", "gte"}
-_JSON_OPS = {"eq", "ne", "exists", "contains", "type", "lt", "lte", "gt", "gte"}
+_JSON_OPS = {"eq", "ne", "exists", "contains", "type", "lt", "lte", "gt", "gte", "not_empty", "not_null"}
 #: 模板草案只选公开只读接口；认证/私有资源交给 AI 设计或人工补充。
 _PRIVATE_PATH_HINTS = ("/auth/", "/users/", "/cart", "/addresses", "/orders", "/admin")
 _HEADER_OPS = {"eq", "ne", "exists", "contains"}
 MAX_STEPS = 50
+_VAR_RE = re.compile(r"\$\{([^}]+)\}")
+_BUILTIN_VARS = frozenset({"run_id", "timestamp", "unique_email", "env_id"})
+
+
+def _iter_strings(value: Any) -> list[str]:
+    if isinstance(value, str):
+        return [value]
+    if isinstance(value, dict):
+        return [item for child in value.values() for item in _iter_strings(child)]
+    if isinstance(value, list):
+        return [item for child in value for item in _iter_strings(child)]
+    return []
+
+
+def _validate_variables(steps: list[dict[str, Any]]) -> None:
+    available = set(_BUILTIN_VARS)
+    for step in steps:
+        for text in _iter_strings(step.get("request")):
+            for reference in _VAR_RE.findall(text):
+                if reference not in available:
+                    raise PlanError(
+                        f"step {step['id']} 引用了未定义的变量 ${{{reference}}}；必须由前一步 extract 或内置变量提供"
+                    )
+        extract_raw = step.get("extract")
+        extract: dict[str, Any] = extract_raw if isinstance(extract_raw, dict) else {}
+        for key in extract:
+            available.add(f"steps.{step['id']}.{key}")
+        for text in _iter_strings(step.get("assertions")):
+            for reference in _VAR_RE.findall(text):
+                if reference not in available:
+                    raise PlanError(
+                        f"step {step['id']} 引用了未定义的变量 ${{{reference}}}；必须由前一步 extract 或内置变量提供"
+                    )
 
 
 class PlanError(ValueError):
@@ -187,6 +220,7 @@ def normalize_plan(root: str | Path, raw: dict[str, Any], *, spec_id: str) -> di
         unknown = [dep for dep in step["depends_on"] if dep not in used]
         if unknown:
             raise PlanError(f"step {step['id']} 依赖未知步骤：{unknown}")
+    _validate_variables(steps)
     provenance_raw = plan.get("provenance")
     provenance: dict[str, Any] = provenance_raw if isinstance(provenance_raw, dict) else {}
     tags_raw = plan.get("tags")

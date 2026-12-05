@@ -656,6 +656,45 @@ export interface TestRunsPage {
   test_runs: TestRun[]
 }
 
+export interface AiFinding {
+  evidence?: string
+  conclusion?: string
+  confidence?: string
+  title?: string
+  business?: string
+  risk?: string
+}
+
+export interface AiAnalysis {
+  classification: string
+  summary: string
+  findings: AiFinding[]
+}
+
+export interface ExplainResult {
+  explanation: {
+    analysis: AiAnalysis
+    test_run_id: string
+    plan_id: string
+  }
+}
+
+export interface RepairResult {
+  repair: {
+    analysis: AiAnalysis
+    plan: TestPlan | null
+    assertion_changes: Array<Record<string, unknown>>
+    warnings: string[]
+    test_run_id: string
+  }
+}
+
+export interface ExploreResult {
+  findings: AiFinding[]
+  plan: TestPlan | null
+  warnings: string[]
+}
+
 export const api = {
   health: () => request<{ ok: boolean }>('/healthz'),
 
@@ -697,6 +736,12 @@ export const api = {
   listTestRuns: () => request<TestRunsPage>('/api/test-runs'),
   getTestRun: (testRunId: string) =>
     request<{ test_run: TestRun }>(`/api/test-runs/${encodeURIComponent(testRunId)}`),
+  explainTestRun: (testRunId: string) =>
+    post<ExplainResult>(`/api/test-runs/${encodeURIComponent(testRunId)}/explain`, {}),
+  repairTestRun: (testRunId: string) =>
+    post<RepairResult>(`/api/test-runs/${encodeURIComponent(testRunId)}/repair`, {}),
+  explore: (specId: string, intent: string) =>
+    post<ExploreResult>('/api/explore', { spec_id: specId, intent }),
 
   /** One conversational turn. `answers` fills the question asked last time. */
   chat: (text: string, answers?: Record<string, string>, sessionId?: string) =>

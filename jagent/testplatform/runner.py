@@ -167,8 +167,10 @@ def _assert_one(assertion: dict[str, Any], *, status: int, headers: Any, body: A
                     passed = False
                 else:
                     raise
-            if op == "exists":
+            if op in {"exists", "not_null"}:
                 passed = actual is not None
+            elif op == "not_empty":
+                passed = actual not in (None, "", [], {})
             elif op == "eq":
                 passed = actual == expected
             elif op == "ne":
