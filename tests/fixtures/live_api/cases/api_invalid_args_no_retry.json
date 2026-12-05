@@ -1,0 +1,39 @@
+{
+  "schema": "live_api.case.v1",
+  "case_id": "api_invalid_args_no_retry",
+  "title": "确定性 invalid_args 被再次审批并原样重试",
+  "status": "baseline_fail",
+  "severity": "P1",
+  "capability_level": "L2",
+  "source_runs": ["run_2aadfbf543b9"],
+  "source_sessions": ["s_2a6a3415"],
+  "git_commit": "f8162b5",
+  "model": "qwen3.8-omni-flash",
+  "captured_at": "2026-12-05T15:09:30+08:00",
+  "sut": "jagent_store",
+  "env": "jagent_store",
+  "base_url": "http://127.0.0.1:8100",
+  "prompt": "P2a 认证与 token 复测。环境已绑定；不要写 URL。\n\n1. 注册唯一用户（email=${unique_email}，password=${test_password}）。\n2. 登录并提取 access。\n3. 用 Bearer 请求 GET /api/v1/users/me，期望 200；如果 token 无法绑定，明确失败并停止，不要重试同一步。",
+  "expected": {
+    "failed_step_started_max": 1,
+    "approvals_for_failed_step": 0
+  },
+  "observed": {
+    "failed_step": "step_3_get_me",
+    "error_code": "invalid_args",
+    "attempts": 2,
+    "approvals_total": 3,
+    "approval_after_failure": true,
+    "retry_args_same": true
+  },
+  "checks": ["step_started_max"],
+  "first_blocker": "runner.invalid_args_retry",
+  "redaction": {
+    "applied": true,
+    "removed": ["password", "access_token", "refresh_token", "personal_email"]
+  },
+  "notes": [
+    "invalid_args 是确定性错误；runner 又请求了一次人工审批并原样重试，第二次仍 invalid_args。",
+    "审批语义被稀释：失败读步骤也触发审批。"
+  ]
+}

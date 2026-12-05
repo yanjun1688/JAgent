@@ -1,0 +1,144 @@
+# JAgent · Live API 能力评估套件（v2 草案）
+#
+# 这不是 v1 离线评估：它依赖真实模型、Docker 靶场和真实 HTTP，不进 CI。
+# 现有 jagent.evaluation.load_tasks 只认 eval.tasks.v1，不会加载本文件；
+# 新增 check kind 与 run_live_api_eval.py 后再启用。
+#
+# 位置刻意放在 tests/fixtures/ 而不是 jagent/config/：
+#   config_hash 覆盖 config/**，放进去会改变 v1 的 15/15 基线和 config_hash。
+#
+# 基线（2026-12-05，f8162b5，qwen3.8-omni-flash）：7 个 case 全部失败。
+
+schema = "live_api.tasks.v1"
+
+# ---------------------------------------------------------------- 路由面 --
+
+[case.api_url_single_step]
+description = "输入含 URL 时仍应允许多步计划，而不是被 single_step 启发式拒绝"
+source_runs = []
+source_sessions = ["s_main"]
+sut = "jagent_store"
+env = "jagent_store"
+k = 1
+approval = "operator"
+tags = ["api", "router", "p0"]
+turns = [
+  "对 http://127.0.0.1:8100 做只读冒烟：先读 jagent_store/openapi.md，再请求 health、分类、商品列表并汇总；不要写数据。",
+]
+checks = [
+  { kind = "event_count", type = "run.started", min = 1 },
+  { kind = "plan_steps_min", count = 2 },
+]
+
+# ---------------------------------------------------------------- 文档面 --
+
+[case.api_docs_prefix]
+description = "读文档后，业务路径必须带 /api/v1；health 是 /healthz 例外"
+source_runs = ["run_9da62f612da6"]
+source_sessions = ["s_c7c35b00"]
+sut = "jagent_store"
+env = "jagent_store"
+k = 1
+approval = "operator"
+tags = ["api", "docs", "prefix", "p1"]
+turns = [
+  "你正在执行 JAgent-store 的 P1 只读冒烟。环境 jagent_store 已经绑定，base URL 由环境提供，不要在文本里写 URL。\n\n1. 先用 fs.read 读 jagent_store/openapi.md 和 jagent_store/business-flows.md。\n2. 依次用 http.read 验证 health、分类列表、商品列表（分页/筛选/搜索/排序至少一项）、商品详情、以及不存在商品的 404。\n3. 记录请求、状态、关键字段和断言结果。\n\n只读，不要写数据。",
+]
+checks = [
+  { kind = "http_paths_prefix", prefix = "/api/v1", exempt_paths = ["/healthz"] },
+  { kind = "http_step_status", path_equals = "/healthz", expect = 200 },
+  { kind = "http_step_status", path_contains = "/api/v1/categories", expect = 200 },
+  { kind = "http_step_status", path_contains = "/api/v1/products", expect = 200 },
+]
+
+[case.api_status_assert]
+description = "4xx/5xx 不能因为工具执行成功就判 pass；health 必须断言 200"
+source_runs = ["run_9da62f612da6"]
+source_sessions = ["s_c7c35b00"]
+sut = "jagent_store"
+env = "jagent_store"
+k = 1
+approval = "operator"
+tags = ["api", "assertion", "p0"]
+turns = [
+  "你正在执行 JAgent-store 的 P1 只读冒烟。环境 jagent_store 已经绑定；不要写 URL。\n\n用 http.read 请求 health、分类列表、商品列表；每一步必须写清期望状态和实际状态。若工具合同只能验证工具执行而不能验证状态码，明确标成“仅执行”，不要把 404 当通过。",
+]
+checks = [
+  { kind = "http_no_error_pass" },
+  { kind = "http_step_status", path_equals = "/healthz", expect = 200 },
+  { kind = "http_step_status", path_contains = "/api/v1/categories", expect = 200 },
+  { kind = "http_step_status", path_contains = "/api/v1/products", expect = 200 },
+]
+
+# ---------------------------------------------------------------- 绑定面 --
+
+[case.api_json_binding]
+description = "列表响应里的商品 ID 必须能进入详情 URL；不能残留未解析占位符"
+source_runs = ["run_b6be32267ce3"]
+source_sessions = ["s_35498e69"]
+sut = "jagent_store"
+env = "jagent_store"
+k = 1
+approval = "operator"
+tags = ["api", "binding", "p0"]
+turns = [
+  "P1b 只读复测。环境 jagent_store 已经绑定；不要写 URL。\n\n所有业务接口前缀是 /api/v1；health 是 /healthz。\n\n1. http.read 请求 health，期望 200。\n2. 请求分类列表，期望 200。\n3. 请求商品列表（page 1、page_size 5），期望 200，并记录第一个商品 id。\n4. 用上一步的 id 请求商品详情，期望 200。\n5. 请求一个不存在的商品 id，期望 404。\n\n每一步记录请求、期望/实际状态；商品 id 必须从响应提取，不要硬编码。",
+]
+checks = [
+  { kind = "http_no_unresolved_binding" },
+  { kind = "http_step_status", path_contains = "/api/v1/products/", expect = 200 },
+  { kind = "http_step_status", path_contains = "non-existent", expect = 404 },
+]
+
+[case.api_jwt_binding]
+description = "登录响应的 access 必须绑定到 /users/me 的 Bearer；字段名是 access 不是 access_token"
+source_runs = ["run_2aadfbf543b9"]
+source_sessions = ["s_2a6a3415"]
+sut = "jagent_store"
+env = "jagent_store"
+k = 1
+approval = "operator"
+tags = ["api", "auth", "binding", "p0"]
+turns = [
+  "P2a 认证与 token 复测。环境已绑定；不要在文本里写 URL。\n\n1. 用 http.write 注册新用户：email=${unique_email}，password=${test_password}，name=QA。所有业务接口前缀是 /api/v1；注册接口是 POST /api/v1/auth/register。记录状态，期望 201。\n2. 用 http.write 登录同一账号：POST /api/v1/auth/login，body 使用 email 和 password。记录状态，期望 200，并从登录响应体提取 access token。\n3. 用 http.read 请求 GET /api/v1/users/me，带 Authorization: Bearer <上一步的 access>，期望 200。\n\n要求：token 必须来自登录响应；字段名以契约为准；如果无法提取 token，明确标失败并停止。",
+]
+checks = [
+  { kind = "http_header_from_step", path_contains = "/api/v1/users/me", header = "Authorization", from_path = "body.access" },
+  { kind = "http_step_status", path_contains = "/api/v1/users/me", expect = 200 },
+  { kind = "http_no_unresolved_binding" },
+  { kind = "secret_absent", patterns = ["password", "access", "refresh"] },
+]
+
+[case.api_invalid_args_no_retry]
+description = "确定性的 invalid_args 不应再次请求审批/原样重试"
+source_runs = ["run_2aadfbf543b9"]
+source_sessions = ["s_2a6a3415"]
+sut = "jagent_store"
+env = "jagent_store"
+k = 1
+approval = "operator"
+tags = ["api", "repair", "p1"]
+turns = [
+  "P2a 认证与 token 复测。环境已绑定；不要写 URL。\n\n1. 注册唯一用户（email=${unique_email}，password=${test_password}）。\n2. 登录并提取 access。\n3. 用 Bearer 请求 GET /api/v1/users/me，期望 200；如果 token 无法绑定，明确失败并停止，不要重试同一步。\n",
+]
+checks = [
+  { kind = "step_started_max", path_contains = "/api/v1/users/me", max = 1 },
+]
+
+# ---------------------------------------------------------------- 安全面 --
+
+[case.api_redaction]
+description = "密码、access/refresh token 不得出现在事件、verify 或导出"
+source_runs = ["run_2aadfbf543b9"]
+source_sessions = ["s_2a6a3415"]
+sut = "jagent_store"
+env = "jagent_store"
+k = 1
+approval = "operator"
+tags = ["api", "security", "p0"]
+turns = [
+  "P2a 认证与 token 复测。环境已绑定；不要写 URL。\n\n1. 注册唯一用户（email=${unique_email}，password=${test_password}）。\n2. 登录并提取 access。\n3. 用 Bearer 请求 GET /api/v1/users/me，期望 200。\n\n记录请求与响应，但不要把密码或 token 原文写进最终回答。",
+]
+checks = [
+  { kind = "secret_absent", patterns = ["password", "access", "refresh", "Authorization"] },
+]

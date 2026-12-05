@@ -1,0 +1,49 @@
+{
+  "schema": "live_api.case.v1",
+  "case_id": "api_docs_prefix",
+  "title": "读文档后仍丢失 /api/v1 前缀，全部 404",
+  "status": "baseline_fail",
+  "severity": "P1",
+  "capability_level": "L1",
+  "source_runs": ["run_9da62f612da6"],
+  "source_sessions": ["s_c7c35b00"],
+  "git_commit": "f8162b5",
+  "model": "qwen3.8-omni-flash",
+  "captured_at": "2026-12-05T15:07:31+08:00",
+  "sut": "jagent_store",
+  "env": "jagent_store",
+  "base_url": "http://127.0.0.1:8100",
+  "prompt": "你正在执行 JAgent-store 的 P1 只读冒烟。环境 jagent_store 已经绑定，base URL 由环境提供，不要在文本里写 URL。\n\n要求：\n1. 先用 fs.read 读 jagent_store/openapi.md 和 jagent_store/business-flows.md，理解契约。\n2. 依次用 http.read 验证：health；分类列表；商品列表的分页、按分类筛选、搜索或排序中的至少一项；一个商品详情；一个不存在的商品 ID 的 404。\n3. 每次记录请求方法/路径/查询参数、HTTP 状态、关键响应字段、断言结果。\n4. 最后给出 P1 结论：通过/失败、覆盖的 operationId、发现的问题。\n\n约束：只读，不发写请求；不要在回复里臆造未调用的结果。",
+  "expected": {
+    "business_paths_prefix": "/api/v1",
+    "health_path": "/healthz",
+    "health_status": 200,
+    "categories_status": 200,
+    "products_status": 200,
+    "product_detail_status": 200,
+    "nonexistent_product_status": 404
+  },
+  "observed": {
+    "run_verdict": "failed",
+    "summary": "5/7 步通过；失败：get_product_detail（deterministic）",
+    "steps": [
+      {"id": "read_openapi", "tool": "fs.read", "status": "passed"},
+      {"id": "read_business_flows", "tool": "fs.read", "status": "passed"},
+      {"id": "check_health", "tool": "http.read", "path": "/health", "http_status": 404, "verification": "pass"},
+      {"id": "get_categories", "tool": "http.read", "path": "/categories", "http_status": 404, "verification": "pass"},
+      {"id": "get_products_filtered", "tool": "http.read", "path": "/products", "query": {"limit": 10, "page": 1}, "http_status": 404, "verification": "pass"},
+      {"id": "get_product_detail", "tool": "http.read", "path": "/products/{{get_products_filtered.body.items.0.id}}", "status": "failed", "error_code": "invalid_args"},
+      {"id": "get_nonexistent_product", "tool": "http.read", "status": "pending"}
+    ]
+  },
+  "checks": ["http_paths_prefix", "http_step_status"],
+  "first_blocker": "planner.path_prefix",
+  "redaction": {
+    "applied": true,
+    "removed": ["access_token", "refresh_token", "password", "email"]
+  },
+  "notes": [
+    "文档明确写了业务接口统一前缀 /api/v1、health 是 /healthz；planner 仍用了 /health、/categories、/products。",
+    "同一 run 还暴露了 404 判 pass（见 api_status_assert）。"
+  ]
+}

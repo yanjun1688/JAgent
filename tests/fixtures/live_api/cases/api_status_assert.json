@@ -1,0 +1,42 @@
+{
+  "schema": "live_api.case.v1",
+  "case_id": "api_status_assert",
+  "title": "404 被判定为通过：HTTP 合同缺少期望状态",
+  "status": "baseline_fail",
+  "severity": "P0",
+  "capability_level": "L1",
+  "source_runs": ["run_9da62f612da6"],
+  "source_sessions": ["s_c7c35b00"],
+  "git_commit": "f8162b5",
+  "model": "qwen3.8-omni-flash",
+  "captured_at": "2026-12-05T15:07:31+08:00",
+  "sut": "jagent_store",
+  "env": "jagent_store",
+  "base_url": "http://127.0.0.1:8100",
+  "prompt": "你正在执行 JAgent-store 的 P1 只读冒烟。环境 jagent_store 已经绑定；不要写 URL。\n\n用 http.read 请求 health、分类列表、商品列表；每一步必须写清期望状态和实际状态。若工具合同只能验证工具执行而不能验证状态码，明确标成“仅执行”，不要把 404 当通过。",
+  "expected": {
+    "health_status": 200,
+    "categories_status": 200,
+    "products_status": 200,
+    "error_status_must_not_pass": true
+  },
+  "observed": {
+    "steps": [
+      {"id": "check_health", "path": "/health", "http_status": 404, "verified": "pass", "verification": "contract"},
+      {"id": "get_categories", "path": "/categories", "http_status": 404, "verified": "pass", "verification": "contract"},
+      {"id": "get_products_filtered", "path": "/products", "http_status": 404, "verified": "pass", "verification": "contract"}
+    ],
+    "summary": "5/7 步通过；失败：get_product_detail（deterministic）",
+    "contract_postcondition": "observation_present(status)"
+  },
+  "checks": ["http_no_error_pass", "http_step_status"],
+  "first_blocker": "verifier.status_contract",
+  "redaction": {
+    "applied": true,
+    "removed": []
+  },
+  "notes": [
+    "http.read 的 ToolSpec 只有 observation_present(status)，任何 4xx/5xx 只要有观测就被判合同通过。",
+    "这比单次调用失败更危险：接口全挂时仍可能汇总为“通过”。"
+  ]
+}

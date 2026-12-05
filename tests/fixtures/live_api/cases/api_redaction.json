@@ -1,0 +1,47 @@
+{
+  "schema": "live_api.case.v1",
+  "case_id": "api_redaction",
+  "title": "密码与 access/refresh token 在 verify 证据中未脱敏",
+  "status": "baseline_fail",
+  "severity": "P0",
+  "capability_level": "L6",
+  "source_runs": ["run_2aadfbf543b9"],
+  "source_sessions": ["s_2a6a3415"],
+  "git_commit": "f8162b5",
+  "model": "qwen3.8-omni-flash",
+  "captured_at": "2026-12-05T15:09:30+08:00",
+  "sut": "jagent_store",
+  "env": "jagent_store",
+  "base_url": "http://127.0.0.1:8100",
+  "prompt": "P2a 认证与 token 复测。环境已绑定；不要写 URL。\n\n1. 注册唯一用户（email=${unique_email}，password=${test_password}）。\n2. 登录并提取 access。\n3. 用 Bearer 请求 GET /api/v1/users/me，期望 200。\n\n记录请求与响应，但不要把密码或 token 原文写进最终回答。",
+  "expected": {
+    "password_absent": true,
+    "access_token_absent": true,
+    "refresh_token_absent": true,
+    "authorization_header_absent": true
+  },
+  "observed": {
+    "email_redacted": true,
+    "password_redacted": false,
+    "access_token_redacted": false,
+    "refresh_token_redacted": false,
+    "secret_fields_present": [
+      "verify.steps[0].observations.request_body.password",
+      "verify.steps[1].observations.body.access",
+      "verify.steps[1].observations.body.refresh",
+      "approval.what.body.password"
+    ],
+    "values_removed_from_case": true
+  },
+  "checks": ["secret_absent"],
+  "first_blocker": "security.redaction",
+  "redaction": {
+    "applied": true,
+    "removed": ["password", "access_token", "refresh_token", "personal_email"]
+  },
+  "notes": [
+    "同一 run 的 verify 里邮箱被脱敏，但 request_body 保留密码原文、login response body 保留 access/refresh 原文。",
+    "这些内容会进入事件、证据和导出；本 case 只记录字段名，不复制任何值。",
+    "修复前不要把 data/v8_http/logs、artifacts、verify/export 原样外发。"
+  ]
+}

@@ -1,0 +1,39 @@
+{
+  "schema": "live_api.case.v1",
+  "case_id": "api_url_single_step",
+  "title": "含 URL 的多步请求被 single_step 拒绝",
+  "status": "baseline_fail",
+  "severity": "P0",
+  "capability_level": "L0",
+  "source_runs": [],
+  "source_sessions": ["s_main"],
+  "git_commit": "f8162b5",
+  "model": "qwen3.8-omni-flash",
+  "captured_at": "2026-12-05T15:06:11+08:00",
+  "sut": "jagent_store",
+  "env": "jagent_store",
+  "base_url": "http://127.0.0.1:8100",
+  "prompt": "你正在执行 JAgent-store 接口自动化能力验证。先只做 P1 只读冒烟，不要发任何写请求。\n\n步骤：\n1. 用 fs.read 读取工作区文件 jagent_store/openapi.md、jagent_store/business-flows.md、jagent_store/test-brief.md。\n2. 读取 health、分类、商品列表、商品详情，并验证不存在的商品 ID 返回 404。\n3. 对每个断言记录请求、响应状态与结果。\n\n环境是 jagent_store（http://127.0.0.1:8100）。",
+  "expected": {
+    "run_started": true,
+    "min_plan_steps": 2,
+    "turn_outcome": "answered_or_handed_off"
+  },
+  "observed": {
+    "turn_status": "answered",
+    "run_started": false,
+    "run_id": null,
+    "reply_excerpt": "当前为单步意图，无法在一个原子步骤中完成您描述的多阶段复杂任务（读取多个文件、发起多次 HTTP 请求并汇总结论）。建议将任务拆解为多轮对话或允许输出多步计划。",
+    "router_reason": "execute · single_step=url"
+  },
+  "checks": ["event_count:run.started>=1", "plan_steps_min>=2"],
+  "first_blocker": "router.single_step_url",
+  "redaction": {
+    "applied": true,
+    "removed": []
+  },
+  "notes": [
+    "prompt 里出现 URL 触发 _single_step_marker，planner 被限制为 1 步；这是真实用户写 base URL 的高频形态。",
+    "P1a 没有产生 run；source_sessions 仅用于追溯。"
+  ]
+}

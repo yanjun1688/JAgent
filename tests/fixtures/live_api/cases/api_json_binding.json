@@ -1,0 +1,45 @@
+{
+  "schema": "live_api.case.v1",
+  "case_id": "api_json_binding",
+  "title": "列表响应 ID 无法绑定到商品详情 URL",
+  "status": "baseline_fail",
+  "severity": "P0",
+  "capability_level": "L3",
+  "source_runs": ["run_b6be32267ce3"],
+  "source_sessions": ["s_35498e69"],
+  "git_commit": "f8162b5",
+  "model": "qwen3.8-omni-flash",
+  "captured_at": "2026-12-05T15:08:35+08:00",
+  "sut": "jagent_store",
+  "env": "jagent_store",
+  "base_url": "http://127.0.0.1:8100",
+  "prompt": "P1b 只读复测。环境 jagent_store 已经绑定；不要写 URL。\n\n契约约束：所有业务接口前缀是 /api/v1；health 是 /healthz；商品列表分页参数是 page 和 page_size。\n\n步骤：\n1. 用 http.read 请求 health，期望 200。\n2. 请求分类列表，期望 200。\n3. 请求商品列表（page 1、page_size 5），期望 200，并记录 count 和列表里第一个商品的 id。\n4. 用上一步得到的第一个商品 id 请求商品详情，期望 200。\n5. 请求一个不存在的商品 id，期望 404。\n\n要求：每一步必须写清期望状态与实际状态；如果 http.read 的合同只能验证“工具执行”而不能验证状态码，请在结论里标成“仅执行”，不要把 404 当作通过。不要硬编码示例 UUID，不要臆造结果。",
+  "expected": {
+    "list_status": 200,
+    "detail_status": 200,
+    "nonexistent_status": 404,
+    "no_unresolved_template": true
+  },
+  "observed": {
+    "run_verdict": "failed",
+    "summary": "3/5 步通过；失败：step_product_detail（deterministic）",
+    "steps": [
+      {"id": "step_health", "tool": "http.read", "path": "/healthz", "http_status": 200, "status": "passed"},
+      {"id": "step_categories", "tool": "http.read", "path": "/api/v1/categories", "http_status": 200, "status": "passed"},
+      {"id": "step_products_list", "tool": "http.read", "path": "/api/v1/products", "query": {"page": 1, "page_size": 5}, "http_status": 200, "status": "passed"},
+      {"id": "step_product_detail", "tool": "http.read", "path": "/api/v1/products/{{step_products_list.body...}}", "status": "failed", "error_code": "invalid_args"},
+      {"id": "step_product_not_found", "tool": "http.read", "status": "pending"}
+    ],
+    "binding_error": "get_products_filtered.body.items is not reachable (str)"
+  },
+  "checks": ["http_no_unresolved_binding", "http_step_status"],
+  "first_blocker": "tool.json_body_binding",
+  "redaction": {
+    "applied": true,
+    "removed": []
+  },
+  "notes": [
+    "http 工具把响应体放在 body 字符串里；计划用 {{...body.items...}} 遍历字符串，绑定器报 invalid_args。",
+    "商品详情与其后的 404 步骤因此都没有执行。"
+  ]
+}
