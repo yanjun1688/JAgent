@@ -26,6 +26,7 @@ _SYSTEM = """你是接口测试设计器。只输出严格 JSON，不要 Markdow
 - assertion target 只能是 status / header.<name> / json.<path> / body(schema) / time_ms。
 - 写请求只能来自给定 operations，且不要假设已批准。
 - 不要输出密码/token 值；需要 token 时用 ${steps.<step_id>.<key>} 引用。
+- 可用运行变量：${run_id}、${timestamp}、${unique_email}、${env_id}。
 - 如果业务规则不足以设计，输出空 steps，不要编造。
 JSON 形状：
 {"name":"...","steps":[{"id":"...","operation_id":"...","request":{"method":"GET","path":"...","query":{},"headers":{},"body":null},"extract":{},"assertions":[{"target":"status","op":"eq","expected":200}],"depends_on":[]}],"tags":[]}

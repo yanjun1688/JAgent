@@ -243,8 +243,14 @@ def run_plan(  # noqa: C901
         raise TestPlatformError("env_unavailable", str(exc)) from exc
     timeout = 30.0
     started = time.time()
+    test_run_id = _run_id()
     results: list[dict[str, Any]] = []
-    variables: dict[str, Any] = {}
+    variables: dict[str, Any] = {
+        "run_id": test_run_id,
+        "env_id": env_id,
+        "timestamp": str(int(started)),
+        "unique_email": f"qa_{test_run_id}@example.com",
+    }
     client = httpx.Client(
         follow_redirects=False,
         verify=not env.tls_allow_self_signed,
@@ -293,8 +299,25 @@ def run_plan(  # noqa: C901
             except Exception as exc:  # noqa: BLE001
                 error = f"{type(exc).__name__}: {exc}"
             elapsed_ms = int((time.perf_counter() - began) * 1000)
+            if not error:
+                for key, extract_path in _as_dict(step.get("extract")).items():
+                    try:
+                        target = str(extract_path)
+                        value = _lookup(response_body, target)
+                        variables[f"steps.{step_id}.{key}"] = value
+                    except KeyError:
+                        variables[f"steps.{step_id}.{key}"] = None
             assertions = [
-                _assert_one(item, status=status, headers=response_headers, body=response_body, elapsed_ms=elapsed_ms)
+                _assert_one(
+                    {
+                        **item,
+                        "expected": _substitute(item.get("expected"), variables),
+                    },
+                    status=status,
+                    headers=response_headers,
+                    body=response_body,
+                    elapsed_ms=elapsed_ms,
+                )
                 for item in (step.get("assertions") or [])
                 if isinstance(item, dict)
             ]
@@ -313,18 +336,11 @@ def run_plan(  # noqa: C901
             )
             if error:
                 continue
-            for key, extract_path in (step.get("extract") or {}).items():
-                try:
-                    target = extract_path[5:] if str(extract_path).startswith("json.") else str(extract_path)
-                    value = _lookup(response_body, target)
-                    variables[f"steps.{step_id}.{key}"] = value
-                except KeyError:
-                    variables[f"steps.{step_id}.{key}"] = None
     finally:
         client.close()
     verdict = "passed" if results and all(item["status_verdict"] == "passed" for item in results) else "failed"
     test_run = {
-        "test_run_id": _run_id(),
+        "test_run_id": test_run_id,
         "plan_id": plan_id,
         "plan_version": plan.get("version", 1),
         "env_id": env_id,

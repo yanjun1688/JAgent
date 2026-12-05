@@ -111,6 +111,14 @@ def _normalize_assertion(raw: Any) -> dict[str, Any]:  # noqa: C901
     return {"target": target, "op": op, "expected": raw.get("expected")}
 
 
+def _normalize_extract_path(raw: Any) -> str:
+    text = str(raw).strip()
+    for prefix in ("$.", "json.", "body_json.", "body."):
+        if text.startswith(prefix):
+            return text[len(prefix) :]
+    return text
+
+
 def _normalize_step(raw: Any, operations: dict[str, dict[str, Any]], used: set[str]) -> dict[str, Any]:
     if not isinstance(raw, dict):
         raise PlanError("step 必须是对象。")
@@ -131,7 +139,7 @@ def _normalize_step(raw: Any, operations: dict[str, dict[str, Any]], used: set[s
     assertions = [_normalize_assertion(item) for item in assertions_raw]
     extract_raw = raw.get("extract")
     extract_map: dict[str, Any] = extract_raw if isinstance(extract_raw, dict) else {}
-    extract = {str(key): str(value) for key, value in extract_map.items() if str(value).strip()}
+    extract = {str(key): _normalize_extract_path(value) for key, value in extract_map.items() if str(value).strip()}
     depends_raw = raw.get("depends_on")
     depends_on: list[Any] = depends_raw if isinstance(depends_raw, list) else []
     return {

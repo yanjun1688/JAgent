@@ -1,4 +1,4 @@
-﻿"""V8 测试平台：Spec/TestPlan/TestRun 的离线测试。"""
+"""V8 测试平台：Spec/TestPlan/TestRun 的离线测试。"""
 
 from __future__ import annotations
 
@@ -63,6 +63,50 @@ def _ingest(root, content=None, env_id="demo"):
 
 def _read_plan(root, spec_id):
     return fallback_design(root, spec_id=spec_id, intent="只读冒烟")
+
+
+def test_parse_swagger2_base_path(tmp_path):
+    swagger = {
+        "swagger": "2.0",
+        "info": {"title": "Old", "version": "1"},
+        "basePath": "/api/v1",
+        "paths": {
+            "/products": {
+                "get": {
+                    "operationId": "old_products",
+                    "responses": {"200": {"description": "ok"}},
+                }
+            }
+        },
+    }
+    meta = ingest_spec(tmp_path, content=json.dumps(swagger), name="Old", env_id="demo")
+    operations = get_operations(tmp_path, meta["spec_id"])
+    assert operations[0]["path"] == "/api/v1/products"
+
+
+def test_parse_postman_collection(tmp_path):
+    postman = {
+        "info": {"name": "Demo", "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"},
+        "item": [
+            {
+                "name": "products",
+                "request": {
+                    "method": "GET",
+                    "url": {"raw": "http://demo.test/api/v1/products"},
+                },
+            }
+        ],
+    }
+    meta = ingest_spec(
+        tmp_path,
+        content=json.dumps(postman),
+        name="Postman",
+        env_id="demo",
+        format="postman2",
+    )
+    operations = get_operations(tmp_path, meta["spec_id"])
+    assert operations[0]["method"] == "GET"
+    assert operations[0]["path"] == "/api/v1/products"
 
 
 def test_parse_openapi_and_fallback_plan(tmp_path):
@@ -214,8 +258,12 @@ def test_extract_token_into_next_header(tmp_path):
                 {
                     "id": "login",
                     "operation_id": "login",
-                    "request": {"method": "POST", "path": "/api/v1/auth/login", "body": {"email": "a", "password": "b"}},
-                    "extract": {"token": "json.access"},
+                    "request": {
+                        "method": "POST",
+                        "path": "/api/v1/auth/login",
+                        "body": {"email": "a", "password": "b"},
+                    },
+                    "extract": {"token": "$.access"},
                     "assertions": [{"target": "status", "op": "eq", "expected": 200}],
                 },
                 {
