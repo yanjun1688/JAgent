@@ -59,6 +59,7 @@ from ..standards import (
     record_signed_verdicts,
     save_standard,
 )
+from ..testplatform.api import register_test_platform_routes
 from ..timeline import (
     build_timeline,
     run_verdict_label,
@@ -79,7 +80,7 @@ STATIC_FILE = Path(__file__).parent / "static" / "index.html"
 
 #: 构建好的控制面板。路径从本文件推出来，不依赖启动时的工作目录。
 PACKAGE_ROOT = Path(__file__).resolve().parents[2]
-UI_DIST = PACKAGE_ROOT / "ui" / "dist"
+UI_DIST = PACKAGE_ROOT / "ui-admin" / "dist"
 
 WAITING_HUMAN_TEXT = "这一步需要你确认，确认后我继续。"
 SERVER_ERROR_TEXT = "服务出错了，请重试"
@@ -837,6 +838,7 @@ def create_app(  # noqa: C901 - 15 个路由闭包在此注册（装配已移出
 
     # 静态页必须在所有 API 路由之后挂载，否则 "/" 会把 /healthz、/chat、
     # /runs/* 一起吃掉。构建产物存在时优先用它；否则退回内置单文件页。
+    register_test_platform_routes(api, app_obj)
     if (UI_DIST / "index.html").is_file():
         api.mount("/", StaticFiles(directory=UI_DIST, html=True), name="ui")
     else:

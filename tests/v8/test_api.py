@@ -13,6 +13,7 @@ from fastapi.testclient import TestClient
 
 from jagent.agent.planner import ScriptedPlanner
 from jagent.api import create_app
+import jagent.api.app as api_module
 from jagent.contracts import Budget, ClarifyDraft, Plan, Question, Step
 from jagent.wiring import build_app
 from tests.support import DraftPlanner, FixedRouter
@@ -60,8 +61,8 @@ def test_healthz(client: TestClient) -> None:
 
 
 @pytest.mark.skipif(
-    not (Path(__file__).resolve().parents[2] / "ui" / "dist" / "index.html").is_file(),
-    reason="ui/dist 是本地构建产物（不入库）：公开树只有内置单文件页，无 assets 引用",
+    not (api_module.UI_DIST / "index.html").is_file(),
+    reason="ui-admin/dist 是本地构建产物（不入库）：公开树只有内置单文件页，无 assets 引用",
 )
 def test_root_serves_offline_html(client: TestClient) -> None:
     response = client.get("/")

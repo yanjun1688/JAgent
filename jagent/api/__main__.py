@@ -159,7 +159,7 @@ def main() -> None:
     file_handler = attach_daily_file(log_dir / "jagent.log")
     log = logging.getLogger(__name__)
     mcp_note = f"{len(app_obj.mcp_tools)} tools / {len(mcp_servers)} servers" if mcp_servers else "off"
-    ui_mode = "ui/dist" if (UI_DIST / "index.html").is_file() else f"fallback（{STATIC_FILE.name}）"
+    ui_mode = "ui-admin/dist" if (UI_DIST / "index.html").is_file() else f"fallback（{STATIC_FILE.name}）"
     # 启动面（部署三件套的可见性）：绑的地址、.env 从哪读的、数据根绝对路径、
     # 面板模式——任何一项不符合预期，启动日志第一行就能看见。
     log.info(
