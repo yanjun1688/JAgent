@@ -37,8 +37,8 @@ _VERIFICATION_LABELS: dict[str, str] = {
     VerificationKind.NOT_APPLICABLE.value: "未执行",
 }
 
-#: 工具报告里的测试结论（test.run）：执行完成不等于通过，所以单列一行。
-_TEST_VERDICT_LABELS: dict[str, str] = {"passed": "通过", "failed": "未通过"}
+#: 工具报告里的测试结论（test.run）：它是证据，不是事实块里的判定。
+#: 判定由「标准文档」给出（assessment），所以这里不再把它写成结论。
 
 #: 观测里优先展示的键（顺序即优先级）：这些是"用户想看的输出"。
 _PREFERRED_KEYS = ("stdout", "stderr", "content", "data")
@@ -93,13 +93,6 @@ def _step_lines(index: int, state: StepState, tool: str, limit: int) -> list[str
     exit_code = (state.observations or {}).get("exit_code")
     if exit_code not in (None, ""):
         lines.append(f"   退出码: {exit_code}")
-    test_verdict = (state.observations or {}).get("status_verdict")
-    if test_verdict in _TEST_VERDICT_LABELS:
-        line = f"   测试结论: {_TEST_VERDICT_LABELS[str(test_verdict)]}"
-        summary = str((state.observations or {}).get("summary") or "")
-        if summary:
-            line += f" · {_clip(summary, limit)}"
-        lines.append(line)
     lines.extend(_value_lines(state, limit))
     if state.artifact_refs:
         lines.append(f"   产物: {len(state.artifact_refs)} 件")
@@ -146,14 +139,4 @@ def render_facts(
     )
     if run.fail_reason:
         lines.append(f"失败原因：{_clip(run.fail_reason, value_chars)}")
-    tests = [
-        (str((state.observations or {}).get("status_verdict")), str((state.observations or {}).get("summary") or ""))
-        for state in states
-        if (state.observations or {}).get("status_verdict") in _TEST_VERDICT_LABELS
-    ]
-    if tests:
-        overall = "未通过" if any(verdict == "failed" for verdict, _ in tests) else "通过"
-        detail = "；".join(summary for _, summary in tests if summary)
-        suffix = f" · {detail}" if detail else ""
-        lines.append(f"测试结论：{overall}{suffix}（执行完成不等于通过）")
     return "\n".join(lines)

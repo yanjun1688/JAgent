@@ -91,11 +91,8 @@ def test_model_text_never_leaks_into_facts() -> None:
     assert "花言巧语" not in text
 
 
-def test_test_verdict_is_written_by_code_not_by_the_model() -> None:
-    """场景 5：测试结论必须由代码从观测写出来（I3）。
-
-    执行完成不等于通过；工具报告里的 status_verdict 要进事实块。
-    """
+def test_tool_report_is_evidence_not_a_verdict_in_the_facts() -> None:
+    """机器测试结论不再写进事实块：判定只能来自「标准文档」（assessment）。"""
 
     run = RunState(run_id="run_1", kind="execute", status=RunStatus.COMPLETED)
     run.steps["s1"] = StepState(
@@ -112,8 +109,7 @@ def test_test_verdict_is_written_by_code_not_by_the_model() -> None:
 
     text = render_facts(run, _result())
 
-    assert "测试结论" in text
-    assert "未通过" in text
-    assert "0/1" in text
-    # 执行终态仍然如实写"执行完成"，两者不混。
+    assert "测试结论" not in text
     assert "执行完成" in text
+    # 工具自己的报告仍作为证据被展示（plan_id 是它的输出之一）。
+    assert "plan_x" in text
