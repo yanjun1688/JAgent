@@ -27,7 +27,6 @@ from typing import Any
 
 from .contracts import event_parts
 from .logsupport import redact_personal
-from .standards import load_standards
 
 KNOWLEDGE_DIR = "knowledge"
 _INDEX_FILE = "index.md"
@@ -75,13 +74,8 @@ def update_env(root: str | Path, events: Any, env_id: str, redact_rules: Any) ->
         filename = chapter_filename(method, path)
         existing = _read_text(directory / filename)
         manual = _parse_chapter(existing) if existing is not None else _ChapterManual(description="", assertions=())
-        description = (
-            manual.description or _standard_description(root, path, env_id) or _mechanical_description(method, path)
-        )
-        assertion_lines = [
-            *manual.assertions,
-            *_standard_assertion_lines(root, path, env_id),
-        ]
+        description = manual.description or _mechanical_description(method, path)
+        assertion_lines = [*manual.assertions]
         unique_lines: list[str] = []
         seen: set[str] = set()
         for line in assertion_lines:
@@ -253,25 +247,8 @@ def _parse_chapter(text: str) -> _ChapterManual:
 
 
 # --------------------------------------------------------------------------- #
-# 描述三级来源与索引派生
+# 描述派生
 # --------------------------------------------------------------------------- #
-
-
-def _standard_description(root: str | Path, path: str, env_id: str) -> str:
-    """该 path 关联的 active 标准里，取第一条业务表达（用户确认过的人话）。"""
-    for record in load_standards(root).valid:
-        if record.status == "active" and record.path == path and record.env_id == env_id:
-            return str(record.business)
-    return ""
-
-
-def _standard_assertion_lines(root: str | Path, path: str, env_id: str) -> list[str]:
-    """该 path 关联的 active 标准 → 断言行（``[standard_id] 业务表达``）。"""
-    lines: list[str] = []
-    for record in load_standards(root).valid:
-        if record.status == "active" and record.path == path and record.env_id == env_id:
-            lines.append(f"[{record.standard_id}] {record.business}")
-    return lines
 
 
 def _mechanical_description(method: str, path: str) -> str:

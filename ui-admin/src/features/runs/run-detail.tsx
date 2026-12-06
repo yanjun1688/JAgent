@@ -16,10 +16,6 @@ import { formatDuration, formatTime, isTerminal, statusLabel } from '@/lib/forma
 import { AppHeader } from '@/components/layout/app-header'
 import { Main } from '@/components/layout/main'
 import { StatusBadge } from '@/components/status-badge'
-import { VerdictBadge } from '@/components/verdict-badge'
-import { TestReportPanel } from './test-report'
-import { AssessmentPanel } from './assessment-panel'
-import { outcomeOfStandardVerdict } from '@/lib/verdicts'
 import { ErrorState } from '@/components/error-state'
 import { Button } from '@/components/ui/button'
 import {
@@ -76,12 +72,6 @@ export function RunDetail({ runId }: { runId: string }) {
   const verifyQuery = useQuery({
     queryKey: ['verify', runId],
     queryFn: () => api.verifyRun(runId),
-    retry: false,
-  })
-
-  const standardsQuery = useQuery({
-    queryKey: ['run-standards', runId],
-    queryFn: () => api.evaluateRunStandards(runId),
     retry: false,
   })
 
@@ -259,12 +249,10 @@ export function RunDetail({ runId }: { runId: string }) {
             <TabsTrigger value='conclusion'>结论</TabsTrigger>
             <TabsTrigger value='evidence'>证据</TabsTrigger>
             <TabsTrigger value='process'>过程</TabsTrigger>
-            <TabsTrigger value='standards'>标准</TabsTrigger>
             <TabsTrigger value='export'>导出</TabsTrigger>
           </TabsList>
 
           <TabsContent value='conclusion' className='space-y-3'>
-            <AssessmentPanel runId={runId} />
             <Card>
               <CardHeader>
                 <CardTitle className='flex items-center gap-2'>
@@ -279,8 +267,8 @@ export function RunDetail({ runId }: { runId: string }) {
               </CardHeader>
               <CardContent className='space-y-3'>
                 <p className='text-sm text-muted-foreground'>
-                  这里只放"按标准文档判定"的结论（过 / 不过 / 判不了）。执行状态与证据在「证据」页；
-                  旧的标准求值结果在「标准」页。
+                  这里只放执行结论与证据入口。执行完成只表示跑完了，不等于做对了；
+                  逐步证据在「证据」页，完整导出在「导出」页。
                 </p>
                 <div className='flex flex-wrap gap-2'>
                   <Button
@@ -311,7 +299,6 @@ export function RunDetail({ runId }: { runId: string }) {
 
           <TabsContent value='evidence'>
             <div className='space-y-3'>
-              <TestReportPanel runId={runId} />
               <EvidencePanel query={verifyQuery} />
             </div>
           </TabsContent>
@@ -404,58 +391,6 @@ export function RunDetail({ runId }: { runId: string }) {
                     </TableBody>
                   </Table>
                 </div>
-              </CardContent>
-            </Card>
-          </TabsContent>
-
-          <TabsContent value='standards'>
-            <Card>
-              <CardHeader>
-                <CardTitle className='text-base'>标准判定</CardTitle>
-                <CardDescription>按当前标准库逐条评估这次运行。</CardDescription>
-              </CardHeader>
-              <CardContent>
-                {standardsQuery.isPending ? (
-                  <p className='text-sm text-muted-foreground'>评估中…</p>
-                ) : standardsQuery.error ? (
-                  <ErrorState
-                    message={String(standardsQuery.error)}
-                    onRetry={() => void standardsQuery.refetch()}
-                  />
-                ) : standardsQuery.data?.verdicts.length ? (
-                  <Table>
-                    <TableHeader>
-                      <TableRow>
-                        <TableHead>标准</TableHead>
-                        <TableHead>业务表达</TableHead>
-                        <TableHead>判定</TableHead>
-                        <TableHead>细节</TableHead>
-                      </TableRow>
-                    </TableHeader>
-                    <TableBody>
-                      {standardsQuery.data.verdicts.map((verdict) => (
-                        <TableRow key={verdict.standard_id}>
-                          <TableCell className='font-mono text-xs'>
-                            {verdict.standard_id}
-                          </TableCell>
-                          <TableCell className='max-w-[320px] truncate text-sm'>
-                            {verdict.business || verdict.scene || '—'}
-                          </TableCell>
-                          <TableCell>
-                            {/* 标准库返回 hit/miss/undecidable；这里翻译成三个词，
-                                不再用 pass/fail 判断（历史 bug：全部落到"待确认"）。 */}
-                            <VerdictBadge outcome={outcomeOfStandardVerdict(verdict.verdict)} />
-                          </TableCell>
-                          <TableCell className='max-w-[420px] truncate text-xs text-muted-foreground'>
-                            {verdict.detail}
-                          </TableCell>
-                        </TableRow>
-                      ))}
-                    </TableBody>
-                  </Table>
-                ) : (
-                  <p className='text-sm text-muted-foreground'>没有可评估的标准。</p>
-                )}
               </CardContent>
             </Card>
           </TabsContent>

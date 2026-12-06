@@ -53,7 +53,6 @@ class LLMPlanner:
         max_selected: int = 6,
         config: Config | None = None,
         skills_root: Path | None = None,
-        standards_root: Path | None = None,
     ) -> None:
         self._model = model
         self._registry = registry
@@ -74,7 +73,6 @@ class LLMPlanner:
             self._config,
             max_steps=self._max_steps,
             skills_root=skills_root,
-            standards_root=standards_root,
         )
 
     def _select_tools(self, *, text: str, tools: list[dict[str, Any]]) -> list[dict[str, Any]]:

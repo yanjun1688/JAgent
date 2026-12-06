@@ -58,7 +58,9 @@ def _http_finished(step_id: str, *, method: str, path: str, env_id: str, status:
 
 def _demo_events() -> list[dict]:
     return [
-        _http_finished("probe", method="GET", path="/users", env_id="demo", status=200, body=json.dumps({"phone": PHONE})),
+        _http_finished(
+            "probe", method="GET", path="/users", env_id="demo", status=200, body=json.dumps({"phone": PHONE})
+        ),
         _http_finished("create", method="POST", path="/users", env_id="demo", status=201, body="{}"),
         _http_finished("get_user", method="GET", path="/users/{id}", env_id="demo", status=200, body="{}"),
         _http_finished("order", method="POST", path="/orders", env_id="demo", status=500, body="boom"),
@@ -141,36 +143,6 @@ def test_manual_description_and_assertions_survive_rebuild(tmp_path: Path) -> No
     assert "手写断言：必须鉴权" in rebuilt
     index = (tmp_path / "knowledge" / "demo" / "index.md").read_text(encoding="utf-8")
     assert "用户增删改查接口之创建入口" in index  # 索引跟着新描述重排
-
-
-def test_standard_business_phrase_becomes_description(tmp_path: Path) -> None:
-    """Given 标准库有该接口的 active 标准（裁决 A：可选 path 字段），When 更新投影，
-    Then 章节描述优先取标准的业务表达（用户确认过的人话），断言节引用 standard_id。"""
-    from jagent.standards import StandardAssertion, StandardRecord, save_standard
-
-    save_standard(
-        tmp_path,
-        StandardRecord(
-            standard_id="users_200",
-            env_id="demo",
-            scene="用户接口可达",
-            business="用户列表返回 200",
-            assertion=StandardAssertion(predicate="status_eq", step_id="probe", expected=200),
-            source_run_id="run_src",
-            path="/users",
-        ),
-    )
-    update_env(tmp_path, _demo_events(), "demo", _RULES)
-    chapter = (tmp_path / "knowledge" / "demo" / "post-users.md").read_text(encoding="utf-8")
-    assert "用户列表返回 200" in chapter
-    assert "users_200" in chapter
-    index = (tmp_path / "knowledge" / "demo" / "index.md").read_text(encoding="utf-8")
-    assert "用户列表返回 200" in index
-
-
-# --------------------------------------------------------------------------- #
-# 覆盖差集（W4 导出升级的数据源）
-# --------------------------------------------------------------------------- #
 
 
 def test_coverage_splits_known_touched_unexplored(tmp_path: Path) -> None:
@@ -275,7 +247,10 @@ def test_export_coverage_upgrades_when_book_exists(tmp_path: Path) -> None:
     update_env(tmp_path, _demo_events(), "demo", _RULES)
     touched = [
         _http_finished("a", method="GET", path="/users", env_id="demo", status=200, body="{}"),
-        {"type": "run.started", "payload": {"run_id": "run_x", "kind": "execute", "env": {"git_commit": "c", "config_hash": "h"}}},
+        {
+            "type": "run.started",
+            "payload": {"run_id": "run_x", "kind": "execute", "env": {"git_commit": "c", "config_hash": "h"}},
+        },
         {"type": "run.failed", "payload": {"reason": "deterministic:a"}},
     ]
     bundle = build_export(tmp_path, touched, "run_x", _RULES, Budget(), env_id="demo")

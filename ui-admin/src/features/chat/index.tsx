@@ -1,14 +1,12 @@
 import { useEffect, useRef, useState } from 'react'
 import { Link } from '@tanstack/react-router'
-import { useMutation, useQuery } from '@tanstack/react-query'
+import { useQuery } from '@tanstack/react-query'
 import { ArrowUpRight, Plus, Send, Sparkles } from 'lucide-react'
 import { toast } from 'sonner'
 import { api, type ChatReply } from '@/lib/jagent'
 import { statusLabel } from '@/lib/format'
-import { outcomeLabel } from '@/lib/verdicts'
 import { AppHeader } from '@/components/layout/app-header'
 import { Main } from '@/components/layout/main'
-import { VerdictBadge } from '@/components/verdict-badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Textarea } from '@/components/ui/textarea'
@@ -17,7 +15,7 @@ import { Textarea } from '@/components/ui/textarea'
  * 首页 = 对话框。
  *
  * 这是唯一的入口：说一句话，它决定是去跑测试、调工具，还是回答。
- * 右侧只显示「本次运行」——执行状态、测试结论、报告摘要；细节点进运行详情。
+ * 右侧只显示「本次运行」——执行状态与详情入口。
  */
 
 type UiMessage = {
@@ -29,8 +27,8 @@ type UiMessage = {
 }
 
 const EXAMPLES = [
-  '把 JAgent Store 的订单主链路验一遍',
-  '调 test.run 跑 plan_44f0e0f4，告诉我结果',
+  '列出当前目录，告诉我有哪些文件',
+  '运行 python -c "print(6*7)"，把输出告诉我',
   '这个接口 500 了，帮我查一下原因',
 ]
 
@@ -55,53 +53,6 @@ export function ChatHome() {
     enabled: Boolean(lastRunId),
     refetchInterval: 3000,
   })
-  const docsQuery = useQuery({
-    queryKey: ['standard-docs'],
-    queryFn: () => api.listStandardDocs(),
-    staleTime: 30_000,
-  })
-  const storedAssessment = useQuery({
-    queryKey: ['assessment', lastRunId],
-    queryFn: () => api.runAssessment(lastRunId),
-    enabled: Boolean(lastRunId),
-    retry: false,
-  })
-  const assess = useMutation({
-    mutationFn: (runId: string) => api.assessRun(runId),
-    onSuccess: (data) => {
-      // 判定回写对话：这是"一句话 → 工具 → 结论"的最后一步。
-      const label = data.overall === 'pass' ? '过' : data.overall === 'fail' ? '不过' : '判不了'
-      const lines = data.verdicts
-        .slice(0, 5)
-        .map((verdict) => {
-          const outcome = verdict.outcome === 'pass' ? '过' : verdict.outcome === 'fail' ? '不过' : '判不了'
-          return `- [${outcome}] ${verdict.expectation || verdict.document}：${verdict.reason || '—'}`
-        })
-        .join('\n')
-      setMessages((current) => [
-        ...current,
-        {
-          id: `assess-${Date.now()}`,
-          role: 'agent',
-          text: `判定：${label}。${data.summary || ''}${lines ? `\n${lines}` : ''}`,
-          at: Date.now() / 1000,
-        },
-      ])
-    },
-  })
-  const assessedRef = useRef('')
-  const docCount = docsQuery.data?.docs.length ?? 0
-  const assessment = assess.data ?? storedAssessment.data?.assessment
-
-  // 闭环：执行结束后，有标准文档就自动判定；没有文档不调模型（无法验证）。
-  useEffect(() => {
-    const status = runQuery.data?.status
-    const terminal = status === 'completed' || status === 'failed' || status === 'cancelled'
-    if (!lastRunId || !terminal || docCount === 0) return
-    if (assessedRef.current === lastRunId) return
-    assessedRef.current = lastRunId
-    assess.mutate(lastRunId)
-  }, [lastRunId, runQuery.data?.status, docCount, assess])
 
   function applyReply(reply: ChatReply) {
     const facts = reply.delivery?.facts?.trim()
@@ -301,54 +252,15 @@ export function ChatHome() {
                       <span className='text-muted-foreground'>执行</span>
                       <span>{runQuery.data ? statusLabel(runQuery.data.status) : '读取中…'}</span>
                     </div>
-                    <div className='flex items-center justify-between'>
-                      <span className='text-muted-foreground'>判定</span>
-                      <VerdictBadge outcome={assessment?.overall} />
-                    </div>
                     <p className='text-xs text-muted-foreground'>
-                      {assessment?.summary ||
-                        (docCount === 0
-                          ? '没有判定标准文档，无法判定。'
-                          : assess.isPending
-                            ? '正在按标准文档判定…'
-                            : '执行结束后会自动判定。')}
+                      执行完成只表示跑完了，不等于通过。展开详情看每一步做了什么、证据是什么。
                     </p>
-                    {assessment?.verdicts?.slice(0, 5).map((verdict, index) => (
-                      <div
-                        key={`${verdict.document}-${index}`}
-                        className='rounded-md border p-2 text-xs'
-                      >
-                        <div className='flex items-start justify-between gap-2'>
-                          <span className='min-w-0 truncate'>{verdict.expectation || verdict.document}</span>
-                          <span
-                            className={
-                              verdict.outcome === 'pass'
-                                ? 'shrink-0 text-emerald-600'
-                                : verdict.outcome === 'fail'
-                                  ? 'shrink-0 text-red-600'
-                                  : 'shrink-0 text-amber-600'
-                            }
-                          >
-                            {outcomeLabel(verdict.outcome)}
-                          </span>
-                        </div>
-                        {verdict.reason ? (
-                          <p className='mt-1 text-muted-foreground'>{verdict.reason}</p>
-                        ) : null}
-                      </div>
-                    ))}
-                    {assess.error ? (
-                      <p className='text-xs text-destructive'>{String(assess.error)}</p>
-                    ) : null}
                     <div className='flex flex-wrap gap-2'>
                       <Button size='sm' variant='outline' asChild>
                         <Link to='/runs/$runId' params={{ runId: lastRunId }}>
                           打开详情
                           <ArrowUpRight className='size-4' />
                         </Link>
-                      </Button>
-                      <Button size='sm' variant='ghost' asChild>
-                        <Link to='/standards'>写标准文档</Link>
                       </Button>
                       <Button size='sm' variant='ghost' asChild>
                         <Link to='/logs'>看日志</Link>

@@ -60,13 +60,10 @@ def test_list_runs_shape_and_order(client) -> None:
 
     rows = body["runs"]
     assert [row["run_id"] for row in rows] == [second, first]
-    # `at` 是统一执行记录的排序键（取该 run 最后一条事件的时间）；
-    # `test_verdict` 是工具报告里的测试结论（没有工具报告时为空）。
-    # 旧字段保持不变，属向后兼容的增量。
-    assert set(rows[0]) == {"run_id", "status", "summary", "updated_seq", "at", "test_verdict"}
+    # `at` 是统一执行记录的排序键（取该 run 最后一条事件的时间）。
+    assert set(rows[0]) == {"run_id", "status", "summary", "updated_seq", "at"}
     assert rows[0]["status"] == "waiting_human"
     assert rows[0]["summary"] == ""
-    assert rows[0]["test_verdict"] == ""
     assert isinstance(rows[0]["updated_seq"], int)
     assert isinstance(rows[0]["at"], str) and rows[0]["at"].endswith("Z")
     assert rows[0]["updated_seq"] > rows[1]["updated_seq"]
@@ -158,23 +155,3 @@ def test_events_for_unknown_run_is_404(client) -> None:
 # --------------------------------------------------------------------------- #
 # /api/runs/{id}/test-report（逐条证据）
 # --------------------------------------------------------------------------- #
-
-
-def test_test_report_for_unknown_run_is_404(client) -> None:
-    test_client, _app_obj = client
-
-    response = test_client.get("/api/runs/run_does_not_exist/test-report")
-
-    assert response.status_code == 404
-
-
-def test_run_without_a_tool_report_says_not_found_not_passed(client) -> None:
-    """没有测试报告 = 证据不可用，绝不写成"通过"。"""
-
-    test_client, app_obj = client
-    run_id = _gated_run(app_obj)
-
-    body = test_client.get(f"/api/runs/{run_id}/test-report").json()
-
-    assert body["found"] is False
-    assert "没有" in body["reason"]

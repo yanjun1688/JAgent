@@ -26,6 +26,4 @@ observation_data_max_nodes = 256
 skills_prompt_chars = 20000
 # 单个 HTTP 响应体的捕获上限（M2/W1）：防响应炸弹，超限如实标记 body_truncated。
 http_body_max_chars = 200000
-# 用户确认标准注入 planner prompt 的总字符预算（M5/W3）：按场景名排序确定性累加。
-standards_prompt_chars = 12000
 auto_approve_tools = []

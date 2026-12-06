@@ -18,23 +18,17 @@ import { Route as errors503RouteImport } from './routes/(errors)/503'
 import { Route as AuthenticatedIndexRouteImport } from './routes/_authenticated/index'
 import { Route as AuthenticatedSettingsRouteRouteImport } from './routes/_authenticated/settings/route'
 import { Route as AuthenticatedEnvironmentsIndexRouteImport } from './routes/_authenticated/environments/index'
-import { Route as AuthenticatedExploreIndexRouteImport } from './routes/_authenticated/explore/index'
 import { Route as AuthenticatedKnowledgeIndexRouteImport } from './routes/_authenticated/knowledge/index'
 import { Route as AuthenticatedLogsIndexRouteImport } from './routes/_authenticated/logs/index'
-import { Route as AuthenticatedPlansIndexRouteImport } from './routes/_authenticated/plans/index'
 import { Route as AuthenticatedRunsIndexRouteImport } from './routes/_authenticated/runs/index'
 import { Route as AuthenticatedRunsRunIdRouteImport } from './routes/_authenticated/runs/$runId'
 import { Route as AuthenticatedSettingsIndexRouteImport } from './routes/_authenticated/settings/index'
 import { Route as AuthenticatedSettingsAboutRouteImport } from './routes/_authenticated/settings/about'
 import { Route as AuthenticatedSettingsAppearanceRouteImport } from './routes/_authenticated/settings/appearance'
 import { Route as AuthenticatedSkillsIndexRouteImport } from './routes/_authenticated/skills/index'
-import { Route as AuthenticatedSpecsIndexRouteImport } from './routes/_authenticated/specs/index'
-import { Route as AuthenticatedStandardsIndexRouteImport } from './routes/_authenticated/standards/index'
 import { Route as AuthenticatedTasksIndexRouteImport } from './routes/_authenticated/tasks/index'
 import { Route as AuthenticatedTasksSessionIdRouteImport } from './routes/_authenticated/tasks/$sessionId'
 import { Route as AuthenticatedTasksCreateRouteImport } from './routes/_authenticated/tasks/create'
-import { Route as AuthenticatedTestRunsIndexRouteImport } from './routes/_authenticated/test-runs/index'
-import { Route as AuthenticatedVerdictsIndexRouteImport } from './routes/_authenticated/verdicts/index'
 
 const AuthenticatedRouteRoute = AuthenticatedRouteRouteImport.update({
   id: '/_authenticated',
@@ -82,12 +76,6 @@ const AuthenticatedEnvironmentsIndexRoute =
     path: '/environments/',
     getParentRoute: () => AuthenticatedRouteRoute,
   } as any)
-const AuthenticatedExploreIndexRoute =
-  AuthenticatedExploreIndexRouteImport.update({
-    id: '/explore/',
-    path: '/explore/',
-    getParentRoute: () => AuthenticatedRouteRoute,
-  } as any)
 const AuthenticatedKnowledgeIndexRoute =
   AuthenticatedKnowledgeIndexRouteImport.update({
     id: '/knowledge/',
@@ -97,11 +85,6 @@ const AuthenticatedKnowledgeIndexRoute =
 const AuthenticatedLogsIndexRoute = AuthenticatedLogsIndexRouteImport.update({
   id: '/logs/',
   path: '/logs/',
-  getParentRoute: () => AuthenticatedRouteRoute,
-} as any)
-const AuthenticatedPlansIndexRoute = AuthenticatedPlansIndexRouteImport.update({
-  id: '/plans/',
-  path: '/plans/',
   getParentRoute: () => AuthenticatedRouteRoute,
 } as any)
 const AuthenticatedRunsIndexRoute = AuthenticatedRunsIndexRouteImport.update({
@@ -138,17 +121,6 @@ const AuthenticatedSkillsIndexRoute =
     path: '/skills/',
     getParentRoute: () => AuthenticatedRouteRoute,
   } as any)
-const AuthenticatedSpecsIndexRoute = AuthenticatedSpecsIndexRouteImport.update({
-  id: '/specs/',
-  path: '/specs/',
-  getParentRoute: () => AuthenticatedRouteRoute,
-} as any)
-const AuthenticatedStandardsIndexRoute =
-  AuthenticatedStandardsIndexRouteImport.update({
-    id: '/standards/',
-    path: '/standards/',
-    getParentRoute: () => AuthenticatedRouteRoute,
-  } as any)
 const AuthenticatedTasksIndexRoute = AuthenticatedTasksIndexRouteImport.update({
   id: '/tasks/',
   path: '/tasks/',
@@ -166,18 +138,6 @@ const AuthenticatedTasksCreateRoute =
     path: '/tasks/create',
     getParentRoute: () => AuthenticatedRouteRoute,
   } as any)
-const AuthenticatedTestRunsIndexRoute =
-  AuthenticatedTestRunsIndexRouteImport.update({
-    id: '/test-runs/',
-    path: '/test-runs/',
-    getParentRoute: () => AuthenticatedRouteRoute,
-  } as any)
-const AuthenticatedVerdictsIndexRoute =
-  AuthenticatedVerdictsIndexRouteImport.update({
-    id: '/verdicts/',
-    path: '/verdicts/',
-    getParentRoute: () => AuthenticatedRouteRoute,
-  } as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof AuthenticatedIndexRoute
@@ -193,18 +153,12 @@ export interface FileRoutesByFullPath {
   '/tasks/$sessionId': typeof AuthenticatedTasksSessionIdRoute
   '/tasks/create': typeof AuthenticatedTasksCreateRoute
   '/environments/': typeof AuthenticatedEnvironmentsIndexRoute
-  '/explore/': typeof AuthenticatedExploreIndexRoute
   '/knowledge/': typeof AuthenticatedKnowledgeIndexRoute
   '/logs/': typeof AuthenticatedLogsIndexRoute
-  '/plans/': typeof AuthenticatedPlansIndexRoute
   '/runs/': typeof AuthenticatedRunsIndexRoute
   '/settings/': typeof AuthenticatedSettingsIndexRoute
   '/skills/': typeof AuthenticatedSkillsIndexRoute
-  '/specs/': typeof AuthenticatedSpecsIndexRoute
-  '/standards/': typeof AuthenticatedStandardsIndexRoute
   '/tasks/': typeof AuthenticatedTasksIndexRoute
-  '/test-runs/': typeof AuthenticatedTestRunsIndexRoute
-  '/verdicts/': typeof AuthenticatedVerdictsIndexRoute
 }
 export interface FileRoutesByTo {
   '/401': typeof errors401Route
@@ -219,18 +173,12 @@ export interface FileRoutesByTo {
   '/tasks/$sessionId': typeof AuthenticatedTasksSessionIdRoute
   '/tasks/create': typeof AuthenticatedTasksCreateRoute
   '/environments': typeof AuthenticatedEnvironmentsIndexRoute
-  '/explore': typeof AuthenticatedExploreIndexRoute
   '/knowledge': typeof AuthenticatedKnowledgeIndexRoute
   '/logs': typeof AuthenticatedLogsIndexRoute
-  '/plans': typeof AuthenticatedPlansIndexRoute
   '/runs': typeof AuthenticatedRunsIndexRoute
   '/settings': typeof AuthenticatedSettingsIndexRoute
   '/skills': typeof AuthenticatedSkillsIndexRoute
-  '/specs': typeof AuthenticatedSpecsIndexRoute
-  '/standards': typeof AuthenticatedStandardsIndexRoute
   '/tasks': typeof AuthenticatedTasksIndexRoute
-  '/test-runs': typeof AuthenticatedTestRunsIndexRoute
-  '/verdicts': typeof AuthenticatedVerdictsIndexRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
@@ -248,18 +196,12 @@ export interface FileRoutesById {
   '/_authenticated/tasks/$sessionId': typeof AuthenticatedTasksSessionIdRoute
   '/_authenticated/tasks/create': typeof AuthenticatedTasksCreateRoute
   '/_authenticated/environments/': typeof AuthenticatedEnvironmentsIndexRoute
-  '/_authenticated/explore/': typeof AuthenticatedExploreIndexRoute
   '/_authenticated/knowledge/': typeof AuthenticatedKnowledgeIndexRoute
   '/_authenticated/logs/': typeof AuthenticatedLogsIndexRoute
-  '/_authenticated/plans/': typeof AuthenticatedPlansIndexRoute
   '/_authenticated/runs/': typeof AuthenticatedRunsIndexRoute
   '/_authenticated/settings/': typeof AuthenticatedSettingsIndexRoute
   '/_authenticated/skills/': typeof AuthenticatedSkillsIndexRoute
-  '/_authenticated/specs/': typeof AuthenticatedSpecsIndexRoute
-  '/_authenticated/standards/': typeof AuthenticatedStandardsIndexRoute
   '/_authenticated/tasks/': typeof AuthenticatedTasksIndexRoute
-  '/_authenticated/test-runs/': typeof AuthenticatedTestRunsIndexRoute
-  '/_authenticated/verdicts/': typeof AuthenticatedVerdictsIndexRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
@@ -277,18 +219,12 @@ export interface FileRouteTypes {
     | '/tasks/$sessionId'
     | '/tasks/create'
     | '/environments/'
-    | '/explore/'
     | '/knowledge/'
     | '/logs/'
-    | '/plans/'
     | '/runs/'
     | '/settings/'
     | '/skills/'
-    | '/specs/'
-    | '/standards/'
     | '/tasks/'
-    | '/test-runs/'
-    | '/verdicts/'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/401'
@@ -303,18 +239,12 @@ export interface FileRouteTypes {
     | '/tasks/$sessionId'
     | '/tasks/create'
     | '/environments'
-    | '/explore'
     | '/knowledge'
     | '/logs'
-    | '/plans'
     | '/runs'
     | '/settings'
     | '/skills'
-    | '/specs'
-    | '/standards'
     | '/tasks'
-    | '/test-runs'
-    | '/verdicts'
   id:
     | '__root__'
     | '/_authenticated'
@@ -331,18 +261,12 @@ export interface FileRouteTypes {
     | '/_authenticated/tasks/$sessionId'
     | '/_authenticated/tasks/create'
     | '/_authenticated/environments/'
-    | '/_authenticated/explore/'
     | '/_authenticated/knowledge/'
     | '/_authenticated/logs/'
-    | '/_authenticated/plans/'
     | '/_authenticated/runs/'
     | '/_authenticated/settings/'
     | '/_authenticated/skills/'
-    | '/_authenticated/specs/'
-    | '/_authenticated/standards/'
     | '/_authenticated/tasks/'
-    | '/_authenticated/test-runs/'
-    | '/_authenticated/verdicts/'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
@@ -419,13 +343,6 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthenticatedEnvironmentsIndexRouteImport
       parentRoute: typeof AuthenticatedRouteRoute
     }
-    '/_authenticated/explore/': {
-      id: '/_authenticated/explore/'
-      path: '/explore'
-      fullPath: '/explore/'
-      preLoaderRoute: typeof AuthenticatedExploreIndexRouteImport
-      parentRoute: typeof AuthenticatedRouteRoute
-    }
     '/_authenticated/knowledge/': {
       id: '/_authenticated/knowledge/'
       path: '/knowledge'
@@ -438,13 +355,6 @@ declare module '@tanstack/react-router' {
       path: '/logs'
       fullPath: '/logs/'
       preLoaderRoute: typeof AuthenticatedLogsIndexRouteImport
-      parentRoute: typeof AuthenticatedRouteRoute
-    }
-    '/_authenticated/plans/': {
-      id: '/_authenticated/plans/'
-      path: '/plans'
-      fullPath: '/plans/'
-      preLoaderRoute: typeof AuthenticatedPlansIndexRouteImport
       parentRoute: typeof AuthenticatedRouteRoute
     }
     '/_authenticated/runs/': {
@@ -489,20 +399,6 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthenticatedSkillsIndexRouteImport
       parentRoute: typeof AuthenticatedRouteRoute
     }
-    '/_authenticated/specs/': {
-      id: '/_authenticated/specs/'
-      path: '/specs'
-      fullPath: '/specs/'
-      preLoaderRoute: typeof AuthenticatedSpecsIndexRouteImport
-      parentRoute: typeof AuthenticatedRouteRoute
-    }
-    '/_authenticated/standards/': {
-      id: '/_authenticated/standards/'
-      path: '/standards'
-      fullPath: '/standards/'
-      preLoaderRoute: typeof AuthenticatedStandardsIndexRouteImport
-      parentRoute: typeof AuthenticatedRouteRoute
-    }
     '/_authenticated/tasks/': {
       id: '/_authenticated/tasks/'
       path: '/tasks'
@@ -522,20 +418,6 @@ declare module '@tanstack/react-router' {
       path: '/tasks/create'
       fullPath: '/tasks/create'
       preLoaderRoute: typeof AuthenticatedTasksCreateRouteImport
-      parentRoute: typeof AuthenticatedRouteRoute
-    }
-    '/_authenticated/test-runs/': {
-      id: '/_authenticated/test-runs/'
-      path: '/test-runs'
-      fullPath: '/test-runs/'
-      preLoaderRoute: typeof AuthenticatedTestRunsIndexRouteImport
-      parentRoute: typeof AuthenticatedRouteRoute
-    }
-    '/_authenticated/verdicts/': {
-      id: '/_authenticated/verdicts/'
-      path: '/verdicts'
-      fullPath: '/verdicts/'
-      preLoaderRoute: typeof AuthenticatedVerdictsIndexRouteImport
       parentRoute: typeof AuthenticatedRouteRoute
     }
   }
@@ -566,17 +448,11 @@ interface AuthenticatedRouteRouteChildren {
   AuthenticatedTasksSessionIdRoute: typeof AuthenticatedTasksSessionIdRoute
   AuthenticatedTasksCreateRoute: typeof AuthenticatedTasksCreateRoute
   AuthenticatedEnvironmentsIndexRoute: typeof AuthenticatedEnvironmentsIndexRoute
-  AuthenticatedExploreIndexRoute: typeof AuthenticatedExploreIndexRoute
   AuthenticatedKnowledgeIndexRoute: typeof AuthenticatedKnowledgeIndexRoute
   AuthenticatedLogsIndexRoute: typeof AuthenticatedLogsIndexRoute
-  AuthenticatedPlansIndexRoute: typeof AuthenticatedPlansIndexRoute
   AuthenticatedRunsIndexRoute: typeof AuthenticatedRunsIndexRoute
   AuthenticatedSkillsIndexRoute: typeof AuthenticatedSkillsIndexRoute
-  AuthenticatedSpecsIndexRoute: typeof AuthenticatedSpecsIndexRoute
-  AuthenticatedStandardsIndexRoute: typeof AuthenticatedStandardsIndexRoute
   AuthenticatedTasksIndexRoute: typeof AuthenticatedTasksIndexRoute
-  AuthenticatedTestRunsIndexRoute: typeof AuthenticatedTestRunsIndexRoute
-  AuthenticatedVerdictsIndexRoute: typeof AuthenticatedVerdictsIndexRoute
 }
 
 const AuthenticatedRouteRouteChildren: AuthenticatedRouteRouteChildren = {
@@ -586,17 +462,11 @@ const AuthenticatedRouteRouteChildren: AuthenticatedRouteRouteChildren = {
   AuthenticatedTasksSessionIdRoute: AuthenticatedTasksSessionIdRoute,
   AuthenticatedTasksCreateRoute: AuthenticatedTasksCreateRoute,
   AuthenticatedEnvironmentsIndexRoute: AuthenticatedEnvironmentsIndexRoute,
-  AuthenticatedExploreIndexRoute: AuthenticatedExploreIndexRoute,
   AuthenticatedKnowledgeIndexRoute: AuthenticatedKnowledgeIndexRoute,
   AuthenticatedLogsIndexRoute: AuthenticatedLogsIndexRoute,
-  AuthenticatedPlansIndexRoute: AuthenticatedPlansIndexRoute,
   AuthenticatedRunsIndexRoute: AuthenticatedRunsIndexRoute,
   AuthenticatedSkillsIndexRoute: AuthenticatedSkillsIndexRoute,
-  AuthenticatedSpecsIndexRoute: AuthenticatedSpecsIndexRoute,
-  AuthenticatedStandardsIndexRoute: AuthenticatedStandardsIndexRoute,
   AuthenticatedTasksIndexRoute: AuthenticatedTasksIndexRoute,
-  AuthenticatedTestRunsIndexRoute: AuthenticatedTestRunsIndexRoute,
-  AuthenticatedVerdictsIndexRoute: AuthenticatedVerdictsIndexRoute,
 }
 
 const AuthenticatedRouteRouteWithChildren =

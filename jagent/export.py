@@ -26,7 +26,6 @@ from typing import Any
 from .contracts import Budget, event_parts
 from .environments import load_environments
 from .logsupport import redact_personal
-from .standards import StandardsReport, evaluate_run
 
 #: 证据包逐步记录里单步观测的截断长度（I6 旋钮：Budget.evidence_clip_chars）。
 _DEFAULT_CLIP = 600
@@ -53,10 +52,9 @@ def build_export(
     （已知路径中本次未触及——M7 联动）；无档案保持执行面覆盖。
     """
     facts = _collect_facts(events)
-    report = evaluate_run(root, events, run_id)
     unexplored = _unexplored_paths(root, env_id, events)
-    one_pager = _one_pager(facts, report)
-    package = _evidence_package(root, facts, report, budget, unexplored)
+    one_pager = _one_pager(facts)
+    package = _evidence_package(root, facts, budget, unexplored)
     # 防御纵深：工具边界已脱敏，成文后再过一遍 PII 规则（规则随 config 演进，
     # 历史观测按当时规则脱敏；导出按当前规则兜底——rebuild 即生效）。
     return ExportBundle(
@@ -189,14 +187,11 @@ def _coverage(facts: _RunFacts) -> tuple[list[_StepFacts], list[_StepFacts], lis
 _VERDICT_LABEL = {"completed": "执行完成", "failed": "失败", "cancelled": "已取消", "running": "进行中"}
 
 
-def _one_pager(facts: _RunFacts, report: StandardsReport) -> str:
+def _one_pager(facts: _RunFacts) -> str:
     executed, failed_pending, plain_pending = _coverage(facts)
     passed = sum(1 for step in executed if step.status == "ok")
     contract = sum(1 for step in executed if step.verification == "contract")
     execution_only = sum(1 for step in executed if step.verification == "execution_only")
-    hits = sum(1 for verdict in report.verdicts if verdict.verdict == "hit")
-    misses = sum(1 for verdict in report.verdicts if verdict.verdict == "miss")
-    undecidable = sum(1 for verdict in report.verdicts if verdict.verdict == "undecidable")
 
     lines = [
         f"# 一页结论 · {facts.run_id}",
@@ -215,9 +210,8 @@ def _one_pager(facts: _RunFacts, report: StandardsReport) -> str:
         lines += ["**关注项**：本次无失败步骤。"]
     lines += [
         "",
-        "**依据分层**：机器核对（合同）"
-        f"{contract} 条 · 仅执行 {execution_only} 条 · "
-        f"标准命中（评估）：命中 {hits} / 未命中 {misses} / 判不了 {undecidable}",
+        f"**依据分层**：机器核对（合同）{contract} 条 · 仅执行 {execution_only} 条。"
+        "总评只表示执行完成/失败，不是语义通过（D-062）。",
         "",
         _coverage_block(facts),
         "",
@@ -292,7 +286,6 @@ def _unexplored_paths(root: str | Path, env_id: str | None, events: Any) -> list
 def _evidence_package(
     root: str | Path,
     facts: _RunFacts,
-    report: StandardsReport,
     budget: Budget,
     unexplored: list[str],
 ) -> str:
@@ -320,12 +313,7 @@ def _evidence_package(
     lines.append(
         f"- 总评：{_VERDICT_LABEL.get(facts.verdict, facts.verdict)}" + (f"（{facts.reason}）" if facts.reason else "")
     )
-    if report.verdicts:
-        lines.append("- 标准求值（评估事实，非验证）：")
-        for verdict in report.verdicts:
-            lines.append(f"  - {verdict.scene}（{verdict.standard_id}）：{verdict.verdict} — {verdict.detail}")
-    else:
-        lines.append("- 标准求值：标准库无 active 标准，未评估。")
+    lines.append("- 说明：总评只表示执行完成/失败，不是语义通过（D-062）。")
 
     # 3. 逐步执行记录
     lines += ["", "## 3. 逐步执行记录", ""]

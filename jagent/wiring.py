@@ -24,7 +24,6 @@ from typing import Any
 from .adapters.http_tools import HTTP_TOOL_NAMES, http_tool_bundles
 from .adapters.knowledge_tools import KnowledgeReader, knowledge_read_bundle
 from .adapters.mcp import McpServer, discover_mcp_tools
-from .adapters.test_tool import TEST_TOOL_NAME, test_run_bundles
 from .agent.planner import UnavailablePlanner
 from .agent.router import AskRouter
 from .app.runner import Runner, RunnerDeps
@@ -188,7 +187,6 @@ class App:
                         config=shared.config,
                         max_steps=shared.config.budget.max_steps,
                         skills_root=shared.root / "skills",
-                        standards_root=shared.root / "standards",
                     )
                 except ImportError as exc:
                     warnings.warn(
@@ -354,9 +352,6 @@ class BuildOptions:
     summarizer: Any = None
     #: http 工具传输注入点（测试/FakeTransport；生产 = None）：装配期依赖注入。
     http_transport: Any = None
-    #: 是否装配 test.run（复合测试工具）。默认关：工具目录跨过短名单阈值会改变
-    #: 规划期的模型调用次数（tool_selector 的 8 个阈值），所以能力按装配开启。
-    include_test_tool: bool = False
 
 
 def build_app(root: str | Path, *, options: BuildOptions | None = None) -> App:
@@ -399,24 +394,20 @@ def build_app(root: str | Path, *, options: BuildOptions | None = None) -> App:
     budget = budget or config.budget
     mcp_bundles = discover_mcp_tools(mcp_servers) if mcp_servers else []
     http_bundles = http_tool_bundles(resolve_active(root), budget, config.redact, transport=options.http_transport)
+    # 知识档案是工具层的只读能力。
     knowledge_bundle = knowledge_read_bundle(
         KnowledgeReader(root=root, redact_rules=config.redact, load_events=store.read)
     )
-    # 测试是"一个工具"，不是第二条执行环：agent 调一次，内部确定性执行 + 判定。
-    # 按装配开启（默认关），避免默认工具目录变化改变规划行为。
-    test_bundles = test_run_bundles(root, transport=options.http_transport) if options.include_test_tool else []
     registry = build_tool_registry(
         workspace,
         protect=config.protect,
         external_bundles=mcp_bundles,
-        extra_bundles=[*http_bundles, knowledge_bundle, *test_bundles],
+        extra_bundles=[*http_bundles, knowledge_bundle],
     )
-    # 内置族（fs/shell + http + knowledge + test）优先；MCP 是工具层的外部提供方，重名跳过。
+    # 内置族（fs/shell + http + knowledge）优先；MCP 是工具层的外部提供方，重名跳过。
     builtin_names = {bundle.spec.name for bundle in builtin_tool_bundles(workspace, config.protect)} | set(
         HTTP_TOOL_NAMES
     )
-    if options.include_test_tool:
-        builtin_names.add(TEST_TOOL_NAME)
     mcp_tools: tuple[str, ...] = tuple(name for name in registry.names() if name not in builtin_names)
     verifier = Verifier()
     reporter = Reporter()

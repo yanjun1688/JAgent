@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query'
-import { Info, Server, Target } from 'lucide-react'
+import { Info, Server } from 'lucide-react'
 import { api } from '@/lib/jagent'
 import {
   Card,
@@ -14,11 +14,6 @@ export function SettingsAbout() {
   const environments = useQuery({
     queryKey: ['environments'],
     queryFn: () => api.listEnvironments(),
-    staleTime: 30_000,
-  })
-  const standards = useQuery({
-    queryKey: ['standards'],
-    queryFn: () => api.listStandards(),
     staleTime: 30_000,
   })
 
@@ -46,12 +41,6 @@ export function SettingsAbout() {
           hint='被测目标档案'
           icon={Server}
         />
-        <InfoCard
-          title='标准'
-          value={standards.data?.standards.length ?? '—'}
-          hint='判定标准'
-          icon={Target}
-        />
         <InfoCard title='前端' value='0.1.0' hint='shadcn-admin 基座' icon={Info} />
       </div>
 
@@ -61,7 +50,7 @@ export function SettingsAbout() {
           <CardDescription>这些信息来自本地运行时，不在浏览器里配置。</CardDescription>
         </CardHeader>
         <CardContent className='space-y-2 text-sm text-muted-foreground'>
-          <p>事件流是唯一真相；标准与运行结论都由后端投影。前台只读与展示，不改判定语义。</p>
+          <p>事件流是唯一真相；运行状态与证据都由后端投影。前台只读与展示，不写判定。</p>
           <p>凭据只存在服务端数据根；环境页永远显示掩码，编辑时需重新填写。</p>
           <p>单用户本地工具：没有账号、角色与多租户；团队协作通过导出与报告承载。</p>
         </CardContent>

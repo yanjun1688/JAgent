@@ -26,7 +26,7 @@ export function AppHeader() {
         </Link>
         <span className='text-muted-foreground/40'>/</span>
         <span className='hidden truncate text-muted-foreground sm:inline'>
-          AI 验收工作台
+          本地 Agent 工作台
         </span>
       </div>
 
@@ -44,9 +44,9 @@ export function AppHeader() {
       <ConfigDrawer />
 
       <Button size='sm' asChild>
-        <Link to='/plans'>
+        <Link to='/'>
           <Plus className='size-4' />
-          <span className='hidden sm:inline'>开始验收</span>
+          <span className='hidden sm:inline'>新对话</span>
         </Link>
       </Button>
     </Header>

@@ -23,11 +23,9 @@ from pydantic import BaseModel
 
 from ..adapters.mcp import McpServer
 from ..app.outcome import TurnOutcome
-from ..assessment import assess as assess_run
-from ..assessment import load_assessment
 from ..audit import run_verification
 from ..console import console_view
-from ..contracts import EventType, Result, RunStateError, RunStatus, payload_run_id
+from ..contracts import Result, RunStateError, RunStatus, payload_run_id
 from ..conversation import session_messages as project_session_messages
 from ..environments import (
     ENV_ID_RE,
@@ -48,30 +46,6 @@ from ..knowledge import list_chapters, read_chapter, read_index
 from ..knowledge import update_env as knowledge_update
 from ..metrics import run_metrics, session_metrics, session_summaries
 from ..skills import NAME_RE, SkillError, discover_skills, install_skill, remove_skill
-from ..standards import (
-    STANDARD_ID_RE,
-    StandardAssertion,
-    StandardError,
-    StandardRecord,
-    compare_reports,
-    delete_standard,
-    evaluate_run,
-    load_signed_verdicts,
-    load_standards,
-    record_signed_verdicts,
-    save_standard,
-)
-from ..standards_doc import StandardsDocError
-from ..standards_doc import delete_doc as delete_standards_doc
-from ..standards_doc import get_doc as get_standards_doc
-from ..standards_doc import list_docs as list_standards_docs
-from ..standards_doc import save_doc as save_standards_doc
-from ..test_report import build_report
-from ..testplatform.api import register_test_platform_routes
-from ..testplatform.designer import ModelQuotaExceededError
-from ..testplatform.llm_common import LLMJsonError, ModelUnavailableError
-from ..testplatform.specs import SpecError as SpecMetaError
-from ..testplatform.specs import get_spec as get_spec_meta
 from ..timeline import (
     build_timeline,
     run_verdict_label,
@@ -79,7 +53,6 @@ from ..timeline import (
     timeline_nodes,
     verification_summary,
 )
-from ..verdicts import build_verdicts
 from .bootstrap import build_app_for_http
 from .logsink import LogEntry, LogSink
 
@@ -103,9 +76,6 @@ _SKILLS_LOCK = threading.Lock()
 
 #: 环境档案串行化（M1）：本地单用户，防两个请求同时写 environments 根。
 _ENVIRONMENTS_LOCK = threading.Lock()
-
-#: 标准档案串行化（M5/W3）：本地单用户，防两个请求同时写 standards 根。
-_STANDARDS_LOCK = threading.Lock()
 
 
 def _sse_line(entry: LogEntry) -> str:
@@ -200,47 +170,6 @@ class EnvUpsertRequest(BaseModel):
     note: str = ""
 
 
-class StandardAssertionRequest(BaseModel):
-    predicate: str = ""
-    step_id: str = ""
-    field: str = ""
-    expected: Any = None
-    #: 绑接口（"GET /api/v1/products"）；与 step_id 二选一，绑接口才能跨运行复用。
-    operation: str = ""
-
-
-class StandardUpsertRequest(BaseModel):
-    standard_id: str = ""
-    env_id: str = ""
-    scene: str = ""
-    business: str = ""
-    assertion: StandardAssertionRequest = StandardAssertionRequest()
-    source_run_id: str = ""
-    note: str = ""
-    #: 编辑时可显式切状态（active/disabled）；缺省 = 保持原状态。
-    status: str | None = None
-    #: 版本；缺省会自增（新建=1，编辑=旧版本+1）。
-    version: int | None = None
-
-
-class VerdictsRequest(BaseModel):
-    run_id: str = ""
-    entries: list[dict[str, Any]] = []
-
-
-class StandardBulkRequest(BaseModel):
-    """从文档候选批量建标准（用户已确认的候选）。"""
-
-    spec_id: str = ""
-    candidates: list[dict[str, Any]] = []
-
-
-class StandardsDocRequest(BaseModel):
-    """判定标准文档：内容是人话（markdown），不是机器断言。"""
-
-    content: str = ""
-
-
 def _record_from_request(env_id: str, payload: EnvUpsertRequest, *, status: str) -> EnvRecord:
     """请求模型 → 档案实体：env_id 以路径/显式入参为权威；校验交给存储层。"""
     return EnvRecord(
@@ -252,53 +181,6 @@ def _record_from_request(env_id: str, payload: EnvUpsertRequest, *, status: str)
         tls_allow_self_signed=payload.tls_allow_self_signed,
         note=payload.note,
         status=status,
-    )
-
-
-def _standard_from_request(
-    standard_id: str, payload: StandardUpsertRequest, *, status: str, version: int = 1
-) -> StandardRecord:
-    """请求模型 → 标准实体：id 以路径/显式入参为权威；status 缺省保持原值。"""
-    return StandardRecord(
-        standard_id=standard_id,
-        env_id=payload.env_id.strip(),
-        scene=payload.scene.strip(),
-        business=payload.business.strip(),
-        assertion=StandardAssertion(
-            predicate=payload.assertion.predicate.strip(),
-            step_id=payload.assertion.step_id.strip(),
-            field=payload.assertion.field.strip(),
-            expected=payload.assertion.expected,
-            operation=payload.assertion.operation.strip(),
-        ),
-        source_run_id=payload.source_run_id.strip(),
-        note=payload.note.strip(),
-        status=payload.status if payload.status in ("active", "disabled") else status,
-        version=version,
-    )
-
-
-def _standard_from_candidate(spec_id: str, env_id: str, item: dict[str, Any]) -> StandardRecord:
-    """候选 → 标准实体：来源记 spec（可追溯），状态 active（用户已勾选确认）。"""
-    assertion = item.get("assertion")
-    if not isinstance(assertion, dict):
-        raise ValueError("candidate.assertion 必须是对象")
-    return StandardRecord(
-        standard_id=str(item.get("standard_id") or "").strip(),
-        env_id=env_id,
-        scene=str(item.get("scene") or "").strip(),
-        business=str(item.get("business") or "").strip(),
-        assertion=StandardAssertion(
-            predicate=str(assertion.get("predicate") or "").strip(),
-            step_id=str(assertion.get("step_id") or "").strip(),
-            field=str(assertion.get("field") or "").strip(),
-            expected=assertion.get("expected"),
-            operation=str(assertion.get("operation") or "").strip(),
-        ),
-        source_run_id=f"spec:{spec_id}",
-        note="从接口文档生成；请确认",
-        status="active",
-        version=1,
     )
 
 
@@ -508,186 +390,10 @@ def create_app(  # noqa: C901 - 15 个路由闭包在此注册（装配已移出
         app_obj.refresh_environment()
         return JSONResponse({"status": "deactivated", "effect": "已取消绑定；http 调用将如实报未绑定。"})
 
-    # ------------------------------------------------------------------ #
-    # 标准库（M5/W3）：CRUD + run 求值 + 重跑差异 + 签发留痕。
-    # 求值是纯投影（事件流只读、零模型）；标准命中是评估事实，UI 不借
-    # "已验证"措辞；签发留痕落数据根文件（D-088 裁决，memory.md 先例）。
-    # ------------------------------------------------------------------ #
-
-    def _standards_root() -> Path:
-        return app_obj.root
-
-    @api.get("/api/standards")
-    def list_standards() -> JSONResponse:
-        with _STANDARDS_LOCK:
-            scan = load_standards(_standards_root())
-        rows: list[dict[str, Any]] = [
-            dict(record.to_json(), status="ok" if record.status == "active" else record.status) for record in scan.valid
-        ]
-        rows += [{"standard_id": item.standard_id, "status": "invalid", "reason": item.reason} for item in scan.invalid]
-        return JSONResponse({"standards": rows})
-
-    @api.post("/api/standards")
-    def add_standard(payload: StandardUpsertRequest) -> JSONResponse:
-        standard_id = payload.standard_id.strip()
-        if not STANDARD_ID_RE.match(standard_id) or standard_id.startswith("_"):
-            return _error(400, "标准 ID 只允许小写字母/数字/下划线/连字符，且不能以下划线开头。")
-        with _STANDARDS_LOCK:
-            if any(item.standard_id == standard_id for item in load_standards(_standards_root()).valid):
-                return _error(409, f"标准 {standard_id} 已存在；先删除或改用其他名字。")
-            try:
-                save_standard(
-                    _standards_root(),
-                    _standard_from_request(standard_id, payload, status="active", version=payload.version or 1),
-                )
-            except StandardError as exc:
-                return _error(400, str(exc))
-        return JSONResponse({"status": "created", "standard_id": standard_id})
-
-    @api.post("/api/standards/bulk")
-    def add_standards_bulk(payload: StandardBulkRequest) -> JSONResponse:
-        """批量建标准：候选已由用户在界面确认；重复跳过，非法的逐条报错。"""
-        try:
-            spec = get_spec_meta(_standards_root(), payload.spec_id)
-        except SpecMetaError as exc:
-            return _error(404, str(exc))
-        env_id = str(spec.get("env_id") or "")
-        created: list[str] = []
-        skipped: list[str] = []
-        failed: list[dict[str, str]] = []
-        with _STANDARDS_LOCK:
-            existing = {record.standard_id for record in load_standards(_standards_root()).valid}
-            for item in payload.candidates:
-                if not isinstance(item, dict):
-                    failed.append({"standard_id": "", "reason": "候选必须是对象"})
-                    continue
-                try:
-                    record = _standard_from_candidate(payload.spec_id, env_id, item)
-                except (TypeError, ValueError) as exc:
-                    failed.append({"standard_id": str(item.get("standard_id") or ""), "reason": str(exc)})
-                    continue
-                if record.standard_id in existing:
-                    skipped.append(record.standard_id)
-                    continue
-                try:
-                    save_standard(_standards_root(), record)
-                except StandardError as exc:
-                    failed.append({"standard_id": record.standard_id, "reason": str(exc)})
-                    continue
-                existing.add(record.standard_id)
-                created.append(record.standard_id)
-        return JSONResponse({"created": created, "skipped": skipped, "failed": failed})
-
-    @api.get("/api/standard-docs")
-    def standard_docs_list() -> JSONResponse:
-        return JSONResponse({"docs": list_standards_docs(app_obj.root)})
-
-    @api.get("/api/standard-docs/{name}")
-    def standard_docs_get(name: str) -> JSONResponse:
-        try:
-            return JSONResponse({"doc": get_standards_doc(app_obj.root, name)})
-        except StandardsDocError as exc:
-            return _error(404, str(exc))
-
-    @api.put("/api/standard-docs/{name}")
-    def standard_docs_save(name: str, payload: StandardsDocRequest) -> JSONResponse:
-        try:
-            doc = save_standards_doc(app_obj.root, name, payload.content)
-        except StandardsDocError as exc:
-            return _error(400, str(exc))
-        return JSONResponse({"status": "saved", "doc": doc})
-
-    @api.delete("/api/standard-docs/{name}")
-    def standard_docs_delete(name: str) -> JSONResponse:
-        try:
-            delete_standards_doc(app_obj.root, name)
-        except StandardsDocError as exc:
-            return _error(404, str(exc))
-        return JSONResponse({"status": "deleted", "name": name})
-
-    @api.put("/api/standards/{standard_id}")
-    def update_standard(standard_id: str, payload: StandardUpsertRequest) -> JSONResponse:
-        if not STANDARD_ID_RE.match(standard_id):
-            return _error(400, "标准 ID 只允许小写字母/数字/下划线/连字符。")
-        with _STANDARDS_LOCK:
-            existing = [item for item in load_standards(_standards_root()).valid if item.standard_id == standard_id]
-            if not existing:
-                return _error(404, f"没有找到标准 {standard_id}。")
-            try:
-                save_standard(
-                    _standards_root(),
-                    _standard_from_request(
-                        standard_id,
-                        payload,
-                        status=existing[0].status,
-                        # 改标准默认升版本：结论才能归因到"哪一版"。
-                        version=payload.version or existing[0].version + 1,
-                    ),
-                )
-            except StandardError as exc:
-                return _error(400, str(exc))
-        return JSONResponse({"status": "updated", "standard_id": standard_id})
-
-    @api.delete("/api/standards/{standard_id}")
-    def remove_standard(standard_id: str) -> JSONResponse:
-        with _STANDARDS_LOCK:
-            try:
-                delete_standard(_standards_root(), standard_id)
-            except StandardError as exc:
-                return _error(404, str(exc))
-        return JSONResponse({"status": "deleted", "standard_id": standard_id, "effect": "软删：档案保留，历史可查。"})
-
-    @api.get("/api/runs/{run_id}/standards")
-    def evaluate_run_standards(run_id: str) -> JSONResponse:
-        if app_obj.world.snapshot().runs.get(run_id) is None:
-            return _error(404, "没有找到这次任务。")
-        report = evaluate_run(_standards_root(), app_obj.store.read(run_id=run_id), run_id)
-        return JSONResponse(
-            {
-                "run_id": report.run_id,
-                "verdicts": [
-                    {
-                        "standard_id": verdict.standard_id,
-                        "scene": verdict.scene,
-                        "business": verdict.business,
-                        "verdict": verdict.verdict,
-                        "detail": verdict.detail,
-                    }
-                    for verdict in report.verdicts
-                ],
-            }
-        )
-
-    @api.get("/api/standards/compare")
-    def compare_standards(current: str = "", previous: str = "") -> JSONResponse:
-        for run_id in (current, previous):
-            if app_obj.world.snapshot().runs.get(run_id) is None:
-                return _error(404, f"没有找到任务 {run_id}。")
-        current_report = evaluate_run(_standards_root(), app_obj.store.read(run_id=current), current)
-        previous_report = evaluate_run(_standards_root(), app_obj.store.read(run_id=previous), previous)
-        return JSONResponse(compare_reports(current_report, previous_report))
-
-    @api.post("/api/standards/verdicts")
-    def sign_verdicts(payload: VerdictsRequest) -> JSONResponse:
-        if app_obj.world.snapshot().runs.get(payload.run_id) is None:
-            return _error(404, "没有找到这次任务。")
-        try:
-            with _STANDARDS_LOCK:
-                ledger = record_signed_verdicts(_standards_root(), payload.run_id, payload.entries)
-        except StandardError as exc:
-            return _error(400, str(exc))
-        return JSONResponse({"status": "recorded", "entries": len(payload.entries), "total": len(ledger)})
-
-    # ------------------------------------------------------------------ #
-    # 知识档案（M7/W5）：读端点即投影再物化（纯投影，事件流只读）。
-    # 资产地图 = 索引页；差集 = 已知路径中本次未触及（不冒充资产全集）。
-    # ------------------------------------------------------------------ #
-
     def _knowledge_env(env_id: str) -> str | None:
         if env_id:
             return env_id
-        active = active_env_id(app_obj.root)
-        return active
+        return active_env_id(app_obj.root)
 
     @api.get("/api/knowledge")
     def knowledge_page(env_id: str = "") -> JSONResponse:
@@ -731,15 +437,6 @@ def create_app(  # noqa: C901 - 15 个路由闭包在此注册（装配已移出
         return JSONResponse(
             {"run_id": bundle.run_id, "one_pager": bundle.one_pager, "evidence_package": bundle.evidence_package}
         )
-
-    @api.get("/api/standards/verdicts")
-    def list_verdicts() -> JSONResponse:
-        try:
-            with _STANDARDS_LOCK:
-                data = load_signed_verdicts(_standards_root())
-        except StandardError as exc:
-            return _error(409, str(exc))
-        return JSONResponse({"verdicts": data})
 
     @api.post("/runs/{run_id}/decision")
     def decide(run_id: str, payload: DecisionRequest) -> JSONResponse:
@@ -827,7 +524,6 @@ def create_app(  # noqa: C901 - 15 个路由闭包在此注册（装配已移出
         # 并重复校验哈希链，run 一多就是 O(runs × events)。
         updated: dict[str, int] = {}
         last_at: dict[str, float] = {}
-        test_verdicts: dict[str, str] = {}
         for event in app_obj.store.read():
             run_id = payload_run_id(event)
             if run_id is None:
@@ -836,14 +532,6 @@ def create_app(  # noqa: C901 - 15 个路由闭包在此注册（装配已移出
                 updated[run_id] = event.seq
             if event.at > last_at.get(run_id, 0.0):
                 last_at[run_id] = event.at
-            # 工具报告（test.run）里的测试结论：由代码从观测读，不靠模型转述。
-            if event.type is EventType.STEP_FINISHED:
-                observations = event.payload.get("observations")
-                verdict = observations.get("status_verdict") if isinstance(observations, dict) else None
-                if verdict == "failed":
-                    test_verdicts[run_id] = "failed"
-                elif verdict == "passed" and run_id not in test_verdicts:
-                    test_verdicts[run_id] = "passed"
         rows: list[dict[str, Any]] = []
         for run_id, status, result in snapshot:
             rows.append(
@@ -856,88 +544,10 @@ def create_app(  # noqa: C901 - 15 个路由闭包在此注册（装配已移出
                     "at": (
                         time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(last_at[run_id])) if run_id in last_at else ""
                     ),
-                    # 空字符串 = 这次执行没有产生测试结论（不是"通过"）。
-                    "test_verdict": test_verdicts.get(run_id, ""),
                 }
             )
         rows.sort(key=lambda row: (row["updated_seq"], row["run_id"]), reverse=True)
         return JSONResponse({"runs": rows[:limit]})
-
-    @api.get("/api/verdicts")
-    def verdicts_list(
-        env_id: str = Query(""),
-        run_id: str = Query(""),
-        limit: int = Query(500, ge=1, le=2000),
-    ) -> JSONResponse:
-        """结论出口（读模型）：标准求值 + 签发覆盖 + 旧 TestRun 投影。
-
-        三个词：pass / fail / undecidable；basis 说明谁判的。
-        不写事件、不调模型、不新增存储；损坏的签发账本按 409 拒绝（不静默当空账本）。
-        """
-        if run_id:
-            if run_id not in app_obj.world.snapshot().runs:
-                return _error(404, "没有找到这次执行。")
-            events: list[Any] = list(app_obj.store.read(run_id=run_id))
-            run_ids = [run_id]
-        else:
-            events = list(app_obj.store.read())
-            run_ids = [run.run_id for run in app_obj.world.snapshot_runs()]
-        try:
-            payload = build_verdicts(
-                app_obj.root,
-                events=events,
-                run_ids=run_ids,
-                env_id=env_id or None,
-                include_legacy=not bool(run_id),
-                limit=limit,
-            )
-        except StandardError as exc:
-            return _error(409, str(exc))
-        payload["env_id"] = env_id
-        payload["run_id"] = run_id
-        return JSONResponse(payload)
-
-    @api.get("/api/runs/{run_id}/test-report")
-    def run_test_report(run_id: str) -> JSONResponse:
-        """逐条证据：从本 run 引用的产物里取回测试报告（只读、不重算判定）。"""
-        if run_id not in app_obj.world.snapshot().runs:
-            return _error(404, "没有找到这次执行。")
-        payload = build_report(
-            app_obj.store.read(run_id=run_id),
-            app_obj.executor.artifacts.get_text,
-        )
-        payload["run_id"] = run_id
-        return JSONResponse(payload)
-
-    @api.post("/api/runs/{run_id}/assess")
-    def assess_run_documents(run_id: str) -> JSONResponse:
-        """按「判定标准文档」判定：有文档让模型判断，没文档明说判不了。"""
-        if run_id not in app_obj.world.snapshot().runs:
-            return _error(404, "没有找到这次执行。")
-        try:
-            payload = assess_run(
-                app_obj.root,
-                app_obj.store.read(run_id=run_id),
-                run_id,
-                app_obj.shared.model,
-                read_artifact=app_obj.executor.artifacts.get_text,
-            )
-        except ModelQuotaExceededError:
-            return _error(503, "模型额度或鉴权已耗尽；真实 LLM 判断已停止，请更换模型/额度后重试。")
-        except ModelUnavailableError:
-            return _error(503, "没有可用的模型；真实 LLM 判断已停止。")
-        except LLMJsonError as exc:
-            return _error(502, f"模型返回的结构不可用：{exc}")
-        return JSONResponse(payload)
-
-    @api.get("/api/runs/{run_id}/assessment")
-    def run_assessment(run_id: str) -> JSONResponse:
-        if run_id not in app_obj.world.snapshot().runs:
-            return _error(404, "没有找到这次执行。")
-        stored = load_assessment(app_obj.root, run_id)
-        if stored is None:
-            return JSONResponse({"found": False, "run_id": run_id})
-        return JSONResponse({"found": True, "assessment": stored})
 
     @api.get("/api/metrics/session")
     def metrics_session(session_id: str = Query("")) -> JSONResponse:
@@ -1061,7 +671,6 @@ def create_app(  # noqa: C901 - 15 个路由闭包在此注册（装配已移出
     # /runs/* 一起吃掉。构建产物存在时优先用它；否则退回内置单文件页。
     # SPA 深链（/specs、/plans、/test-runs）也必须返回 index.html，
     # 否则刷新页面会 404。
-    register_test_platform_routes(api, app_obj)
     if (UI_DIST / "index.html").is_file():
         ui_root = UI_DIST.resolve()
 

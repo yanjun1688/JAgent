@@ -56,7 +56,12 @@ def _finished(step_id: str, *, status: str = "ok", observations: dict | None = N
 def _journey_events() -> list[dict]:
     steps = [
         {"id": "probe", "tool": "http.read", "args": {"method": "GET", "path": "/orders"}, "gated": False},
-        {"id": "create", "tool": "http.write", "args": {"method": "POST", "path": "/orders", "body": '{"item":"A"}'}, "gated": True},
+        {
+            "id": "create",
+            "tool": "http.write",
+            "args": {"method": "POST", "path": "/orders", "body": '{"item":"A"}'},
+            "gated": True,
+        },
         {"id": "confirm", "tool": "http.read", "args": {"method": "GET", "path": f"/orders/{ORDER}"}, "gated": False},
     ]
     return [
@@ -134,33 +139,6 @@ def test_export_is_idempotent(tmp_path: Path) -> None:
     assert first == second
 
 
-def test_standards_verdicts_appear_in_evidence_package(tmp_path: Path) -> None:
-    """Given 标准库有 active 标准且事件流可判定，When 导出，
-    Then 证据包"结论与依据"带标准命中明细（评估事实，措辞不带"已验证"）。"""
-    from jagent.standards import StandardAssertion, StandardRecord, save_standard
-
-    save_standard(
-        tmp_path,
-        StandardRecord(
-            standard_id="probe_200",
-            env_id="demo",
-            scene="探针可达",
-            business="探针返回 200",
-            assertion=StandardAssertion(predicate="status_eq", step_id="probe", expected=200),
-            source_run_id="run_src",
-        ),
-    )
-    bundle = build_export(tmp_path, _journey_events(), RUN_ID, _RULES, Budget())
-    assert "探针可达" in bundle.evidence_package
-    assert "hit" in bundle.evidence_package
-    assert "已验证" not in bundle.evidence_package
-
-
-# --------------------------------------------------------------------------- #
-# API 端点（真旅程 run）
-# --------------------------------------------------------------------------- #
-
-
 def test_api_export_endpoint(tmp_path: Path) -> None:
     """Given 旅程 run 走完，When GET /api/runs/{id}/export，
     Then 双文档可取；不存在的 run 是 404。"""
@@ -184,8 +162,18 @@ def test_api_export_endpoint(tmp_path: Path) -> None:
             return Plan(
                 steps=(
                     Step(id="probe", tool="http.read", args={"method": "GET", "path": "/orders"}, verify=contract),
-                    Step(id="create", tool="http.write", args={"method": "POST", "path": "/orders", "body": "{}"}, gated=True),
-                    Step(id="confirm", tool="http.read", args={"method": "GET", "path": f"/orders/{ORDER}"}, verify=contract),
+                    Step(
+                        id="create",
+                        tool="http.write",
+                        args={"method": "POST", "path": "/orders", "body": "{}"},
+                        gated=True,
+                    ),
+                    Step(
+                        id="confirm",
+                        tool="http.read",
+                        args={"method": "GET", "path": f"/orders/{ORDER}"},
+                        verify=contract,
+                    ),
                 ),
             )
 

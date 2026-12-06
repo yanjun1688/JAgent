@@ -1,4 +1,4 @@
-﻿import { useState } from 'react'
+import { useState } from 'react'
 import { Link } from '@tanstack/react-router'
 import { useQuery } from '@tanstack/react-query'
 import { ArrowUpRight, Play, Plus, Server } from 'lucide-react'
@@ -98,7 +98,7 @@ export function NewTask() {
       <Main fluid className='flex flex-1 flex-col gap-6'>
         <PageHeader
           title='新建任务'
-          description='选环境，说一句你要验收的目标。运行时会先给计划，遇到不可逆操作会停下来等你确认。'
+          description='选环境，说一句你要做的事。运行时会先给计划，遇到不可逆操作会停下来等你确认。'
         />
 
         {environments.error ? (

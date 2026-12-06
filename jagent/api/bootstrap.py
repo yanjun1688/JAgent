@@ -22,12 +22,8 @@ def build_app_for_http(
     model: Any = None,
     mcp_servers: Sequence[McpServer] | None = None,
 ) -> App:
-    """给 HTTP 入口装配一个 App。
-
-    HTTP 入口是"个人工作台"，装配 test.run（复合测试工具）；其余入口/测试默认不装，
-    保持默认工具目录不变（工具目录会改变规划期的模型调用次数）。
-    """
+    """给 HTTP 入口装配一个 App（单用户本地工作台）。"""
     return build_app(
         Path(root),
-        options=BuildOptions(model=model, mcp_servers=mcp_servers, include_test_tool=True),
+        options=BuildOptions(model=model, mcp_servers=mcp_servers),
     )

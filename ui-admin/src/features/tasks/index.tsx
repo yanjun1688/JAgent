@@ -1,4 +1,4 @@
-﻿import { Link } from '@tanstack/react-router'
+import { Link } from '@tanstack/react-router'
 import { useQuery } from '@tanstack/react-query'
 import { ListTodo, Plus } from 'lucide-react'
 import { api } from '@/lib/jagent'
@@ -51,7 +51,7 @@ export function Tasks() {
         ) : sessions.length === 0 ? (
           <EmptyState
             title='还没有任务'
-            description='说一句你要验收的目标，运行结果会挂在这个任务下。'
+            description='说一句你要做的事，运行结果会挂在这个任务下。'
             icon={ListTodo}
             action={
               <Button asChild size='sm'>
