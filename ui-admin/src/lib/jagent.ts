@@ -656,6 +656,72 @@ export interface TestRunsPage {
   test_runs: TestRun[]
 }
 
+// ---------------------------------------------------------------------------
+// 结论（Verdict）：三个词 —— pass / fail / undecidable
+// ---------------------------------------------------------------------------
+
+/** 结论只有三个词；未知值在前端 fail-closed 到 undecidable。 */
+export type VerdictOutcome = 'pass' | 'fail' | 'undecidable'
+
+/** 谁判的：机器断言 / 标准库 / 人签字。 */
+export type VerdictBasis = 'assertion' | 'standard' | 'human'
+
+export interface VerdictSubject {
+  env_id: string
+  operation: string
+  step_id: string
+}
+
+export interface VerdictExpectation {
+  target: string
+  op: string
+  expected?: unknown
+}
+
+export interface VerdictItem {
+  subject: VerdictSubject
+  expectation: VerdictExpectation
+  outcome: VerdictOutcome
+  basis: VerdictBasis
+  detail: string
+  evidence: Record<string, unknown>
+  /** 仅 basis=human：它解决的那条 undecidable 的 id。 */
+  resolves: string | null
+  at: string
+  source: { kind: string; id: string; legacy?: boolean }
+}
+
+export interface VerdictGroup {
+  key: string
+  subject: VerdictSubject
+  outcome: VerdictOutcome
+  total: number
+  pass: number
+  fail: number
+  undecidable: number
+}
+
+export interface VerdictRollup {
+  outcome: VerdictOutcome
+  total: number
+  pass: number
+  fail: number
+  undecidable: number
+  /** total=0 时的原因（"没有声明任何期望"）。 */
+  reason?: string
+  groups?: VerdictGroup[]
+}
+
+export interface VerdictPage {
+  schema_version: number
+  generated_at: string
+  items: VerdictItem[]
+  rollup: VerdictRollup
+  truncated: number
+  env_id?: string
+  run_id?: string
+}
+
 export interface AiFinding {
   evidence?: string
   conclusion?: string
@@ -734,7 +800,16 @@ export const api = {
       approve_writes: approveWrites,
     }),
   listTestRuns: () => request<TestRunsPage>('/api/test-runs'),
-  getTestRun: (testRunId: string) =>
+
+  /** 结论出口：标准求值 + 人签发 + 旧 TestRun 的统一读模型。 */
+  verdicts: (params?: { envId?: string; runId?: string; limit?: number }) => {
+    const query = new URLSearchParams()
+    if (params?.envId) query.set('env_id', params.envId)
+    if (params?.runId) query.set('run_id', params.runId)
+    if (params?.limit) query.set('limit', String(params.limit))
+    const suffix = query.toString()
+    return request<VerdictPage>(`/api/verdicts${suffix ? `?${suffix}` : ''}`)
+  },  getTestRun: (testRunId: string) =>
     request<{ test_run: TestRun }>(`/api/test-runs/${encodeURIComponent(testRunId)}`),
   explainTestRun: (testRunId: string) =>
     post<ExplainResult>(`/api/test-runs/${encodeURIComponent(testRunId)}/explain`, {}),

@@ -16,6 +16,8 @@ import { formatDuration, formatTime, isTerminal, statusLabel } from '@/lib/forma
 import { AppHeader } from '@/components/layout/app-header'
 import { Main } from '@/components/layout/main'
 import { StatusBadge } from '@/components/status-badge'
+import { VerdictBadge } from '@/components/verdict-badge'
+import { outcomeOfStandardVerdict } from '@/lib/verdicts'
 import { ErrorState } from '@/components/error-state'
 import { Button } from '@/components/ui/button'
 import {
@@ -433,15 +435,9 @@ export function RunDetail({ runId }: { runId: string }) {
                             {verdict.business || verdict.scene || '—'}
                           </TableCell>
                           <TableCell>
-                            <StatusBadge
-                              status={
-                                verdict.verdict === 'pass'
-                                  ? 'completed'
-                                  : verdict.verdict === 'fail'
-                                    ? 'failed'
-                                    : 'waiting_human'
-                              }
-                            />
+                            {/* 标准库返回 hit/miss/undecidable；这里翻译成三个词，
+                                不再用 pass/fail 判断（历史 bug：全部落到"待确认"）。 */}
+                            <VerdictBadge outcome={outcomeOfStandardVerdict(verdict.verdict)} />
                           </TableCell>
                           <TableCell className='max-w-[420px] truncate text-xs text-muted-foreground'>
                             {verdict.detail}
