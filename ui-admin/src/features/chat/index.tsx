@@ -66,7 +66,29 @@ export function ChatHome() {
     enabled: Boolean(lastRunId),
     retry: false,
   })
-  const assess = useMutation({ mutationFn: (runId: string) => api.assessRun(runId) })
+  const assess = useMutation({
+    mutationFn: (runId: string) => api.assessRun(runId),
+    onSuccess: (data) => {
+      // 判定回写对话：这是"一句话 → 工具 → 结论"的最后一步。
+      const label = data.overall === 'pass' ? '过' : data.overall === 'fail' ? '不过' : '判不了'
+      const lines = data.verdicts
+        .slice(0, 5)
+        .map((verdict) => {
+          const outcome = verdict.outcome === 'pass' ? '过' : verdict.outcome === 'fail' ? '不过' : '判不了'
+          return `- [${outcome}] ${verdict.expectation || verdict.document}：${verdict.reason || '—'}`
+        })
+        .join('\n')
+      setMessages((current) => [
+        ...current,
+        {
+          id: `assess-${Date.now()}`,
+          role: 'agent',
+          text: `判定：${label}。${data.summary || ''}${lines ? `\n${lines}` : ''}`,
+          at: Date.now() / 1000,
+        },
+      ])
+    },
+  })
   const assessedRef = useRef('')
   const docCount = docsQuery.data?.docs.length ?? 0
   const assessment = assess.data ?? storedAssessment.data?.assessment
