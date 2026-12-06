@@ -66,6 +66,7 @@ from ..timeline import (
     timeline_nodes,
     verification_summary,
 )
+from ..verdicts import build_verdicts
 from .bootstrap import build_app_for_http
 from .logsink import LogEntry, LogSink
 
@@ -716,6 +717,40 @@ def create_app(  # noqa: C901 - 15 个路由闭包在此注册（装配已移出
             )
         rows.sort(key=lambda row: (row["updated_seq"], row["run_id"]), reverse=True)
         return JSONResponse({"runs": rows[:limit]})
+
+    @api.get("/api/verdicts")
+    def verdicts_list(
+        env_id: str = Query(""),
+        run_id: str = Query(""),
+        limit: int = Query(500, ge=1, le=2000),
+    ) -> JSONResponse:
+        """结论出口（读模型）：标准求值 + 签发覆盖 + 旧 TestRun 投影。
+
+        三个词：pass / fail / undecidable；basis 说明谁判的。
+        不写事件、不调模型、不新增存储；损坏的签发账本按 409 拒绝（不静默当空账本）。
+        """
+        if run_id:
+            if run_id not in app_obj.world.snapshot().runs:
+                return _error(404, "没有找到这次执行。")
+            events: list[Any] = list(app_obj.store.read(run_id=run_id))
+            run_ids = [run_id]
+        else:
+            events = list(app_obj.store.read())
+            run_ids = [run.run_id for run in app_obj.world.snapshot_runs()]
+        try:
+            payload = build_verdicts(
+                app_obj.root,
+                events=events,
+                run_ids=run_ids,
+                env_id=env_id or None,
+                include_legacy=not bool(run_id),
+                limit=limit,
+            )
+        except StandardError as exc:
+            return _error(409, str(exc))
+        payload["env_id"] = env_id
+        payload["run_id"] = run_id
+        return JSONResponse(payload)
 
     @api.get("/api/metrics/session")
     def metrics_session(session_id: str = Query("")) -> JSONResponse:
