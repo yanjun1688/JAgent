@@ -669,13 +669,15 @@ def create_app(  # noqa: C901 - 15 个路由闭包在此注册（装配已移出
 
     # 静态页必须在所有 API 路由之后挂载，否则 "/" 会把 /healthz、/chat、
     # /runs/* 一起吃掉。构建产物存在时优先用它；否则退回内置单文件页。
-    # SPA 深链（/specs、/plans、/test-runs）也必须返回 index.html，
-    # 否则刷新页面会 404。
+    # SPA 深链也必须返回 index.html，否则刷新页面会 404。
     if (UI_DIST / "index.html").is_file():
         ui_root = UI_DIST.resolve()
 
         @api.get("/{path:path}")
-        def ui(path: str) -> FileResponse:
+        def ui(path: str) -> Any:
+            # 未知 API 不回落 SPA：否则 /api/typo 会返回 200 + HTML，误导调用方。
+            if path == "api" or path.startswith("api/"):
+                return _error(404, "没有这个接口。")
             candidate = (ui_root / path).resolve()
             if path and candidate.is_file() and candidate.is_relative_to(ui_root):
                 return FileResponse(candidate)
