@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest'
 import {
   basisLabel,
   expectationText,
+  formatVerdictAt,
   isVerdictOutcome,
   outcomeLabel,
   outcomeOfStandardVerdict,
@@ -73,5 +74,11 @@ describe('text helpers', () => {
   it('renders an expectation in one line', () => {
     expect(expectationText({ target: 'status', op: 'eq', expected: 201 })).toBe('status eq 201')
     expect(expectationText({ target: 'standard', op: 'hit', expected: '订单列表返回 200' })).toContain('订单列表')
+  })
+
+  it('formats an ISO timestamp but never invents one', () => {
+    expect(formatVerdictAt('')).toBe('—')
+    expect(formatVerdictAt('not-a-date')).toBe('not-a-date')
+    expect(formatVerdictAt('2026-12-06T03:00:00Z')).not.toBe('—')
   })
 })

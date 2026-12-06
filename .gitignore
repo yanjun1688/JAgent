@@ -34,8 +34,8 @@ secrets/
 .ui-backup/
 .mock_v6/
 
-# Data / Cache
-data/
+# Data / Cache（只忽略仓库根的运行时数据；ui-admin/src 下的 data/ 是源码）
+/data/
 
 # AI 会话产物（ZCode 等）
 .zcode/

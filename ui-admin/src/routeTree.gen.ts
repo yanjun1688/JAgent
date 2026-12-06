@@ -34,6 +34,7 @@ import { Route as AuthenticatedTasksIndexRouteImport } from './routes/_authentic
 import { Route as AuthenticatedTasksSessionIdRouteImport } from './routes/_authenticated/tasks/$sessionId'
 import { Route as AuthenticatedTasksCreateRouteImport } from './routes/_authenticated/tasks/create'
 import { Route as AuthenticatedTestRunsIndexRouteImport } from './routes/_authenticated/test-runs/index'
+import { Route as AuthenticatedVerdictsIndexRouteImport } from './routes/_authenticated/verdicts/index'
 
 const AuthenticatedRouteRoute = AuthenticatedRouteRouteImport.update({
   id: '/_authenticated',
@@ -171,6 +172,12 @@ const AuthenticatedTestRunsIndexRoute =
     path: '/test-runs/',
     getParentRoute: () => AuthenticatedRouteRoute,
   } as any)
+const AuthenticatedVerdictsIndexRoute =
+  AuthenticatedVerdictsIndexRouteImport.update({
+    id: '/verdicts/',
+    path: '/verdicts/',
+    getParentRoute: () => AuthenticatedRouteRoute,
+  } as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof AuthenticatedIndexRoute
@@ -197,6 +204,7 @@ export interface FileRoutesByFullPath {
   '/standards/': typeof AuthenticatedStandardsIndexRoute
   '/tasks/': typeof AuthenticatedTasksIndexRoute
   '/test-runs/': typeof AuthenticatedTestRunsIndexRoute
+  '/verdicts/': typeof AuthenticatedVerdictsIndexRoute
 }
 export interface FileRoutesByTo {
   '/401': typeof errors401Route
@@ -222,6 +230,7 @@ export interface FileRoutesByTo {
   '/standards': typeof AuthenticatedStandardsIndexRoute
   '/tasks': typeof AuthenticatedTasksIndexRoute
   '/test-runs': typeof AuthenticatedTestRunsIndexRoute
+  '/verdicts': typeof AuthenticatedVerdictsIndexRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
@@ -250,6 +259,7 @@ export interface FileRoutesById {
   '/_authenticated/standards/': typeof AuthenticatedStandardsIndexRoute
   '/_authenticated/tasks/': typeof AuthenticatedTasksIndexRoute
   '/_authenticated/test-runs/': typeof AuthenticatedTestRunsIndexRoute
+  '/_authenticated/verdicts/': typeof AuthenticatedVerdictsIndexRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
@@ -278,6 +288,7 @@ export interface FileRouteTypes {
     | '/standards/'
     | '/tasks/'
     | '/test-runs/'
+    | '/verdicts/'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/401'
@@ -303,6 +314,7 @@ export interface FileRouteTypes {
     | '/standards'
     | '/tasks'
     | '/test-runs'
+    | '/verdicts'
   id:
     | '__root__'
     | '/_authenticated'
@@ -330,6 +342,7 @@ export interface FileRouteTypes {
     | '/_authenticated/standards/'
     | '/_authenticated/tasks/'
     | '/_authenticated/test-runs/'
+    | '/_authenticated/verdicts/'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
@@ -518,6 +531,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthenticatedTestRunsIndexRouteImport
       parentRoute: typeof AuthenticatedRouteRoute
     }
+    '/_authenticated/verdicts/': {
+      id: '/_authenticated/verdicts/'
+      path: '/verdicts'
+      fullPath: '/verdicts/'
+      preLoaderRoute: typeof AuthenticatedVerdictsIndexRouteImport
+      parentRoute: typeof AuthenticatedRouteRoute
+    }
   }
 }
 
@@ -556,6 +576,7 @@ interface AuthenticatedRouteRouteChildren {
   AuthenticatedStandardsIndexRoute: typeof AuthenticatedStandardsIndexRoute
   AuthenticatedTasksIndexRoute: typeof AuthenticatedTasksIndexRoute
   AuthenticatedTestRunsIndexRoute: typeof AuthenticatedTestRunsIndexRoute
+  AuthenticatedVerdictsIndexRoute: typeof AuthenticatedVerdictsIndexRoute
 }
 
 const AuthenticatedRouteRouteChildren: AuthenticatedRouteRouteChildren = {
@@ -575,6 +596,7 @@ const AuthenticatedRouteRouteChildren: AuthenticatedRouteRouteChildren = {
   AuthenticatedStandardsIndexRoute: AuthenticatedStandardsIndexRoute,
   AuthenticatedTasksIndexRoute: AuthenticatedTasksIndexRoute,
   AuthenticatedTestRunsIndexRoute: AuthenticatedTestRunsIndexRoute,
+  AuthenticatedVerdictsIndexRoute: AuthenticatedVerdictsIndexRoute,
 }
 
 const AuthenticatedRouteRouteWithChildren =

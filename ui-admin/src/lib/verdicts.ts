@@ -66,7 +66,9 @@ export function subjectTitle(subject?: Partial<VerdictSubject> | null): string {
 }
 
 /** 期望的一行说法：机器断言 / 标准 / 步级兜底。 */
-export function expectationText(expectation?: Record<string, unknown> | null): string {
+export function expectationText(
+  expectation?: { target?: unknown; op?: unknown; expected?: unknown } | null,
+): string {
   if (!expectation) return '—'
   const target = String(expectation.target ?? '')
   const op = String(expectation.op ?? '')
@@ -88,4 +90,12 @@ export function summarizeRollup(rollup?: VerdictRollup | null): { label: string;
     label: outcomeLabel(rollup.outcome),
     detail: `${rollup.total} 条期望：${rollup.pass} 过 · ${rollup.fail} 不过 · ${rollup.undecidable} 判不了`,
   }
+}
+
+/** ISO 时间（UTC）→ 本地可读；解析不了就原样返回。 */
+export function formatVerdictAt(at?: string | null): string {
+  if (!at) return '—'
+  const time = new Date(at)
+  if (Number.isNaN(time.getTime())) return at
+  return time.toLocaleString('zh-CN', { hour12: false })
 }

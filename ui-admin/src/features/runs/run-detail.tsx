@@ -17,7 +17,8 @@ import { AppHeader } from '@/components/layout/app-header'
 import { Main } from '@/components/layout/main'
 import { StatusBadge } from '@/components/status-badge'
 import { VerdictBadge } from '@/components/verdict-badge'
-import { outcomeOfStandardVerdict } from '@/lib/verdicts'
+import { VerdictTable } from '@/components/verdict-table'
+import { outcomeOfStandardVerdict, summarizeRollup } from '@/lib/verdicts'
 import { ErrorState } from '@/components/error-state'
 import { Button } from '@/components/ui/button'
 import {
@@ -80,6 +81,13 @@ export function RunDetail({ runId }: { runId: string }) {
   const standardsQuery = useQuery({
     queryKey: ['run-standards', runId],
     queryFn: () => api.evaluateRunStandards(runId),
+    retry: false,
+  })
+
+  // 结论读模型：标准求值 + 签发 + 旧 TestRun 的统一出口（就是「结论」页的同一条数据）。
+  const verdictsQuery = useQuery({
+    queryKey: ['verdicts', 'run', runId],
+    queryFn: () => api.verdicts({ runId }),
     retry: false,
   })
 
@@ -275,8 +283,21 @@ export function RunDetail({ runId }: { runId: string }) {
                 <CardDescription>{view?.terminal.summary || run?.summary || '—'}</CardDescription>
               </CardHeader>
               <CardContent className='space-y-3'>
+                <div className='flex flex-wrap items-center gap-2'>
+                  <VerdictBadge outcome={verdictsQuery.data?.rollup.outcome} />
+                  <span className='text-xs text-muted-foreground'>
+                    {summarizeRollup(verdictsQuery.data?.rollup).detail}
+                  </span>
+                  <span className='text-xs text-muted-foreground'>
+                    · 执行{statusLabel(status)}不等于通过
+                  </span>
+                </div>
+                {verdictsQuery.error ? (
+                  <p className='text-xs text-destructive'>{String(verdictsQuery.error)}</p>
+                ) : null}
                 <p className='text-sm text-muted-foreground'>
-                  判定依据、逐步证据与差异在「证据」页；这里只放执行事实。
+                  这里只放结论（过 / 不过 / 判不了）。逐步证据与执行对账在「证据」页，
+                  标准求值的原始结果在「标准」页。
                 </p>
                 <div className='flex flex-wrap gap-2'>
                   <Button
@@ -303,6 +324,14 @@ export function RunDetail({ runId }: { runId: string }) {
                 </div>
               </CardContent>
             </Card>
+            {verdictsQuery.data && verdictsQuery.data.items.length > 0 ? (
+              <VerdictTable items={verdictsQuery.data.items.slice(0, 20)} compact />
+            ) : null}
+            {verdictsQuery.data && verdictsQuery.data.items.length > 20 ? (
+              <p className='text-xs text-muted-foreground'>
+                只显示前 20 条；全部结论在「结论」页。
+              </p>
+            ) : null}
           </TabsContent>
 
           <TabsContent value='evidence'>
