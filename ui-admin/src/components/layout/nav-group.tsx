@@ -92,7 +92,7 @@ function SidebarMenuCollapsible({
   return (
     <Collapsible
       asChild
-      defaultOpen={checkIsActive(href, item, true)}
+      defaultOpen={checkIsActive(href, item)}
       className='group/collapsible'
     >
       <SidebarMenuItem>
@@ -173,15 +173,16 @@ function SidebarMenuCollapsedDropdown({
   )
 }
 
-function checkIsActive(href: string, item: NavItem, mainNav = false) {
+function checkIsActive(href: string, item: NavItem): boolean {
+  // 可展开项没有 url：只有子项命中才算它自己命中。
+  // （模板原实现在这里把任何路径都判成命中，父项永远高亮。）
+  if (item.items?.length) {
+    return item.items.some((child) => checkIsActive(href, child))
+  }
   const url = typeof item.url === 'string' ? item.url : ''
   return (
     href === url || // exact
     href.startsWith(`${url}/`) || // nested: /tasks/new, /runs/:id
-    href.split('?')[0] === url || // query params
-    !!item?.items?.filter((i) => i.url === href).length || // child nav is active
-    (mainNav &&
-      href.split('/')[1] !== '' &&
-      href.split('/')[1] === item?.url?.split('/')[1])
+    href.split('?')[0] === url // query params
   )
 }
