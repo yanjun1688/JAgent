@@ -13,8 +13,8 @@ uv run pre-commit install  # 装钩子（commit 前自动跑上面两条）
 ```
 
 Windows 注意：shell 工具的执行底座是 `bash -c`（D-037），装 Git for Windows 即可；
-Linux/macOS 用系统 bash。前端面板：`cd ui && npm install && npm run build`（构建产物
-`ui/dist` 不入库，不 build 只有内置单文件页）。
+Linux/macOS 用系统 bash。前端面板：`cd ui-admin && npm install && npm run build`（构建产物
+`ui-admin/dist` 不入库，不 build 只有内置单文件页）。
 
 ## 门禁（全部必过才算绿）
 

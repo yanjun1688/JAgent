@@ -107,8 +107,7 @@ jagent/
 ├─ app/                session（turn 驱动）+ runner（执行环）
 └─ api/                create_app + __main__（本地服务 :8021）
 
-ui-admin/              当前前端：对话、运行详情、被测系统、知识档案、技能、日志、设置
-ui/                    早期控制台（历史保留，不随新功能更新）
+ui-admin/              前端：对话、运行详情、被测系统、知识档案、技能、日志、设置
 tests/                 全量离线测试
 deploy/                部署相关脚本
 ```

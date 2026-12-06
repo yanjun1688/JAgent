@@ -9,9 +9,9 @@ npm install
 npm run dev
 ```
 
-- 开发地址：`http://localhost:5274`
+- 开发地址：`http://127.0.0.1:5273`
 - API 代理：`/api`、`/chat`、`/runs`、`/healthz` → `http://127.0.0.1:8021`
-- 生产构建：`npm run build`，把 `dist/` 复制到 `../ui/dist/`（后端静态目录）
+- 生产构建：`npm run build`，后端直接读取 `ui-admin/dist`（不需要复制）
 
 ## 路由
 
