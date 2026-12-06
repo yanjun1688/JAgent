@@ -59,6 +59,7 @@ from ..standards import (
     record_signed_verdicts,
     save_standard,
 )
+from ..test_report import build_report
 from ..testplatform.api import register_test_platform_routes
 from ..timeline import (
     build_timeline,
@@ -770,6 +771,18 @@ def create_app(  # noqa: C901 - 15 个路由闭包在此注册（装配已移出
         except StandardError as exc:
             return _error(409, str(exc))
         payload["env_id"] = env_id
+        payload["run_id"] = run_id
+        return JSONResponse(payload)
+
+    @api.get("/api/runs/{run_id}/test-report")
+    def run_test_report(run_id: str) -> JSONResponse:
+        """逐条证据：从本 run 引用的产物里取回测试报告（只读、不重算判定）。"""
+        if run_id not in app_obj.world.snapshot().runs:
+            return _error(404, "没有找到这次执行。")
+        payload = build_report(
+            app_obj.store.read(run_id=run_id),
+            app_obj.executor.artifacts.get_text,
+        )
         payload["run_id"] = run_id
         return JSONResponse(payload)
 

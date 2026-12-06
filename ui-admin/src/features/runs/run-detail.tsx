@@ -18,6 +18,7 @@ import { Main } from '@/components/layout/main'
 import { StatusBadge } from '@/components/status-badge'
 import { VerdictBadge } from '@/components/verdict-badge'
 import { VerdictTable } from '@/components/verdict-table'
+import { TestReportPanel } from './test-report'
 import { outcomeOfStandardVerdict, summarizeRollup } from '@/lib/verdicts'
 import { ErrorState } from '@/components/error-state'
 import { Button } from '@/components/ui/button'
@@ -335,7 +336,10 @@ export function RunDetail({ runId }: { runId: string }) {
           </TabsContent>
 
           <TabsContent value='evidence'>
-            <EvidencePanel query={verifyQuery} />
+            <div className='space-y-3'>
+              <TestReportPanel runId={runId} />
+              <EvidencePanel query={verifyQuery} />
+            </div>
           </TabsContent>
 
           <TabsContent value='process' className='space-y-4'>

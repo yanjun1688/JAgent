@@ -153,3 +153,28 @@ def test_events_for_unknown_run_is_404(client) -> None:
 
     assert response.status_code == 404
     assert response.json()["status"] == "error"
+
+
+# --------------------------------------------------------------------------- #
+# /api/runs/{id}/test-report（逐条证据）
+# --------------------------------------------------------------------------- #
+
+
+def test_test_report_for_unknown_run_is_404(client) -> None:
+    test_client, _app_obj = client
+
+    response = test_client.get("/api/runs/run_does_not_exist/test-report")
+
+    assert response.status_code == 404
+
+
+def test_run_without_a_tool_report_says_not_found_not_passed(client) -> None:
+    """没有测试报告 = 证据不可用，绝不写成"通过"。"""
+
+    test_client, app_obj = client
+    run_id = _gated_run(app_obj)
+
+    body = test_client.get(f"/api/runs/{run_id}/test-report").json()
+
+    assert body["found"] is False
+    assert "没有" in body["reason"]

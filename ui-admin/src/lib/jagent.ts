@@ -332,6 +332,41 @@ export interface VerifyView {
 }
 
 // --------------------------------------------------------------------------- //
+// 测试报告（test.run 产物）：逐条断言为什么过/不过
+// --------------------------------------------------------------------------- //
+
+export interface TestReportAssertion {
+  target: string
+  op: string
+  expected: unknown
+  actual: unknown
+  status: string
+  reason: string
+}
+
+export interface TestReportStep {
+  step_id: string
+  method: string
+  path: string
+  status: number
+  error: string
+  assertions: TestReportAssertion[]
+  status_verdict?: string
+}
+
+export interface TestReport {
+  found: boolean
+  reason?: string
+  artifact_id?: string
+  plan_id?: string
+  status_verdict?: string
+  summary?: string
+  test_run_id?: string
+  steps?: TestReportStep[]
+  run_id?: string
+}
+
+// --------------------------------------------------------------------------- //
 // 进程日志（D-036：运维观测，不是事件）
 // --------------------------------------------------------------------------- //
 
@@ -917,6 +952,10 @@ export const api = {
   /** Claimed vs evidence, side by side (D-032). */
   verifyRun: (runId: string) =>
     request<VerifyView>(`/api/runs/${encodeURIComponent(runId)}/verify`),
+
+  /** 逐条证据：test.run 写进产物的测试报告。 */
+  runTestReport: (runId: string) =>
+    request<TestReport>(`/api/runs/${encodeURIComponent(runId)}/test-report`),
 
   /** Process log tail (D-036). `after=-1` returns the whole ring window. */
   pollLogs: (after: number) => request<LogsPage>(`/api/logs?after=${after}`),
