@@ -22,6 +22,13 @@ import { type NavGroup, type SidebarData } from '../types'
  */
 export const navGroups: NavGroup[] = [
   {
+    title: '对话',
+    items: [
+      { title: '对话', url: '/', icon: MessageSquare },
+      { title: '历史', url: '/tasks', icon: ScrollText },
+    ],
+  },
+  {
     title: '验收',
     items: [{ title: '验收', url: '/verdicts', icon: CheckCircle2 }],
   },
@@ -31,10 +38,6 @@ export const navGroups: NavGroup[] = [
       { title: '接口文档', url: '/specs', icon: FileJson },
       { title: '检查项', url: '/plans', icon: FlaskConical },
     ],
-  },
-  {
-    title: '助手',
-    items: [{ title: '对话', url: '/tasks', icon: MessageSquare }],
   },
   {
     title: '系统',

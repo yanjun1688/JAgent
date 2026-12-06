@@ -14,12 +14,12 @@ const titlesOf = (title: string) => group(title)?.items.map((item) => item.title
 
 describe('sidebar information architecture', () => {
   it('keeps four groups, in the order users work', () => {
-    expect(navGroups.map((item) => item.title)).toEqual(['验收', '准备', '助手', '系统'])
+    expect(navGroups.map((item) => item.title)).toEqual(['对话', '验收', '准备', '系统'])
   })
 
-  it('opens on the acceptance page: the product delivers a verdict', () => {
-    expect(titlesOf('验收')).toEqual(['验收'])
-    expect(group('验收')?.items[0].url).toBe('/verdicts')
+  it('opens on the conversation: the only entry', () => {
+    expect(titlesOf('对话')).toEqual(['对话', '历史'])
+    expect(group('对话')?.items[0].url).toBe('/')
   })
 
   it('follows the flow: document first, then check items', () => {
@@ -33,8 +33,9 @@ describe('sidebar information architecture', () => {
     }
   })
 
-  it('keeps chat as an assistant, called 对话', () => {
-    expect(titlesOf('助手')).toEqual(['对话'])
+  it('keeps the verdict page as a secondary destination', () => {
+    expect(titlesOf('验收')).toEqual(['验收'])
+    expect(group('验收')?.items[0].url).toBe('/verdicts')
   })
 
   it('keeps configuration in one place', () => {
