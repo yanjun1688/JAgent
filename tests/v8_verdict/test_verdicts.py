@@ -211,3 +211,44 @@ def test_items_sorted_newest_first(tmp_path: Path) -> None:
         legacy_test_runs=[older, newer],
     )
     assert [item["source"]["id"] for item in payload["items"]] == ["tr_new", "tr_old"]
+
+
+def _report_event(run_id: str, step_id: str, verdict: str, summary: str) -> dict[str, Any]:
+    return {
+        "type": "step.finished",
+        "seq": 3,
+        "at": 1_700_000_000.0,
+        "payload": {
+            "run_id": run_id,
+            "step_id": step_id,
+            "status": "ok",
+            "observations": {
+                "ok": True,
+                "plan_id": "plan_x",
+                "status_verdict": verdict,
+                "summary": summary,
+            },
+        },
+    }
+
+
+def test_run_with_tool_report_becomes_a_verdict(tmp_path: Path) -> None:
+    """V8 run 里的 test.run 报告 → 一条结论（basis=assertion，来源是 run）。"""
+    payload = build_verdicts(
+        tmp_path,
+        events=[_report_event("run_1", "step_1", "failed", "0/1 条断言通过")],
+        run_ids=["run_1"],
+        include_legacy=False,
+    )
+    (item,) = payload["items"]
+    assert item["outcome"] == "fail"
+    assert item["basis"] == "assertion"
+    assert item["source"] == {"kind": "run", "id": "run_1", "legacy": False}
+    assert "plan_x" in item["subject"]["operation"]
+    assert "0/1" in item["detail"]
+    assert payload["rollup"]["outcome"] == "fail"
+
+
+def test_run_without_test_report_has_no_verdict(tmp_path: Path) -> None:
+    payload = build_verdicts(tmp_path, events=[_finished("run_1", "probe")], run_ids=["run_1"], include_legacy=False)
+    assert payload["items"] == []

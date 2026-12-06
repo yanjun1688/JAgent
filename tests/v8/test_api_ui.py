@@ -61,10 +61,12 @@ def test_list_runs_shape_and_order(client) -> None:
     rows = body["runs"]
     assert [row["run_id"] for row in rows] == [second, first]
     # `at` 是统一执行记录的排序键（取该 run 最后一条事件的时间）；
+    # `test_verdict` 是工具报告里的测试结论（没有工具报告时为空）。
     # 旧字段保持不变，属向后兼容的增量。
-    assert set(rows[0]) == {"run_id", "status", "summary", "updated_seq", "at"}
+    assert set(rows[0]) == {"run_id", "status", "summary", "updated_seq", "at", "test_verdict"}
     assert rows[0]["status"] == "waiting_human"
     assert rows[0]["summary"] == ""
+    assert rows[0]["test_verdict"] == ""
     assert isinstance(rows[0]["updated_seq"], int)
     assert isinstance(rows[0]["at"], str) and rows[0]["at"].endswith("Z")
     assert rows[0]["updated_seq"] > rows[1]["updated_seq"]

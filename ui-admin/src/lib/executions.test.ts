@@ -1,14 +1,15 @@
 // @vitest-environment node
 import { describe, expect, it } from 'vitest'
 import type { RunRow, TestRun } from './jagent'
-import { executionStatusLabel, mergeExecutions } from './executions'
+import { executionStatusLabel, mergeExecutions, verdictLabel } from './executions'
 
-const run = (id: string, at: string): RunRow => ({
+const run = (id: string, at: string, testVerdict = ''): RunRow => ({
   run_id: id,
   status: 'completed',
   summary: '执行完成：2/2 步',
   updated_seq: 10,
   at,
+  test_verdict: testVerdict,
 })
 
 const testRun = (id: string, at: string): TestRun => ({
@@ -49,5 +50,25 @@ describe('mergeExecutions', () => {
     expect(executionStatusLabel('chat', 'failed')).toBe('失败')
     expect(executionStatusLabel('check', 'passed')).toBe('通过')
     expect(executionStatusLabel('check', 'failed')).toBe('未通过')
+  })
+
+  it('keeps execution and verdict as separate columns', () => {
+    const [row] = mergeExecutions([run('run_a', '2026-12-06T03:00:00Z', 'failed')], [])
+    expect(row.execution).toBe('完成')
+    expect(row.verdict).toBe('failed')
+    expect(verdictLabel(row.verdict)).toBe('未通过')
+  })
+
+  it('never turns a completed run without a report into a pass', () => {
+    const [row] = mergeExecutions([run('run_a', '2026-12-06T03:00:00Z')], [])
+    expect(row.execution).toBe('完成')
+    expect(row.verdict).toBe('')
+    expect(verdictLabel(row.verdict)).toBe('—')
+  })
+
+  it('treats a check-item run as already executed with its own verdict', () => {
+    const [row] = mergeExecutions([], [testRun('tr_b', '2026-12-06T04:00:00Z')])
+    expect(row.execution).toBe('跑完')
+    expect(verdictLabel(row.verdict)).toBe('未通过')
   })
 })

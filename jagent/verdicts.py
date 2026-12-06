@@ -23,7 +23,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from .contracts import payload_run_id
+from .contracts import event_parts, payload_run_id
 from .standards import (
     StandardRecord,
     evaluate_run,
@@ -40,6 +40,7 @@ BASES: tuple[str, ...] = ("assertion", "standard", "human")
 
 _STANDARD_OUTCOME: dict[str, str] = {"hit": "pass", "miss": "fail", "undecidable": "undecidable"}
 _SIGNED_OUTCOME: dict[str, str] = {"signed": "pass", "rejected": "fail"}
+_TEST_VERDICT_OUTCOME: dict[str, str] = {"passed": "pass", "failed": "fail"}
 _OUTCOME_RANK: dict[str, int] = {"fail": 0, "undecidable": 1, "pass": 2}
 
 _EMPTY_REASON = "没有声明任何期望"
@@ -152,6 +153,27 @@ def item_from_signed(*, entry: dict[str, Any], record: Any, run_id: str, at: str
         resolves=standard_id,
         at=at,
         source={"kind": "human", "id": standard_id, "legacy": False},
+    )
+
+
+def item_from_run_report(run_id: str, report: dict[str, Any]) -> VerdictItem:
+    """V8 run 里工具报告（test.run）→ 一条总体结论。"""
+    plan_id = str(report.get("plan_id") or "")
+    summary = str(report.get("summary") or "")
+    return VerdictItem.from_parts(
+        subject={
+            "env_id": "",
+            "operation": f"测试计划 {plan_id}" if plan_id else "测试执行",
+            "step_id": "",
+        },
+        expectation={"target": "test", "op": "verdict", "expected": summary},
+        outcome=str(report.get("outcome") or "undecidable"),
+        basis="assertion",
+        detail=summary or "工具报告没有摘要",
+        evidence={"run_id": run_id, "step_id": "", "seqs": list(report.get("seqs") or [])},
+        resolves=None,
+        at=str(report.get("at") or ""),
+        source={"kind": "run", "id": run_id, "legacy": False},
     )
 
 
@@ -298,6 +320,52 @@ def _iso(at: float) -> str:
     return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(at))
 
 
+def _event_at(event: Any) -> float:
+    value = event.get("at") if isinstance(event, dict) else getattr(event, "at", None)
+    return float(value) if isinstance(value, (int, float)) else 0.0
+
+
+def test_verdict_of_events(events: Iterable[Any]) -> dict[str, Any] | None:
+    """从 ``step.finished`` 观测里取工具报告（test.run）的测试结论。
+
+    这是"由代码读事实"：报告里的 status_verdict 是工具确定性计算的结果，
+    不是模型的说法。没有报告就返回 None（判不了 ≠ 失败）。
+    """
+    outcomes: list[str] = []
+    summaries: list[str] = []
+    plan_id = ""
+    seqs: list[int] = []
+    last_at = 0.0
+    for event in events:
+        event_type, payload = event_parts(event)
+        if event_type != "step.finished":
+            continue
+        observations = payload.get("observations")
+        if not isinstance(observations, dict):
+            continue
+        verdict = observations.get("status_verdict")
+        if verdict not in _TEST_VERDICT_OUTCOME:
+            continue
+        outcomes.append(str(verdict))
+        plan_id = plan_id or str(observations.get("plan_id") or "")
+        summary = str(observations.get("summary") or "")
+        if summary:
+            summaries.append(summary)
+        seq = event.get("seq") if isinstance(event, dict) else getattr(event, "seq", None)
+        if isinstance(seq, int):
+            seqs.append(seq)
+        last_at = max(last_at, _event_at(event))
+    if not outcomes:
+        return None
+    return {
+        "outcome": "fail" if "failed" in outcomes else "pass",
+        "plan_id": plan_id,
+        "summary": "；".join(summaries),
+        "seqs": seqs,
+        "at": _iso(last_at) if last_at else "",
+    }
+
+
 def build_verdicts(
     root: str | Path,
     *,
@@ -322,11 +390,16 @@ def build_verdicts(
     wanted: list[str] = list(run_ids) if run_ids else list(by_run)
     items: list[VerdictItem] = []
     for run_id in wanted:
-        report = evaluate_run(root, by_run.get(run_id, []), run_id)
+        events = by_run.get(run_id, [])
+        report = evaluate_run(root, events, run_id)
         at = _iso(last_at[run_id]) if run_id in last_at else ""
         for verdict in report.verdicts:
             record = records.get(str(verdict.standard_id))
             items.append(item_from_standard(verdict=verdict, record=record, run_id=run_id, at=at))
+        # 工具报告（test.run）也进同一个结论出口：这是"由代码读事实"。
+        tool_report = test_verdict_of_events(events)
+        if tool_report is not None:
+            items.append(item_from_run_report(run_id, tool_report))
 
     items = _apply_signed(items, root=root, run_ids=run_ids, records=records)
     items.extend(_legacy_items(root, legacy_test_runs, include_legacy=include_legacy))

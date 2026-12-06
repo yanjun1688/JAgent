@@ -93,6 +93,8 @@ export interface RunRow {
   updated_seq: number
   /** 最后一条事件时间（ISO）；统一执行记录用它排序。 */
   at?: string
+  /** 工具报告里的测试结论（passed/failed）；空 = 这次执行没有测试结论。 */
+  test_verdict?: string
 }
 
 /** One fact from the append-only log. No token ever reaches this type. */

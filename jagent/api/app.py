@@ -25,7 +25,7 @@ from ..adapters.mcp import McpServer
 from ..app.outcome import TurnOutcome
 from ..audit import run_verification
 from ..console import console_view
-from ..contracts import Result, RunStateError, RunStatus, payload_run_id
+from ..contracts import EventType, Result, RunStateError, RunStatus, payload_run_id
 from ..conversation import session_messages as project_session_messages
 from ..environments import (
     ENV_ID_RE,
@@ -703,6 +703,7 @@ def create_app(  # noqa: C901 - 15 个路由闭包在此注册（装配已移出
         # 并重复校验哈希链，run 一多就是 O(runs × events)。
         updated: dict[str, int] = {}
         last_at: dict[str, float] = {}
+        test_verdicts: dict[str, str] = {}
         for event in app_obj.store.read():
             run_id = payload_run_id(event)
             if run_id is None:
@@ -711,6 +712,14 @@ def create_app(  # noqa: C901 - 15 个路由闭包在此注册（装配已移出
                 updated[run_id] = event.seq
             if event.at > last_at.get(run_id, 0.0):
                 last_at[run_id] = event.at
+            # 工具报告（test.run）里的测试结论：由代码从观测读，不靠模型转述。
+            if event.type is EventType.STEP_FINISHED:
+                observations = event.payload.get("observations")
+                verdict = observations.get("status_verdict") if isinstance(observations, dict) else None
+                if verdict == "failed":
+                    test_verdicts[run_id] = "failed"
+                elif verdict == "passed" and run_id not in test_verdicts:
+                    test_verdicts[run_id] = "passed"
         rows: list[dict[str, Any]] = []
         for run_id, status, result in snapshot:
             rows.append(
@@ -723,6 +732,8 @@ def create_app(  # noqa: C901 - 15 个路由闭包在此注册（装配已移出
                     "at": (
                         time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(last_at[run_id])) if run_id in last_at else ""
                     ),
+                    # 空字符串 = 这次执行没有产生测试结论（不是"通过"）。
+                    "test_verdict": test_verdicts.get(run_id, ""),
                 }
             )
         rows.sort(key=lambda row: (row["updated_seq"], row["run_id"]), reverse=True)

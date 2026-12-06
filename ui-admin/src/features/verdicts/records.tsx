@@ -2,7 +2,7 @@ import { useMemo } from 'react'
 import { Link } from '@tanstack/react-router'
 import { useQuery } from '@tanstack/react-query'
 import { api } from '@/lib/jagent'
-import { executionStatusLabel, mergeExecutions } from '@/lib/executions'
+import { mergeExecutions, verdictLabel } from '@/lib/executions'
 import { formatVerdictAt } from '@/lib/verdicts'
 import { EmptyState } from '@/components/empty-state'
 import { ErrorState } from '@/components/error-state'
@@ -77,7 +77,8 @@ export function ExecutionRecords() {
             <TableRow>
               <TableHead>记录</TableHead>
               <TableHead>怎么跑的</TableHead>
-              <TableHead>执行状态</TableHead>
+              <TableHead>执行</TableHead>
+              <TableHead>结论</TableHead>
               <TableHead className='text-right'>时间</TableHead>
             </TableRow>
           </TableHeader>
@@ -94,8 +95,11 @@ export function ExecutionRecords() {
                     {row.kindLabel}
                   </Badge>
                 </TableCell>
-                <TableCell className={cn('text-xs', statusTone(row.kind, row.status))}>
-                  {executionStatusLabel(row.kind, row.status)}
+                <TableCell className={cn('text-xs', executionTone(row.status))}>
+                  {row.execution}
+                </TableCell>
+                <TableCell className={cn('text-xs', verdictTone(row.verdict))}>
+                  {verdictLabel(row.verdict)}
                 </TableCell>
                 <TableCell className='text-right text-xs text-muted-foreground'>
                   {formatVerdictAt(row.at)}
@@ -112,12 +116,16 @@ export function ExecutionRecords() {
   )
 }
 
-/** 执行状态的视觉语气：只区分"好 / 坏 / 等你 / 中性"。 */
-function statusTone(kind: 'chat' | 'check', status: string): string {
-  const ok = kind === 'chat' ? 'completed' : 'passed'
-  const bad = 'failed'
-  if (status === ok) return 'text-emerald-600'
-  if (status === bad) return 'text-red-600'
+/** 执行状态的语气：跑完了是中性的，只有失败/等待上色。 */
+function executionTone(status: string): string {
+  if (status === 'failed') return 'text-red-600'
   if (status === 'waiting_human' || status === 'running' || status === 'planning') return 'text-amber-600'
+  return 'text-muted-foreground'
+}
+
+/** 结论的语气：只有明确通过/未通过才上色；没有结论保持中性。 */
+function verdictTone(verdict: string): string {
+  if (verdict === 'passed') return 'text-emerald-600'
+  if (verdict === 'failed') return 'text-red-600'
   return 'text-muted-foreground'
 }
