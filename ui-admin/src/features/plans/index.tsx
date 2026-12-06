@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react'
+import { Link } from '@tanstack/react-router'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { FlaskConical, Play, Plus, ShieldCheck, Trash2 } from 'lucide-react'
+import { FlaskConical, Play, Plus, ShieldCheck, Sparkles, Trash2 } from 'lucide-react'
 import { toast } from 'sonner'
 import { api, type DesignResponse, type TestPlan, type TestRun } from '@/lib/jagent'
 import { AppHeader } from '@/components/layout/app-header'
@@ -120,13 +121,21 @@ export function Plans() {
       <AppHeader />
       <Main fluid className='flex flex-1 flex-col gap-6'>
         <PageHeader
-          title='测试计划'
-          description='AI 生成 draft → 人 review/批准 → 确定性执行。执行结果与 V8 run 分离。'
+          title='检查项'
+          description='一条检查项 = 一个接口 + 一条期望。先导入接口文档，让 AI 生成，再改、批准、跑。'
           actions={
-            <Button onClick={() => setOpen(true)}>
-              <Plus className='size-4' />
-              AI 设计计划
-            </Button>
+            <div className='flex gap-2'>
+              <Button variant='outline' asChild>
+                <Link to='/explore'>
+                  <Sparkles className='size-4' />
+                  AI 补场景
+                </Link>
+              </Button>
+              <Button onClick={() => setOpen(true)}>
+                <Plus className='size-4' />
+                生成检查项
+              </Button>
+            </div>
           }
         />
 
@@ -136,13 +145,18 @@ export function Plans() {
           <p className='text-sm text-muted-foreground'>读取中…</p>
         ) : rows.length === 0 ? (
           <EmptyState
-            title='还没有测试计划'
-            description='先导入 API 文档，再让 AI 生成一份可 review 的测试计划。'
+            title='还没有检查项'
+            description='先导入接口文档，再让 AI 生成一批检查项；也可以直接对话跑一次。'
             icon={FlaskConical}
             action={
-              <Button size='sm' onClick={() => setOpen(true)}>
-                AI 设计计划
-              </Button>
+              <div className='flex flex-wrap justify-center gap-2'>
+                <Button size='sm' onClick={() => setOpen(true)}>
+                  生成检查项
+                </Button>
+                <Button size='sm' variant='outline' asChild>
+                  <Link to='/specs'>导入接口文档</Link>
+                </Button>
+              </div>
             }
           />
         ) : (
@@ -150,8 +164,8 @@ export function Plans() {
             <Table>
               <TableHeader>
                 <TableRow>
-                  <TableHead>计划</TableHead>
-                  <TableHead>环境 / Spec</TableHead>
+                  <TableHead>检查项</TableHead>
+                  <TableHead>被测系统 / 接口文档</TableHead>
                   <TableHead>状态</TableHead>
                   <TableHead className='w-40 text-right'>操作</TableHead>
                 </TableRow>
@@ -215,9 +229,9 @@ export function Plans() {
       <Dialog open={open} onOpenChange={setOpen}>
         <DialogContent className='max-h-[92vh] overflow-y-auto sm:max-w-4xl'>
           <DialogHeader>
-            <DialogTitle>AI 设计测试计划</DialogTitle>
+            <DialogTitle>生成检查项</DialogTitle>
             <DialogDescription>
-              AI 只生成 draft；保存后仍需批准。不会自动执行，也不会改断言。
+              AI 只生成草案；保存后仍需批准。不会自动跑，也不会改断言。
             </DialogDescription>
           </DialogHeader>
           <div className='grid gap-4 py-2'>
@@ -276,13 +290,13 @@ export function Plans() {
               onClick={() => designMutation.mutate()}
               disabled={designMutation.isPending || specRows.length === 0}
             >
-              {designMutation.isPending ? '生成中…' : '生成草案'}
+              {designMutation.isPending ? '生成中…' : '生成检查项草案'}
             </Button>
             <Button
               onClick={() => saveMutation.mutate()}
               disabled={!design || saveMutation.isPending}
             >
-              保存 draft
+              保存为检查项
             </Button>
           </DialogFooter>
         </DialogContent>
@@ -293,7 +307,7 @@ export function Plans() {
           <DialogHeader>
             <DialogTitle>{detail.data?.plan.name || selectedId}</DialogTitle>
             <DialogDescription>
-              批准后才能运行。运行结果独立于 V8 run；断言失败不会被“修复”成通过。
+              批准后才能跑。一次跑的结果不影响检查项本身；断言失败不会被“修复”成通过。
             </DialogDescription>
           </DialogHeader>
           {detail.error ? (
@@ -315,7 +329,7 @@ export function Plans() {
                 ) : (
                   <Button size='sm' onClick={() => run.mutate(preview)} disabled={run.isPending}>
                     <Play className='size-4' />
-                    {run.isPending ? '执行中…' : '运行'}
+                    {run.isPending ? '跑动中…' : '跑一次'}
                   </Button>
                 )}
               </div>

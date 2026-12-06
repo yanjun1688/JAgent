@@ -11,6 +11,7 @@ import json
 import logging
 import queue as _queue
 import threading
+import time
 from collections.abc import AsyncIterator, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -701,10 +702,15 @@ def create_app(  # noqa: C901 - 15 个路由闭包在此注册（装配已移出
         # 一次扫描算完每条 run 的最后 seq：此前按 run 逐个 read() 会重复读全表
         # 并重复校验哈希链，run 一多就是 O(runs × events)。
         updated: dict[str, int] = {}
+        last_at: dict[str, float] = {}
         for event in app_obj.store.read():
             run_id = payload_run_id(event)
-            if run_id is not None and event.seq > updated.get(run_id, 0):
+            if run_id is None:
+                continue
+            if event.seq > updated.get(run_id, 0):
                 updated[run_id] = event.seq
+            if event.at > last_at.get(run_id, 0.0):
+                last_at[run_id] = event.at
         rows: list[dict[str, Any]] = []
         for run_id, status, result in snapshot:
             rows.append(
@@ -713,6 +719,10 @@ def create_app(  # noqa: C901 - 15 个路由闭包在此注册（装配已移出
                     "status": status,
                     "summary": result.summary if result is not None else "",
                     "updated_seq": updated.get(run_id, 0),
+                    # 统一执行记录需要可比较的时间：取这个 run 的最后一条事件。
+                    "at": (
+                        time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(last_at[run_id])) if run_id in last_at else ""
+                    ),
                 }
             )
         rows.sort(key=lambda row: (row["updated_seq"], row["run_id"]), reverse=True)

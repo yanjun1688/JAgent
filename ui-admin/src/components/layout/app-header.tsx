@@ -1,4 +1,4 @@
-﻿import { Link } from '@tanstack/react-router'
+import { Link } from '@tanstack/react-router'
 import { useQuery } from '@tanstack/react-query'
 import { Plus, Server } from 'lucide-react'
 import { api } from '@/lib/jagent'
@@ -30,11 +30,11 @@ export function AppHeader() {
         </span>
       </div>
 
-      <Button variant='outline' size='sm' asChild className='hidden sm:flex'>
+      <Button variant='outline' size='sm' asChild className='hidden sm:flex' title='切换被测系统'>
         <Link to='/environments'>
           <Server className='size-4' />
           <span className='max-w-36 truncate'>
-            {active ? active.name || active.env_id : '未绑定环境'}
+            被测：{active ? active.name || active.env_id : '未绑定'}
           </span>
         </Link>
       </Button>
@@ -44,9 +44,9 @@ export function AppHeader() {
       <ConfigDrawer />
 
       <Button size='sm' asChild>
-        <Link to='/tasks/create'>
+        <Link to='/plans'>
           <Plus className='size-4' />
-          <span className='hidden sm:inline'>新建任务</span>
+          <span className='hidden sm:inline'>开始验收</span>
         </Link>
       </Button>
     </Header>

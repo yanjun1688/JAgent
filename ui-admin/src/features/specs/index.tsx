@@ -1,4 +1,4 @@
-﻿import { useRef, useState } from 'react'
+import { useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { FileJson, Plus, Trash2 } from 'lucide-react'
 import { toast } from 'sonner'
@@ -130,8 +130,8 @@ export function Specs() {
       <AppHeader />
       <Main fluid className='flex flex-1 flex-col gap-6'>
         <PageHeader
-          title='API 文档'
-          description='上传 OpenAPI / Swagger / Postman，解析出可测试的 operation。文档只做输入，不等于测试计划。'
+          title='接口文档'
+          description='它有哪些接口。上传 OpenAPI / Swagger / Postman，解析成接口清单；下一步去「检查项」说清什么算对。'
           actions={
             <Button onClick={() => setOpen(true)}>
               <Plus className='size-4' />
@@ -147,7 +147,7 @@ export function Specs() {
         ) : rows.length === 0 ? (
           <EmptyState
             title='还没有 API 文档'
-            description='先导入一份 OpenAPI、Swagger 或 Postman Collection，再设计测试计划。'
+            description='先导入一份 OpenAPI、Swagger 或 Postman Collection，再去「检查项」生成要跑的内容。'
             icon={FileJson}
             action={
               <Button size='sm' onClick={() => setOpen(true)}>

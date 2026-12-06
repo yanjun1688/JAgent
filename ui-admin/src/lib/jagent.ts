@@ -91,6 +91,8 @@ export interface RunRow {
   status: string
   summary: string
   updated_seq: number
+  /** 最后一条事件时间（ISO）；统一执行记录用它排序。 */
+  at?: string
 }
 
 /** One fact from the append-only log. No token ever reaches this type. */

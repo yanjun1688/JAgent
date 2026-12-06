@@ -1,8 +1,10 @@
 import { useMemo, useState } from 'react'
+import { Link } from '@tanstack/react-router'
 import { useQuery } from '@tanstack/react-query'
 import { CheckCircle2, ListChecks } from 'lucide-react'
 import { api, type VerdictOutcome } from '@/lib/jagent'
 import { outcomeLabel, subjectTitle, summarizeRollup } from '@/lib/verdicts'
+import { ExecutionRecords } from './records'
 import { AppHeader } from '@/components/layout/app-header'
 import { Main } from '@/components/layout/main'
 import { PageHeader } from '@/components/page-header'
@@ -10,7 +12,9 @@ import { EmptyState } from '@/components/empty-state'
 import { ErrorState } from '@/components/error-state'
 import { VerdictBadge } from '@/components/verdict-badge'
 import { VerdictTable } from '@/components/verdict-table'
+import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import {
   Select,
   SelectContent,
@@ -63,10 +67,17 @@ export function Verdicts() {
       <AppHeader />
       <Main fluid className='flex flex-1 flex-col gap-6'>
         <PageHeader
-          title='结论'
-          description='三个词：过 / 不过 / 判不了。执行完成不等于通过；没有声明期望，就是判不了。'
+          title='验收结论'
+          description='每条检查项给一个结论：过 / 不过 / 判不了。执行完成不等于通过；没有声明期望，就是判不了。'
         />
 
+        <Tabs defaultValue='conclusion' className='flex flex-col gap-4'>
+          <TabsList className='w-fit'>
+            <TabsTrigger value='conclusion'>结论</TabsTrigger>
+            <TabsTrigger value='records'>记录</TabsTrigger>
+          </TabsList>
+
+          <TabsContent value='conclusion' className='space-y-4'>
         <div className='grid gap-4 sm:grid-cols-2 xl:grid-cols-4'>
           <StatCard title='期望' value={data?.rollup.total ?? 0} hint='声明了多少条期望' />
           <StatCard title='过' value={data?.rollup.pass ?? 0} hint='证据上成立' />
@@ -118,9 +129,14 @@ export function Verdicts() {
             icon={ListChecks}
             action={
               data?.rollup.total ? undefined : (
-                <span className='text-xs text-muted-foreground'>
-                  当前汇总：{summary.label}
-                </span>
+                <div className='flex flex-wrap justify-center gap-2'>
+                  <Button size='sm' asChild>
+                    <Link to='/plans'>去生成检查项</Link>
+                  </Button>
+                  <Button size='sm' variant='outline' asChild>
+                    <Link to='/tasks/create'>直接对话</Link>
+                  </Button>
+                </div>
               )
             }
           />
@@ -173,6 +189,12 @@ export function Verdicts() {
             {data.truncated > 0 ? `（列表已截断，隐藏 ${data.truncated} 条）` : ''}
           </p>
         ) : null}
+          </TabsContent>
+
+          <TabsContent value='records'>
+            <ExecutionRecords />
+          </TabsContent>
+        </Tabs>
       </Main>
     </>
   )
