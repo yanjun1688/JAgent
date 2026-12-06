@@ -312,3 +312,27 @@ def test_sign_verdict_rejects_unknown_run(client: tuple[TestClient, Any, str]) -
     )
     assert response.status_code == 404
     assert not (app_obj.root / "standards" / "_verdicts.json").exists()
+
+
+def test_standard_can_bind_an_interface_and_bumps_version(client: tuple[TestClient, Any, str]) -> None:
+    """Given 标准绑接口，When 新建再编辑，Then 版本 1→2，且不再依赖某次运行的 step_id。"""
+    test_client, _, _ = client
+    payload = _payload("op_bound")
+    payload["assertion"] = {
+        "predicate": "status_eq",
+        "step_id": "",
+        "operation": "GET /api/v1/products",
+        "field": "",
+        "expected": 200,
+    }
+
+    assert test_client.post("/api/standards", json=payload).status_code == 200
+    rows = test_client.get("/api/standards").json()["standards"]
+    row = next(item for item in rows if item["standard_id"] == "op_bound")
+    assert row["assertion"]["operation"] == "GET /api/v1/products"
+    assert row["version"] == 1
+
+    assert test_client.put("/api/standards/op_bound", json=payload).status_code == 200
+    rows = test_client.get("/api/standards").json()["standards"]
+    row = next(item for item in rows if item["standard_id"] == "op_bound")
+    assert row["version"] == 2

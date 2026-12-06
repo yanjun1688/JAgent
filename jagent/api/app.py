@@ -194,6 +194,8 @@ class StandardAssertionRequest(BaseModel):
     step_id: str = ""
     field: str = ""
     expected: Any = None
+    #: 绑接口（"GET /api/v1/products"）；与 step_id 二选一，绑接口才能跨运行复用。
+    operation: str = ""
 
 
 class StandardUpsertRequest(BaseModel):
@@ -206,6 +208,8 @@ class StandardUpsertRequest(BaseModel):
     note: str = ""
     #: 编辑时可显式切状态（active/disabled）；缺省 = 保持原状态。
     status: str | None = None
+    #: 版本；缺省会自增（新建=1，编辑=旧版本+1）。
+    version: int | None = None
 
 
 class VerdictsRequest(BaseModel):
@@ -227,7 +231,9 @@ def _record_from_request(env_id: str, payload: EnvUpsertRequest, *, status: str)
     )
 
 
-def _standard_from_request(standard_id: str, payload: StandardUpsertRequest, *, status: str) -> StandardRecord:
+def _standard_from_request(
+    standard_id: str, payload: StandardUpsertRequest, *, status: str, version: int = 1
+) -> StandardRecord:
     """请求模型 → 标准实体：id 以路径/显式入参为权威；status 缺省保持原值。"""
     return StandardRecord(
         standard_id=standard_id,
@@ -239,10 +245,12 @@ def _standard_from_request(standard_id: str, payload: StandardUpsertRequest, *, 
             step_id=payload.assertion.step_id.strip(),
             field=payload.assertion.field.strip(),
             expected=payload.assertion.expected,
+            operation=payload.assertion.operation.strip(),
         ),
         source_run_id=payload.source_run_id.strip(),
         note=payload.note.strip(),
         status=payload.status if payload.status in ("active", "disabled") else status,
+        version=version,
     )
 
 
@@ -482,7 +490,7 @@ def create_app(  # noqa: C901 - 15 个路由闭包在此注册（装配已移出
             try:
                 save_standard(
                     _standards_root(),
-                    _standard_from_request(standard_id, payload, status="active"),
+                    _standard_from_request(standard_id, payload, status="active", version=payload.version or 1),
                 )
             except StandardError as exc:
                 return _error(400, str(exc))
@@ -499,7 +507,13 @@ def create_app(  # noqa: C901 - 15 个路由闭包在此注册（装配已移出
             try:
                 save_standard(
                     _standards_root(),
-                    _standard_from_request(standard_id, payload, status=existing[0].status),
+                    _standard_from_request(
+                        standard_id,
+                        payload,
+                        status=existing[0].status,
+                        # 改标准默认升版本：结论才能归因到"哪一版"。
+                        version=payload.version or existing[0].version + 1,
+                    ),
                 )
             except StandardError as exc:
                 return _error(400, str(exc))

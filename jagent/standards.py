@@ -38,6 +38,8 @@ STANDARD_ID_RE = re.compile(r"^[a-z0-9_-]+$")
 PREDICATES: tuple[str, ...] = ("status_eq", "field_eq", "observation_present")
 
 _STATUSES = ("active", "disabled", "deleted")
+#: 绑接口的写法：METHOD + 空格 + 路径（如 "GET /api/v1/products"）。
+_OPERATION_RE = re.compile(r"^[A-Z]+ /\S*$")
 _EXPECTED_KEYS = frozenset(
     {
         "schema_version",
@@ -50,6 +52,7 @@ _EXPECTED_KEYS = frozenset(
         "note",
         "status",
         "path",
+        "version",
     }
 )
 _VERDICTS_FILE = "_verdicts.json"
@@ -71,9 +74,12 @@ class StandardAssertion:
     """
 
     predicate: str
-    step_id: str
+    step_id: str = ""
     field: str = ""
     expected: Any = None
+    #: 绑接口（"GET /api/v1/products"）；与 step_id 二选一。
+    #: 绑接口的标准才能套到任何同接口的步骤上（C1）。
+    operation: str = ""
 
 
 @dataclass(frozen=True)
@@ -90,6 +96,8 @@ class StandardRecord:
     status: str = "active"
     #: 可选关联路径（M5/W5 裁决 A）：知识档案章节按它自动引用本标准。
     path: str = ""
+    #: 标准版本：变更即递增。结论要能归因到"哪一版标准"（C1）。
+    version: int = 1
     schema_version: int = STANDARDS_SCHEMA_VERSION
 
     def to_json(self) -> dict[str, Any]:
@@ -104,11 +112,13 @@ class StandardRecord:
                 "step_id": self.assertion.step_id,
                 "field": self.assertion.field,
                 "expected": self.assertion.expected,
+                "operation": self.assertion.operation,
             },
             "source_run_id": self.source_run_id,
             "note": self.note,
             "status": self.status,
             "path": self.path,
+            "version": self.version,
         }
 
 
@@ -178,16 +188,23 @@ def _validate_identity(record: StandardRecord) -> list[str]:
         reasons.append(f"status 只允许 {'/'.join(_STATUSES)}：{record.status!r}")
     if record.schema_version != STANDARDS_SCHEMA_VERSION:
         reasons.append(f"schema_version 只允许 {STANDARDS_SCHEMA_VERSION}")
+    if isinstance(record.version, bool) or not isinstance(record.version, int) or record.version < 1:
+        reasons.append(f"version 必须是 >=1 的整数：{record.version!r}")
     return reasons
 
 
 def _validate_assertion(assertion: StandardAssertion) -> list[str]:
-    """断言合法性：谓词白名单 + 各谓词的必填面（fail-closed：求值器不认识的一律拒）。"""
+    """断言合法性：谓词白名单 + 绑定目标 + 各谓词的必填面（fail-closed）。"""
     reasons: list[str] = []
     if assertion.predicate not in PREDICATES:
         reasons.append(f"predicate 只允许 {'/'.join(PREDICATES)}：{assertion.predicate!r}")
-    if not assertion.step_id.strip():
-        reasons.append("assertion.step_id 缺非空")
+    has_operation = bool(assertion.operation.strip())
+    has_step = bool(assertion.step_id.strip())
+    # 绑接口才能跨运行复用；旧格式（step_id）保留，但两者必须且只能有一个。
+    if has_operation == has_step:
+        reasons.append("assertion 必须且只能绑定 operation（接口）或 step_id（旧格式）之一")
+    if has_operation and not _OPERATION_RE.match(assertion.operation.strip()):
+        reasons.append(f"operation 必须形如 'GET /api/v1/products'：{assertion.operation!r}")
     if assertion.predicate in ("field_eq", "observation_present") and not assertion.field.strip():
         reasons.append(f"predicate={assertion.predicate} 需要非空 field")
     if assertion.predicate in ("status_eq", "field_eq") and assertion.expected is None:
@@ -329,15 +346,26 @@ def evaluate_run(root: str | Path, events: Any, run_id: str) -> StandardsReport:
     引用它的标准如实判"判不了"，不假装评估。
     """
     observations_by_step: dict[str, dict[str, Any]] = {}
+    observations_by_operation: dict[str, dict[str, Any]] = {}
     for event in events:
         event_type, payload = event_parts(event)
         if event_type != "step.finished" or payload.get("status") != "ok":
             continue
         step_id = payload.get("step_id")
+        observations = dict(payload.get("observations") or {})
         if isinstance(step_id, str):
-            observations_by_step[step_id] = dict(payload.get("observations") or {})
+            observations_by_step[step_id] = observations
+        method = str(observations.get("method") or "").upper()
+        path = str(observations.get("path") or "")
+        if method and path:
+            observations_by_operation[f"{method} {path}"] = observations
     verdicts = tuple(
-        _evaluate_one(record, observations_by_step)
+        _evaluate_one(
+            record,
+            observations_by_operation.get(record.assertion.operation.strip())
+            if record.assertion.operation.strip()
+            else observations_by_step.get(record.assertion.step_id),
+        )
         for record in load_standards(root).valid
         if record.status == "active"
     )
@@ -372,16 +400,16 @@ def compare_reports(current: StandardsReport, previous: StandardsReport) -> dict
 # --------------------------------------------------------------------------- #
 
 
-def _evaluate_one(record: StandardRecord, observations_by_step: dict[str, dict[str, Any]]) -> StandardVerdict:
+def _evaluate_one(record: StandardRecord, observations: dict[str, Any] | None) -> StandardVerdict:
     assertion = record.assertion
-    observations = observations_by_step.get(assertion.step_id)
     if observations is None:
+        binding = assertion.operation or f"步 {assertion.step_id}"
         return StandardVerdict(
             record.standard_id,
             record.scene,
             record.business,
             "undecidable",
-            f"步 {assertion.step_id} 没有成功观测（未执行或失败），判不了。",
+            f"{binding} 没有成功观测（未执行或失败），判不了。",
         )
     if assertion.predicate == "status_eq":
         actual = observations.get("status")
@@ -477,6 +505,8 @@ def _standard_from_json(data: Any, standard_id: str) -> tuple[StandardRecord | N
     for key in ("predicate", "step_id", "field"):
         if not isinstance(assertion.get(key), str):
             return None, f"assertion.{key} 必须是字符串"
+    if not isinstance(assertion.get("operation", ""), str):
+        return None, "assertion.operation 必须是字符串"
     record = StandardRecord(
         standard_id=standard_id,
         env_id=data["env_id"],
@@ -487,11 +517,13 @@ def _standard_from_json(data: Any, standard_id: str) -> tuple[StandardRecord | N
             step_id=assertion["step_id"],
             field=assertion["field"],
             expected=assertion.get("expected"),
+            operation=assertion.get("operation", ""),
         ),
         source_run_id=data["source_run_id"],
         note=data["note"],
         status=data["status"],
         path=str(data.get("path") or ""),
+        version=int(data.get("version") or 1),
     )
     reasons = _validate(record)
     if reasons:
