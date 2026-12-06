@@ -35,7 +35,7 @@ STANDARDS_SCHEMA_VERSION = 1
 STANDARD_ID_RE = re.compile(r"^[a-z0-9_-]+$")
 
 #: 求值谓词封闭清单（fail-closed：清单外的一律拒绝入库）。
-PREDICATES: tuple[str, ...] = ("status_eq", "field_eq", "observation_present")
+PREDICATES: tuple[str, ...] = ("status_eq", "field_eq", "field_present", "observation_present")
 
 _STATUSES = ("active", "disabled", "deleted")
 #: 绑接口的写法：METHOD + 空格 + 路径（如 "GET /api/v1/products"）。
@@ -205,7 +205,7 @@ def _validate_assertion(assertion: StandardAssertion) -> list[str]:
         reasons.append("assertion 必须且只能绑定 operation（接口）或 step_id（旧格式）之一")
     if has_operation and not _OPERATION_RE.match(assertion.operation.strip()):
         reasons.append(f"operation 必须形如 'GET /api/v1/products'：{assertion.operation!r}")
-    if assertion.predicate in ("field_eq", "observation_present") and not assertion.field.strip():
+    if assertion.predicate in ("field_eq", "field_present", "observation_present") and not assertion.field.strip():
         reasons.append(f"predicate={assertion.predicate} 需要非空 field")
     if assertion.predicate in ("status_eq", "field_eq") and assertion.expected is None:
         reasons.append(f"predicate={assertion.predicate} 需要非空 expected")
@@ -429,6 +429,16 @@ def _evaluate_one(record: StandardRecord, observations: dict[str, Any] | None) -
             record.business,
             "hit" if present else "miss",
             f"观测 {assertion.field} {'在场' if present else '不在场'}",
+        )
+    if assertion.predicate == "field_present":
+        actual = _lookup_field(observations, assertion.field)
+        present = actual is not _MISSING and actual is not None
+        return StandardVerdict(
+            record.standard_id,
+            record.scene,
+            record.business,
+            "hit" if present else "miss",
+            f"字段 {assertion.field} {'在场' if present else '不在场'}",
         )
     if assertion.predicate == "field_eq":
         actual = _lookup_field(observations, assertion.field)

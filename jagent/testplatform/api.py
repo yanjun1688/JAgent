@@ -39,6 +39,7 @@ from .specs import (
     list_specs,
     update_business_rules,
 )
+from .standard_candidates import candidates as standard_candidates
 
 if TYPE_CHECKING:
     from ..wiring import App
@@ -159,6 +160,14 @@ def register_test_platform_routes(api: FastAPI, app_obj: App) -> None:  # noqa: 
     def specs_business_rules(spec_id: str) -> JSONResponse:
         try:
             return JSONResponse({"business_rules": get_business_rules(root, spec_id)})
+        except SpecError as exc:
+            return _wrap(exc)
+
+    @api.get("/api/specs/{spec_id}/standard-candidates")
+    def specs_standard_candidates(spec_id: str) -> JSONResponse:
+        """从文档推导候选判定标准：用户只确认，不写断言。"""
+        try:
+            return JSONResponse({"candidates": standard_candidates(root, spec_id)})
         except SpecError as exc:
             return _wrap(exc)
 

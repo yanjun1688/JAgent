@@ -105,3 +105,45 @@ def test_a_standard_must_bind_exactly_one_target(tmp_path: Path) -> None:
 def test_operation_must_look_like_method_plus_path(tmp_path: Path) -> None:
     with pytest.raises(StandardError, match="operation"):
         save_standard(tmp_path, _record("bad_op", operation="products"))
+
+
+def _body_events(body: str) -> list[dict]:
+    return [
+        {
+            "type": "step.finished",
+            "payload": {
+                "step_id": "s1",
+                "status": "ok",
+                "observations": {
+                    "status": 200,
+                    "method": "GET",
+                    "path": "/api/v1/products",
+                    "body": body,
+                },
+            },
+        }
+    ]
+
+
+def test_field_present_hits_when_the_field_exists(tmp_path: Path) -> None:
+    save_standard(
+        tmp_path,
+        StandardRecord(
+            standard_id="has_name",
+            env_id="demo",
+            scene="商品列表",
+            business="返回体包含 name",
+            assertion=StandardAssertion(
+                predicate="field_present",
+                operation="GET /api/v1/products",
+                field="body_json.name",
+            ),
+            source_run_id="run_seed",
+        ),
+    )
+
+    hit = evaluate_run(tmp_path, _body_events('{"name": "demo"}'), "run_1")
+    miss = evaluate_run(tmp_path, _body_events('{"id": "p1"}'), "run_2")
+
+    assert hit.verdicts[0].verdict == "hit"
+    assert miss.verdicts[0].verdict == "miss"

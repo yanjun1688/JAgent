@@ -1,6 +1,6 @@
-﻿import { useState } from 'react'
+import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Pencil, Plus, Target, Trash2 } from 'lucide-react'
+import { Pencil, Plus, Target, Trash2, Wand2 } from 'lucide-react'
 import { toast } from 'sonner'
 import {
   api,
@@ -41,6 +41,7 @@ import {
   TableRow,
 } from '@/components/ui/table'
 import { Textarea } from '@/components/ui/textarea'
+import { GenerateStandards } from './generate'
 
 type FormState = {
   standard_id: string
@@ -48,6 +49,9 @@ type FormState = {
   scene: string
   business: string
   predicate: string
+  //: 绑定方式：优先按接口（跨运行复用）；按步骤是旧格式。
+  binding: 'operation' | 'step'
+  operation: string
   step_id: string
   field: string
   expected: string
@@ -63,6 +67,8 @@ const EMPTY_FORM: FormState = {
   scene: '',
   business: '',
   predicate: 'status_eq',
+  binding: 'operation',
+  operation: '',
   step_id: '',
   field: '',
   expected: '200',
@@ -85,6 +91,7 @@ export function Standards() {
   })
 
   const [open, setOpen] = useState(false)
+  const [generateOpen, setGenerateOpen] = useState(false)
   const [editing, setEditing] = useState<StandardRow | null>(null)
   const [form, setForm] = useState<FormState>(EMPTY_FORM)
   const [formError, setFormError] = useState<string | null>(null)
@@ -138,6 +145,8 @@ export function Standards() {
       scene: row.scene,
       business: row.business,
       predicate: row.assertion.predicate,
+      binding: row.assertion.operation ? 'operation' : 'step',
+      operation: row.assertion.operation ?? '',
       step_id: row.assertion.step_id,
       field: row.assertion.field,
       expected:
@@ -158,13 +167,19 @@ export function Standards() {
       <AppHeader />
       <Main fluid className='flex flex-1 flex-col gap-6'>
         <PageHeader
-          title='标准库'
-          description='判定标准 = 你确认过的期望。命中是评估事实，不是验证事实；下一次运行会逐条核对。'
+          title='判定标准'
+          description='你确认过的期望。不用会写断言——可以从接口文档生成候选，勾选即可。命中是评估事实，不是验证事实。'
           actions={
-            <Button onClick={openCreate}>
-              <Plus className='size-4' />
-              新建标准
-            </Button>
+            <div className='flex gap-2'>
+              <Button variant='outline' onClick={() => setGenerateOpen(true)}>
+                <Wand2 className='size-4' />
+                从接口文档生成
+              </Button>
+              <Button onClick={openCreate}>
+                <Plus className='size-4' />
+                手动新建
+              </Button>
+            </div>
           }
         />
 
@@ -270,8 +285,8 @@ export function Standards() {
           <DialogHeader>
             <DialogTitle>{editing ? '编辑标准' : '新建标准'}</DialogTitle>
             <DialogDescription>
-              先选步骤，再写期望。`step_id` 来自运行里的步骤 ID；`field` 对
-              field_eq 是 `body_json.a.b`，对 observation_present 是观测名。
+              大多数情况选「按接口」：写清楚一个接口（如 GET /api/v1/products）和期望。
+              按步骤是旧格式，只有明确知道某次运行的步骤时才用。
             </DialogDescription>
           </DialogHeader>
 
@@ -332,7 +347,7 @@ export function Standards() {
             </Field>
 
             <div className='grid grid-cols-3 gap-3'>
-              <Field label='谓词'>
+              <Field label='判定什么'>
                 <Select
                   value={form.predicate}
                   onValueChange={(value) => setForm({ ...form, predicate: value })}
@@ -341,37 +356,65 @@ export function Standards() {
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
-                    <SelectItem value='status_eq'>status_eq</SelectItem>
-                    <SelectItem value='field_eq'>field_eq</SelectItem>
-                    <SelectItem value='observation_present'>observation_present</SelectItem>
+                    <SelectItem value='status_eq'>状态码是</SelectItem>
+                    <SelectItem value='field_eq'>字段等于</SelectItem>
+                    <SelectItem value='field_present'>字段存在</SelectItem>
+                    <SelectItem value='observation_present'>观测存在</SelectItem>
                   </SelectContent>
                 </Select>
               </Field>
-              <Field label='步骤 ID'>
-                <Input
-                  value={form.step_id}
-                  placeholder='step_1'
-                  onChange={(event) => setForm({ ...form, step_id: event.target.value })}
-                />
+              <Field label='绑定方式'>
+                <Select
+                  value={form.binding}
+                  onValueChange={(value) =>
+                    setForm({ ...form, binding: value as FormState['binding'] })
+                  }
+                >
+                  <SelectTrigger>
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value='operation'>按接口（推荐）</SelectItem>
+                    <SelectItem value='step'>按步骤（旧格式）</SelectItem>
+                  </SelectContent>
+                </Select>
               </Field>
-              <Field label='字段 / 观测名'>
+              {form.binding === 'operation' ? (
+                <Field label='接口' hint='METHOD + 路径，如 GET /api/v1/products'>
+                  <Input
+                    value={form.operation}
+                    placeholder='GET /api/v1/products'
+                    onChange={(event) => setForm({ ...form, operation: event.target.value })}
+                  />
+                </Field>
+              ) : (
+                <Field label='步骤 ID' hint='来自某次运行的步骤'>
+                  <Input
+                    value={form.step_id}
+                    placeholder='step_1'
+                    onChange={(event) => setForm({ ...form, step_id: event.target.value })}
+                  />
+                </Field>
+              )}
+            </div>
+
+            <div className='grid grid-cols-2 gap-3'>
+              <Field label='字段 / 观测名' hint='状态码不需要；字段用 body_json.xxx'>
                 <Input
                   value={form.field}
                   disabled={form.predicate === 'status_eq'}
-                  placeholder={form.predicate === 'field_eq' ? 'body_json.data.id' : 'entries'}
+                  placeholder={form.predicate === 'status_eq' ? '' : 'body_json.data.id'}
                   onChange={(event) => setForm({ ...form, field: event.target.value })}
                 />
               </Field>
-            </div>
-
-            {form.predicate !== 'observation_present' ? (
-              <Field label='期望值' hint='JSON 或字符串；status_eq 填数字'>
+              <Field label='期望值' hint='状态码填数字；其它填字段值'>
                 <Input
                   value={form.expected}
+                  disabled={form.predicate === 'field_present' || form.predicate === 'observation_present'}
                   onChange={(event) => setForm({ ...form, expected: event.target.value })}
                 />
               </Field>
-            ) : null}
+            </div>
 
             <div className='grid grid-cols-2 gap-3'>
               <Field label='关联路径（可选）'>
@@ -428,6 +471,8 @@ export function Standards() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      <GenerateStandards open={generateOpen} onOpenChange={setGenerateOpen} />
     </>
   )
 }
@@ -451,18 +496,26 @@ function Field({
 }
 
 function toPayload(form: FormState): StandardUpsert {
-  if (!form.step_id.trim()) throw new Error('步骤 ID 必填。')
-  if (form.predicate === 'field_eq' && !form.field.trim()) {
-    throw new Error('field_eq 需要字段路径。')
+  const operation = form.binding === 'operation' ? form.operation.trim() : ''
+  const stepId = form.binding === 'step' ? form.step_id.trim() : ''
+  if (form.binding === 'operation' && !/^[A-Z]+ \/\S*$/.test(operation)) {
+    throw new Error('接口写法：METHOD + 路径，例如 GET /api/v1/products。')
   }
-  if (form.predicate === 'observation_present' && !form.field.trim()) {
-    throw new Error('observation_present 需要观测名。')
+  if (form.binding === 'step' && !stepId) {
+    throw new Error('按步骤绑定时，步骤 ID 必填。')
+  }
+  const needsField =
+    form.predicate === 'field_eq' ||
+    form.predicate === 'field_present' ||
+    form.predicate === 'observation_present'
+  if (needsField && !form.field.trim()) {
+    throw new Error('这个判定需要一个字段路径，例如 body_json.data.id。')
   }
 
   let expected: unknown = null
   if (form.predicate === 'status_eq') {
     const value = Number(form.expected)
-    if (!Number.isFinite(value)) throw new Error('status_eq 的期望值必须是数字。')
+    if (!Number.isFinite(value)) throw new Error('状态码必须是数字。')
     expected = value
   } else if (form.predicate === 'field_eq') {
     expected = parseLoose(form.expected)
@@ -475,7 +528,8 @@ function toPayload(form: FormState): StandardUpsert {
     business: form.business.trim(),
     assertion: {
       predicate: form.predicate,
-      step_id: form.step_id.trim(),
+      step_id: stepId,
+      operation,
       field: form.predicate === 'status_eq' ? '' : form.field.trim(),
       expected,
     },

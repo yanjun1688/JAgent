@@ -469,6 +469,8 @@ export interface StandardAssertion {
   step_id: string
   field: string
   expected: unknown
+  /** 绑接口（"GET /api/v1/products"）；与 step_id 二选一。 */
+  operation?: string
 }
 
 export interface StandardRow {
@@ -508,6 +510,28 @@ export interface StandardVerdict {
   business: string
   verdict: string
   detail: string
+}
+
+/** 从接口文档推导的候选标准：用户只确认，不写断言。 */
+export interface StandardCandidate {
+  standard_id: string
+  scene: string
+  business: string
+  operation: string
+  kind: string
+  /** true = 写操作，会真实改变被测环境。 */
+  write: boolean
+  assertion: StandardAssertion
+}
+
+export interface StandardCandidatesPage {
+  candidates: StandardCandidate[]
+}
+
+export interface StandardBulkResult {
+  created: string[]
+  skipped: string[]
+  failed: Array<{ standard_id: string; reason: string }>
 }
 
 export interface StandardsReportView {
@@ -817,6 +841,11 @@ export const api = {
     request<OperationsPage>(`/api/specs/${encodeURIComponent(specId)}/operations`),
   businessRules: (specId: string) =>
     request<{ business_rules: string }>(`/api/specs/${encodeURIComponent(specId)}/business-rules`),
+  /** 从接口文档推导候选标准（用户确认后落库）。 */
+  specStandardCandidates: (specId: string) =>
+    request<StandardCandidatesPage>(`/api/specs/${encodeURIComponent(specId)}/standard-candidates`),
+  addStandardsBulk: (specId: string, candidates: StandardCandidate[]) =>
+    post<StandardBulkResult>('/api/standards/bulk', { spec_id: specId, candidates }),
   updateBusinessRules: (specId: string, businessRules: string) =>
     put<{ status: string; spec: SpecMeta }>(`/api/specs/${encodeURIComponent(specId)}/business-rules`, {
       business_rules: businessRules,

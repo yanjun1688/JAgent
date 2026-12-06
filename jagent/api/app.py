@@ -61,6 +61,8 @@ from ..standards import (
 )
 from ..test_report import build_report
 from ..testplatform.api import register_test_platform_routes
+from ..testplatform.specs import SpecError as SpecMetaError
+from ..testplatform.specs import get_spec as get_spec_meta
 from ..timeline import (
     build_timeline,
     run_verdict_label,
@@ -217,6 +219,13 @@ class VerdictsRequest(BaseModel):
     entries: list[dict[str, Any]] = []
 
 
+class StandardBulkRequest(BaseModel):
+    """从文档候选批量建标准（用户已确认的候选）。"""
+
+    spec_id: str = ""
+    candidates: list[dict[str, Any]] = []
+
+
 def _record_from_request(env_id: str, payload: EnvUpsertRequest, *, status: str) -> EnvRecord:
     """请求模型 → 档案实体：env_id 以路径/显式入参为权威；校验交给存储层。"""
     return EnvRecord(
@@ -251,6 +260,30 @@ def _standard_from_request(
         note=payload.note.strip(),
         status=payload.status if payload.status in ("active", "disabled") else status,
         version=version,
+    )
+
+
+def _standard_from_candidate(spec_id: str, env_id: str, item: dict[str, Any]) -> StandardRecord:
+    """候选 → 标准实体：来源记 spec（可追溯），状态 active（用户已勾选确认）。"""
+    assertion = item.get("assertion")
+    if not isinstance(assertion, dict):
+        raise ValueError("candidate.assertion 必须是对象")
+    return StandardRecord(
+        standard_id=str(item.get("standard_id") or "").strip(),
+        env_id=env_id,
+        scene=str(item.get("scene") or "").strip(),
+        business=str(item.get("business") or "").strip(),
+        assertion=StandardAssertion(
+            predicate=str(assertion.get("predicate") or "").strip(),
+            step_id=str(assertion.get("step_id") or "").strip(),
+            field=str(assertion.get("field") or "").strip(),
+            expected=assertion.get("expected"),
+            operation=str(assertion.get("operation") or "").strip(),
+        ),
+        source_run_id=f"spec:{spec_id}",
+        note="从接口文档生成；请确认",
+        status="active",
+        version=1,
     )
 
 
@@ -495,6 +528,40 @@ def create_app(  # noqa: C901 - 15 个路由闭包在此注册（装配已移出
             except StandardError as exc:
                 return _error(400, str(exc))
         return JSONResponse({"status": "created", "standard_id": standard_id})
+
+    @api.post("/api/standards/bulk")
+    def add_standards_bulk(payload: StandardBulkRequest) -> JSONResponse:
+        """批量建标准：候选已由用户在界面确认；重复跳过，非法的逐条报错。"""
+        try:
+            spec = get_spec_meta(_standards_root(), payload.spec_id)
+        except SpecMetaError as exc:
+            return _error(404, str(exc))
+        env_id = str(spec.get("env_id") or "")
+        created: list[str] = []
+        skipped: list[str] = []
+        failed: list[dict[str, str]] = []
+        with _STANDARDS_LOCK:
+            existing = {record.standard_id for record in load_standards(_standards_root()).valid}
+            for item in payload.candidates:
+                if not isinstance(item, dict):
+                    failed.append({"standard_id": "", "reason": "候选必须是对象"})
+                    continue
+                try:
+                    record = _standard_from_candidate(payload.spec_id, env_id, item)
+                except (TypeError, ValueError) as exc:
+                    failed.append({"standard_id": str(item.get("standard_id") or ""), "reason": str(exc)})
+                    continue
+                if record.standard_id in existing:
+                    skipped.append(record.standard_id)
+                    continue
+                try:
+                    save_standard(_standards_root(), record)
+                except StandardError as exc:
+                    failed.append({"standard_id": record.standard_id, "reason": str(exc)})
+                    continue
+                existing.add(record.standard_id)
+                created.append(record.standard_id)
+        return JSONResponse({"created": created, "skipped": skipped, "failed": failed})
 
     @api.put("/api/standards/{standard_id}")
     def update_standard(standard_id: str, payload: StandardUpsertRequest) -> JSONResponse:
