@@ -24,7 +24,9 @@ export default defineConfig({
     },
   },
   server: {
-    port: 5274,
+    // 显式 IPv4：Vite 默认只绑 ::1，127.0.0.1:5273 会连不上（用户踩过）。
+    host: '127.0.0.1',
+    port: 5273,
     strictPort: true,
     proxy: {
       '/api': BACKEND,
@@ -34,7 +36,7 @@ export default defineConfig({
     },
   },
   preview: {
-    port: 5274,
+    port: 5273,
     strictPort: true,
   },
   test: {
