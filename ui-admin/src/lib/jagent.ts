@@ -534,6 +534,46 @@ export interface StandardBulkResult {
   failed: Array<{ standard_id: string; reason: string }>
 }
 
+// ---------------------------------------------------------------------------
+// 判定标准（文档）+ 按文档判定（LLM）
+// ---------------------------------------------------------------------------
+
+export interface StandardDoc {
+  name: string
+  title: string
+  content?: string
+  chars?: number
+  updated_at?: string
+}
+
+export interface StandardDocsPage {
+  docs: StandardDoc[]
+}
+
+export interface AssessmentVerdict {
+  document: string
+  expectation: string
+  outcome: 'pass' | 'fail' | 'undecidable'
+  reason: string
+  evidence: string
+}
+
+export interface Assessment {
+  found_docs: boolean
+  run_id: string
+  overall: 'pass' | 'fail' | 'undecidable'
+  summary: string
+  verdicts: AssessmentVerdict[]
+  documents: string[]
+  generated_at: string
+}
+
+export interface AssessmentPage {
+  found: boolean
+  run_id: string
+  assessment?: Assessment
+}
+
 export interface StandardsReportView {
   run_id: string
   verdicts: StandardVerdict[]
@@ -846,6 +886,19 @@ export const api = {
     request<StandardCandidatesPage>(`/api/specs/${encodeURIComponent(specId)}/standard-candidates`),
   addStandardsBulk: (specId: string, candidates: StandardCandidate[]) =>
     post<StandardBulkResult>('/api/standards/bulk', { spec_id: specId, candidates }),
+
+  /** 判定标准 = 文档：写人话，执行后由 AI 按文档判断。 */
+  listStandardDocs: () => request<StandardDocsPage>('/api/standard-docs'),
+  getStandardDoc: (name: string) =>
+    request<{ doc: StandardDoc }>(`/api/standard-docs/${encodeURIComponent(name)}`),
+  saveStandardDoc: (name: string, content: string) =>
+    put<{ status: string; doc: StandardDoc }>(`/api/standard-docs/${encodeURIComponent(name)}`, { content }),
+  deleteStandardDoc: (name: string) =>
+    del<{ status: string }>(`/api/standard-docs/${encodeURIComponent(name)}`),
+  assessRun: (runId: string) =>
+    post<Assessment>(`/api/runs/${encodeURIComponent(runId)}/assess`, {}),
+  runAssessment: (runId: string) =>
+    request<AssessmentPage>(`/api/runs/${encodeURIComponent(runId)}/assessment`),
   updateBusinessRules: (specId: string, businessRules: string) =>
     put<{ status: string; spec: SpecMeta }>(`/api/specs/${encodeURIComponent(specId)}/business-rules`, {
       business_rules: businessRules,

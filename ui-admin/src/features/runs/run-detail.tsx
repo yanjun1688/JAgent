@@ -19,6 +19,7 @@ import { StatusBadge } from '@/components/status-badge'
 import { VerdictBadge } from '@/components/verdict-badge'
 import { VerdictTable } from '@/components/verdict-table'
 import { TestReportPanel } from './test-report'
+import { AssessmentPanel } from './assessment-panel'
 import { outcomeOfStandardVerdict, summarizeRollup } from '@/lib/verdicts'
 import { ErrorState } from '@/components/error-state'
 import { Button } from '@/components/ui/button'
@@ -271,6 +272,7 @@ export function RunDetail({ runId }: { runId: string }) {
           </TabsList>
 
           <TabsContent value='conclusion' className='space-y-3'>
+            <AssessmentPanel runId={runId} />
             <Card>
               <CardHeader>
                 <CardTitle className='flex items-center gap-2'>

@@ -1,24 +1,23 @@
 import {
   BookOpen,
-  CheckCircle2,
   FileJson,
-  FlaskConical,
+  FileText,
   MessageSquare,
   Puzzle,
   ScrollText,
   Server,
   Settings,
   SquareTerminal,
-  Target,
 } from 'lucide-react'
 import { type NavGroup, type SidebarData } from '../types'
 
 /**
- * 导航 = 用户的活，不是系统里的对象。
+ * 界面只保留一条主链路需要的入口。
  *
- * 一条直线：接口文档 → 检查项 → 跑 → 验收结论。
- * 「验收」是一个入口（结论 / 记录两个 tab），不再并列"运行"和"测试结果"。
- * 「对话」是助手，不是第二条产品线。
+ * 一句话 → 工具执行 → 有标准文档就判定、没有就明说判不了。
+ * 测试只是工具的一种，所以"检查项 / 验收 / 运行"这些测试专用页面不再出现在导航里。
+ *
+ *   对话（首页） → 资产（接口文档 / 判定标准 / 知识档案） → 系统（环境与设置）
  */
 export const navGroups: NavGroup[] = [
   {
@@ -29,22 +28,17 @@ export const navGroups: NavGroup[] = [
     ],
   },
   {
-    title: '验收',
-    items: [{ title: '验收', url: '/verdicts', icon: CheckCircle2 }],
-  },
-  {
-    title: '准备',
+    title: '资产',
     items: [
       { title: '接口文档', url: '/specs', icon: FileJson },
-      { title: '检查项', url: '/plans', icon: FlaskConical },
+      { title: '判定标准', url: '/standards', icon: FileText },
+      { title: '知识档案', url: '/knowledge', icon: BookOpen },
     ],
   },
   {
     title: '系统',
     items: [
       { title: '被测系统', url: '/environments', icon: Server },
-      { title: '判定标准', url: '/standards', icon: Target },
-      { title: '知识档案', url: '/knowledge', icon: BookOpen },
       { title: '技能', url: '/skills', icon: Puzzle },
       { title: '日志', url: '/logs', icon: ScrollText },
       { title: '设置', url: '/settings', icon: Settings },

@@ -1,11 +1,11 @@
 import { useEffect, useRef, useState } from 'react'
 import { Link } from '@tanstack/react-router'
-import { useQuery } from '@tanstack/react-query'
+import { useMutation, useQuery } from '@tanstack/react-query'
 import { ArrowUpRight, Plus, Send, Sparkles } from 'lucide-react'
 import { toast } from 'sonner'
 import { api, type ChatReply } from '@/lib/jagent'
 import { statusLabel } from '@/lib/format'
-import { summarizeRollup } from '@/lib/verdicts'
+import { outcomeLabel } from '@/lib/verdicts'
 import { AppHeader } from '@/components/layout/app-header'
 import { Main } from '@/components/layout/main'
 import { VerdictBadge } from '@/components/verdict-badge'
@@ -55,18 +55,31 @@ export function ChatHome() {
     enabled: Boolean(lastRunId),
     refetchInterval: 3000,
   })
-  const verdictQuery = useQuery({
-    queryKey: ['chat-verdict', lastRunId],
-    queryFn: () => api.verdicts({ runId: lastRunId }),
-    enabled: Boolean(lastRunId),
-    refetchInterval: 5000,
+  const docsQuery = useQuery({
+    queryKey: ['standard-docs'],
+    queryFn: () => api.listStandardDocs(),
+    staleTime: 30_000,
   })
-  const reportQuery = useQuery({
-    queryKey: ['chat-report', lastRunId],
-    queryFn: () => api.runTestReport(lastRunId),
+  const storedAssessment = useQuery({
+    queryKey: ['assessment', lastRunId],
+    queryFn: () => api.runAssessment(lastRunId),
     enabled: Boolean(lastRunId),
     retry: false,
   })
+  const assess = useMutation({ mutationFn: (runId: string) => api.assessRun(runId) })
+  const assessedRef = useRef('')
+  const docCount = docsQuery.data?.docs.length ?? 0
+  const assessment = assess.data ?? storedAssessment.data?.assessment
+
+  // 闭环：执行结束后，有标准文档就自动判定；没有文档不调模型（无法验证）。
+  useEffect(() => {
+    const status = runQuery.data?.status
+    const terminal = status === 'completed' || status === 'failed' || status === 'cancelled'
+    if (!lastRunId || !terminal || docCount === 0) return
+    if (assessedRef.current === lastRunId) return
+    assessedRef.current = lastRunId
+    assess.mutate(lastRunId)
+  }, [lastRunId, runQuery.data?.status, docCount, assess])
 
   function applyReply(reply: ChatReply) {
     const facts = reply.delivery?.facts?.trim()
@@ -139,9 +152,6 @@ export function ChatHome() {
     setLastRunId('')
     setInput('')
   }
-
-  const report = reportQuery.data
-  const rollup = verdictQuery.data?.rollup
 
   return (
     <>
@@ -270,26 +280,53 @@ export function ChatHome() {
                       <span>{runQuery.data ? statusLabel(runQuery.data.status) : '读取中…'}</span>
                     </div>
                     <div className='flex items-center justify-between'>
-                      <span className='text-muted-foreground'>测试结论</span>
-                      <VerdictBadge outcome={rollup?.outcome} />
+                      <span className='text-muted-foreground'>判定</span>
+                      <VerdictBadge outcome={assessment?.overall} />
                     </div>
                     <p className='text-xs text-muted-foreground'>
-                      {summarizeRollup(rollup).detail}
+                      {assessment?.summary ||
+                        (docCount === 0
+                          ? '没有判定标准文档，无法判定。'
+                          : assess.isPending
+                            ? '正在按标准文档判定…'
+                            : '执行结束后会自动判定。')}
                     </p>
-                    {report?.found ? (
-                      <p className='text-xs text-muted-foreground'>
-                        报告：{report.summary}
-                        {report.status_verdict === 'failed' ? '（未通过）' : ''}
-                      </p>
-                    ) : (
-                      <p className='text-xs text-muted-foreground'>这次执行没有测试报告。</p>
-                    )}
+                    {assessment?.verdicts?.slice(0, 5).map((verdict, index) => (
+                      <div
+                        key={`${verdict.document}-${index}`}
+                        className='rounded-md border p-2 text-xs'
+                      >
+                        <div className='flex items-start justify-between gap-2'>
+                          <span className='min-w-0 truncate'>{verdict.expectation || verdict.document}</span>
+                          <span
+                            className={
+                              verdict.outcome === 'pass'
+                                ? 'shrink-0 text-emerald-600'
+                                : verdict.outcome === 'fail'
+                                  ? 'shrink-0 text-red-600'
+                                  : 'shrink-0 text-amber-600'
+                            }
+                          >
+                            {outcomeLabel(verdict.outcome)}
+                          </span>
+                        </div>
+                        {verdict.reason ? (
+                          <p className='mt-1 text-muted-foreground'>{verdict.reason}</p>
+                        ) : null}
+                      </div>
+                    ))}
+                    {assess.error ? (
+                      <p className='text-xs text-destructive'>{String(assess.error)}</p>
+                    ) : null}
                     <div className='flex flex-wrap gap-2'>
                       <Button size='sm' variant='outline' asChild>
                         <Link to='/runs/$runId' params={{ runId: lastRunId }}>
                           打开详情
                           <ArrowUpRight className='size-4' />
                         </Link>
+                      </Button>
+                      <Button size='sm' variant='ghost' asChild>
+                        <Link to='/standards'>写标准文档</Link>
                       </Button>
                       <Button size='sm' variant='ghost' asChild>
                         <Link to='/logs'>看日志</Link>

@@ -23,6 +23,8 @@ from pydantic import BaseModel
 
 from ..adapters.mcp import McpServer
 from ..app.outcome import TurnOutcome
+from ..assessment import assess as assess_run
+from ..assessment import load_assessment
 from ..audit import run_verification
 from ..console import console_view
 from ..contracts import EventType, Result, RunStateError, RunStatus, payload_run_id
@@ -59,8 +61,15 @@ from ..standards import (
     record_signed_verdicts,
     save_standard,
 )
+from ..standards_doc import StandardsDocError
+from ..standards_doc import delete_doc as delete_standards_doc
+from ..standards_doc import get_doc as get_standards_doc
+from ..standards_doc import list_docs as list_standards_docs
+from ..standards_doc import save_doc as save_standards_doc
 from ..test_report import build_report
 from ..testplatform.api import register_test_platform_routes
+from ..testplatform.designer import ModelQuotaExceededError
+from ..testplatform.llm_common import LLMJsonError, ModelUnavailableError
 from ..testplatform.specs import SpecError as SpecMetaError
 from ..testplatform.specs import get_spec as get_spec_meta
 from ..timeline import (
@@ -224,6 +233,12 @@ class StandardBulkRequest(BaseModel):
 
     spec_id: str = ""
     candidates: list[dict[str, Any]] = []
+
+
+class StandardsDocRequest(BaseModel):
+    """判定标准文档：内容是人话（markdown），不是机器断言。"""
+
+    content: str = ""
 
 
 def _record_from_request(env_id: str, payload: EnvUpsertRequest, *, status: str) -> EnvRecord:
@@ -563,6 +578,33 @@ def create_app(  # noqa: C901 - 15 个路由闭包在此注册（装配已移出
                 created.append(record.standard_id)
         return JSONResponse({"created": created, "skipped": skipped, "failed": failed})
 
+    @api.get("/api/standard-docs")
+    def standard_docs_list() -> JSONResponse:
+        return JSONResponse({"docs": list_standards_docs(app_obj.root)})
+
+    @api.get("/api/standard-docs/{name}")
+    def standard_docs_get(name: str) -> JSONResponse:
+        try:
+            return JSONResponse({"doc": get_standards_doc(app_obj.root, name)})
+        except StandardsDocError as exc:
+            return _error(404, str(exc))
+
+    @api.put("/api/standard-docs/{name}")
+    def standard_docs_save(name: str, payload: StandardsDocRequest) -> JSONResponse:
+        try:
+            doc = save_standards_doc(app_obj.root, name, payload.content)
+        except StandardsDocError as exc:
+            return _error(400, str(exc))
+        return JSONResponse({"status": "saved", "doc": doc})
+
+    @api.delete("/api/standard-docs/{name}")
+    def standard_docs_delete(name: str) -> JSONResponse:
+        try:
+            delete_standards_doc(app_obj.root, name)
+        except StandardsDocError as exc:
+            return _error(404, str(exc))
+        return JSONResponse({"status": "deleted", "name": name})
+
     @api.put("/api/standards/{standard_id}")
     def update_standard(standard_id: str, payload: StandardUpsertRequest) -> JSONResponse:
         if not STANDARD_ID_RE.match(standard_id):
@@ -866,6 +908,36 @@ def create_app(  # noqa: C901 - 15 个路由闭包在此注册（装配已移出
         )
         payload["run_id"] = run_id
         return JSONResponse(payload)
+
+    @api.post("/api/runs/{run_id}/assess")
+    def assess_run_documents(run_id: str) -> JSONResponse:
+        """按「判定标准文档」判定：有文档让模型判断，没文档明说判不了。"""
+        if run_id not in app_obj.world.snapshot().runs:
+            return _error(404, "没有找到这次执行。")
+        try:
+            payload = assess_run(
+                app_obj.root,
+                app_obj.store.read(run_id=run_id),
+                run_id,
+                app_obj.shared.model,
+                read_artifact=app_obj.executor.artifacts.get_text,
+            )
+        except ModelQuotaExceededError:
+            return _error(503, "模型额度或鉴权已耗尽；真实 LLM 判断已停止，请更换模型/额度后重试。")
+        except ModelUnavailableError:
+            return _error(503, "没有可用的模型；真实 LLM 判断已停止。")
+        except LLMJsonError as exc:
+            return _error(502, f"模型返回的结构不可用：{exc}")
+        return JSONResponse(payload)
+
+    @api.get("/api/runs/{run_id}/assessment")
+    def run_assessment(run_id: str) -> JSONResponse:
+        if run_id not in app_obj.world.snapshot().runs:
+            return _error(404, "没有找到这次执行。")
+        stored = load_assessment(app_obj.root, run_id)
+        if stored is None:
+            return JSONResponse({"found": False, "run_id": run_id})
+        return JSONResponse({"found": True, "assessment": stored})
 
     @api.get("/api/metrics/session")
     def metrics_session(session_id: str = Query("")) -> JSONResponse:
