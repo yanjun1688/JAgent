@@ -24,6 +24,10 @@
 | `jagent-pes-conformance-audit.md` | 一致性审查：决策/不变量符合性、真实事件流、偏差清单 | 审查记录 |
 | `jagent-pes-mvp.md` | 最早一版的复用分析（当时把 PES 理解成进化搜索，结论已作废） | 已取代，仅留档 |
 
+## 一·补、架构考古（历史分析）
+
+- `jagent-history-archaeology.md`：6 个月 git 历史的量化分析——六次绕圈、哪些是有意为之、哪些是历史遗留、可安全移除清单（A 级 / B 级 / 不建议动）、以及"如果重来"的最短路径。
+
 ## 二、Agent Roadmap（教材，只读）
 
 `Agent Roadmap/` 是 18 篇关于 Agent Harness 的系列文章（从 Prompt 到 Harness、
