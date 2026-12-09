@@ -28,6 +28,10 @@
 
 - `jagent-history-archaeology.md`：6 个月 git 历史的量化分析——六次绕圈、哪些是有意为之、哪些是历史遗留、可安全移除清单（A 级 / B 级 / 不建议动）、以及"如果重来"的最短路径。
 
+## 一·补二、功能清单与上线 TODO
+
+- `jagent-feature-inventory.md`：**按代码**核对的"后端已支持什么"「5 处半成品（H1–H5）」「6 处未验收（V1–V6）」「前端已接线/只有文案/无入口」，以及按优先级排的接线 TODO（P0 收口 → P1 前端 → P2 清理 → P3 新功能）。
+
 ## 二、Agent Roadmap（教材，只读）
 
 `Agent Roadmap/` 是 18 篇关于 Agent Harness 的系列文章（从 Prompt 到 Harness、
