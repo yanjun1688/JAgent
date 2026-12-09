@@ -1,0 +1,126 @@
+"""兼容层回归：前端依赖的 HTTP 形状必须一直成立。
+
+这些断言对应 `ui-admin/` 真实读取的字段（见 `src/jagent/pes/compat.py` 顶部说明）。
+形状一破，页面就白屏——所以钉在测试里，而不是靠手动点。
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+from fastapi.testclient import TestClient
+
+from jagent.pes.model import ScriptedModel
+from jagent.pes.wiring import build_pes, create_app
+
+PLAN = {
+    "kind": "plan",
+    "rationale": "写入后删除",
+    "tasks": [
+        {"key": "t1", "capability": "fs_write", "args": {"path": "demo.txt", "content": "hi"}, "depends_on": []},
+        {"key": "t2", "capability": "fs_delete", "args": {"path": "demo.txt"}, "depends_on": ["t1"]},
+    ],
+}
+SUMMARY = {
+    "conclusion": "写入并在批准后删除。",
+    "reasons": [
+        {"text": "写入通过", "kind": "sourced", "ref": "step:t1"},
+        {"text": "删除通过", "kind": "sourced", "ref": "step:t2"},
+    ],
+}
+
+
+@pytest.fixture
+def client(tmp_path: Path) -> TestClient:
+    app = build_pes(tmp_path, model=ScriptedModel([PLAN, SUMMARY]), with_mcp=False)
+    try:
+        yield TestClient(create_app(app))
+    finally:
+        app.close()
+
+
+def _start(client: TestClient) -> tuple[str, dict]:
+    reply = client.post("/chat", json={"text": "写 demo.txt 然后删掉", "session_id": "s1"}).json()
+    return reply["run_id"], reply
+
+
+def test_chat_returns_frontend_shape(client: TestClient) -> None:
+    _, reply = _start(client)
+    assert reply["status"] == "waiting_human"
+    assert reply["session_id"] == "s1"
+    assert reply["approval"]["step_id"] == "t2"
+    assert reply["delivery"]["facts"]
+    assert reply["result"]["verification"]["contract"] >= 1
+
+
+def test_decision_without_approval_id(client: TestClient) -> None:
+    """前端只传 {decision, comment}；approval_id 由后端解析。"""
+    run_id, _ = _start(client)
+    response = client.post(f"/runs/{run_id}/decision", json={"decision": "approve", "comment": ""})
+    assert response.status_code == 200, response.text
+    assert response.json()["status"] == "answered"
+
+
+def test_run_view_console_verify_export(client: TestClient) -> None:
+    run_id, _ = _start(client)
+    client.post(f"/runs/{run_id}/decision", json={"decision": "approve", "comment": ""})
+
+    view = client.get(f"/runs/{run_id}").json()
+    assert view["status"] == "completed"
+    assert {step["id"] for step in view["steps"]} == {"t1", "t2"}
+    assert view["verification"]["contract"] >= 1
+    assert view["needs_human"] is False
+
+    console = client.get(f"/api/runs/{run_id}/console").json()
+    assert [phase["id"] for phase in console["loop"]["phases"]] == ["planning", "executing", "summarizing"]
+    assert console["flow"]["rows"] and console["flow"]["rows"][0]["seq"] > 0
+    assert console["terminal"]["status"] == "completed"
+    assert console["loop"]["settled"] == 2
+
+    verify = client.get(f"/api/runs/{run_id}/verify").json()
+    assert verify["consistent"] is True
+    assert verify["problems"] == []
+    assert verify["claimed"]["verdict"] == "completed"
+
+    export = client.get(f"/api/runs/{run_id}/export").json()
+    assert "## 结论" in export["one_pager"]
+
+
+def test_sessions_and_messages(client: TestClient) -> None:
+    run_id, _ = _start(client)
+    client.post(f"/runs/{run_id}/decision", json={"decision": "approve", "comment": ""})
+
+    runs = client.get("/api/runs").json()["runs"]
+    assert any(row["run_id"] == run_id for row in runs)
+
+    sessions = client.get("/api/sessions").json()["sessions"]
+    assert any(row["session_id"] == "s1" for row in sessions)
+
+    messages = client.get("/api/sessions/s1/messages").json()["messages"]
+    assert [item["role"] for item in messages] == ["user", "agent"]
+
+
+def test_logs_and_unsupported_domains(client: TestClient) -> None:
+    body = client.get("/api/logs").json()
+    assert set(body) == {"logs", "next"}
+    assert client.get("/api/environments").json() == {"environments": [], "active": None}
+    assert client.get("/api/skills").json() == {"skills": []}
+    assert client.get("/api/knowledge").json()["chapters"] == []
+
+
+def test_spa_serving_and_deep_link(client: TestClient) -> None:
+    """构建产物在时：`/` 与深链给 HTML，同一路径的 JSON 请求仍给 JSON。"""
+    index = Path(__file__).resolve().parents[2] / "ui-admin" / "dist" / "index.html"
+    if not index.is_file():
+        pytest.skip("ui-admin/dist 未构建")
+
+    page = client.get("/", headers={"accept": "text/html"})
+    assert page.status_code == 200 and "text/html" in page.headers["content-type"]
+
+    run_id, _ = _start(client)
+    deep = client.get(f"/runs/{run_id}", headers={"accept": "text/html"})
+    assert "text/html" in deep.headers["content-type"]
+
+    api = client.get(f"/runs/{run_id}", headers={"accept": "application/json"})
+    assert api.headers["content-type"].startswith("application/json")

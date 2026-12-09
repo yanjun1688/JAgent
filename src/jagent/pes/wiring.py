@@ -13,20 +13,34 @@ from __future__ import annotations
 
 import json
 import os
+import uuid
+from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from fastapi import FastAPI, HTTPException
-from fastapi.responses import PlainTextResponse
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.responses import FileResponse, PlainTextResponse, StreamingResponse
 from pydantic import BaseModel
 
 from .adapters.mcp import discover_mcp_tools, mcp_servers_from_config
 from .capability import CapabilityCatalog
+from .compat import (
+    chat_reply,
+    console_view,
+    empty_domain,
+    export_view,
+    messages_page,
+    run_view,
+    runs_page,
+    sessions_page,
+    verify_view,
+)
 from .config import Config, load_config, load_mcp_servers
 from .harness.artifacts import ArtifactStore
 from .harness.registry import build_tool_registry
 from .harness.store import EventStore
+from .logs import LogBuffer, install
 from .model import from_env
 from .pipeline import PesOutcome, PesPipeline, PipelineDeps, RequestSpec
 from .ports import ModelPort, NoModel
@@ -67,6 +81,7 @@ class PesApp:
     model: ModelPort
     pipeline: PesPipeline
     model_name: str = ""
+    log_buffer: Any = None
 
     def close(self) -> None:
         self.store.close()
@@ -140,6 +155,7 @@ def build_pes(
         model=model,
         pipeline=PesPipeline(deps=deps),
         model_name=model_name,
+        log_buffer=install(LogBuffer()),
     )
 
 
@@ -154,13 +170,24 @@ class RequestIn(BaseModel):
 
 
 class DecisionIn(BaseModel):
-    approval_id: str
+    """前端只传 `{decision, comment}`；`approval_id` 缺省时取该 run 未决的审批。"""
+
     decision: str
+    approval_id: str = ""
     delta: str = ""
+    comment: str = ""
 
 
 class AnswerIn(BaseModel):
     text: str
+
+
+class ChatIn(BaseModel):
+    """前端 `/chat` 的请求体：`answers` 是澄清回答（key → value）。"""
+
+    text: str = ""
+    answers: dict[str, str] | None = None
+    session_id: str = "s_main"
 
 
 class CancelIn(BaseModel):
@@ -268,7 +295,194 @@ def create_app(app: PesApp) -> FastAPI:  # noqa: C901 - 10 个端点集中注册
     def writeback(request_id: str) -> str:
         return json.dumps(app.state.read_back(request_id), ensure_ascii=False, indent=2)
 
+    # ====================================================================== #
+    # 兼容层：前端 `ui-admin/` 已依赖的字段形状（见 compat.py 顶部说明）
+    # ====================================================================== #
+    def _grouped() -> dict[str, list[Any]]:
+        grouped: dict[str, list[Any]] = {}
+        for event in app.store.read():
+            request_id = event.payload.get("run_id")
+            if isinstance(request_id, str) and request_id:
+                grouped.setdefault(request_id, []).append(event)
+        return grouped
+
+    def _events_of(request_id: str) -> list[Any]:
+        events = app.store.read(run_id=request_id)
+        if not events:
+            raise HTTPException(status_code=404, detail="unknown run")
+        return events
+
+    def _pending_request_of_session(session_id: str) -> str:
+        """该会话最近一次请求若仍在等澄清，返回它的 request_id。"""
+        latest: tuple[int, str] | None = None
+        for request_id, events in _grouped().items():
+            if not events or events[0].session_id != session_id:
+                continue
+            if latest is None or events[0].seq > latest[0]:
+                latest = (events[0].seq, request_id)
+        if latest is None:
+            return ""
+        view = project(app.store.read(run_id=latest[1]))
+        return latest[1] if view.status == "needs_input" else ""
+
+    @api.post("/chat")
+    def chat(payload: ChatIn) -> dict[str, Any]:
+        """一句话入口：新请求，或对上一次澄清作答。"""
+        text = payload.text or ""
+        if payload.answers:
+            text = (text + " " + "；".join(f"{k}: {v}" for k, v in payload.answers.items())).strip()
+        if not text:
+            raise HTTPException(status_code=400, detail="text is required")
+
+        pending = _pending_request_of_session(payload.session_id)
+        if pending:
+            outcome = app.pipeline.answer(pending, text=text)
+        else:
+            outcome = app.pipeline.handle(RequestSpec(text=text, session_id=payload.session_id))
+        return chat_reply(app.store.read(run_id=outcome.request_id), session_id=payload.session_id)
+
+    @api.post("/runs/{run_id}/decision")
+    def run_decision(run_id: str, payload: DecisionIn) -> dict[str, Any]:
+        approval_id = payload.approval_id or _open_approval(app.store.read(run_id=run_id))
+        if not approval_id:
+            raise HTTPException(status_code=409, detail="no pending approval")
+        try:
+            outcome = app.pipeline.decide(
+                run_id,
+                approval_id=approval_id,
+                decision=payload.decision,
+                delta=payload.delta,
+            )
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        events = app.store.read(run_id=outcome.request_id)
+        return chat_reply(events, session_id=_session_of(events))
+
+    @api.post("/runs/{run_id}/cancel")
+    def run_cancel(run_id: str, payload: CancelIn | None = None) -> dict[str, Any]:
+        app.pipeline.cancel(run_id, (payload.reason if payload else "user cancelled"))
+        events = app.store.read(run_id=run_id)
+        return chat_reply(events, session_id=_session_of(events))
+
+    @api.get("/runs/{run_id}")
+    def run_get(run_id: str, request: Request) -> Any:
+        # 浏览器直接打开 /runs/<id>（刷新深链）时要给 SPA，而不是 JSON。
+        if "text/html" in request.headers.get("accept", ""):
+            index = _spa_index()
+            if index is not None:
+                return FileResponse(index)
+        return run_view(_events_of(run_id))
+
+    @api.get("/api/runs")
+    def runs(limit: int = 50) -> dict[str, Any]:
+        return runs_page(_grouped(), limit=limit)
+
+    @api.get("/api/runs/{run_id}/console")
+    def run_console(run_id: str) -> dict[str, Any]:
+        return console_view(_events_of(run_id))
+
+    @api.get("/api/runs/{run_id}/verify")
+    def run_verify(run_id: str) -> dict[str, Any]:
+        return verify_view(_events_of(run_id))
+
+    @api.get("/api/runs/{run_id}/export")
+    def run_export(run_id: str) -> dict[str, Any]:
+        return export_view(_events_of(run_id))
+
+    @api.get("/api/sessions")
+    def sessions() -> dict[str, Any]:
+        return sessions_page(_grouped())
+
+    @api.post("/api/sessions")
+    def create_session() -> dict[str, Any]:
+        return {"session_id": "s_" + uuid.uuid4().hex[:12]}
+
+    @api.get("/api/sessions/{session_id}/messages")
+    def session_messages(session_id: str, limit: int = 200) -> dict[str, Any]:
+        return messages_page(_grouped(), session_id, limit=limit)
+
+    @api.get("/api/logs")
+    def logs(after: int = -1) -> dict[str, Any]:
+        items, nxt = app.log_buffer.since(after)
+        return {"logs": items, "next": nxt}
+
+    @api.get("/api/logs/stream")
+    def log_stream(after: int = -1) -> StreamingResponse:
+        def gen() -> Iterator[str]:
+            cursor = after
+            while True:
+                items = app.log_buffer.wait(cursor)
+                if not items:
+                    yield ": keep-alive\n\n"
+                    continue
+                for item in items:
+                    cursor = item["id"]
+                    yield f"data: {json.dumps(item, ensure_ascii=False)}\n\n"
+
+        return StreamingResponse(gen(), media_type="text/event-stream")
+
+    # 领域接口：PES 没有对应概念，返回空形状让页面显示空态（README §7 写明未接入）。
+    @api.get("/api/environments")
+    def environments() -> Any:
+        return empty_domain("environments")
+
+    @api.post("/api/environments")
+    @api.put("/api/environments/{env_id}")
+    @api.delete("/api/environments/{env_id}")
+    @api.post("/api/environments/{env_id}/activate")
+    @api.post("/api/environments/deactivate")
+    def environments_write(**_: Any) -> dict[str, Any]:
+        return {"status": "unsupported"}
+
+    @api.get("/api/knowledge")
+    def knowledge(env_id: str = "") -> Any:
+        return empty_domain("knowledge")
+
+    @api.get("/api/knowledge/coverage")
+    def knowledge_coverage(run_id: str = "", env_id: str = "") -> Any:
+        return empty_domain("coverage")
+
+    @api.get("/api/knowledge/{env_id}/{chapter}")
+    def knowledge_chapter(env_id: str, chapter: str) -> dict[str, Any]:
+        return {"env_id": env_id, "file": chapter, "content": ""}
+
+    @api.get("/api/skills")
+    def skills() -> Any:
+        return empty_domain("skills")
+
+    @api.post("/api/skills")
+    @api.delete("/api/skills/{name}")
+    def skills_write(**_: Any) -> dict[str, Any]:
+        return {"status": "unsupported", "effect": ""}
+
+    # ---- SPA：把 ui-admin/dist 挂在最后，未命中的路径回落 index.html ----
+    dist = Path(__file__).resolve().parents[3] / "ui-admin" / "dist"
+    if (dist / "index.html").is_file():
+
+        @api.get("/{full_path:path}")
+        def spa(full_path: str) -> Any:
+            candidate = (dist / full_path).resolve()
+            if full_path and candidate.is_file() and str(candidate).startswith(str(dist.resolve())):
+                return FileResponse(candidate)
+            return FileResponse(dist / "index.html")
+
     return api
+
+
+def _open_approval(events: list[Any]) -> str:
+    for event in events:
+        if event.type.value != "approval.requested":
+            continue
+        token = str(event.payload.get("token") or "")
+        if token and not any(
+            other.type.value == "approval.received" and other.payload.get("token") == token for other in events
+        ):
+            return token
+    return ""
+
+
+def _session_of(events: list[Any]) -> str:
+    return events[0].session_id if events else "s_main"
 
 
 def _outcome_payload(outcome: PesOutcome) -> dict[str, Any]:
@@ -316,3 +530,9 @@ def _view_payload(view: Any) -> dict[str, Any]:
         "budget": view.budget,
         "illegal_transitions": view.illegal,
     }
+
+
+def _spa_index() -> Path | None:
+    """前端的 `index.html`（构建产物存在才有）。"""
+    index = Path(__file__).resolve().parents[3] / "ui-admin" / "dist" / "index.html"
+    return index if index.is_file() else None

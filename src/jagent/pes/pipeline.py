@@ -108,6 +108,8 @@ class PesPipeline:
                 "stage_versions": dict(self.deps.stage_versions),
                 "ab_bucket": _bucket(request_id),
                 "text_hash": digest_of({"text": spec.text})[:16],
+                # 会话/消息投影需要原文；本地单用户，按需读，不进日志。
+                "text": spec.text,
             },
             request_id,
         )

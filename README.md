@@ -1,4 +1,4 @@
-# JAgent
+﻿# JAgent
 
 **PES 三段式 Agent 后端：一句话 → 一次冻结的计划 → 确定性执行 → 收口并写回。**
 
@@ -163,6 +163,13 @@ curl -s -X POST localhost:8021/requests \
 | GET | `/requests/{id}/writeback` | 写回内容 |
 | GET | `/healthz` | 健康检查 |
 
+### 5.1 兼容层（前端在用）
+
+上面是 PES 的原生接口。前端还依赖一组**旧形状**的接口，由 `pes/compat.py` 映射实现：
+`POST /chat`、`POST /runs/{id}/decision`、`POST /runs/{id}/cancel`、`GET /runs/{id}`、
+`GET /api/runs`、`GET /api/runs/{id}/{console,verify,export}`、`GET /api/sessions`、
+`POST /api/sessions`、`GET /api/sessions/{id}/messages`、`GET /api/logs`、`GET /api/logs/stream`。
+明细见 §7.2；`/api/environments`、`/api/knowledge`、`/api/skills` 返回空形状（PES 无对应概念）。
 ## 六、配置
 
 - `.env`：`LLM_BASE_URL / LLM_API_KEY / LLM_MODEL_NAME`（或 `JAGENT_LLM_*`）、`JAGENT_MCP_API_KEY`；
@@ -173,39 +180,45 @@ curl -s -X POST localhost:8021/requests \
 
 ## 七、页面产品行为（`ui-admin/`）
 
-> **对接状态（重要）**：前端代码**本轮未改动**，它调用的仍是旧版 `/api/sessions`、`/api/runs/*`、
-> `/api/knowledge`、`/api/skills`、`/api/environments`。当前后端只提供上表的 `/requests` 系列，
-> **因此页面暂时不能开箱对接**。下表的"产品行为"是页面的**设计意图**，不是"已可用"的声明。
-> 映射方案见 §7.2。
+> **对接状态：已接线，前端零改动。** 后端在 HTTP 边界加了一层形状适配
+> （`src/jagent/pes/compat.py`），把 PES 的请求视图映射成前端已依赖的字段名，
+> 并直接托管 `ui-admin/dist`（含深链回落）。内核仍是 PES 三段式，这一层只做投影与改名。
+>
+> **未接线的三块**：`/api/environments`、`/api/knowledge`、`/api/skills` 在 PES 里没有对应领域
+> 概念，接口返回**空形状**（页面显示空态，不报错）。它们对应的是旧产品的"被测环境 / 知识档案 /
+> 技能包"，要用就得在 PES 里新增能力与服务，不属于"接线"范围。
 
 ### 7.1 页面
 
 | 页面 | 路由 | 产品行为 |
 |---|---|---|
-| 概览 | `/` | 展示最近任务与运行概况；入口是"新建任务" |
-| 任务列表 | `/tasks` | 列出会话型任务，显示最后状态与时间 |
-| 新建任务 | `/tasks/create` | 一句话输入；提交后跳转到该任务的详情 |
-| 任务详情 | `/tasks/{sessionId}` | 对话流：用户输入、澄清追问、最终结论；可继续追问 |
-| 运行列表 | `/runs` | 跨任务列出每次运行及其终态（完成/失败/等待人工） |
-| 运行详情 | `/runs/{runId}` | 四个只读视图：**结论 / 证据 / 过程 / 导出**；等待人工时可当场批准或拒绝 |
-| 被测环境 | `/environments` | 配置被测目标与凭据（旧产品的领域概念） |
-| 知识档案 | `/knowledge` | 按环境维护的条目式知识，供 Agent 检索 |
-| 技能 | `/skills` | 安装/卸载 `SKILL.md` 形式的技能包 |
-| 日志 | `/logs` | 服务端日志的实时流（SSE）与历史 |
-| 设置 | `/settings` | 外观、关于、运行配置的只读展示 |
+| 概览 / 对话 | `/` | 一句话输入 → 需要澄清时给可选项 → 需要人工时给批准按钮 → 给出结论与事实块 |
+| 任务列表 | `/tasks` | 按会话聚合的请求列表，显示轮数、最后时间、标题 |
+| 新建任务 | `/tasks/create` | 输入目标；提交后跳转该会话 |
+| 任务详情 | `/tasks/{sessionId}` | 对话流（user / agent 交替）+ 事实块；可继续追问 |
+| 运行列表 | `/runs` | 跨会话列出每次请求及其终态（5s 轮询） |
+| 运行详情 | `/runs/{runId}` | **三段式运行台**：阶段环（计划/执行/收口）、步骤状态、事件流向、结论；等待人工时当场批准或拒绝 |
+| 日志 | `/logs` | 服务端日志历史 + SSE 实时流 |
+| 设置 | `/settings/*` | 外观、关于（`/healthz` 健康检查、能力数、模型名） |
+| 被测环境 / 知识档案 / 技能 | `/environments`、`/knowledge`、`/skills` | **空态**：PES 无对应概念，接口返回空数组 |
 
-### 7.2 页面 ↔ PES 接口映射（待实施）
+### 7.2 页面 ↔ PES 映射（已实现）
 
-| 页面需要 | 旧接口 | PES 对应 |
+| 页面需要 | 前端调用 | PES 实现 |
 |---|---|---|
-| 任务=会话 | `/api/sessions`、`/chat` | `POST /requests` + `session_id` |
-| 任务详情对话流 | `/api/sessions/{id}/messages` | `GET /requests/{id}` + `events` 投影 |
-| 运行列表 | `/api/runs` | 需新增 `GET /requests`（**当前缺**） |
-| 运行详情四视图 | `/api/runs/{id}/{verify,timeline,console,export}` | `GET /requests/{id}`、`/trace`、`/events` |
-| 等待人工 | `POST /runs/{id}/decision` | `POST /requests/{id}/decision`（已对齐） |
-| 澄清追问 | `/chat` 续轮 | `POST /requests/{id}/answer` |
-| 日志流 | `/api/logs/stream` | **当前缺**（`logsink` 未接） |
-| 技能/知识/环境 | 同名 `/api/*` | **当前缺**（内核已具备，未接 HTTP） |
+| 一句话入口 | `POST /chat` | 新请求 → `pipeline.handle`；若该会话上一请求在等澄清 → `pipeline.answer` |
+| 澄清回答 | `POST /chat {answers}` | 合并进文本后走 `answer` |
+| 人工批准/拒绝 | `POST /runs/{id}/decision` | `pipeline.decide`；`approval_id` 缺省时由后端取未决审批 |
+| 取消 | `POST /runs/{id}/cancel` | `pipeline.cancel` |
+| 运行摘要 | `GET /runs/{id}` | `compat.run_view`（状态/步骤/证据计数/待批项） |
+| 运行列表 | `GET /api/runs` | `compat.runs_page`（事件流按请求聚合） |
+| 运行台 | `GET /api/runs/{id}/console` | `compat.console_view`（三段 phases、步骤、事件流向、终态） |
+| 证据页 | `GET /api/runs/{id}/verify` | `compat.verify_view`（声称 vs 证据、一致性、问题清单） |
+| 导出 | `GET /api/runs/{id}/export` | `compat.export_view`（一页纸 + 事件清单） |
+| 任务列表 | `GET /api/sessions` | `compat.sessions_page`（`session_id` 聚合） |
+| 对话流 | `GET /api/sessions/{id}/messages` | `compat.messages_page`（用户原文 + 结论 + 事实块） |
+| 日志 | `GET /api/logs`、`/api/logs/stream` | `pes/logs.py` 环形缓冲 + SSE |
+| 前端静态资源 | `/`、深链 | 托管 `ui-admin/dist`；`/runs/{id}` 按 `Accept` 区分 HTML 与 JSON |
 
 ## 八、目录结构
 
