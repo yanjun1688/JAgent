@@ -101,12 +101,51 @@ def test_sessions_and_messages(client: TestClient) -> None:
     assert [item["role"] for item in messages] == ["user", "agent"]
 
 
-def test_logs_and_unsupported_domains(client: TestClient) -> None:
+def test_logs_and_skills(client: TestClient) -> None:
     body = client.get("/api/logs").json()
     assert set(body) == {"logs", "next"}
-    assert client.get("/api/environments").json() == {"environments": [], "active": None}
+    # 技能在 PES 里没有对应概念，保持空形状。
     assert client.get("/api/skills").json() == {"skills": []}
-    assert client.get("/api/knowledge").json()["chapters"] == []
+
+
+def test_environments_are_mcp_servers(client: TestClient) -> None:
+    """环境 = MCP 服务 + 凭据：读接口不出凭据，改配置要能落盘并生效。"""
+    page = client.get("/api/environments").json()
+    assert page["environments"], "应当从 config/mcp.toml 播种出 MCP 服务"
+    row = page["environments"][0]
+    assert set(row) >= {"env_id", "name", "base_url", "auth", "status"}
+    assert row["auth"]["value"] in ("", "***"), "凭据只允许掩码或空"
+
+    created = client.post(
+        "/api/environments",
+        json={"env_id": "smoke_env", "name": "smoke_env", "base_url": "https://example.invalid/mcp"},
+    )
+    assert created.json() == {"status": "ok"}
+    names = [item["env_id"] for item in client.get("/api/environments").json()["environments"]]
+    assert "smoke_env" in names
+
+    assert client.delete("/api/environments/smoke_env").json() == {"status": "ok"}
+    names = [item["env_id"] for item in client.get("/api/environments").json()["environments"]]
+    assert "smoke_env" not in names
+
+    assert client.post("/api/environments/deactivate").json() == {"status": "ok"}
+    disabled = client.get("/api/environments").json()
+    assert all(item["status"] == "disabled" for item in disabled["environments"])
+    assert disabled["active"] is None
+
+
+def test_knowledge_is_capability_catalog(client: TestClient) -> None:
+    """知识 = 能力清单：索引是 markdown，章节按 Provider 分。"""
+    page = client.get("/api/knowledge").json()
+    assert "能力清单" in page["index"]
+    assert "local" in page["chapters"]
+
+    chapter = client.get("/api/knowledge/capabilities/local").json()
+    assert chapter["file"] == "local"
+    assert "fs_write" in chapter["content"]
+
+    coverage = client.get("/api/knowledge/coverage").json()
+    assert coverage["known"] and coverage["unexplored"] == coverage["known"]
 
 
 def test_spa_serving_and_deep_link(client: TestClient) -> None:

@@ -1,4 +1,4 @@
-﻿# JAgent
+# JAgent
 
 **PES 三段式 Agent 后端：一句话 → 一次冻结的计划 → 确定性执行 → 收口并写回。**
 
@@ -184,9 +184,12 @@ curl -s -X POST localhost:8021/requests \
 > （`src/jagent/pes/compat.py`），把 PES 的请求视图映射成前端已依赖的字段名，
 > 并直接托管 `ui-admin/dist`（含深链回落）。内核仍是 PES 三段式，这一层只做投影与改名。
 >
-> **未接线的三块**：`/api/environments`、`/api/knowledge`、`/api/skills` 在 PES 里没有对应领域
-> 概念，接口返回**空形状**（页面显示空态，不报错）。它们对应的是旧产品的"被测环境 / 知识档案 /
-> 技能包"，要用就得在 PES 里新增能力与服务，不属于"接线"范围。
+> **未接线的一块**：`/api/skills` 在 PES 里没有对应概念（技能包是旧产品的机制），接口返回空形状，
+> 页面显示空态。要真用它，得在 PES 里定义"技能 = 一组能力的预设组合"，不在本轮范围。
+>
+> **环境**已按「MCP 服务 + 凭据」映射：一个环境 = 一个 MCP 服务，凭据决定它能不能用，
+> 增删改与启停都会落盘并**立即重建能力矩阵**（不用重启）。
+> **知识**已按「能力清单」映射：一章 = 一个 Provider，内容是该来源下每个能力的用途与槽位。
 
 ### 7.1 页面
 
@@ -200,7 +203,9 @@ curl -s -X POST localhost:8021/requests \
 | 运行详情 | `/runs/{runId}` | **三段式运行台**：阶段环（计划/执行/收口）、步骤状态、事件流向、结论；等待人工时当场批准或拒绝 |
 | 日志 | `/logs` | 服务端日志历史 + SSE 实时流 |
 | 设置 | `/settings/*` | 外观、关于（`/healthz` 健康检查、能力数、模型名） |
-| 被测环境 / 知识档案 / 技能 | `/environments`、`/knowledge`、`/skills` | **空态**：PES 无对应概念，接口返回空数组 |
+| 被测环境 | `/environments` | **MCP 服务 + 凭据**：列出每个服务、维护端点与 key、启用/停用；改完立刻影响可用工具 |
+| 知识档案 | `/knowledge` | **能力清单**：索引页给出"会什么"，每章一个 Provider，列出能力用途与槽位 |
+| 技能 | `/skills` | **空态**（PES 无"技能包"概念） |
 
 ### 7.2 页面 ↔ PES 映射（已实现）
 
@@ -218,6 +223,9 @@ curl -s -X POST localhost:8021/requests \
 | 任务列表 | `GET /api/sessions` | `compat.sessions_page`（`session_id` 聚合） |
 | 对话流 | `GET /api/sessions/{id}/messages` | `compat.messages_page`（用户原文 + 结论 + 事实块） |
 | 日志 | `GET /api/logs`、`/api/logs/stream` | `pes/logs.py` 环形缓冲 + SSE |
+| 被测环境 | `GET/POST/PUT/DELETE /api/environments`、`/activate`、`/deactivate` | `pes/environments.py`：MCP 服务清单 + 凭据（`data/environments.json`），改完 `app.reload()` 重建能力矩阵 |
+| 知识档案 | `GET /api/knowledge`、`/api/knowledge/{env}/{chapter}`、`/api/knowledge/coverage` | `pes/knowledge.py`：能力清单 → 索引 markdown + 按 Provider 分章 + 覆盖度 |
+| 技能 | `GET/POST/DELETE /api/skills` | 空形状（PES 无此概念） |
 | 前端静态资源 | `/`、深链 | 托管 `ui-admin/dist`；`/runs/{id}` 按 `Accept` 区分 HTML 与 JSON |
 
 ## 八、目录结构

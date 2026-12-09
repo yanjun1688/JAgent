@@ -13,9 +13,10 @@ from __future__ import annotations
 
 import json
 import os
+import threading
 import uuid
 from collections.abc import Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
@@ -23,7 +24,7 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, PlainTextResponse, StreamingResponse
 from pydantic import BaseModel
 
-from .adapters.mcp import discover_mcp_tools, mcp_servers_from_config
+from .adapters.mcp import McpServer, discover_mcp_tools
 from .capability import CapabilityCatalog
 from .compat import (
     chat_reply,
@@ -37,9 +38,13 @@ from .compat import (
     verify_view,
 )
 from .config import Config, load_config, load_mcp_servers
+from .environments import EnvironmentStore
 from .harness.artifacts import ArtifactStore
 from .harness.registry import build_tool_registry
 from .harness.store import EventStore
+from .knowledge import chapter_markdown, index_markdown
+from .knowledge import chapters as catalog_chapters
+from .knowledge import coverage as catalog_coverage
 from .logs import LogBuffer, install
 from .model import from_env
 from .pipeline import PesOutcome, PesPipeline, PipelineDeps, RequestSpec
@@ -82,10 +87,33 @@ class PesApp:
     pipeline: PesPipeline
     model_name: str = ""
     log_buffer: Any = None
+    environments: Any = None
+    artifacts: Any = None
+    _lock: Any = field(default_factory=threading.Lock, repr=False)
 
     def close(self) -> None:
         self.store.close()
         self.state.close()
+
+    def reload(self) -> CapabilityCatalog:
+        """按当前环境清单重建注册表与能力矩阵（改完 MCP 配置立即生效，不用重启）。"""
+        with self._lock:
+            workspace = self.root / "ws"
+            bundles = discover_mcp_tools(self.environments.servers()) if self.environments else []
+            registry = build_tool_registry(workspace, protect=self.config.protect, external_bundles=bundles)
+            providers: list[Any] = [LocalToolProvider(registry)]
+            namespaces = [entry.name for entry in self.environments.enabled()] if self.environments else []
+            for namespace in namespaces:
+                provider = McpToolProvider(registry, namespace=namespace)
+                if provider._tools():  # noqa: SLF001 - 该 Provider 自检有无该命名空间的工具
+                    providers.append(provider)
+            providers.append(DirectoryProvider(self.root / "providers"))
+            providers.append(SubAgentProvider())
+            catalog = CapabilityCatalog.from_providers(providers)
+            self.registry = registry
+            self.catalog = catalog
+            self.pipeline = PesPipeline(deps=replace(self.pipeline.deps, registry=registry, catalog=catalog))
+            return catalog
 
 
 def build_pes(
@@ -110,17 +138,24 @@ def build_pes(
     workspace = root / "ws"
     workspace.mkdir(parents=True, exist_ok=True)
 
+    # 环境 = MCP 服务 + 凭据：清单落 data/environments.json，首次从 config/mcp.toml 播种。
+    default_key = env_map.get("JAGENT_MCP_API_KEY", "")
+    environments = EnvironmentStore(root / "environments.json", defaults=load_mcp_servers(), default_key=default_key)
+    servers = [
+        McpServer(name=entry.name, url=entry.url, api_key=entry.api_key or default_key)
+        for entry in environments.enabled()
+    ]
+
     mcp_bundles = []
     if with_mcp:
         try:
-            servers = mcp_servers_from_config(load_mcp_servers(), env_map)
             mcp_bundles = discover_mcp_tools(servers)
         except Exception:  # 外部工具源不可用不该阻止服务起来
             mcp_bundles = []
     registry = build_tool_registry(workspace, protect=config.protect, external_bundles=mcp_bundles)
 
     providers: list[Any] = [LocalToolProvider(registry)]
-    for server in load_mcp_servers() if with_mcp else ():
+    for server in servers if with_mcp else ():
         provider = McpToolProvider(registry, namespace=server.name)
         if provider._tools():  # noqa: SLF001 - 该 Provider 自检有无该命名空间的工具
             providers.append(provider)
@@ -156,6 +191,8 @@ def build_pes(
         pipeline=PesPipeline(deps=deps),
         model_name=model_name,
         log_buffer=install(LogBuffer()),
+        environments=environments,
+        artifacts=artifacts,
     )
 
 
@@ -192,6 +229,18 @@ class ChatIn(BaseModel):
 
 class CancelIn(BaseModel):
     reason: str = "user cancelled"
+
+
+class EnvironmentIn(BaseModel):
+    """前端 `EnvironmentUpsert`：`base_url` 是 MCP 端点，`auth.value` 是凭据。"""
+
+    env_id: str = ""
+    name: str = ""
+    base_url: str = ""
+    auth: dict[str, str] = {}
+    headers: dict[str, str] = {}
+    tls_allow_self_signed: bool = False
+    note: str = ""
 
 
 def create_app(app: PesApp) -> FastAPI:  # noqa: C901 - 10 个端点集中注册，拆文件反而增加跳转
@@ -423,28 +472,76 @@ def create_app(app: PesApp) -> FastAPI:  # noqa: C901 - 10 个端点集中注册
 
     # 领域接口：PES 没有对应概念，返回空形状让页面显示空态（README §7 写明未接入）。
     @api.get("/api/environments")
-    def environments() -> Any:
-        return empty_domain("environments")
+    def environments() -> dict[str, Any]:
+        """环境 = MCP 服务 + 凭据（见 `pes/environments.py`）。"""
+        return {"environments": app.environments.rows(), "active": app.environments.active()}
+
+    def _upsert_environment(env_id: str, payload: EnvironmentIn) -> dict[str, Any]:
+        key = (payload.env_id or env_id or payload.name).strip()
+        if not key:
+            raise HTTPException(status_code=400, detail="env_id 不能为空")
+        url = (payload.base_url or "").strip()
+        if url and not url.startswith(("http://", "https://")):
+            raise HTTPException(status_code=400, detail="base_url 必须是 http(s):// 开头")
+        app.environments.upsert(
+            env_id=key,
+            name=payload.name or key,
+            url=url,
+            api_key=(payload.auth or {}).get("value", ""),
+            note=payload.note,
+        )
+        app.reload()
+        return {"status": "ok"}
 
     @api.post("/api/environments")
+    def environment_create(payload: EnvironmentIn) -> dict[str, Any]:
+        return _upsert_environment("", payload)
+
     @api.put("/api/environments/{env_id}")
+    def environment_put(env_id: str, payload: EnvironmentIn) -> dict[str, Any]:
+        return _upsert_environment(env_id, payload)
+
     @api.delete("/api/environments/{env_id}")
+    def environment_delete(env_id: str) -> dict[str, Any]:
+        if not app.environments.delete(env_id):
+            raise HTTPException(status_code=404, detail="unknown environment")
+        app.reload()
+        return {"status": "ok"}
+
     @api.post("/api/environments/{env_id}/activate")
+    def environment_activate(env_id: str) -> dict[str, Any]:
+        if not app.environments.set_enabled(env_id, True):
+            raise HTTPException(status_code=404, detail="unknown environment")
+        app.reload()
+        return {"status": "ok"}
+
     @api.post("/api/environments/deactivate")
-    def environments_write(**_: Any) -> dict[str, Any]:
-        return {"status": "unsupported"}
+    def environment_deactivate() -> dict[str, Any]:
+        app.environments.disable_all()
+        app.reload()
+        return {"status": "ok"}
 
     @api.get("/api/knowledge")
-    def knowledge(env_id: str = "") -> Any:
-        return empty_domain("knowledge")
+    def knowledge(env_id: str = "") -> dict[str, Any]:
+        """知识 = 能力清单：一章 = 一个 Provider。"""
+        return {
+            "env_id": env_id or "capabilities",
+            "index": index_markdown(app.catalog),
+            "chapters": catalog_chapters(app.catalog),
+        }
 
     @api.get("/api/knowledge/coverage")
-    def knowledge_coverage(run_id: str = "", env_id: str = "") -> Any:
-        return empty_domain("coverage")
+    def knowledge_coverage(run_id: str = "", env_id: str = "") -> dict[str, Any]:
+        events = app.store.read(run_id=run_id) if run_id else []
+        return catalog_coverage(app.catalog, events)
 
     @api.get("/api/knowledge/{env_id}/{chapter}")
     def knowledge_chapter(env_id: str, chapter: str) -> dict[str, Any]:
-        return {"env_id": env_id, "file": chapter, "content": ""}
+        return {
+            "env_id": env_id,
+            "file": chapter,
+            "content": chapter_markdown(app.catalog, chapter),
+        }
 
     @api.get("/api/skills")
     def skills() -> Any:
