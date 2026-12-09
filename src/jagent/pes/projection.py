@@ -91,6 +91,12 @@ def project(events: list[Event]) -> RequestView:  # noqa: C901 - 事件投影就
         kind = event.type
         payload = event.payload
 
+        # 终态粘滞：run.completed/failed/cancelled 之后到达的事件不改变视图。
+        # 取消与执行并发时写入方还会补写 plan/stage 事件（见 docs/jagent-bugs.md B2），
+        # 这些事件不该把「已取消」翻回「运行中」。
+        if view.terminal:
+            continue
+
         if kind is EventType.RUN_STARTED:
             view.request_id = str(payload.get("run_id") or event.step_id or view.request_id)
             view.session_id = event.session_id

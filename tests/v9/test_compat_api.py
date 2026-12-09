@@ -178,3 +178,34 @@ def test_spa_serving_and_deep_link(client: TestClient) -> None:
 
     api = client.get(f"/runs/{run_id}", headers={"accept": "application/json"})
     assert api.headers["content-type"].startswith("application/json")
+
+def test_unknown_api_path_is_404_not_spa(client: TestClient) -> None:
+    """API 前缀未命中必须 404；否则前端拼错接口会静默拿到 200 HTML（B4）。"""
+    assert client.get("/api/nope").status_code == 404
+    assert client.get("/requests/x/artifacts/y").status_code == 404
+
+
+def test_projection_terminal_is_sticky() -> None:
+    """终态之后到达的事件不得把状态翻回 running（B2 的显示面）。"""
+    from jagent.pes.contracts import Event, EventType
+    from jagent.pes.projection import project
+
+    def ev(seq: int, kind: EventType, payload: dict) -> Event:
+        return Event(
+            event_id=f"e{seq}",
+            seq=seq,
+            type=kind,
+            payload=payload,
+            session_id="s",
+            step_id=None,
+            at=float(seq),
+        )
+
+    events = [
+        ev(1, EventType.RUN_STARTED, {"run_id": "r1"}),
+        ev(2, EventType.RUN_CANCELLED, {"run_id": "r1", "reason": "user cancelled"}),
+        ev(3, EventType.PLAN_FROZEN, {"run_id": "r1", "plan": {"steps": []}, "plan_hash": "x", "version": 1}),
+    ]
+    view = project(events)
+    assert view.status == "cancelled"
+    assert view.plan_version == 0

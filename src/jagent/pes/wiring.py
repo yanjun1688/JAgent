@@ -553,9 +553,14 @@ def create_app(app: PesApp) -> FastAPI:  # noqa: C901 - 10 个端点集中注册
     # ---- SPA：把 ui-admin/dist 挂在最后，未命中的路径回落 index.html ----
     dist = Path(__file__).resolve().parents[3] / "ui-admin" / "dist"
     if (dist / "index.html").is_file():
+        #: API 前缀；未命中必须 404，不能回落 SPA，
+        #: 否则前端拼错接口会静默拿到 200 text/html。
+        reserved = ("api/", "requests/", "capabilities", "healthz", "sessions/")
 
         @api.get("/{full_path:path}")
         def spa(full_path: str) -> Any:
+            if full_path.startswith(reserved):
+                raise HTTPException(status_code=404, detail="unknown endpoint")
             candidate = (dist / full_path).resolve()
             if full_path and candidate.is_file() and str(candidate).startswith(str(dist.resolve())):
                 return FileResponse(candidate)
