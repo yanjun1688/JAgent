@@ -1,4 +1,4 @@
-# JAgent v8 gate: 卫生 + ruff(format/lint) + mypy + 项目 AST 守卫 + pytest
+﻿# JAgent v8 gate: 卫生 + ruff(format/lint) + mypy + 项目 AST 守卫 + pytest
 # 门禁面 = 发布面：本文件与 pyproject.toml 的 ruff/mypy 配置是发布门禁的一部分。
 repos:
   - repo: https://github.com/pre-commit/pre-commit-hooks
@@ -14,21 +14,21 @@ repos:
     hooks:
       - id: ruff
         name: ruff check
-        entry: uv run ruff check jagent tests scripts
+        entry: uv run ruff check src tests scripts
         language: system
         types: [python]
         pass_filenames: false
         always_run: true
       - id: ruff-format
-        name: ruff format --check (jagent/)
-        entry: uv run ruff format --check jagent
+        name: ruff format --check (src/jagent/)
+        entry: uv run ruff format --check src/jagent
         language: system
         types: [python]
         pass_filenames: false
         always_run: true
       - id: mypy
-        name: mypy (jagent/)
-        entry: uv run mypy jagent
+        name: mypy (src/jagent/)
+        entry: uv run mypy src/jagent
         language: system
         types: [python]
         pass_filenames: false

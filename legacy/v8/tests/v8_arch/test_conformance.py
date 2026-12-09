@@ -426,6 +426,10 @@ LOCAL_ONLY_REFERENCE_ALLOWLIST: frozenset[tuple[str, str]] = frozenset(
     {
         (".pre-commit-config.yaml", "scripts"),  # 项目 AST 守卫：本地工具脚本（gitignored）
         ("AGENTS.md", "docs"),  # 语义权威指针：规格本地维护（D-034）
+        ("architecture/v9/README.md", "docs"),  # V9 入口指向 Roadmap/V8 本地参考
+        ("architecture/v9/ai-playbook.md", "docs"),  # AI 守则引用 V8 历史/ Roadmap 参考
+        ("architecture/v9/s1.md", "docs"),  # S1 任务书引用 V9 宪法/Roadmap 本地文档
+        ("architecture/v9/target-state.md", "docs"),  # 目标态引用 Roadmap/V8 本地参考
         ("AGENTS.md", "scripts"),  # 门禁与仓库地图：本地脚本（CI 不含）
         ("AGENTS.md", "data"),  # 仓库地图：运行时数据
         ("tests/README.md", "scripts"),  # 夹具说明提及（历史）

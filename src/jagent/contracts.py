@@ -119,6 +119,23 @@ class EventType(StrEnum):
     #: 事件里只留 purpose、token、耗时、长度与 artifact_id——Run 原语的采集面。
     MODEL_CALLED = "model.called"
 
+    # ── PES 三段式编排（D-PES-001..015）：不改变上面任何一条的语义，只加事实面。
+    #: 请求入口：请求级容器建立，落阶段版本与 AB 桶，回放的起点。
+    CONTEXT_CREATED = "context.created"
+    #: 阶段边界。stage ∈ {planning, executing, summarizing}。
+    STAGE_STARTED = "stage.started"
+    STAGE_FINISHED = "stage.finished"
+    #: Planning 的确定性兜底（rule_planner）被使用。
+    PLAN_DEGRADED = "plan.degraded"
+    #: 计划修订（承诺策略裁决后）：kind ∈ {repair, replan}，带损伤深度与失效范围。
+    PLAN_REVISED = "plan.revised"
+    #: 承诺策略的一次裁决：decision ∈ {retry, repair, replan, abandon, escalate}。
+    COMMITMENT_DECIDED = "commitment.decided"
+    #: 收口产物：结论 + 理由（sourced / inferred 计数）。
+    SUMMARY_RENDERED = "summary.rendered"
+    #: 写回系统的凭证（条件必达：计划含副作用能力时）。
+    WRITEBACK_COMMITTED = "writeback.committed"
+
 
 class ApprovalResolution(StrEnum):
     """一次审批解析的四种结果；只有 APPLIED 让 run 前进。"""
@@ -166,6 +183,15 @@ REQUIRED_FIELDS: dict[EventType, tuple[str, ...]] = {
     EventType.RUN_TRANSITION_REJECTED: ("from", "to", "reason", "illegal"),
     EventType.REPORT_RENDERED: ("result",),
     EventType.ADVICE_DELIVERED: ("advice", "mode", "delivery"),
+    # ── PES（D-PES-001..015）。
+    EventType.CONTEXT_CREATED: ("request_id", "stage_versions"),
+    EventType.STAGE_STARTED: ("stage", "stage_version"),
+    EventType.STAGE_FINISHED: ("stage", "stage_version", "duration_ms", "ok"),
+    EventType.PLAN_DEGRADED: ("reason",),
+    EventType.PLAN_REVISED: ("plan", "plan_hash", "version", "kind", "invalidated"),
+    EventType.COMMITMENT_DECIDED: ("step_id", "decision", "damage", "threshold"),
+    EventType.SUMMARY_RENDERED: ("generated_by", "sourced_count", "inferred_count"),
+    EventType.WRITEBACK_COMMITTED: ("target", "payload_digest"),
 }
 
 

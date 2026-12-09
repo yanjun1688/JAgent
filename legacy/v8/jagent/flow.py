@@ -138,6 +138,15 @@ ROUTES: dict[EventType, Route] = {
     EventType.MEMORY_PROPOSED: Route("session", "user", "记忆提议", "deliver", "warn"),
     EventType.MEMORY_RESOLVED: Route("user", "session", "记忆裁决", "deliver"),
     EventType.MODEL_CALLED: Route("session", "model", "调用模型", "plan", "live"),
+    # ── PES 三段式（D-PES-001..015）：复用既有部件 id，不新增架构框。
+    EventType.CONTEXT_CREATED: Route("user", "session", "建请求容器", "intake"),
+    EventType.STAGE_STARTED: Route("session", "runner", "进入阶段", "plan", "live"),
+    EventType.STAGE_FINISHED: Route("runner", "session", "阶段收口", "plan", key=False),
+    EventType.PLAN_DEGRADED: Route("planner", "session", "规则兜底", "plan", "warn"),
+    EventType.PLAN_REVISED: Route("repair", "planner", "有界修订", "plan", "warn"),
+    EventType.COMMITMENT_DECIDED: Route("classifier", "repair", "承诺裁决", "execute", "warn"),
+    EventType.SUMMARY_RENDERED: Route("reporter", "session", "收口结论", "deliver"),
+    EventType.WRITEBACK_COMMITTED: Route("reporter", "eventlog", "写回系统", "deliver"),
 }
 
 #: `model.called` 的 purpose → 调用方（事件只是"模型被调用"，调用方在 purpose 里）。

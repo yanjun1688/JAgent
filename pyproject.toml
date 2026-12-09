@@ -1,7 +1,7 @@
 [project]
 name = "jagent"
-version = "0.1.0"
-description = "JAgent - Agent-First Task Execution Engine (v8)"
+version = "0.2.0"
+description = "JAgent - PES (Planning / Execute / Summarize) agent backend"
 requires-python = ">=3.11"
 dependencies = [
     "pydantic>=2.0",
@@ -32,19 +32,23 @@ dev = [
 requires = ["hatchling"]
 build-backend = "hatchling.build"
 
+# src 布局：包在 src/jagent，legacy/v8 是停止维护的 V8 快照，不进构建。
 [tool.hatch.build.targets.wheel]
-packages = ["jagent"]
+packages = ["src/jagent"]
+
+[tool.hatch.build.targets.sdist]
+include = ["src/jagent", "tests", "README.md", "AGENTS.md"]
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
 testpaths = ["tests"]
-# 默认排除真实 LLM/MCP 测试（会花钱、会受网络影响）。
-# 要跑它们：pytest -m llm tests/e2e_live
+# src 布局下 `import jagent` 靠这条解析，不依赖 editable 安装。
+pythonpath = ["src"]
 addopts = ["--strict-markers", "-m", "not llm"]
 markers = [
     "known_bug(id, reason): tracked defect; strict xfail until the bug is fixed",
     "engineering: engineering/architecture test without a BDD scenario (must name its milestone)",
-    "llm: requires a real LLM API key; opt-in only (JAGENT_REAL_LLM=1)",
+    "llm: requires a real LLM API key; opt-in only",
 ]
 
 [tool.uvicorn]
@@ -53,12 +57,16 @@ reload_excludes = [
     "*.pyc",
     ".git/**",
     "data/**",
+    "legacy/**",
     ".venv/**",
 ]
 
 [tool.ruff]
 target-version = "py311"
 line-length = 120
+src = ["src", "tests"]
+# legacy/v8 是归档快照：不 lint、不格式化、不当作源码根。
+extend-exclude = ["legacy"]
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "N", "W", "B", "SIM", "C90", "PGH", "S"]
@@ -76,7 +84,10 @@ ignore_missing_imports = true
 check_untyped_defs = true
 disallow_any_generics = true
 warn_redundant_casts = true
+mypy_path = "src"
+# 归档快照不参与类型检查。
+exclude = ["^legacy/"]
 
 [[tool.mypy.overrides]]
-module = ["jagent.contracts", "jagent.ports", "jagent.config", "jagent.gate.*"]
+module = ["jagent.contracts", "jagent.ports", "jagent.config"]
 strict = true

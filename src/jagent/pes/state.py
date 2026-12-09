@@ -1,0 +1,135 @@
+"""三级记忆 + 写回系统。
+
+记忆三级（淘宝"三个拆"的第二条）：
+
+* **请求级** —— `request_id`，进程内 dict，用完即释放，**不落库**；
+* **会话级** —— `session_id`，跨请求保持多轮上下文；
+* **共享级** —— `namespace`，跨 Agent 的知识配置。
+
+写回（D-PES-014）：`target` 固定白名单 —— `content_status` 或 `kv/<namespace>`。
+白名单在代码里判一次，DB 层再加一道 CHECK。
+"""
+
+from __future__ import annotations
+
+import sqlite3
+import threading
+import time
+from pathlib import Path
+from typing import Any
+
+from ..contracts import digest_of
+
+WRITEBACK_TARGETS = ("content_status",)
+
+_SCHEMA = """
+CREATE TABLE IF NOT EXISTS mem_session (
+    session_id TEXT NOT NULL, key TEXT NOT NULL, value TEXT NOT NULL,
+    updated_at REAL NOT NULL, PRIMARY KEY(session_id, key)
+);
+CREATE TABLE IF NOT EXISTS mem_shared (
+    namespace TEXT NOT NULL, key TEXT NOT NULL, value TEXT NOT NULL,
+    updated_at REAL NOT NULL, PRIMARY KEY(namespace, key)
+);
+CREATE TABLE IF NOT EXISTS writeback (
+    request_id TEXT NOT NULL, target TEXT NOT NULL,
+    payload TEXT NOT NULL, committed_at REAL NOT NULL,
+    PRIMARY KEY(request_id, target),
+    CHECK (target = 'content_status' OR target LIKE 'kv/%')
+);
+"""
+
+
+class WritebackError(ValueError):
+    """target 不在白名单，或写回失败。"""
+
+
+def target_allowed(target: str) -> bool:
+    return target in WRITEBACK_TARGETS or (target.startswith("kv/") and len(target) > 3)
+
+
+class PesState:
+    """记忆与写回的本地实现（SQLite）。
+
+    请求级记忆刻意不在这里：它定义就是"用完即释放"，放进 `AgentContext`。
+    """
+
+    def __init__(self, path: str | Path) -> None:
+        self.path = Path(path)
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        self._lock = threading.Lock()
+        self._conn = sqlite3.connect(str(self.path), check_same_thread=False)
+        self._conn.execute("PRAGMA journal_mode=WAL")
+        self._conn.executescript(_SCHEMA)
+        self._conn.commit()
+
+    # ------------------------------------------------------------- memory --
+    def session_get(self, session_id: str) -> dict[str, str]:
+        rows = self._conn.execute(
+            "SELECT key, value FROM mem_session WHERE session_id = ? ORDER BY key", (session_id,)
+        ).fetchall()
+        return {str(k): str(v) for k, v in rows}
+
+    def session_put(self, session_id: str, values: dict[str, str]) -> None:
+        if not values:
+            return
+        now = time.time()
+        with self._lock:
+            self._conn.executemany(
+                "INSERT INTO mem_session(session_id, key, value, updated_at) VALUES (?,?,?,?)"
+                " ON CONFLICT(session_id, key) DO UPDATE SET value=excluded.value, updated_at=excluded.updated_at",
+                [(session_id, str(k), str(v), now) for k, v in values.items()],
+            )
+            self._conn.commit()
+
+    def shared_get(self, namespace: str) -> dict[str, str]:
+        rows = self._conn.execute(
+            "SELECT key, value FROM mem_shared WHERE namespace = ? ORDER BY key", (namespace,)
+        ).fetchall()
+        return {str(k): str(v) for k, v in rows}
+
+    def shared_put(self, namespace: str, values: dict[str, str]) -> None:
+        if not values:
+            return
+        now = time.time()
+        with self._lock:
+            self._conn.executemany(
+                "INSERT INTO mem_shared(namespace, key, value, updated_at) VALUES (?,?,?,?)"
+                " ON CONFLICT(namespace, key) DO UPDATE SET value=excluded.value, updated_at=excluded.updated_at",
+                [(namespace, str(k), str(v), now) for k, v in values.items()],
+            )
+            self._conn.commit()
+
+    # ---------------------------------------------------------- writeback --
+    def commit(self, request_id: str, target: str, payload: dict[str, Any]) -> str:
+        """写回并返回 payload digest。target 不在白名单直接拒（不静默忽略）。"""
+        import json
+
+        if not target_allowed(target):
+            raise WritebackError(f"writeback target not allowed: {target!r}")
+        body = json.dumps(payload, ensure_ascii=False, sort_keys=True)
+        digest = digest_of({"payload": body})
+        with self._lock:
+            self._conn.execute(
+                "INSERT INTO writeback(request_id, target, payload, committed_at) VALUES (?,?,?,?)"
+                " ON CONFLICT(request_id, target) DO UPDATE SET payload=excluded.payload,"
+                " committed_at=excluded.committed_at",
+                (request_id, target, body, time.time()),
+            )
+            self._conn.commit()
+        return digest
+
+    def read_back(self, request_id: str) -> dict[str, Any]:
+        rows = self._conn.execute(
+            "SELECT target, payload FROM writeback WHERE request_id = ? ORDER BY target", (request_id,)
+        ).fetchall()
+        return {str(t): str(p) for t, p in rows}
+
+    def latest_for_target(self, target: str) -> str | None:
+        row = self._conn.execute(
+            "SELECT payload FROM writeback WHERE target = ? ORDER BY committed_at DESC LIMIT 1", (target,)
+        ).fetchone()
+        return None if row is None else str(row[0])
+
+    def close(self) -> None:
+        self._conn.close()

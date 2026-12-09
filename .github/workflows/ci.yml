@@ -1,4 +1,4 @@
-name: CI
+﻿name: CI
 
 on:
   push:
@@ -39,8 +39,8 @@ jobs:
 
       - name: Ruff
         # scripts/ 按仓库约定本地维护、不入公开库（D-034 re-baseline）——
-        # 本地 pre-commit 仍跑 `ruff check jagent tests scripts`，CI 只查已发布树。
-        run: uv run ruff check jagent tests
+        # 本地 pre-commit 仍跑 `ruff check src tests scripts`，CI 只查已发布树。
+        run: uv run ruff check src tests
 
       - name: Pytest
         run: uv run pytest -q tests
