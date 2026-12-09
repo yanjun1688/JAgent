@@ -15,7 +15,7 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from jagent.agent.model import ModelCallFailed, ScriptedModel
+from jagent.pes.model import ModelCallFailed, ScriptedModel
 from jagent.pes.wiring import build_pes, create_app
 
 FILE_NAME = "demo.txt"
@@ -235,7 +235,7 @@ def test_replay_is_deterministic_and_zero_model(tmp_path: Path) -> None:
     events = _events(client, request_id)
     assert events
 
-    from jagent.harness.store import EventStore
+    from jagent.pes.harness.store import EventStore
     from jagent.pes.projection import project
 
     store = EventStore(tmp_path / "events.db")

@@ -1,0 +1,271 @@
+# JAgent PES v2 · 实施规格（通用型 + 可抽象化扩展口）
+
+| 项 | 内容 |
+|---|---|
+| 版本 | v2.0（2026-12-09） |
+| 状态 | **实施中** · 唯一编码依据 |
+| 取代 | `jagent-pes-technical-architecture.md` v1.1 中与本文冲突的部分；红队修订已全部吸收 |
+| 参照 | `jagent-pes-redteam.md`（为什么改）、`jagent-pes-technical-architecture.md` v1.1（未改动章节） |
+| 基线 | HEAD `4d7c8a3`，`pytest tests -q` → 1156 passed / 47s |
+
+---
+
+## 0. 两个已定分叉
+
+### F1 · 通用型 + 可抽象化扩展口
+
+**决议**：MVP 做**通用型**（不锁领域），但能力来源做成 **Protocol**，专业型子 Agent 将来作为**一种 Provider** 插入，内核不改。
+
+```python
+# pes/providers/base.py —— 内核只认这个协议
+class CapabilityProvider(Protocol):
+    namespace: str                                  # 工具名前缀，如 "fs" / "meta" / "quant"
+    def capabilities(self) -> Sequence[Capability]: ...
+```
+
+三层来源，MVP 只实现前两层：
+
+| 层 | Provider | 范式 | MVP |
+|---|---|---|---|
+| 通用 | `LocalToolProvider` | `flow`（fs / shell / http） | ✅ 实现 |
+| 外部 | `McpProvider` | `flow`（一个 MCP 服务 → 一组能力） | ✅ 实现 |
+| 扩展 | `DirectoryProvider` | `flow`/`rules`（`data/pes/providers/<n>/` TOML） | ✅ 接口 + 最小实现 |
+| **预留** | `SubAgentProvider` | **`agent`**（整个专业型子 Agent 作为一个能力） | ⬜ 只留协议位 |
+
+**关键**：`paradigm` 枚举里保留 `"agent"`，`Capability` 结构预留 `entrypoint: str | None`。将来 `SubAgentProvider` 把"一个专业子 Agent"注册成一个能力，Planning 无从区分它和普通能力 —— **这就是口子**。
+
+### F2 · 按切片实施
+
+按 §6 的 S0–S6 顺序做，每片可独立验收。
+
+---
+
+## 1. 相对 v1.1 的八处修订（红队结论落地）
+
+| # | 修订 | 从 | 到 |
+|---|---|---|---|
+| 1 | 失败处置 | 删 replan，失败即失败 | **CommitmentPolicy 阈值**：retry / repair / replan / abandon / escalate |
+| 2 | 计划可变性 | 冻结后不可变（I1） | **有界修订**：≤`max_revisions`，`plan.revised` 落事件可回放 |
+| 3 | 执行期模型 | I5 零模型调用 | **模型不参与调度**：允许 `bounded` 能力内部有界调用 |
+| 4 | 能力抽象 | 通用 + 限 6 个 | **Provider 协议 + 分层**；`flow` 为主，`bounded`/`agent` 预留 |
+| 5 | 模糊输入 | 无出口 | **Planning 双出口**：`plan` \| `clarify` |
+| 6 | 状态隔离 | 声称无状态（AST 扫） | **每请求独立 fold 视图**（world 按 request 切片） |
+| 7 | 契约 | 无快照 | **FrozenPlan 内嵌 capability_snapshot + tool_snapshot** |
+| 8 | 阶段 AB / 写回 | StageBindings + 写回必达 | **砍 AB**（用 config_hash）；写回**条件必达** |
+
+---
+
+## 2. 组件与文件
+
+```text
+jagent/
+  pes/                      # 新增（编排层）
+    __init__.py
+    context.py              # AgentContext（请求级，含 world 句柄）
+    pipeline.py             # 三段式编排；唯一冻结计划处
+    capability.py           # Capability + CapabilityCatalog
+    providers/
+      __init__.py
+      base.py               # CapabilityProvider Protocol
+      local.py              # LocalToolProvider（fs/shell/http）
+      mcp.py                # McpProvider（fuyao 等）
+      directory.py          # DirectoryProvider（外置 TOML）
+      subagent.py           # SubAgentProvider —— 只留桩 + 文档
+    planning.py             # PlanDraft / ClarifyRequest / 校验 / 重拒
+    commitment.py           # CommitmentPolicy（阈值）
+    execute.py              # 拓扑执行 + 审批 + 取消
+    summarize.py            # 结论 + Reason(kind) + 模板兜底
+    writeback.py            # 条件写回
+    memory.py               # 三级记忆
+    invariants.py           # I1–I11 的检查器（测试与运行时共用）
+  agent/
+    planner.py              # LLM 拆任务（新写，收窄）
+    planner_rules.py        # 关键词 → 单能力 快路径
+    summarizer.py           # 结论生成（新写）
+  harness/                  # 复用 V8，仅按需小改
+  api/
+    pes_app.py              # 新增：PES 端点（不动 app.py，V8 保持可跑）
+```
+
+**边界**：`pes/` 通过 import 复用 `harness/`、`adapters/`、`contracts.py`；**不改 V8 的 `api/app.py`**，新端点放 `api/pes_app.py`，用 `python -m jagent.pes.api` 启动。这样 V8 与 PES 并存，V8 的 1,156 个测试继续绿。
+
+---
+
+## 3. 能力矩阵
+
+```python
+@dataclass(frozen=True)
+class Capability:
+    name: str                      # "fs_write" / "mcp__a_share__prices_snapshot"
+    provider: str                  # "local" / "meta" / "a_share"
+    description: str
+    when_to_use: str               # 给 Planning 的唯一自然语言
+    paradigm: str                  # "flow" | "bounded" | "agent" | "rules"
+    tools: tuple[str, ...]         # registry 里的真实工具名（对 LLM 不可见）
+    input_schema: dict
+    output_schema: dict
+    side_effect: str = "none"      # none | reversible | irreversible
+    timeout_s: float = 30.0
+    max_iterations: int = 1        # 仅 bounded
+    entrypoint: str | None = None  # 仅 agent（预留）
+```
+
+**规划期投影**（LLM 只见四项）：`name` / `when_to_use` / `input_schema` / `output_schema`。
+
+**MVP 能力清单**（由 Provider 生成，不是手写 6 个死名字）：
+
+| 来源 | 生成的能力 |
+|---|---|
+| `LocalToolProvider` | `fs_read` `fs_list` `fs_write` `fs_delete` `shell_exec` `http_get` `http_post` |
+| `McpProvider(meta)` | 2 个（`get_meta_tickers_search` / `get_meta_tickers_list`） |
+| `McpProvider(a_share)` | 21 个（价格快照、历史、财报、涨停池、龙虎榜、集合竞价…） |
+
+合计约 **30 个能力**。这直接证伪了 v1.1 的"MVP 限 6 个" —— 通用型必须让 Provider 批量生成能力，而不是手写。
+
+---
+
+## 4. Planning
+
+```python
+@dataclass(frozen=True)
+class TaskDraft:
+    key: str
+    capability: str
+    args: dict[str, Any] = field(default_factory=dict)
+    depends_on: tuple[str, ...] = ()
+    note: str = ""
+
+@dataclass(frozen=True)
+class PlanningResult:
+    kind: str                          # "plan" | "clarify"
+    plan: PlanDraft | None = None
+    clarify: ClarifyRequest | None = None
+
+@dataclass(frozen=True)
+class FrozenPlan:
+    draft: PlanDraft
+    steps: tuple[Step, ...]
+    capability_snapshot: dict[str, Capability]
+    tool_snapshot: tuple[ToolSpec, ...]
+    version: int                       # 1, 2, ...
+    digest: str
+    frozen_at: float
+```
+
+**决策顺序**（省调用是设计目标）：
+
+```text
+1. rule_planner 快路径：命中 config 规则 → 直接 PlanDraft（0 次模型）     ← 修 A11
+2. LLM planning：1 次 → PlanningResult（plan | clarify）
+3. 校验不过 → plan.rejected + 重问（≤3 次）→ rule_planner → failed
+4. ModelUnavailable → rule_planner + plan.degraded
+```
+
+**校验（6 项，确定性）**：能力存在且 enabled｜args 键 ⊆ input_schema.properties｜required 齐｜depends_on 存在且无环｜tasks ≤ max_steps｜key 唯一。
+
+---
+
+## 5. CommitmentPolicy（阈值承诺）
+
+```python
+@dataclass(frozen=True)
+class CommitmentPolicy:
+    repair_threshold: float = 0.30
+    max_revisions: int = 1
+    max_retries_transient: int = 2
+
+    def decide(self, failure, plan) -> Decision: ...
+```
+
+```text
+damage   = |失效下游步| / |总步|
+parallel = 计划并行宽度（叶子层宽度，串行 = 1）
+thr      = repair_threshold * min(2.0, parallel)     # 串行计划容忍度最低
+
+瞬时        → RETRY（≤2 次）
+确定性/权限  → ESCALATE（需审批）或 ABANDON
+damage ≤ thr → REPAIR（只重跑本步+下游，plan.revised{kind:repair}）
+damage > thr → REPLAN（version+1，≤max_revisions，plan.revised{kind:replan}）
+超预算      → ABANDON
+```
+
+依据：全串行计划切 replan 的损伤阈值约为并行计划的 1/w（arXiv:2611.19663）。PES 的 PlanDraft 常是串行链 → 容忍度低 → 更容易触发 replan。**这正是修 v1.1 "永不 replan" 的地方。**
+
+---
+
+## 6. 切片
+
+| 切片 | 内容 | 验收 |
+|---|---|---|
+| **S0** | `pes/` 包骨架；`context.py`；事件扩展（`context.created`/`stage.*`/`plan.revised`/`commitment.decided`/`summary.rendered`/`writeback.committed`）；fold 扩展 | 手写事件流 → fold 重建 → 断言 |
+| **S1** | `Capability` + 3 个 Provider + 目录 + `/capabilities` | 列出 ~30 能力；planner 视图仅 4 字段 |
+| **S2** | `planning.py` + `agent/planner.py` + `planner_rules.py` + 校验 + Clarify | 同输入 digest 稳定；规则命中 0 模型；clarify 可往返 |
+| **S3** | `execute.py` + `commitment.py` + 审批 + 取消 + per-request world | 插入失败 → 决策事件；审批挂起 → 恢复续跑 |
+| **S4** | `summarize.py` + `writeback.py`（条件） | 有副作用⇒必须 writeback；纯读豁免 |
+| **S5** | `memory.py` + `api/pes_app.py` + 装配 + 启动 | 服务起、端点通 |
+| **S6** | 两条验收链路 + 实跑日志 + 一致性审查 | 见 §7 |
+
+---
+
+## 7. 验收链路（自定 2 条）
+
+### 验收 A · 本地写删链路（覆盖 写文件 + 删除走审批 + 挂起恢复 + 条件写回）
+
+**输入**：`在 workspace 的 notes/demo.txt 写入 PES-ACCEPT-A，然后把 notes/demo.txt 删掉`
+
+**必过断言**：
+
+| # | 断言 | 覆盖 |
+|---|---|---|
+| A1 | 计划含 ≥2 步，且含 `fs.write` 与 `fs.delete` | Planning |
+| A2 | `fs.write` 步**不产生** `approval.requested` | 免审批（reversible） |
+| A3 | `fs.delete` 步**产生** `approval.requested` + `run.suspended` | 审批（irreversible） |
+| A4 | 挂起时文件**存在**；`POST /requests/{id}/decision` 批准后恢复 | 挂起/恢复 |
+| A5 | 恢复后 `fs.delete` 执行，终态文件**不存在** | 续跑 |
+| A6 | `request.completed` 前有 `writeback.committed`（计划含 irreversible ⇒ 条件必达） | I6 |
+| A7 | `stage="executing"` 期间 **0 条** `model.called` | I5 |
+| A8 | `summary.rendered.sourced_count >= 1` | I9 |
+| A9 | `plan.frozen` + `plan.revised` 总数 ≤ `max_revisions + 1` | I1 |
+
+### 验收 B · 同花顺 MCP 多工具链路（覆盖 多工具 + 跨步绑定 + 只读免审批 + 纯读豁免）
+
+**输入**：`用同花顺数据查 600519 最新交易日的收盘价`
+
+**必过断言**：
+
+| # | 断言 | 覆盖 |
+|---|---|---|
+| B1 | `plan.frozen` 的 capability 命中 `meta` / `a_share` 命名空间（真实 MCP 工具） | Provider |
+| B2 | 计划含 ≥2 步，第二步 args 含 `{{t1.…}}` 绑定并被解析为第一步输出 | 跨步绑定 |
+| B3 | 两步均**无** `approval.requested`（MCP 只读） | 免审批 |
+| B4 | `stage="executing"` 期间 **0 条** `model.called` | I5 |
+| B5 | 第二步 `step.verified` 的 observations 里有真实行情字段 | 真实数据 |
+| B6 | 纯读任务 ⇒ `writeback` 可豁免，且**不判失败** | I6 条件化 |
+| B7 | `summary` 的 sourced reason 引用第二步证据 | I9 |
+
+---
+
+## 8. 不变量 I1–I11
+
+| ID | 不变量 | 判据 |
+|---|---|---|
+| I1 | 修订有界可回放 | `plan.*` 数 ≤ `max_revisions + 1`；每次 revision 记 `damage` + `invalidated[]` |
+| I2 | 决策完备 | 每个失败 step 有 `commitment.decided`，取值合法 |
+| I3 | 阶段有序 | `planning → executing → summarizing` 各一次成对（clarify 可往返） |
+| I4 | world 隔离 | 请求 A 的 fold 视图不含请求 B 的键 |
+| I5 | 模型不参与调度 | `executing` 阶段的 `model.called` 只能来自 `bounded` 能力内或 replan，且不产生 `plan.*` |
+| I6 | 条件写回 | 计划含 `side_effect != none` ⇒ 必须有 `writeback.committed` |
+| I7 | 能力白名单（快照） | `plan.frozen.capability_snapshot` 自洽于 `tool_snapshot` |
+| I8 | 回放保真 | 重放两次逐字节相同，零模型 |
+| I9 | 结论有源 | `sourced_count >= 1`，ref 指向已通过 step |
+| I10 | 写回白名单 | `target ∈ {content_status, kv/*}` |
+| I11 | 有界性 | `bounded` 内 `model.called` ≤ `max_iterations`；`revisions ≤ max_revisions` |
+
+---
+
+## 9. 与 V8 的关系
+
+- **并存**：V8 的 `api/app.py` 与 1,156 个测试不动；PES 走 `api/pes_app.py`。
+- **复用**：`harness/{executor,verify,store,writer,fold,artifacts,registry,sandbox,human,classify,contract_snapshot,plancheck}`、`adapters/{http_tools,mcp,knowledge_tools}`、`contracts.py`（扩展）、`agent/model.py`、`config.py`、`llm_text.py`、`logsupport.py`。
+- **不搬**：`app/session.py`、`app/runner.py`（PES 用 `pipeline.py` + `execute.py` 取代）。
+- **事件**：沿用 `run.*`/`step.*`/`approval.*`（D-PES-002），新增 PES 专属 6 个。

@@ -12,7 +12,7 @@ from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import Any
 
-from ..contracts import Step, ToolSpec
+from .contracts import Step, ToolSpec
 
 
 class Paradigm(StrEnum):
@@ -149,7 +149,7 @@ class FrozenPlan:
         return tuple(s.id for s in self.steps)
 
     def plan_dict(self) -> dict[str, Any]:
-        from ..contracts import Plan, plan_to_dict
+        from .contracts import Plan, plan_to_dict
 
         return plan_to_dict(Plan(steps=self.steps, version=self.version))
 

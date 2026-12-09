@@ -18,23 +18,23 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from ..contracts import (
+from .capability import CapabilityCatalog
+from .contracts import (
     EventType,
     StepOutcome,
     digest_of,
 )
-from ..harness.artifacts import ArtifactStore
-from ..harness.contract_snapshot import snapshot as snapshot_tools
-from ..harness.executor import Executor
-from ..harness.fold import World, fold
-from ..harness.registry import ToolRegistry
-from ..harness.store import EventStore
-from ..harness.verify import Verifier
-from ..harness.writer import Writer
-from ..ports import ModelPort
-from .capability import CapabilityCatalog
 from .execute import Execution, ExecutionOutcome
+from .harness.artifacts import ArtifactStore
+from .harness.contract_snapshot import snapshot as snapshot_tools
+from .harness.executor import Executor
+from .harness.fold import World, fold
+from .harness.registry import ToolRegistry
+from .harness.store import EventStore
+from .harness.verify import Verifier
+from .harness.writer import Writer
 from .planning import check_draft, freeze, llm_plan, rule_plan
+from .ports import ModelPort
 from .projection import RequestView, frozen_from_payload, project
 from .state import PesState
 from .summarize import llm_summary, template_summary

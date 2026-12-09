@@ -1,4 +1,4 @@
-﻿# JAgent v8 gate: 卫生 + ruff(format/lint) + mypy + 项目 AST 守卫 + pytest
+﻿# JAgent PES gate: 卫生 + ruff(format/lint) + mypy + 项目 AST 守卫 + pytest
 # 门禁面 = 发布面：本文件与 pyproject.toml 的 ruff/mypy 配置是发布门禁的一部分。
 repos:
   - repo: https://github.com/pre-commit/pre-commit-hooks

@@ -11,11 +11,11 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any
 
-from ..agent.model import ModelCallFailed
-from ..contracts import StepOutcome
-from ..llm_text import clip, deterministic_nonce, dump, make_fence
-from ..ports import ModelPort, ModelUnavailable
+from .contracts import StepOutcome
+from .llm_text import clip, deterministic_nonce, dump, make_fence
+from .model import ModelCallFailed
 from .planning import parse_json_object
+from .ports import ModelPort, ModelUnavailable
 from .types import FrozenPlan, Reason, Summary
 
 _SYSTEM = """你是一个执行结果的收口器。把已经发生的事实写成一段结论。

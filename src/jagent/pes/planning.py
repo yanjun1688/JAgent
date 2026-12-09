@@ -16,11 +16,11 @@ import time
 from collections.abc import Sequence
 from typing import Any
 
-from ..agent.model import ModelCallFailed
-from ..contracts import Step, Verify
-from ..llm_text import clip, deterministic_nonce, dump, make_fence, strip_fence
-from ..ports import ModelPort, ModelUnavailable
 from .capability import CapabilityCatalog
+from .contracts import Step, Verify
+from .llm_text import clip, deterministic_nonce, dump, make_fence, strip_fence
+from .model import ModelCallFailed
+from .ports import ModelPort, ModelUnavailable
 from .types import (
     Capability,
     ClarifyRequest,

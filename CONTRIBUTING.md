@@ -1,60 +1,43 @@
-# CONTRIBUTING
-
-单人项目起步，按"随时会有第二个人"的标准维护。clone 之后 30 分钟内应该能跑起来。
+# 贡献指南
 
 ## 环境
 
 ```bash
-uv sync                    # Python 3.11 + uv；依赖锁定在 uv.lock
-cp .env.example .env       # 填 LLM_* 三件套；不填则模板模式（离线可跑，诚实降级）
-uv run pytest tests -q     # 全量离线套件（CI 跑的就是它；在线 e2e 默认排除）
-uv run ruff check jagent tests
-uv run pre-commit install  # 装钩子（commit 前自动跑上面两条）
+uv sync
+uv pip install -e . --no-deps     # src 布局：让 `python -m jagent.pes` 找到包
+cp .env.example .env
 ```
 
-Windows 注意：shell 工具的执行底座是 `bash -c`（D-037），装 Git for Windows 即可；
-Linux/macOS 用系统 bash。前端面板：`cd ui-admin && npm install && npm run build`（构建产物
-`ui-admin/dist` 不入库，不 build 只有内置单文件页）。
+## 门禁（全部必过）
 
-## 门禁（全部必过才算绿）
+```bash
+uv run pytest tests -q
+uv run ruff check src tests scripts
+uv run ruff format --check src/jagent
+uv run mypy src/jagent
+uv run python scripts/check_craftsmanship.py
+```
 
-1. `uv run pytest tests -q`（CI 同款，全量离线）；
-2. `uv run ruff check jagent tests`；
-3. 平台归属：Windows cmd/bash 语义差异的用例必须带 `skipif` 与理由（先例：G-06 系列）；
-4. 对本地私有路径的新引用必须在 `tests/v8_arch/test_conformance.py` 的 allowlist 登记。
+pre-commit 会自动跑同一组检查。**不要用 `--no-verify` 绕过。**
 
-CI（GitHub Actions）跑的就是 1+2，ubuntu 上执行；平台专属用例在那里自动跳过。
+## 改动的落点
 
-## 本地私有内容（D-034 re-baseline）
+只改 `src/jagent/pes/`。`docs/` 放设计与审查文档，`tests/v9/` 放回归。
 
-`docs/`（规格与台账）、`scripts/`（本地工具）、`data/`（运行时数据）、`.env` 不进公开仓库，
-只存在于维护者的本地工作区。公开树上的文档引用它们的地方都在 conformance allowlist
-登记过——**不要在公开文档里新增对它们的裸引用**（门禁会拦）。
+- **加事件**：`pes/contracts.py`（枚举 + `REQUIRED_FIELDS`）+ `pes/projection.py`（投影）。
+  少了投影，`tests/v9/test_contracts_conformance.py` 会红。
+- **加能力**：优先加 Provider 或 `data/pes/providers/<n>/capabilities.toml`，不要改内核。
+- **加端点**：`pes/wiring.py`，并同步 README §5 的接口表。
+- **改判定语义**（状态机 / 承诺策略 / 不变量）：先出计划再动手，并同步文档。
 
-## 分支与提交
+## 提交
 
-- `main` 是唯一集成分支；特性工作从 main 拉分支，全绿 ff 回 main；
-- commit：`type(scope): why` + 测试证据；**禁 `--no-verify`**；
-- 本地 `local/full-history` 分支是完整开发史备份（公开树是压缩快照），不要推送、不要重写；
-- 合并完的特性分支随手删掉（本地 + 远程），不留死指针。
+- 一个提交一件事；消息用 `type(scope): why`；
+- 涉及事件词表或不变量的改动，附带测试证据；
+- 多个 Agent 会话并行时，一个会话一个 `git worktree`、一份 `JAGENT_DATA_DIR`、一个端口，避免互相覆盖。
 
-## AI 并行开发协议（重要）
+## 禁止
 
-多个 AI 会话在同一个仓库工作时，**必须隔离，不允许共享工作区**：
-
-1. **一个会话 = 一个 git worktree**：
-   `git worktree add ../jagent-sess-b -b feat/sess-b main`
-   ——worktree 各有独立工作树与 index，分支切换/stash 互不可见（同一 worktree 里
-   切分支会改写别人的工作树基线，2026-11-15 事故本体）；
-2. **一个会话 = 一份数据根**：起服务/跑 e2e 时各自设 `JAGENT_DATA_DIR`
-   （如 `data/sess-b`）与 `JAGENT_PORT` 偏移，不共享 `events.db`；
-3. **分支所有权**：只动自己的分支；别人分支上的工作树 = 别人的领地；
-4. commit 前先 `git branch --show-current` 确认自己在哪里。
-
-## 提交与反馈
-
-- 测试与产品代码同标准：先红后绿，修 bug 必须带根因测试；
-- 遇到"Agent/工具/环境反复在某处失败"，按 Harness Engineering 处理：识别缺什么
-  （工具/护栏/文档/门禁）→ 把修复**沉淀进仓库**（测试、规则、文档），不停留在对话里；
-- 环境差异类问题（Windows vs Linux、本地 vs CI）先跑
-  `scripts/ci_check.sh`（本地 docker 预演 CI）再下结论。
+- 用改断言、删测试、放宽守卫的方式让门禁变绿；
+- 把 V8 的语义（advice 路径、无界 replan、`plan.amended`）重新引入；
+- 在 `executing` 阶段让模型决定下一步。

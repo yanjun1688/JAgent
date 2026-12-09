@@ -15,7 +15,7 @@ from __future__ import annotations
 import ast
 from pathlib import Path
 
-from jagent.contracts import REQUIRED_FIELDS, EventType
+from jagent.pes.contracts import REQUIRED_FIELDS, EventType
 import jagent.pes.projection as projection_module
 
 #: 仍在 `EventType` 里的 V8 事件。它们由 `fold`/`writer` 处理（内核复用），
@@ -83,3 +83,50 @@ def test_pes_events_are_all_projected() -> None:
     projected = _projected_event_names()
     missing = sorted(event.name for event in PES_EVENTS if event.name not in projected)
     assert not missing, f"PES 事件未进投影：{missing}"
+
+
+#: 编排模块名：执行面（harness/adapters）不得依赖它们，否则层次会倒过来。
+ORCHESTRATION_MODULES: frozenset[str] = frozenset(
+    {
+        "pipeline",
+        "planning",
+        "execute",
+        "summarize",
+        "capability",
+        "providers",
+        "state",
+        "projection",
+        "wiring",
+    }
+)
+
+
+def _relative_import_targets(path: Path, module_parts: list[str]) -> list[str]:
+    """模块内所有相对 import 的绝对目标（只取模块路径，不含被 import 的名字）。"""
+    tree = ast.parse(path.read_text(encoding="utf-8-sig"))
+    targets: list[str] = []
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.ImportFrom) or not node.level:
+            continue
+        prefix = module_parts[: len(module_parts) - node.level]
+        if node.module:
+            targets.append(".".join([*prefix, node.module]))
+        for alias in node.names:
+            targets.append(".".join([*prefix, *(node.module.split(".") if node.module else []), alias.name]))
+    return targets
+
+
+def test_execution_layer_does_not_import_orchestration() -> None:
+    """`pes/harness/` 与 `pes/adapters/` 不得 import 编排模块（依赖方向单向）。"""
+    pes_dir = Path(projection_module.__file__).parent
+    offenders: list[str] = []
+    for sub in ("harness", "adapters"):
+        for path in sorted((pes_dir / sub).rglob("*.py")):
+            rel_parts = ["jagent", "pes", sub, *path.relative_to(pes_dir / sub).with_suffix("").parts]
+            if rel_parts[-1] == "__init__":
+                rel_parts = rel_parts[:-1]
+            for target in _relative_import_targets(path, rel_parts):
+                tail = target.split(".")[3:]  # 去掉 jagent.pes.
+                if tail and tail[0] in ORCHESTRATION_MODULES:
+                    offenders.append(f"{path.relative_to(pes_dir.parent.parent)}: {target}")
+    assert not offenders, "执行面 import 了编排模块：\n" + "\n".join(offenders)

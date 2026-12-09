@@ -33,39 +33,46 @@
 
 ```text
 src/jagent/
-├─ pes/              ★ 编排层（唯一主路径）
-│  pipeline.py       三段式编排；**唯一冻结/修订计划的地方**
-│  planning.py       规则快路径 + 模型规划 + 6 项校验 + 冻结
-│  execute.py        拓扑执行 + 审批挂起 + 阈值承诺（retry/repair/replan/abandon/escalate）
-│  summarize.py      结论 + Reason(kind) + 模板兜底
-│  capability.py     能力矩阵（Planning 唯一可见面：name/when_to_use/IO schema）
-│  providers.py      能力来源：LocalTool/Mcp/Directory/SubAgent（F1 扩展口）
-│  state.py          三级记忆 + 写回
-│  projection.py     事件 → 请求视图（回放）
-│  wiring.py         装配 + HTTP 面
-├─ harness/          执行面：store fold writer artifacts executor verify sandbox registry
-│                    statemachine classify contract_snapshot tools_v6
-├─ agent/model.py    模型适配（ScriptedModel / ReplayModel 是测试替身）
-├─ adapters/mcp.py   MCP 工具接入
-├─ contracts.py      类型 + 事件词表 + REQUIRED_FIELDS（唯一真源）
-├─ ports.py          只有 ModelPort / NoModel
-├─ config.py + config/  prompt / budget / protect / mcp.toml
-└─ llm_text.py, logsupport.py
+└─ pes/                     ← 全部活代码都在这里（唯一主包）
+   ├─ pipeline.py           三段式编排；**唯一冻结/修订计划的地方**
+   ├─ planning.py           规则快路径 + 模型规划 + 6 项校验 + 冻结
+   ├─ execute.py            拓扑执行 + 审批挂起 + 阈值承诺
+   ├─ summarize.py          结论 + Reason(kind) + 模板兜底
+   ├─ capability.py         能力矩阵（Planning 唯一可见面）
+   ├─ providers.py          能力来源：LocalTool/Mcp/Directory/SubAgent（扩展口）
+   ├─ state.py              三级记忆 + 写回
+   ├─ projection.py         事件 → 请求视图（回放）
+   ├─ wiring.py             装配 + HTTP 面
+   ├─ __main__.py           `python -m jagent.pes`
+   ├─ contracts.py          类型 + 事件词表 + REQUIRED_FIELDS（唯一真源）
+   ├─ config.py + config/   budget / protect / mcp / redact
+   ├─ ports.py              只有 ModelPort / NoModel
+   ├─ model.py              OpenAI 兼容适配 + Scripted/Replay 替身
+   ├─ llm_text.py           围栏 / 脱敏 / JSON 解析
+   ├─ logsupport.py         日志语汇
+   ├─ harness/              执行面：store fold writer artifacts executor verify
+   │                        sandbox registry statemachine classify contract_snapshot tools_v6
+   └─ adapters/             MCP 工具接入
 
-tests/v9/            验收回归 + 契约一致性守卫
-legacy/v8/           V8 快照（见其 README；禁止 import）
+tests/v9/                   验收回归 + 契约一致性守卫
+docs/                       PES 设计与审查文档（docs/README.md 是索引）
+ui-admin/                   前端（本轮未改动；接口未对接，见 README §7）
 ```
+
+**层间约束（`tests/v9` 有守卫）**：`harness/` 不得 import 编排模块；`adapters/` 只向下依赖；
+编排层只通过 `harness/` 暴露的接口触达执行面。
 
 **新东西落点**：
 
 | 要加的东西 | 放哪 | 必须同步 |
 |---|---|---|
-| 新事件类型 | `contracts.py` 枚举 + `REQUIRED_FIELDS` | `pes/projection.py` 投影处理（否则 `tests/v9/test_contracts_conformance.py` 红） |
-| 新能力 | 优先改 `config/` 或 Provider；领域专用能力走 `data/pes/providers/` | 能力名稳定、`when_to_use` 写场景不写实现 |
+| 新事件类型 | `pes/contracts.py` 枚举 + `REQUIRED_FIELDS` | `pes/projection.py` 投影处理（否则 `tests/v9/test_contracts_conformance.py` 红） |
+| 新能力 | 优先改 `pes/config/` 或 Provider；领域专用能力走 `data/pes/providers/` | 能力名稳定、`when_to_use` 写场景不写实现 |
 | 新 Provider | `pes/providers.py` 实现 `CapabilityProvider` | `pes/wiring.py` 注册 |
 | 专业型子 Agent | `SubAgentProvider` + `paradigm="agent"` | **不改** planning/pipeline/不变量 |
 | 新执行范式 | `Capability.paradigm` 增枚举 | `execute.py` 派发 + I5 的例外清单 |
 | 新横切投影（只读） | `pes/projection.py` | 无 |
+| 新 HTTP 端点 | `pes/wiring.py` | README §5 表格 |
 | 运行时数据 | `data/`（gitignored） | 永不进仓库 |
 
 ## 4. 门禁（全部必过才算绿）

@@ -1,4 +1,4 @@
-# Python
+﻿# Python
 __pycache__/
 *.py[cod]
 *.egg-info/
@@ -43,8 +43,3 @@ secrets/
 # OS
 *.DS_Store
 Thumbs.db
-
-
-# 本地维护，不入库（D-034 re-baseline：文档与脚本不在公开仓库发布）
-docs/
-scripts/

@@ -21,8 +21,8 @@ from collections.abc import Iterable, Sequence
 from pathlib import Path
 from typing import Any, Protocol, runtime_checkable
 
-from ..contracts import ToolSpec
-from ..harness.registry import ToolRegistry
+from .contracts import ToolSpec
+from .harness.registry import ToolRegistry
 from .types import Capability, Paradigm
 
 

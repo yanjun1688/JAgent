@@ -18,7 +18,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-from ..contracts import digest_of
+from .contracts import digest_of
 
 WRITEBACK_TARGETS = ("content_status",)
 

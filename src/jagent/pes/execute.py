@@ -14,7 +14,7 @@ import time
 import uuid
 from dataclasses import dataclass, field
 
-from ..contracts import (
+from .contracts import (
     EventType,
     FailureClass,
     Step,
@@ -23,11 +23,11 @@ from ..contracts import (
     VerifyOutcome,
     digest_of,
 )
-from ..harness.classify import classify
-from ..harness.executor import Executor
-from ..harness.registry import ToolRegistry
-from ..harness.verify import Verifier
-from ..harness.writer import Writer
+from .harness.classify import classify
+from .harness.executor import Executor
+from .harness.registry import ToolRegistry
+from .harness.verify import Verifier
+from .harness.writer import Writer
 from .planning import _topological
 from .types import CommitmentPolicy, Decision, FrozenPlan
 

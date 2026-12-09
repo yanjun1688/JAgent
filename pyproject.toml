@@ -89,5 +89,5 @@ mypy_path = "src"
 exclude = ["^legacy/"]
 
 [[tool.mypy.overrides]]
-module = ["jagent.contracts", "jagent.ports", "jagent.config"]
+module = ["jagent.pes.contracts", "jagent.pes.ports", "jagent.pes.config"]
 strict = true
