@@ -24,7 +24,7 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, PlainTextResponse, StreamingResponse
 from pydantic import BaseModel
 
-from .adapters.mcp import McpServer, discover_mcp_tools
+from .adapters.mcp import discover_mcp_tools
 from .capability import CapabilityCatalog
 from .compat import (
     chat_reply,
@@ -141,10 +141,8 @@ def build_pes(
     # 环境 = MCP 服务 + 凭据：清单落 data/environments.json，首次从 config/mcp.toml 播种。
     default_key = env_map.get("JAGENT_MCP_API_KEY", "")
     environments = EnvironmentStore(root / "environments.json", defaults=load_mcp_servers(), default_key=default_key)
-    servers = [
-        McpServer(name=entry.name, url=entry.url, api_key=entry.api_key or default_key)
-        for entry in environments.enabled()
-    ]
+    # 凭据回落逻辑只在 EnvironmentStore.servers() 一处实现，热重载与本处共用。
+    servers = environments.servers()
 
     mcp_bundles = []
     if with_mcp:

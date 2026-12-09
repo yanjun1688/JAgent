@@ -90,8 +90,15 @@ class EnvironmentStore:
         return [entry for entry in self.entries() if entry.enabled and entry.url]
 
     def servers(self) -> list[McpServer]:
-        """给 MCP 发现用的启用清单（凭据在此处解析，不出服务端）。"""
-        return [McpServer(name=entry.name, url=entry.url, api_key=entry.api_key) for entry in self.enabled()]
+        """给 MCP 发现用的启用清单（凭据在此处解析，不出服务端）。
+
+        单条没有自己的 key 时回落到 `.env` 的共享 key——**热重载也走这条路**，
+        否则一次环境启停就会把共享 key 弄丢，全部 MCP 工具报 Missing X-api-key。
+        """
+        return [
+            McpServer(name=entry.name, url=entry.url, api_key=entry.api_key or self._default_key)
+            for entry in self.enabled()
+        ]
 
     def _status(self, entry: McpEntry) -> str:
         if not entry.enabled:
