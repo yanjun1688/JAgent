@@ -1,22 +1,21 @@
-"""JAgent v8 · 工具注册表。
+"""JAgent · 工具注册表。
 
-v8 默认四个内置工具（另有 MCP 工具经 `adapters/mcp.py` 动态注册），
-优先复用从 v6 归档里 vendor 进来的适配器
-（`jagent.harness.tools_v6`，它们已经带 `PathScopeGuardrail`），
-旧实现不满足 v8 语义的地方在这里兜底：
+内置五个工具（另有 MCP 工具经 `pes/adapters/mcp.py` 动态注册），实现**只有一套**：
 
-* `fs.read` / `fs.list`：直接用旧实现（`ReadFileTool` / `ListDirTool`）；
-* `fs.write`：旧 `WriteFileTool` **只允许覆盖已存在文件**。v8 需要新建，
-  所以当它返回 `path_not_found` 且父目录存在时，由这里自己写；
-* `shell.exec`：执行底座是 POSIX `bash -c`（D-037，两平台统一，见 `_locate_bash`），
-  不是 `shell=True`。**非零退出不是工具错误**，`exit_code` 就是观测，判不判由断言决定。
+* `fs.read` / `fs.list` / `fs.write` → `_inline_*`（带"路径不出 workspace"的 scope 检查）；
+* `fs.delete` → `_fs_delete`（高危清单 + 读回校验，不可逆、必审批）；
+* `shell.exec` → POSIX `bash -c`（两平台统一，见 `_locate_bash`），不是 `shell=True`。
+  **非零退出不是工具错误**，`exit_code` 就是观测，判不判由断言决定。
+
+历史提示：v8 时代这里还挂着一份从 v6 vendored 进来的文件工具（`tools_v6.py`），
+自带第二套 `ToolSpec` / `ToolEnvelope`。那套已删除——两套类型同时存在时，
+"哪个才是我调用的工具"这件事在代码里没有唯一答案。
 
 三条不做的事：不写事件（那是 executor 的）、不判 pass/fail（那是 verifier 的）、
 不看观测值（那是断言的事）。工具只返回 `ToolResult`。
 
-错误码只有两个来源：`contracts.ERROR_CLASS` 里已有的键，或者旧实现的错误码经
-`_LEGACY_CODES` 映射后的结果。找不到映射的旧码一律收成 `tool_exception`，
-并把原码写进 `error_message` 前缀——不发明分类器没见过的码。
+错误码只取 `contracts.ERROR_CLASS` 里已有的键；未登记的工具错误一律收成
+`tool_exception`——不发明分类器没见过的码。
 """
 
 from __future__ import annotations
@@ -66,31 +65,15 @@ class DuplicateToolError(ValueError):
     """同一 alias 被两个 bundle 声明；装配期直接拒绝。"""
 
 
-#: 旧适配器的错误码 → v8 错误码。v8 的世界里只认 `contracts.ERROR_CLASS` 的键。
-#: `io_error` 在旧实现里同时覆盖「文件被锁」和「磁盘满」，无法可靠二分；
-#: 不猜瞬时性，按未分类的 `tool_exception` 记，原码保留在 error_message 里。
-_LEGACY_CODES: dict[str, str] = {
-    "path_out_of_scope": "sandbox_denied",
-    "path_not_found": "not_found",
-    "not_a_file": "invalid_args",
-    "not_a_directory": "invalid_args",
-    "file_too_large": "invalid_args",
-    "invalid_input": "invalid_args",
-    "not_utf8": "invalid_args",
-    "no_backup": "not_found",
-    "io_error": "tool_exception",
-    "timeout": "timeout",
-}
-
-#: 兜底用的目录上限，与旧实现保持一致。
+#: 兜底用的目录上限。
 _MAX_ENTRIES = 200
 
 
 def _normalize_error(code: str | None) -> str:
+    """只接受 `contracts.ERROR_CLASS` 里已登记的码；其余收成 `tool_exception`。"""
     if not code:
         return "tool_exception"
-    mapped = _LEGACY_CODES.get(code, code)
-    return mapped if mapped in ERROR_CLASS else "tool_exception"
+    return code if code in ERROR_CLASS else "tool_exception"
 
 
 class _ToolError(Exception):
@@ -196,51 +179,7 @@ class ToolRegistry:
 
 
 # --------------------------------------------------------------------------- #
-# vendored v6 适配器（可用则复用，不可用则返回 None）
-# --------------------------------------------------------------------------- #
-
-
-@dataclass(frozen=True)
-class _LegacyTools:
-    guard: Any
-    read: Any
-    list: Any
-    write: Any
-
-
-def _legacy_tools(workspace: Path) -> _LegacyTools | None:
-    try:
-        from .tools_v6 import ListDirTool, PathScopeGuardrail, ReadFileTool, WriteFileTool
-    except Exception:  # pragma: no cover - 只有 vendor 副本损坏时才走这里
-        return None
-    try:
-        guard = PathScopeGuardrail(workspace)
-        return _LegacyTools(
-            guard=guard,
-            read=ReadFileTool(guard),
-            list=ListDirTool(guard),
-            write=WriteFileTool(guard),
-        )
-    except Exception:  # pragma: no cover
-        return None
-
-
-def _from_envelope(envelope: Any) -> ToolResult:
-    """旧 `ToolEnvelope` → v8 `ToolResult`。旧实现永远返回 envelope，不抛异常。"""
-    status = getattr(getattr(envelope, "status", None), "value", None)
-    if status == "success":
-        data = getattr(envelope, "data", None)
-        return ToolResult(ok=True, data=dict(data or {}))
-    raw = getattr(envelope, "error_code", None)
-    mapped = _normalize_error(raw)
-    message = str(getattr(envelope, "error_message", "") or "")
-    if raw and raw != mapped:
-        message = f"{raw}: {message}" if message else str(raw)
-    return ToolResult(ok=False, error_code=mapped, error_message=message)
-
-
-# --------------------------------------------------------------------------- #
-# 内联兜底（旧仓库缺席、或旧实现不满足 v8 语义时）
+# 内联实现（唯一一套）
 # --------------------------------------------------------------------------- #
 
 
@@ -391,40 +330,8 @@ def _fs_delete(
 
 
 # --------------------------------------------------------------------------- #
-# 四个工具
+# shell.exec
 # --------------------------------------------------------------------------- #
-
-
-def _fs_read(legacy: _LegacyTools | None) -> ToolFn:
-    def run(args: dict[str, Any], workspace: Path, timeout: float) -> ToolResult:
-        if legacy is None:
-            return _inline_read(args, workspace, timeout)
-        return _from_envelope(legacy.read(dict(args)))
-
-    return run
-
-
-def _fs_list(legacy: _LegacyTools | None) -> ToolFn:
-    def run(args: dict[str, Any], workspace: Path, timeout: float) -> ToolResult:
-        if legacy is None:
-            return _inline_list(args, workspace, timeout)
-        return _from_envelope(legacy.list(dict(args)))
-
-    return run
-
-
-def _fs_write(legacy: _LegacyTools | None) -> ToolFn:
-    def run(args: dict[str, Any], workspace: Path, timeout: float) -> ToolResult:
-        if legacy is None:
-            return _inline_write(args, workspace, timeout)
-        result = _from_envelope(legacy.write(dict(args)))
-        if result.ok or result.error_code != "not_found":
-            return result
-        # 旧实现只覆盖已存在文件。v8 允许新建：父目录存在时自己写。
-        # 父目录不存在时 _inline_write 仍返回 not_found，不会凭空造目录。
-        return _inline_write(args, workspace, timeout)
-
-    return run
 
 
 def _shell_exec(
@@ -719,14 +626,13 @@ _FS_DELETE_SPEC = ToolSpec(
 
 
 def builtin_tool_bundles(workspace: Path, protect: tuple[ProtectRule, ...] | None = None) -> list[ToolBundle]:
-    """五个内置工具的不可变注册数据。旧适配器可用就复用，否则逐工具兜底。"""
+    """五个内置工具的不可变注册数据。实现只有一份（见模块 docstring）。"""
     workspace = Path(workspace)
     rules = DEFAULT_PROTECT_RULES if protect is None else tuple(protect)
-    legacy = _legacy_tools(workspace)
     return [
-        ToolBundle(_FS_READ_SPEC, _fs_read(legacy)),
-        ToolBundle(_FS_LIST_SPEC, _fs_list(legacy)),
-        ToolBundle(_FS_WRITE_SPEC, _fs_write(legacy)),
+        ToolBundle(_FS_READ_SPEC, _inline_read),
+        ToolBundle(_FS_LIST_SPEC, _inline_list),
+        ToolBundle(_FS_WRITE_SPEC, _inline_write),
         ToolBundle(_FS_DELETE_SPEC, _guarded(partial(_fs_delete, protect=rules))),
         ToolBundle(_SHELL_EXEC_SPEC, _guarded(partial(_shell_exec, protect=rules))),
     ]

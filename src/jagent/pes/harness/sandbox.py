@@ -163,7 +163,7 @@ def is_absolute_spelling(text: str) -> bool:
 
     `Path.is_absolute()` 只懂当前平台的语义（Windows 上 `/etc` 不算绝对、
     Linux 上 `C:/x` 不算绝对）；跨平台日志重放与工具路径检查需要把两种
-    拼写都认出来。实现与 tools_v6 的 `_is_absolute` 同构（先例即规则）。
+    拼写都认出来。
     """
     pure_posix = PurePosixPath(text)
     pure_windows = PureWindowsPath(text)
