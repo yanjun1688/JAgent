@@ -36,12 +36,12 @@ export function SettingsAbout() {
           icon={Info}
         />
         <InfoCard
-          title='环境'
+          title='MCP 服务'
           value={environments.data?.environments.length ?? '—'}
-          hint='被测目标档案'
+          hint='外部工具源（启用的同时生效）'
           icon={Server}
         />
-        <InfoCard title='前端' value='0.1.0' hint='shadcn-admin 基座' icon={Info} />
+        <InfoCard title='前端' value='0.2.0' hint='PES 兼容层 + shadcn-admin 基座' icon={Info} />
       </div>
 
       <Card>
@@ -50,8 +50,8 @@ export function SettingsAbout() {
           <CardDescription>这些信息来自本地运行时，不在浏览器里配置。</CardDescription>
         </CardHeader>
         <CardContent className='space-y-2 text-sm text-muted-foreground'>
-          <p>事件流是唯一真相；运行状态与证据都由后端投影。前台只读与展示，不写判定。</p>
-          <p>凭据只存在服务端数据根；环境页永远显示掩码，编辑时需重新填写。</p>
+          <p>事件流是唯一真相；一次请求分三段：规划（1 次模型）→ 执行（0 次模型）→ 收口（1 次模型）。前台只读与展示，不写判定。</p>
+          <p>凭据只存在服务端数据根；MCP 服务页永远显示掩码，编辑时需重新填写。</p>
           <p>单用户本地工具：没有账号、角色与多租户；团队协作通过导出与报告承载。</p>
         </CardContent>
       </Card>

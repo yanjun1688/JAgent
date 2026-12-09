@@ -78,6 +78,21 @@ def test_run_view_console_verify_export(client: TestClient) -> None:
     assert console["terminal"]["status"] == "completed"
     assert console["loop"]["settled"] == 2
 
+    control = console.get("control") or {}
+    assert set(control) >= {
+        "stages",
+        "models_by_stage",
+        "revisions",
+        "decisions",
+        "writebacks",
+        "plan_attempts",
+        "degraded",
+    }, control
+    # 控制面必须能回答"执行阶段调了几次模型"——PES 的核心承诺
+    assert control["models_by_stage"].get("executing", 0) == 0, control["models_by_stage"]
+    assert control["stages"].get("planning", {}).get("duration_ms") is not None
+    assert control["writebacks"], "有副作用的计划必须留下写回"
+
     verify = client.get(f"/api/runs/{run_id}/verify").json()
     assert verify["consistent"] is True
     assert verify["problems"] == []

@@ -200,6 +200,56 @@ export interface ConsoleLoop {
   status: string
 }
 
+export interface ConsoleStage {
+  duration_ms: number | null
+  version: string | null
+}
+
+export interface ConsoleRevision {
+  kind: string
+  version: number
+  invalidated: string[]
+  damage: number | null
+}
+
+export interface ConsoleDecision {
+  step_id: string
+  decision: string
+  damage: number
+  threshold: number
+  attempt?: number
+  failure_class?: string
+}
+
+export interface ConsoleWriteback {
+  target: string
+  payload_digest: string
+}
+
+export interface ConsolePlanAttempt {
+  attempt: number
+  plan_hash: string
+  tasks: number
+}
+
+export interface ConsolePlanRejection {
+  attempt: number
+  plan_hash: string
+  issues: unknown[]
+}
+
+/** 控制面：阶段耗时、模型分布、计划修订、承诺裁决、写回。 */
+export interface ConsoleControl {
+  stages: Record<string, ConsoleStage>
+  models_by_stage: Record<string, number>
+  revisions: ConsoleRevision[]
+  decisions: ConsoleDecision[]
+  writebacks: ConsoleWriteback[]
+  plan_attempts: ConsolePlanAttempt[]
+  plan_rejections: ConsolePlanRejection[]
+  degraded: boolean
+}
+
 export interface ConsoleView {
   run_id: string
   /** 这次 run 所属会话；对话页用它把历史接回来。 */
@@ -215,6 +265,8 @@ export interface ConsoleView {
   terminal: { status: string; summary: string; verdict: string }
   unmapped_components: string[]
   empty: boolean
+  /** 控制面（PES 专有）；老响应没有这个字段时为 undefined。 */
+  control?: ConsoleControl
 }
 
 export interface FlowComponent {

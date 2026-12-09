@@ -349,6 +349,21 @@ def console_view(events: list[Event]) -> dict[str, Any]:
             "verdict": "completed" if view.status == "completed" else view.status,
         },
         "unmapped_components": [],
+        # 控制面：PES 与"只会执行的脚本"真正的差别在这里——阶段耗时、模型分布、
+        # 计划修订、承诺裁决、写回。前端只读展示，不参与任何判定。
+        "control": {
+            "stages": {
+                name: {"duration_ms": state.get("duration_ms"), "version": state.get("version")}
+                for name, state in view.stages.items()
+            },
+            "models_by_stage": view.models_by_stage(),
+            "revisions": view.revised,
+            "decisions": view.decisions,
+            "writebacks": view.writebacks,
+            "plan_attempts": view.plan_attempts,
+            "plan_rejections": view.plan_rejections,
+            "degraded": view.degraded,
+        },
         "empty": not events,
         "degraded": view.degraded,
         "plan_rejections": view.plan_rejections,

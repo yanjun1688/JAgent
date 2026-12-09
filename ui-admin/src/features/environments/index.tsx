@@ -87,7 +87,7 @@ export function Environments() {
       }
     },
     onSuccess: () => {
-      toast.success(editing ? '环境已更新' : '环境已创建')
+      toast.success(editing ? '已更新' : '已创建')
       setOpen(false)
       setEditing(null)
       setForm(EMPTY_FORM)
@@ -99,7 +99,7 @@ export function Environments() {
   const activate = useMutation({
     mutationFn: (envId: string) => api.activateEnvironment(envId),
     onSuccess: () => {
-      toast.success('已激活；下一轮对话生效')
+      toast.success('已启用；能力矩阵已重建')
       void refresh()
     },
     onError: (error) => toast.error(errorText(error)),
@@ -108,7 +108,7 @@ export function Environments() {
   const deactivate = useMutation({
     mutationFn: () => api.deactivateEnvironment(),
     onSuccess: () => {
-      toast.success('已停用当前环境')
+      toast.success('已停用全部外部工具')
       void refresh()
     },
     onError: (error) => toast.error(errorText(error)),
@@ -117,7 +117,7 @@ export function Environments() {
   const remove = useMutation({
     mutationFn: (envId: string) => api.deleteEnvironment(envId),
     onSuccess: () => {
-      toast.success('环境已删除（软删）')
+      toast.success('已删除')
       void refresh()
     },
     onError: (error) => toast.error(errorText(error)),
@@ -158,12 +158,12 @@ export function Environments() {
       <AppHeader />
       <Main fluid className='flex flex-1 flex-col gap-6'>
         <PageHeader
-          title='被测环境'
-          description='接口目标、凭据与 TLS 设置。激活后对下一轮对话生效；凭据只显示掩码。'
+          title='MCP 服务'
+          description='每个外部工具源一条：填 MCP 端点与凭据。启用/停用会立即重建能力矩阵；凭据只显示掩码。'
           actions={
             <Button onClick={openCreate}>
               <Plus className='size-4' />
-              新建环境
+              新建服务
             </Button>
           }
         />
@@ -179,12 +179,12 @@ export function Environments() {
           <p className='text-sm text-muted-foreground'>读取中…</p>
         ) : environments.length === 0 ? (
           <EmptyState
-            title='还没有被测环境'
-            description='先绑定一个目标地址；新建任务时才有可执行的对象。'
+            title='还没有配置外部工具'
+            description='先加一个 MCP 服务；否则 Agent 只能用内置的文件与命令工具。'
             icon={Server}
             action={
               <Button size='sm' onClick={openCreate}>
-                新建环境
+                新建服务
               </Button>
             }
           />
@@ -193,9 +193,9 @@ export function Environments() {
             <Table>
               <TableHeader>
                 <TableRow>
-                  <TableHead>环境</TableHead>
-                  <TableHead>目标地址</TableHead>
-                  <TableHead>认证</TableHead>
+                  <TableHead>服务</TableHead>
+                  <TableHead>MCP 端点</TableHead>
+                  <TableHead>凭据</TableHead>
                   <TableHead>状态</TableHead>
                   <TableHead>备注</TableHead>
                   <TableHead className='w-40 text-right'>操作</TableHead>
@@ -291,41 +291,41 @@ export function Environments() {
       <Dialog open={open} onOpenChange={setOpen}>
         <DialogContent className='max-h-[90vh] overflow-y-auto sm:max-w-xl'>
           <DialogHeader>
-            <DialogTitle>{editing ? '编辑环境' : '新建环境'}</DialogTitle>
+            <DialogTitle>{editing ? '编辑 MCP 服务' : '新建 MCP 服务'}</DialogTitle>
             <DialogDescription>
-              凭据只存在本地数据根；接口返回永远是掩码。编辑时需重新填写凭据。
+              凭据只存在本地数据根，接口永远返回掩码。留空则沿用 `.env` 里的共享 key。
             </DialogDescription>
           </DialogHeader>
 
           <div className='grid gap-4 py-2'>
             <div className='grid grid-cols-2 gap-3'>
-              <Field label='环境 ID' hint='小写字母/数字/下划线/连字符'>
+              <Field label='服务 ID' hint='能力矩阵里作为工具前缀，例如 meta / a_share'>
                 <Input
                   value={form.env_id}
                   disabled={Boolean(editing)}
-                  placeholder='staging'
+                  placeholder='a_share'
                   onChange={(event) => setForm({ ...form, env_id: event.target.value })}
                 />
               </Field>
               <Field label='显示名'>
                 <Input
                   value={form.name}
-                  placeholder='预发环境'
+                  placeholder='同花顺行情'
                   onChange={(event) => setForm({ ...form, name: event.target.value })}
                 />
               </Field>
             </div>
 
-            <Field label='Base URL'>
+            <Field label='MCP 端点' hint='JSON-RPC over HTTP 的服务地址'>
               <Input
                 value={form.base_url}
-                placeholder='https://api.example.com'
+                placeholder='https://example.com/mcp/a-share'
                 onChange={(event) => setForm({ ...form, base_url: event.target.value })}
               />
             </Field>
 
             <div className='grid grid-cols-2 gap-3'>
-              <Field label='认证类型'>
+              <Field label='凭据类型' hint='PES 目前只发送 Bearer'>
                 <Select
                   value={form.auth_type}
                   onValueChange={(value) => setForm({ ...form, auth_type: value })}
@@ -336,41 +336,19 @@ export function Environments() {
                   <SelectContent>
                     <SelectItem value='none'>none</SelectItem>
                     <SelectItem value='bearer'>bearer</SelectItem>
-                    <SelectItem value='basic'>basic</SelectItem>
-                    <SelectItem value='cookie'>cookie</SelectItem>
                   </SelectContent>
                 </Select>
               </Field>
-              <Field label='凭据值'>
+              <Field label='凭据'>
                 <Input
                   type='password'
                   value={form.auth_value}
                   disabled={form.auth_type === 'none'}
-                  placeholder={editing ? '重新填写（不回显）' : 'token / base64(user:pass)'}
+                  placeholder={editing ? '重新填写（不回显）' : '服务端 key；留空用共享 key'}
                   onChange={(event) => setForm({ ...form, auth_value: event.target.value })}
                 />
               </Field>
             </div>
-
-            <Field label='Headers' hint='JSON；无则留空'>
-              <Textarea
-                rows={3}
-                value={form.headers}
-                placeholder='{"X-Tenant": "demo"}'
-                onChange={(event) => setForm({ ...form, headers: event.target.value })}
-              />
-            </Field>
-
-            <label className='flex items-center gap-2 text-sm'>
-              <input
-                type='checkbox'
-                checked={form.tls_allow_self_signed}
-                onChange={(event) =>
-                  setForm({ ...form, tls_allow_self_signed: event.target.checked })
-                }
-              />
-              允许自签名 TLS
-            </label>
 
             <Field label='备注'>
               <Textarea

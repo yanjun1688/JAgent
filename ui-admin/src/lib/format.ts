@@ -50,6 +50,7 @@ const STATUS_LABEL: Record<string, string> = {
   passed: '已通过',
   skipped: '已跳过',
   cancelled: '已取消',
+  planning: '规划中',
   running: '运行中',
   waiting_human: '待确认',
   needs_input: '待补充',

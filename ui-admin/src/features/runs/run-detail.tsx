@@ -13,6 +13,7 @@ import {
 import { toast } from 'sonner'
 import { api, type VerifyView } from '@/lib/jagent'
 import { formatDuration, formatTime, isTerminal, statusLabel } from '@/lib/format'
+import { ControlPlane } from './control-plane'
 import { AppHeader } from '@/components/layout/app-header'
 import { Main } from '@/components/layout/main'
 import { StatusBadge } from '@/components/status-badge'
@@ -240,6 +241,8 @@ export function RunDetail({ runId }: { runId: string }) {
           <Metric label='仅执行 / 未跑' value={`${executionOnly} / ${notRun}`} />
         </div>
 
+        <ControlPlane control={view?.control} />
+
         <Tabs
           value={tab}
           onValueChange={setTab}
@@ -399,7 +402,7 @@ export function RunDetail({ runId }: { runId: string }) {
             <Card>
               <CardHeader>
                 <CardTitle className='text-base'>导出</CardTitle>
-                <CardDescription>一页结论 + 五段式证据包（Markdown）。</CardDescription>
+                <CardDescription>一页结论 + 证据清单（Markdown：结论 / 理由 / 事实 / 事件）。</CardDescription>
               </CardHeader>
               <CardContent className='space-y-3'>
                 {!exportEnabled ? (
@@ -512,7 +515,7 @@ function EvidencePanel({ query }: { query: UseQueryResult<VerifyView> }) {
           ) : (
             <AlertTriangle className='size-4 text-destructive' />
           )}
-          声称 vs 证据
+          结论与来源
         </CardTitle>
         <CardDescription>
           声称 {view.claimed.verdict}

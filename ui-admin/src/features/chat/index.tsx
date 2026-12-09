@@ -221,7 +221,7 @@ export function ChatHome() {
                 <Textarea
                   rows={2}
                   value={input}
-                  placeholder='说你要做什么：跑测试、查问题、调工具…（Ctrl+Enter 发送）'
+                  placeholder='说你要做什么：查资料、改文件、跑命令…（Ctrl+Enter 发送）'
                   onChange={(event) => setInput(event.target.value)}
                   onKeyDown={(event) => {
                     if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) {

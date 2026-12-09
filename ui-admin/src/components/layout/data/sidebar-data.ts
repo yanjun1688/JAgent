@@ -1,4 +1,4 @@
-import {
+﻿import {
   Activity,
   BookOpen,
   MessageSquare,
@@ -31,14 +31,14 @@ export const navGroups: NavGroup[] = [
   {
     title: '资产',
     items: [
-      { title: '被测系统', url: '/environments', icon: Server },
-      { title: '知识档案', url: '/knowledge', icon: BookOpen },
+      { title: 'MCP 服务', url: '/environments', icon: Server },
+      { title: '能力清单', url: '/knowledge', icon: BookOpen },
     ],
   },
   {
     title: '系统',
     items: [
-      { title: '技能', url: '/skills', icon: Puzzle },
+      { title: '技能（规划中）', url: '/skills', icon: Puzzle },
       { title: '日志', url: '/logs', icon: ScrollText },
       { title: '设置', url: '/settings', icon: Settings },
     ],
