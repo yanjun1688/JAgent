@@ -140,7 +140,7 @@
 | N-5 | 流式输出 | 请求一次性返回；无 SSE 增量（只有日志流） |
 | N-6 | 并发与限流 | 同步执行、无队列、无限流；同会话并发未定义 |
 | N-7 | 部署与运维 | 无容器/CI 部署、无指标导出、无告警、无备份 |
-| N-8 | 评测与回归集 | 只有 58 条 pytest（2026-12-12）；无 eval harness、无基线集、无回归对比 |
+| N-8 | 评测与回归集 | 只有 61 条 pytest（2026-12-12）；无 eval harness、无基线集、无回归对比 |
 | N-9 | 产物与事件库治理 | 无 GC、无压缩、无导出/迁移 |
 | N-10 | 模型路由 / 兜底 | `ab_bucket` 落了账但**没有路由**；无备用模型、无降级链 |
 | N-11 | 审批过期处理 | `expires_at` 只写不读；过期审批仍可被批准 |
@@ -150,7 +150,7 @@
 
 | 片 | 内容 | 状态 |
 |---|---|---|
-| **W1** | 输出结构学习（`harness/observed_schemas.py` + 装配期补 schema） | ✅ 2026-12-12（44 tests） |
+| **W1** | 输出结构学习（声明进能力块 / 学到进提示词） | ✅ 2026-12-12 |
 | **W2** | 上游结构 → 下游入参校验（计划期，含单位） | ✅ 2026-12-12（`reference_check.py`） |
 | H3 | 规则快路径接线（`config/rules.toml`，默认关闭） | ✅ 2026-12-12 |
 | S1 | 外置能力包示例 `examples/providers/demo/` | ✅ 2026-12-12 |
@@ -161,3 +161,27 @@
 | H5 | `bounded` 范式 | ✅ 计划期拒绝（不静默当 flow） |
 
 每片的完成定义不变：**代码 + 测试 + 文档一行 + 提交**；真实链路验收等模型额度恢复后统一补。
+
+## 十一、审查遗留（第二轮，未做）
+
+> 2026-12-12 第二轮子代理审查（提交 `879fd75` 后）列出、**我尚未处理**的项。已修的四条见 `da1342a`：
+> `referenced_keys` 递归（原死代码）、执行器对缺步 fail-closed、能力块按字符解包、learned 退出计划期硬判定。
+
+| ID | 严重度 | 问题 | 证据 / 位置 | 动作 |
+|---|---|---|---|---|
+| **R1** | **P1（唯一影响真实效果）** | 提示词预算失控：单条 MCP `outputSchema` 上限 2 万字符，进能力块后 `clip(24000)` 可能**截在 JSON 中间**并丢掉后续能力；`capability_snapshot` 还嵌整份 schema（事件库膨胀） | `mcp.py:265`、`planning.py:89`、`pipeline.py:635` | 进能力描述前 `shrink`（限深 3/限宽 12/字符串截断）；每能力设上限；`capability_snapshot` 存 digest 而非全量 |
+| **R2** | P1 | `retry_hint` 无 `clip`、无 fence、不过滤控制字符；schema 键名里的换行可伪造指令段 | `pipeline.py:354`、`planning.py:188` | `clip(200)` + 去控制字符 + 与能力块同款 fence |
+| **R3** | P1 | 自引用 / 下游引用能过计划期，执行期才报 `unknown step` | `reference_check.py:90` | 拒 `head == step.id`；下游引用用依赖闭包再判 |
+| **R4** | P1 | 校验器与绑定器仍两套：数组上写名字（`item.thscode`）binding 能唯一命中、校验器判"需要下标"；并集类型 `["array","null"]` 容器不下钻 | `reference_check.py:129-170` vs `binding.py:95-113` | 只做"结构上界"检查；歧义留给执行期 |
+| **R5** | P2 | `reload()` 忽略 `with_mcp=False`，永远 `discover_mcp_tools` → hermetic 实例会打真实 MCP | `wiring.py:100-118` | `with_mcp` 存进 `PesApp` 或传参给 `reload` |
+| **R6** | P2 | 死代码：`ObservedSchemaStore.apply_to`（无生产调用，仍有测试在测）、`_ancestors`（无调用）、`last_updated`（返回假时间戳） | `observed_schemas.py:168`、`reference_check.py:106`、`tests/v9/test_observed_schemas.py:68` | 删除或标注；测试同步 |
+| **R7** | P2 | 测试缺口：`{{title}}`/`{{ 1 + 2 }}` 不校验、空 events 放行、`retry_hint`/`replan_reason`、`_save` mkdir 失败、能力块可读性、`_output_schema` 名称不一致/`required` 丢失 | — | 逐条补回归 |
+| **R8** | P2 | `_replan` 的 `attempt` 实为 plan version；`fold._plan_rejected` 仍有 `code`/`kind` 两套形状；`rules.toml` 非 fail-closed（`args="x"` 请求期 500）；产物端点未校验 request 归属/mime/大小；`_TYPE_COMPATIBLE` 注释重复 | `pipeline.py:500`、`fold.py:493`、`config.py:92`、`wiring.py:458`、`reference_check.py:26` | 逐条收口 |
+| **R9** | P2 | `_planning_phase` 92 行（craftsmanship WARN），可抽 `_validate_and_freeze()` | `pipeline.py:277` | 重构 |
+
+### 需真实链路验收（模型额度恢复后）
+
+- 厂商 `outputSchema` 描述的是 payload 还是 result 包装（决定 `_walk` 依据对不对）；
+- 真实模型是否会为引用填 `depends_on`（R3 之外还有没有别的形状）；
+- 审批恢复跨 `reload()` 是否还会 `tool_contract_changed`；
+- 588170/600519 这类真实调用下，W1/W2 的误拒率。
