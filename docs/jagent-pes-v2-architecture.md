@@ -105,7 +105,7 @@ class Capability:
     input_schema: dict
     output_schema: dict
     side_effect: str = "none"      # none | reversible | irreversible
-    timeout_s: float = 30.0
+    timeout_s: float = 30.0  # 已删除：从未被消费
     max_iterations: int = 1        # 仅 bounded
     entrypoint: str | None = None  # 仅 agent（预留）
 ```
@@ -284,3 +284,9 @@ damage > thr → REPLAN（version+1，≤max_revisions，plan.revised{kind:repla
 | 预算 | 每次步骤执行 emit `budget.consumed{kind:"step",delta,total}`；执行循环检查 `max_wall_s`，超限以 `budget_exhausted: wall` 失败。 |
 | 记忆 | 收口后写会话记忆 `last_conclusion`/`last_request`；记忆是派生缓存，不参与判定。 |
 | 审批 | 恢复前比对 `payload_hash` 与当前计划该步的 `args` 摘要，不一致拒绝恢复。 |
+
+---
+
+> **实现修订（2026-12-12）**：`Capability.timeout_s` 从未被任何代码消费（执行期用的是
+> `ToolSpec.timeout_s`），已从代码删除。本文中提及 `capability.timeout_s` / 单能力超时
+> 的段落仅作历史设计参考；当前实现是 **`Budget.max_wall_s` 全局墙钟 + 工具级 `ToolSpec.timeout_s`**。

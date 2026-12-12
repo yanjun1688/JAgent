@@ -242,7 +242,7 @@ class Capability:
     input_schema: dict             # LLM 只能填这些槽位
     output_schema: dict            # 下游可引用字段
     side_effect: str = "none"      # none | write | destroy
-    timeout_s: float = 30.0
+    timeout_s: float = 30.0  # 已删除：从未被消费
     enabled: bool = True
 ```
 
@@ -760,3 +760,9 @@ config/pes.toml [stages.ab]: { "0-9": "llm_v2", ... }
 ---
 
 **评审通过后第一件事**：S0 + S1 —— 把 `pes/` 包骨架、schema v4、`Capability` 与 3 个内置能力写出来。那部分写完就能验证架构是否站得住，再往下投 S2/S3 的时间才有意义。
+
+---
+
+> **实现修订（2026-12-12）**：`Capability.timeout_s` 从未被任何代码消费（执行期用的是
+> `ToolSpec.timeout_s`），已从代码删除。本文中提及 `capability.timeout_s` / 单能力超时
+> 的段落仅作历史设计参考；当前实现是 **`Budget.max_wall_s` 全局墙钟 + 工具级 `ToolSpec.timeout_s`**。

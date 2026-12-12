@@ -46,7 +46,6 @@
 | **S1** | 外置能力包示例 | `DirectoryProvider` 已实现，`data/pes/providers/` 是空的 | 用户加能力不写 Python；可复制模板 | **0 行**（1 个 TOML） |
 | **S2** | token 真实化 ✅ 已修（B8） | — | 成本可见；模型对比 | 完成 |
 | **S3** | 每步耗时进事件 ✅ 已修（B9） | — | 慢步定位 | 完成 |
-| S4 | ✅ 删除未消费的 `timeout_s` | `Capability.timeout_s` 定义但从未消费（假旋钮） | 单能力超时 | ~5 行 |
 | S5 | 预算/成本展示 | 依赖 S2 + H2 | 运行详情显示花费 | 纯前端 |
 
 **建议先做 S3 → S2 → S1**（合计 ~28 行 + 1 文件），一次提交补齐控制面与成本可见。
@@ -87,7 +86,7 @@
 | B2 | P0 | 取消不协作，事件流被写脏 | 新增非终态 `cancel.requested`；`_running` 登记在跑请求；阶段边界检查；无执行体时由取消方直接收口 | 规划中取消 → `cancel.requested → model.called → stage.finished → run.cancelled`，非法转移 0，冻结计划 0，投影 `cancelled` |
 | B3 | P1 | 终态被后续事件覆盖成 running | `projection.project` 加终态粘滞守卫 | 取消运行投影 `cancelled`，`plan_version=0` |
 | B4 | P2 | API 未命中回落 SPA（200 HTML） | 保留前缀（api/requests/capabilities/healthz/sessions）未命中 404 | `/api/nope` 404、`/tasks/create` 仍 200 |
-| B5 | P0 | 跨步绑定整链失败（`data.item` vs `data.items`） | `harness/binding.py`：严格 → 容错（大小写/单复数/列表内搜索/唯一命中）→ 可诊断；观测结构样本注入 Planning（`samples.py`） | 真实链路 2/2 通过，绑定失败 0 次 |
+| B5 | P0 | 跨步绑定整链失败（`data.item` vs `data.items`） | `harness/binding.py`：严格 → 容错（大小写/单复数/列表内搜索/唯一命中）→ 可诊断；观测结构样本注入 Planning（现为 `observed_schemas.py`） | 真实链路 2/2 通过，绑定失败 0 次 |
 | B6 | P1 | REPAIR 不可达（damage 含自身） | `commitment.py`：损伤只算下游；REPAIR 仅属 assertion 且有上限，用尽退化 REPLAN | 单步失败 `damage=0.0`（原 1.0）；单测覆盖 REPAIR 可达 |
 | B7 | P1 | 记忆恒空 | 收口后写 `last_conclusion`/`last_request` | `/sessions/s_live1/memory` 有真实结论 |
 | B8 | P2 | token 恒 0 | `llm_plan`/`llm_summary` 回传 `reply`，`_model_called` 取真实 usage | planning 24516/566、summarizing 2150/1316 |
@@ -116,7 +115,6 @@
 | V6 | 前端 4 个死声明 | `/api/runs/{id}/events`、`/timeline`、`/api/flow/topology`、`/api/metrics/session` 后端没有、前端也没调用 | 从 client 删掉 |
 | F1–F7 | 前端接线 | 原始事件、planner 视图、被拒原因展开、写回内容、记忆页、环境表单残留、技能页 | 逐条接后端已有端点 |
 | S1 | ✅ 示例在 `examples/providers/demo/` | `DirectoryProvider` 已实现，`data/pes/providers/` 是空的 | 加 1 个示例 TOML（0 行代码） |
-| S4 | 能力级 timeout | `Capability.timeout_s` 定义但从未消费 | 执行期用它覆盖工具默认值（~5 行），或删字段 |
 | S5 | 成本展示 | token 已真实（B8），界面没显示 | 运行详情显示 tokens / 估算费用（纯前端） |
 
 ### 约定（本轮确立）
@@ -142,7 +140,7 @@
 | N-5 | 流式输出 | 请求一次性返回；无 SSE 增量（只有日志流） |
 | N-6 | 并发与限流 | 同步执行、无队列、无限流；同会话并发未定义 |
 | N-7 | 部署与运维 | 无容器/CI 部署、无指标导出、无告警、无备份 |
-| N-8 | 评测与回归集 | 只有 38 条 pytest；无 eval harness、无基线集、无回归对比 |
+| N-8 | 评测与回归集 | 只有 58 条 pytest（2026-12-12）；无 eval harness、无基线集、无回归对比 |
 | N-9 | 产物与事件库治理 | 无 GC、无压缩、无导出/迁移 |
 | N-10 | 模型路由 / 兜底 | `ab_bucket` 落了账但**没有路由**；无备用模型、无降级链 |
 | N-11 | 审批过期处理 | `expires_at` 只写不读；过期审批仍可被批准 |

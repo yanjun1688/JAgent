@@ -575,3 +575,9 @@ SQLite：每线程独立连接（WAL，单写者由 writer 的 seq CAS 保证）
 - *DynaHarness*, arXiv:2609.40306 — 关闭 replan/能力替换的静态版本是削弱基线（63.9% vs 74.0%）。 <https://arxiv.org/abs/2609.40306>
 - *Planning vs Reactive Cost Frontier* — plan-then-execute 与 ReAct 的成本交叉点约在 H≈14。 <https://huggingface.co/datasets/thaki-AI/daily-paper-2026-09-26-planning-vs-reactive-cost-frontier>
 - 淘宝内容生态 GrowBrain（阿里技术，2026-07）— PES 三段式、"按任务匹配计算范式"、"三个拆"。 <https://mp.weixin.qq.com/s/_BIsvH_Z9ofCmQenCfQV6Q>
+
+---
+
+> **实现修订（2026-12-12）**：`Capability.timeout_s` 从未被任何代码消费（执行期用的是
+> `ToolSpec.timeout_s`），已从代码删除。本文中提及 `capability.timeout_s` / 单能力超时
+> 的段落仅作历史设计参考；当前实现是 **`Budget.max_wall_s` 全局墙钟 + 工具级 `ToolSpec.timeout_s`**。
