@@ -179,6 +179,7 @@ def test_spa_serving_and_deep_link(client: TestClient) -> None:
     api = client.get(f"/runs/{run_id}", headers={"accept": "application/json"})
     assert api.headers["content-type"].startswith("application/json")
 
+
 def test_unknown_api_path_is_404_not_spa(client: TestClient) -> None:
     """API 前缀未命中必须 404；否则前端拼错接口会静默拿到 200 HTML（B4）。"""
     assert client.get("/api/nope").status_code == 404

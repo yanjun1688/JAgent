@@ -96,10 +96,20 @@
 | B11 | P2 | 裁决不带计划版本 | `commitment.decided` 必填 `plan_version` | 裁决 `plan_version=1`，控制面显示 `v1 · t1：重写计划` |
 | B12 | P0 | 审批指纹不对账（批准 A 执行 B） | `decide` 前比对 `digest_of(step.args)` 与 `approval.payload_hash`，不一致 → `approval_payload_mismatch` | 单测（同参数放行/篡改拒绝）；正常审批回归通过 |
 
+| B13 | P0 | 引用不支持负下标：`item[-1].date_ms` 被当成字段名 | `binding.split_reference`/`_from_sequence` 支持 `[-1]` 与 `.-1`；恢复"唯一列表容器下钻"（`data.0` → `data.item[0]`） | 单测 3 条；真实链路 588170 从"绑定失败"变为"到达工具" |
+| B14 | P1 | 绑定值类型不对：`stdout` 带换行的字符串塞进 integer 参数 | 新增 `coerce_to_schema`：按工具声明的 JSON 类型对齐（integer/number/boolean/string），失败报"需要 X，得到 Y" | 单测 2 条 |
+| B15 | P2 | 结构样本只展示首个元素，看不出"某些元素缺字段" | `describe_shape` 对列表取**首尾并集**，缺失键标 `?`（如 `date_ms: "int?"`） | 单测 2 条 |
+| B16 | P2 | 类型对但单位不对：`20251219` 当毫秒时间戳 | `_guard_unit`：按字段说明里的"毫秒"做下限校验，当场指出"看起来是 YYYYMMDD" | 单测 1 条 |
+
 ### 仍待做（不是 Bug，是功能）
 
-| # | 项 | 现状 |
-|---|---|---|
+**W1 / W2 是本次真实链路暴露的根因，也是业内标准解。范围刻意压到最小：只做这两件，不做代码执行、不改引用 DSL、不做高层能力包。**
+
+| # | 项 | 现状 | 要做到什么 |
+|---|---|---|---|
+| **W1** | **输出 schema** | MCP 工具常不声明 `outputSchema` → 能力描述里 `data: {}` 不透明，Planning 只能猜字段 | 每个能力都有**可用的输出结构**：厂商声明了就映射；没声明就由适配层探测一次真实返回并固化（首尾并集 + 可选键）。Planning 与绑定共用这一份结构。 |
+| **W2** | **上游类型 → 下游入参校验** | 引用是字符串模板，执行期才解析；类型/单位不对要浪费一次执行 + 一次 replan | 计划冻结（或派发）前，用上游 step 的输出结构校验引用路径与目标入参类型（含单位）。不通过就**提前**回 Planning，不进入执行。 |
+
 | H3 | 规则快路径 | `rule_plan` 已实现但 `Config` 无 `pes_rules` → 恒不生效；要么接线，要么删 |
 | H5 | `bounded` / `agent` 范式 | `execute` 只跑 flow；枚举与 Provider 是空壳 |
 | F1–F7 | 前端接线 | 原始事件、planner 视图、被拒原因展开、写回内容、记忆页、环境表单残留、技能页 |

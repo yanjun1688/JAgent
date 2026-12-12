@@ -38,7 +38,7 @@ from ..contracts import (
     digest_of,
 )
 from .artifacts import ArtifactStore
-from .binding import BindingError, resolve
+from .binding import BindingError, coerce_to_schema, resolve
 from .contract_snapshot import verify as verify_contract
 from .registry import ToolRegistry
 from .writer import Writer
@@ -294,6 +294,7 @@ class Executor:
         step_started = time.perf_counter()
 
         # 缺口 4：契约快照复核——冻结后工具被换，或快照缺失/异前缀 → 派发即拒，工具不跑。
+        spec = self._spec(step)
         bound_args = raw_args
         frozen = self.writer.world.runs[run_id].tool_snapshot
         if not verify_contract(frozen, self.registry.specs()):
@@ -301,6 +302,9 @@ class Executor:
         else:
             try:
                 bound_args = self._bind_args(run_id, raw_args)
+                # 绑定后按工具声明的类型对齐：模型写 `{{t2.stdout}}` 得到的是带换行的字符串，
+                # 而工具要 integer（B14）。
+                bound_args = coerce_to_schema(bound_args, getattr(spec, "args_schema", None))
                 result = self._invoke(run_id, step, bound_args)
             except BindingError as exc:
                 result = ToolResult(ok=False, error_code="invalid_args", error_message=f"binding failed: {exc}")
@@ -308,10 +312,6 @@ class Executor:
         artifact_refs = self._write_artifacts(run_id, step.id, result, data)
         observations = _observations(result, data, budget=self.budget, step_id=step.id)
         # 读回对账：在 _observations 之后写，覆盖工具自报的同名字段——不可伪造。
-        try:
-            spec = self.registry.get(step.tool)
-        except KeyError:  # 契约快照/注册表已拒；这里只影响读回观测
-            spec = None
         observations.update(_read_back_observation(spec, bound_args, result, self.workspace))
         duration_ms = int((time.perf_counter() - step_started) * 1000)
 
@@ -386,6 +386,13 @@ class Executor:
             if isinstance(step_id, str):
                 by_step[step_id] = dict(event.payload.get("observations") or {})
         return by_step
+
+    def _spec(self, step: Step) -> ToolSpec | None:
+        """取这一步的工具契约；快照复核与类型对齐都要用，缺失时返回 None。"""
+        try:
+            return self.registry.get(step.tool)
+        except KeyError:
+            return None
 
     def _invoke(self, run_id: str, step: Step, args: dict[str, Any]) -> ToolResult:
         try:

@@ -22,16 +22,12 @@ from jagent.pes.wiring import build_pes, create_app
 PLAN_WRITE = {
     "kind": "plan",
     "rationale": "写一个文件",
-    "tasks": [
-        {"key": "t1", "capability": "fs_write", "args": {"path": "b.txt", "content": "x"}, "depends_on": []}
-    ],
+    "tasks": [{"key": "t1", "capability": "fs_write", "args": {"path": "b.txt", "content": "x"}, "depends_on": []}],
 }
 PLAN_READ_MISSING = {
     "kind": "plan",
     "rationale": "读一个不存在的文件",
-    "tasks": [
-        {"key": "t1", "capability": "fs_read", "args": {"path": "nope.txt"}, "depends_on": []}
-    ],
+    "tasks": [{"key": "t1", "capability": "fs_read", "args": {"path": "nope.txt"}, "depends_on": []}],
 }
 SUMMARY_OK = {
     "conclusion": "已写入 b.txt。",
@@ -226,9 +222,7 @@ def test_cancel_is_idempotent(tmp_path: Path) -> None:
     plan_delete = {
         "kind": "plan",
         "rationale": "删除文件（不可逆，必须审批）",
-        "tasks": [
-            {"key": "t1", "capability": "fs_delete", "args": {"path": "gone.txt"}, "depends_on": []}
-        ],
+        "tasks": [{"key": "t1", "capability": "fs_delete", "args": {"path": "gone.txt"}, "depends_on": []}],
     }
     app, client = _app(tmp_path, [plan_delete, SUMMARY_OK])
     try:
@@ -248,6 +242,7 @@ def test_cancel_is_idempotent(tmp_path: Path) -> None:
         assert app.pipeline._view(run_id).status == "cancelled"
     finally:
         app.close()
+
 
 def test_approval_payload_mismatch_is_refused() -> None:
     """H4/B12：批准记录的载荷摘要与当前计划不一致时必须拒绝恢复。
@@ -271,9 +266,7 @@ def test_approval_payload_mismatch_is_refused() -> None:
     approved_args = {"path": "victim.txt"}
     frozen_with = lambda args: {  # noqa: E731 - 测试里就要短
         "plan": {
-            "steps": [
-                {"id": "t1", "tool": "fs.delete", "args": args, "depends_on": [], "gated": True}
-            ],
+            "steps": [{"id": "t1", "tool": "fs.delete", "args": args, "depends_on": [], "gated": True}],
             "version": 1,
         },
         "plan_hash": "h",
@@ -292,3 +285,92 @@ def test_approval_payload_mismatch_is_refused() -> None:
         ev(2, EventType.APPROVAL_REQUESTED, {**approval, "token": "tok"}),
     ]
     assert _approval_payload_changed(tampered, approval) is True
+
+
+# --------------------------------------------------------------------------- #
+# B13：引用语法要覆盖模型的常见写法（负下标 / 单列表容器下钻）
+# --------------------------------------------------------------------------- #
+def test_binding_supports_negative_index() -> None:
+    """B13：`[-1]` 与 `.-1` 都是"最后一个"，必须能解析（真实日期序列常用）。"""
+    from jagent.pes.harness.binding import resolve
+
+    roots = {"t2": {"data": {"item": [{"date_ms": 1}, {"date_ms": 2}]}}}
+    assert resolve("t2.data.item[-1].date_ms", roots) == 2
+    assert resolve("t2.data.item.-1.date_ms", roots) == 2
+    assert resolve("t2.data.item[0].date_ms", roots) == 1
+
+
+def test_binding_drills_into_single_list_container() -> None:
+    """B13：模型写 `data.0`、真实是 `data.item[0]` 时，唯一列表容器自动下钻。"""
+    from jagent.pes.harness.binding import resolve
+
+    roots = {"t2": {"data": {"item": [{"v": 7}], "timestamp": 1}}}
+    assert resolve("t2.data.0.v", roots) == 7
+
+
+def test_binding_out_of_range_reports_usable_range() -> None:
+    """B13：越界要报可用范围，而不是把它当成字段名去找。"""
+    from jagent.pes.harness.binding import BindingError, resolve
+
+    with pytest.raises(BindingError) as excinfo:
+        resolve("t2.data.item[-9]", {"t2": {"data": {"item": [1, 2]}}})
+    message = str(excinfo.value)
+    assert "越界" in message and "2" in message, message
+
+
+def test_binding_coerces_value_to_declared_type() -> None:
+    """B14：模型绑出来的值可能带空白/换行（shell stdout），工具要整数就得对齐。"""
+    from jagent.pes.harness.binding import coerce_to_schema
+
+    schema = {
+        "properties": {
+            "start": {"type": "integer"},
+            "thscode": {"type": "string"},
+            "flag": {"type": "boolean"},
+        }
+    }
+    got = coerce_to_schema({"start": " 1765468800000\n", "thscode": 588170, "flag": "true"}, schema)
+    assert got == {"start": 1765468800000, "thscode": "588170", "flag": True}
+
+
+def test_binding_coercion_failure_is_diagnostic() -> None:
+    """B14：类型对不上要报"需要什么、得到什么"，而不是丢给工具判 invalid_args。"""
+    from jagent.pes.harness.binding import BindingError, coerce_to_schema
+
+    with pytest.raises(BindingError) as excinfo:
+        coerce_to_schema({"start": "abc"}, {"properties": {"start": {"type": "integer"}}})
+    assert "integer" in str(excinfo.value), str(excinfo.value)
+
+
+def test_shape_sample_marks_optional_keys() -> None:
+    """B15：列表元素结构不一致时，样本要标出"某些元素没有这个键"。
+
+    真实个案：交易日历最后一项只有 date、没有 date_ms；样本只展示第一个元素时，
+    Planning 会以为 date_ms 一定存在（于是写 item[-1].date_ms 必然失败）。
+    """
+    from jagent.pes.harness.binding import describe_shape
+
+    shape = describe_shape([{"date": "x", "date_ms": 1}, {"date": "y"}])
+    assert shape == [{"date": "str", "date_ms": "int?"}], shape
+
+
+def test_shape_sample_keeps_uniform_keys_plain() -> None:
+    """B15：结构一致时不要加问号，避免噪声。"""
+    from jagent.pes.harness.binding import describe_shape
+
+    assert describe_shape([{"a": 1}, {"a": 2}]) == [{"a": "int"}]
+
+
+def test_binding_guards_millisecond_unit() -> None:
+    """B16：声明是"毫秒时间戳"的整数，传 YYYYMMDD 要当场指出单位不符。
+
+    真实个案：模型把交易日历的 `date`（20251219）塞进 `start`（毫秒），
+    类型是整数、语义不是时间戳，工具只会回 "Invalid parameter format"。
+    """
+    from jagent.pes.harness.binding import BindingError, coerce_to_schema
+
+    schema = {"properties": {"start": {"type": "integer", "description": "必填，起始时间，毫秒 Unix 时间戳"}}}
+    assert coerce_to_schema({"start": "1765468800000"}, schema) == {"start": 1765468800000}
+    with pytest.raises(BindingError) as excinfo:
+        coerce_to_schema({"start": "20251219"}, schema)
+    assert "毫秒" in str(excinfo.value), str(excinfo.value)
