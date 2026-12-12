@@ -45,7 +45,6 @@ class Capability:
     output_schema: dict[str, Any] = field(default_factory=dict)
     paradigm: str = Paradigm.FLOW.value
     side_effect: str = "none"
-    timeout_s: float = 30.0
     max_iterations: int = 1
     #: 仅 paradigm=agent：子 Agent 的入口标识（MVP 不解析，只透传/留位）。
     entrypoint: str | None = None
@@ -72,7 +71,6 @@ class Capability:
             "output_schema": self.output_schema,
             "paradigm": self.paradigm,
             "side_effect": self.side_effect,
-            "timeout_s": self.timeout_s,
             "max_iterations": self.max_iterations,
             "entrypoint": self.entrypoint,
         }
@@ -89,7 +87,6 @@ class Capability:
             output_schema=dict(data.get("output_schema") or {}),
             paradigm=str(data.get("paradigm") or Paradigm.FLOW.value),
             side_effect=str(data.get("side_effect") or "none"),
-            timeout_s=float(data.get("timeout_s") or 30.0),
             max_iterations=int(data.get("max_iterations") or 1),
             entrypoint=(str(data["entrypoint"]) if data.get("entrypoint") else None),
         )

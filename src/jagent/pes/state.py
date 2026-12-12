@@ -45,7 +45,9 @@ class WritebackError(ValueError):
 
 
 def target_allowed(target: str) -> bool:
-    return target in WRITEBACK_TARGETS or (target.startswith("kv/") and len(target) > 3)
+    # `kv/*` 曾经是"写外部记忆"的预留分支，但记忆已改走 `mem_session`；
+    # 保留它只会让白名单看起来支持一个没人用的目标。旧库里的历史行不受影响。
+    return target in WRITEBACK_TARGETS
 
 
 class PesState:

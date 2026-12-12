@@ -457,6 +457,16 @@ def create_app(app: PesApp) -> FastAPI:  # noqa: C901 - 10 个端点集中注册
     def session_messages(session_id: str, limit: int = 200) -> dict[str, Any]:
         return messages_page(_grouped(), session_id, limit=limit)
 
+    @api.get("/requests/{request_id}/artifacts/{artifact_id}")
+    def artifact_content(request_id: str, artifact_id: str) -> PlainTextResponse:
+        """产物正文（V5）：工具原始输出比截断后的 observations 完整。"""
+        try:
+            if not app.artifacts.exists(artifact_id):
+                raise HTTPException(status_code=404, detail="unknown artifact")
+            return PlainTextResponse(app.artifacts.get_text(artifact_id))
+        except ValueError:  # 非内容寻址的 id：当作不存在，不把 500 抛给前端
+            raise HTTPException(status_code=404, detail="unknown artifact") from None
+
     @api.get("/api/logs")
     def logs(after: int = -1) -> dict[str, Any]:
         items, nxt = app.log_buffer.since(after)

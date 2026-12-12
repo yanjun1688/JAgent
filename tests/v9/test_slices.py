@@ -1,0 +1,79 @@
+"""剩余半成品收口：H3 规则快路径、H5 范式拒绝、V3 写回白名单、V5 产物端点、S4 假旋钮。"""
+
+from __future__ import annotations
+
+import dataclasses
+import shutil
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+from fastapi.testclient import TestClient
+
+from jagent.pes import config as config_module
+from jagent.pes.planning import check_draft
+from jagent.pes.state import PesState, WritebackError, target_allowed
+from jagent.pes.types import Capability, PlanDraft, TaskDraft
+from jagent.pes.wiring import build_pes, create_app
+
+
+def test_rules_are_optional_and_loaded(tmp_path: Path) -> None:
+    """H3：默认不启用；写了 rules.toml 才生效。"""
+    assert config_module.load_config().pes_rules == ()
+
+    root = tmp_path / "config"
+    shutil.copytree(Path(config_module.__file__).parent / "config", root)
+    (root / "rules.toml").write_text(
+        '[[rule]]\nwhen = "contains:列出"\nuse = "fs.list"\n[rule.args]\npath = "."\n',
+        encoding="utf-8",
+    )
+    config = config_module.load_config(root)
+    assert config.pes_rules and config.pes_rules[0]["use"] == "fs.list"
+
+
+def test_unsupported_paradigm_is_rejected_at_plan_time() -> None:
+    """H5：`bounded`/`agent` 不可执行，计划期直接拒绝，不静默当 flow 跑。"""
+
+    class _Catalog:
+        def canonical_name(self, name: str) -> str:
+            return name
+
+        def maybe(self, name: str) -> object:
+            return SimpleNamespace(name=name, paradigm="bounded")
+
+    draft = PlanDraft(
+        tasks=(TaskDraft(key="t1", capability="x", args={}),),
+        rationale="bounded",
+    )
+    issues = check_draft(draft, _Catalog(), max_steps=8)  # type: ignore[arg-type]
+    assert issues and issues[0]["code"] == "unsupported_paradigm", issues
+
+
+def test_writeback_whitelist_is_content_status_only(tmp_path: Path) -> None:
+    """V3：`kv/*` 没人用，就别让白名单看起来支持它。"""
+    assert target_allowed("content_status") is True
+    assert target_allowed("kv/anything") is False
+
+    state = PesState(tmp_path / "m.db")
+    try:
+        with pytest.raises(WritebackError):
+            state.commit("req_1", "kv/anything", {"a": 1})
+    finally:
+        state.close()
+
+
+def test_artifact_endpoint_serves_and_404s(tmp_path: Path) -> None:
+    """V5：产物正文可读；非法 id 是 404 不是 500。"""
+    app = build_pes(tmp_path, with_mcp=False)
+    try:
+        client = TestClient(create_app(app))
+        ref = app.artifacts.put_text("hello artifact")
+        assert client.get(f"/requests/r1/artifacts/{ref.artifact_id}").text == "hello artifact"
+        assert client.get("/requests/r1/artifacts/not-a-sha").status_code == 404
+    finally:
+        app.close()
+
+
+def test_capability_has_no_dead_timeout_knob() -> None:
+    """S4：`timeout_s` 从未被消费，已从 Capability 删除。"""
+    assert "timeout_s" not in {field.name for field in dataclasses.fields(Capability)}

@@ -110,7 +110,6 @@ class LocalToolProvider:
                     output_schema=_output_schema(spec),
                     paradigm=Paradigm.FLOW.value,
                     side_effect=_side_effect(spec),
-                    timeout_s=float(spec.timeout_s or 30.0),
                 )
             )
         return out
@@ -153,7 +152,6 @@ class McpToolProvider:
                     output_schema=_output_schema(spec),
                     paradigm=Paradigm.FLOW.value,
                     side_effect=_side_effect(spec),
-                    timeout_s=float(spec.timeout_s or 60.0),
                 )
             )
         return out
@@ -212,7 +210,6 @@ class DirectoryProvider:
             output_schema=dict(raw.get("output_schema") or {"type": "object", "properties": {}}),
             paradigm=str(raw.get("paradigm") or Paradigm.FLOW.value),
             side_effect=str(raw.get("side_effect") or "none"),
-            timeout_s=float(raw.get("timeout_s") or 60.0),
             max_iterations=int(raw.get("max_iterations") or 1),
             entrypoint=(str(raw["entrypoint"]) if raw.get("entrypoint") else None),
         )
@@ -253,7 +250,6 @@ class SubAgentProvider:
                     output_schema=dict(raw.get("output_schema") or {"type": "object", "properties": {}}),
                     paradigm=Paradigm.AGENT.value,
                     side_effect=str(raw.get("side_effect") or "none"),
-                    timeout_s=float(raw.get("timeout_s") or 120.0),
                     entrypoint=entrypoint,
                 )
             )

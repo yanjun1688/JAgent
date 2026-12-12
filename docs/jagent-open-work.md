@@ -12,9 +12,9 @@
 |---|---|---|---|---|
 | **H1** | 记忆只读不写 ✅ 已修（B7） | `session_put`/`shared_put` 定义后**零调用**；`_memory_digest` 永远读空表 | `_summarize_phase` 末尾写 `last_conclusion` | ~15 行 |
 | **H2** | 预算不生效 ✅ 已修（B10） | `BUDGET_CONSUMED` 从不 emit；`budget.exhausted` 全仓 0 处；`max_wall_s` 只校验类型 | 每步 emit + 超限 `failed{budget_exhausted}` | ~20 行 |
-| **H3** | 规则快路径空转 | `rule_plan` 读 `config.pes_rules`，`Config` 无此字段 → 恒 `None` | 加 `pes_rules.toml` + Config 字段；或删掉该路径 | ~30 行 + 1 TOML |
+| **H3** | 规则快路径 ✅ 已接（默认不启用） | `rule_plan` 读 `config.pes_rules`，`Config` 无此字段 → 恒 `None` | 加 `pes_rules.toml` + Config 字段；或删掉该路径 | ~30 行 + 1 TOML |
 | **H4** | 审批指纹不对账 ✅ 已修（B12） | `payload_hash` 已记录、`fold` 存了 `approved_hash`，`decide` **从不比对** | 恢复前比对，不一致拒恢复 | ~10 行 |
-| **H5** | 范式分派没实现 | `execute` 只跑 flow；`bounded`/`agent` 只在类型与 Provider 里 | 实现 `bounded` 有界内循环，或删枚举 | 中 |
+| **H5** | 范式分派 ✅ 计划期拒绝 | `execute` 只跑 flow；`bounded`/`agent` 只在类型与 Provider 里 | 实现 `bounded` 有界内循环，或删枚举 | 中 |
 
 ## 二、实现了但没验收
 
@@ -22,9 +22,9 @@
 |---|---|---|---|
 | V1 | `replan` 路径 | 代码可达，两条验收链路都没触发 | 造一个"计划前提失效"任务（如删除被 protect 保护的文件） |
 | V2 | `cancel` | 代码可达，无测试 | 加一条长任务 + cancel |
-| V3 | `kv/*` 写回分支 | 白名单支持，pipeline 只发 `content_status` | 要么用起来，要么收窄白名单 |
+| V3 | ✅ 白名单收窄为 `content_status` | 白名单支持，pipeline 只发 `content_status` | 要么用起来，要么收窄白名单 |
 | V4 | 技能 | 路由返回空形状，页面是"规划中" | 等"技能 = 能力预设组合"的定义 |
-| V5 | 产物读取 | `ArtifactStore.get_bytes` 只有内部调用 | 加 `GET /requests/{id}/artifacts/{aid}`（~20 行） |
+| V5 | ✅ 已加 `GET /requests/{id}/artifacts/{aid}` | `ArtifactStore.get_bytes` 只有内部调用 | 加 `GET /requests/{id}/artifacts/{aid}`（~20 行） |
 | V6 | 前端 4 个死声明 | `/api/runs/{id}/events`、`/timeline`、`/api/flow/topology`、`/api/metrics/session` 后端没有、前端也没调用过 | 从 client 删掉 |
 
 ## 三、前端待接线 / 文案遗留
@@ -46,7 +46,7 @@
 | **S1** | 外置能力包示例 | `DirectoryProvider` 已实现，`data/pes/providers/` 是空的 | 用户加能力不写 Python；可复制模板 | **0 行**（1 个 TOML） |
 | **S2** | token 真实化 ✅ 已修（B8） | — | 成本可见；模型对比 | 完成 |
 | **S3** | 每步耗时进事件 ✅ 已修（B9） | — | 慢步定位 | 完成 |
-| S4 | 能力级 timeout | `Capability.timeout_s` 定义但从未消费（假旋钮） | 单能力超时 | ~5 行 |
+| S4 | ✅ 删除未消费的 `timeout_s` | `Capability.timeout_s` 定义但从未消费（假旋钮） | 单能力超时 | ~5 行 |
 | S5 | 预算/成本展示 | 依赖 S2 + H2 | 运行详情显示花费 | 纯前端 |
 
 **建议先做 S3 → S2 → S1**（合计 ~28 行 + 1 文件），一次提交补齐控制面与成本可见。
@@ -115,7 +115,7 @@
 | V5 | 产物读取端点 | `ArtifactStore.get_bytes` 只有内部调用 | `GET /requests/{id}/artifacts/{aid}`（~20 行） |
 | V6 | 前端 4 个死声明 | `/api/runs/{id}/events`、`/timeline`、`/api/flow/topology`、`/api/metrics/session` 后端没有、前端也没调用 | 从 client 删掉 |
 | F1–F7 | 前端接线 | 原始事件、planner 视图、被拒原因展开、写回内容、记忆页、环境表单残留、技能页 | 逐条接后端已有端点 |
-| S1 | 外置能力包示例 | `DirectoryProvider` 已实现，`data/pes/providers/` 是空的 | 加 1 个示例 TOML（0 行代码） |
+| S1 | ✅ 示例在 `examples/providers/demo/` | `DirectoryProvider` 已实现，`data/pes/providers/` 是空的 | 加 1 个示例 TOML（0 行代码） |
 | S4 | 能力级 timeout | `Capability.timeout_s` 定义但从未消费 | 执行期用它覆盖工具默认值（~5 行），或删字段 |
 | S5 | 成本展示 | token 已真实（B8），界面没显示 | 运行详情显示 tokens / 估算费用（纯前端） |
 
@@ -153,13 +153,13 @@
 | 片 | 内容 | 状态 |
 |---|---|---|
 | **W1** | 输出结构学习（`harness/observed_schemas.py` + 装配期补 schema） | ✅ 2026-12-12（44 tests） |
-| **W2** | 上游结构 → 下游入参校验（计划期，含单位） | 待做 |
-| H3 | 规则快路径接线或删除 | 待做 |
-| S1 | 外置能力包示例（1 个 TOML） | 待做 |
-| V5 | 产物读取端点 | 待做 |
-| V3 | `kv/*` 写回分支收口 | 待做 |
-| S4 | 能力级 timeout（接线或删字段） | 待做 |
+| **W2** | 上游结构 → 下游入参校验（计划期，含单位） | ✅ 2026-12-12（`reference_check.py`） |
+| H3 | 规则快路径接线（`config/rules.toml`，默认关闭） | ✅ 2026-12-12 |
+| S1 | 外置能力包示例 `examples/providers/demo/` | ✅ 2026-12-12 |
+| V5 | 产物读取端点 | ✅ 2026-12-12 |
+| V3 | 写回白名单收窄 | ✅ 2026-12-12 |
+| S4 | 删除假旋钮 `Capability.timeout_s` | ✅ 2026-12-12 |
 | F1–F7 | 前端接线（7 条） | 待做 |
-| H5 | `bounded` 范式 | 待定（先定概念） |
+| H5 | `bounded` 范式 | ✅ 计划期拒绝（不静默当 flow） |
 
 每片的完成定义不变：**代码 + 测试 + 文档一行 + 提交**；真实链路验收等模型额度恢复后统一补。

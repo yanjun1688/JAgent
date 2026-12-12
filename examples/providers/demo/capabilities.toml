@@ -1,0 +1,17 @@
+# 外置能力包示例（S1）：把能力写成数据，不改代码。
+#
+# 用法：把本目录复制到 <数据根>/providers/demo/，重启或切换任一环境触发 reload；
+# 「能力清单」会多出 external:demo 一章，Planning 就能选它。
+#
+# 注意：这里只声明"用哪些工具、要什么参数"；工具本身仍由 registry 提供。
+
+[[capability]]
+name = "limit_up_review"
+when_to_use = "复盘当日涨停梯队：先取涨停池，需要时再看连板高度"
+tools = ["a_share.get_a_share_special_data_limit_up_pool"]
+paradigm = "flow"
+side_effect = "none"
+
+[capability.input_schema]
+type = "object"
+properties = { trade_date = { type = "string", description = "YYYYMMDD，可省略" } }

@@ -198,6 +198,10 @@ def llm_plan(
     return _build_result(data, catalog)
 
 
+#: 执行器真正支持的范式；其余在类型里保留但不可执行（H5）。
+_EXECUTABLE_PARADIGMS = ("flow",)
+
+
 # --------------------------------------------------------------------------- #
 # 契约校验（六项，确定性）
 # --------------------------------------------------------------------------- #
@@ -218,6 +222,12 @@ def check_draft(  # noqa: C901 - 六项确定性校验逐项报错，拆开反�
         cap = catalog.maybe(catalog.canonical_name(task.capability))
         if cap is None:
             issues.append({"code": "unknown_capability", "detail": task.capability})
+            continue
+        paradigm = str(getattr(cap, "paradigm", "") or "")
+        if paradigm not in _EXECUTABLE_PARADIGMS:
+            # `bounded` / `agent` 只有类型与扩展口，执行器只跑 flow。
+            # 与其静默当 flow 跑，不如在计划期拒绝并说清。
+            issues.append({"code": "unsupported_paradigm", "detail": f"{task.capability}: {paradigm}"})
             continue
         allowed = set((cap.input_schema.get("properties") or {}).keys())
         extra = sorted(set(task.args) - allowed)

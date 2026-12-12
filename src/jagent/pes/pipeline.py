@@ -37,6 +37,7 @@ from .harness.writer import Writer
 from .planning import check_draft, freeze, llm_plan, rule_plan
 from .ports import ModelPort, ModelReply
 from .projection import RequestView, frozen_from_payload, project
+from .reference_check import check_references
 from .state import PesState
 from .summarize import llm_summary, template_summary
 from .types import CommitmentPolicy, FrozenPlan, PlanDraft, PlanningResult, Summary
@@ -292,6 +293,7 @@ class PesPipeline:
             self._emit(writer, EventType.PLAN_DEGRADED, {"reason": "planning_stage_is_rules"}, request_id)
 
         result: PlanningResult | None = None
+        frozen: FrozenPlan | None = None
         if draft is None:
             attempts = int(getattr(budget, "max_plan_attempts", 3))
             for attempt in range(1, attempts + 1):
@@ -330,13 +332,21 @@ class PesPipeline:
                     },
                     request_id,
                 )
-                if not issues:
-                    draft = result.plan
-                    break
+                rejected = list(issues)
+                if not rejected:
+                    candidate = self._freeze(result.plan, version=1)
+                    rejected = [
+                        {"kind": "reference", "detail": text}
+                        for text in check_references(candidate, self._tool_schemas(), self._tool_specs())
+                    ]
+                    if not rejected:
+                        frozen = candidate
+                        draft = result.plan
+                        break
                 self._emit(
                     writer,
                     EventType.PLAN_REJECTED,
-                    {"attempt": attempt, "issues": issues, "plan_hash": _draft_hash(result.plan)},
+                    {"attempt": attempt, "issues": rejected, "plan_hash": _draft_hash(result.plan)},
                     request_id,
                 )
 
@@ -347,7 +357,8 @@ class PesPipeline:
                 return None
             self._emit(writer, EventType.PLAN_DEGRADED, {"reason": "llm_exhausted"}, request_id)
 
-        frozen = self._freeze(draft, version=1)
+        if frozen is None:
+            frozen = self._freeze(draft, version=1)
         self._emit_frozen(writer, request_id, frozen, EventType.PLAN_FROZEN, kind="")
         self._close_stage(writer, request_id, "planning", ok=True)
         return frozen
@@ -473,6 +484,19 @@ class PesPipeline:
         if draft is None or check_draft(draft, self.deps.catalog, max_steps=max_steps):
             return None
         revised = self._freeze(draft, version=version)
+        reference_issues = check_references(revised, self._tool_schemas(), self._tool_specs())
+        if reference_issues:
+            self._emit(
+                writer,
+                EventType.PLAN_REJECTED,
+                {
+                    "attempt": version,
+                    "issues": [{"kind": "reference", "detail": text} for text in reference_issues],
+                    "plan_hash": _draft_hash(draft),
+                },
+                request_id,
+            )
+            return None
         self._emit_frozen(
             writer,
             request_id,
@@ -721,6 +745,20 @@ class PesPipeline:
             step = by_id.get(step_id)
             if step is not None and result.outcome.ok:
                 self.deps.observed_schemas.record(step.tool, result.outcome.observations)
+
+    def _tool_schemas(self) -> dict[str, dict[str, Any]]:
+        """工具名 → 输出结构：优先用学到的（W1），退回落厂商声明的。"""
+        schemas: dict[str, dict[str, Any]] = {}
+        for spec in self.deps.registry.specs():
+            learned = self.deps.observed_schemas.get(spec.name)
+            if learned:
+                schemas[spec.name] = learned
+            elif spec.observations_schema:
+                schemas[spec.name] = spec.observations_schema
+        return schemas
+
+    def _tool_specs(self) -> dict[str, Any]:
+        return {spec.name: spec for spec in self.deps.registry.specs()}
 
     def _memory_digest(self, request_id: str) -> str:
         events = self.deps.store.read(run_id=request_id)

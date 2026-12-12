@@ -1,0 +1,16 @@
+# 规则快路径（可选）：命中即直达一个能力，不调模型，也不展开依赖。
+#
+# 默认**不启用**：规则跑在模型之前，写宽了会把该由 Planning 拆解的任务
+# 压成单步。只在"动作和参数都确定"的场景加规则。
+#
+# [[rule]]
+# when = "contains:列出当前目录"
+# use = "fs.list"
+# [rule.args]
+# path = "."
+#
+# [[rule]]
+# when = "contains:读 README"
+# use = "fs.read"
+# [rule.args]
+# path = "README.md"

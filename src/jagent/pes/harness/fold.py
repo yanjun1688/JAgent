@@ -492,7 +492,10 @@ def _plan_amended(world: World, event: Event) -> None:
 
 def _plan_rejected(world: World, event: Event) -> None:
     # 拒绝也是事实：计划没进 Executor，但它被拒过这件事必须可查。
-    world.diagnostics.append(f"plan rejected: {[i.get('code') for i in event.payload.get('issues', [])]}")
+    issues = event.payload.get("issues") or []
+    # 兼容两种形状：结构化 issue dict（新）与纯文本（旧流/引用校验早期版本）。
+    codes = [issue.get("code") or issue.get("kind") if isinstance(issue, dict) else str(issue) for issue in issues]
+    world.diagnostics.append(f"plan rejected: {codes}")
 
 
 def _step_state_changed(world: World, event: Event) -> None:

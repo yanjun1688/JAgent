@@ -17,6 +17,7 @@ import tomllib
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
+from typing import Any
 
 from .contracts import Budget, McpServerConfig, PiiPattern, ProtectRule, RedactRules
 
@@ -51,6 +52,9 @@ class Config:
     #: PII 保守白名单（M3 / PRD 铁律 10）：进真相前的观测脱敏规则。
     redact: RedactRules
     hash: str
+    #: 规则快路径（H3）：命中原样直达一个能力，**不做依赖闭包**。
+    #: 默认空 = 不启用；写在 `config/rules.toml` 里才生效。
+    pes_rules: tuple[dict[str, Any], ...] = ()
 
 
 def load_config(root: Path | None = None) -> Config:
@@ -73,14 +77,34 @@ def load_config(root: Path | None = None) -> Config:
         raise ConfigError(f"缺少必需配置：{', '.join(missing_files)}（目录 {root}）")
     protect = _load_protect(root / "protect.toml")
     redact = _load_redact(root / "redact.toml")
+    rules = _load_rules(root / "rules.toml")
     return Config(
         root=root,
         prompts=prompts,
         budget=budget,
         protect=protect,
         redact=redact,
+        pes_rules=rules,
         hash=_hash(root),
     )
+
+
+def _load_rules(path: Path) -> tuple[dict[str, Any], ...]:
+    """``rules.toml`` → 规则快路径。可选文件：缺省 = 不启用。
+
+    每条规则形如 ``{when = "contains:列出", use = "fs.list", args = {...}}``；
+    规则是**加速器**，命中才用，命不中照常走模型。
+    """
+    if not path.is_file():
+        return ()
+    try:
+        data = tomllib.loads(path.read_text(encoding="utf-8"))
+    except (OSError, tomllib.TOMLDecodeError) as exc:
+        raise ConfigError(f"rules.toml 解析失败：{exc}") from exc
+    rules = data.get("rule") or []
+    if not isinstance(rules, list):
+        raise ConfigError("rules.toml 的 [[rule]] 必须是数组")
+    return tuple(rule for rule in rules if isinstance(rule, dict))
 
 
 def _load_budget(path: Path) -> Budget:
