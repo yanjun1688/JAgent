@@ -21,6 +21,7 @@ from .contracts import Step, Verify
 from .llm_text import clip, deterministic_nonce, dump, make_fence, strip_fence
 from .model import ModelCallFailed
 from .ports import ModelPort, ModelUnavailable
+from .reference_check import referenced_keys
 from .types import (
     Capability,
     ClarifyRequest,
@@ -294,6 +295,12 @@ def to_steps(draft: PlanDraft, catalog: CapabilityCatalog, specs: dict[str, Any]
     """
     specs = specs or {}
     steps: list[Step] = []
+    keys = {task.key for task in draft.tasks}
+    # 跨步引用隐含依赖：计划期不再要求模型手填 depends_on（否则合法计划会被拒）。
+    # 这里把"被引用的上游步"补进依赖，执行顺序由依赖图保证。
+    referenced: dict[str, set[str]] = {
+        task.key: {key for key in referenced_keys(task.args) if key in keys and key != task.key} for task in draft.tasks
+    }
     for task in draft.tasks:
         cap = catalog.get(catalog.canonical_name(task.capability))
         tool = cap.tools[0] if cap.tools else ""
@@ -305,7 +312,7 @@ def to_steps(draft: PlanDraft, catalog: CapabilityCatalog, specs: dict[str, Any]
                 id=task.key,
                 tool=tool,
                 args=dict(task.args),
-                depends_on=tuple(task.depends_on),
+                depends_on=tuple(dict.fromkeys([*task.depends_on, *sorted(referenced.get(task.key, ()))])),
                 verify=verify,
             )
         )

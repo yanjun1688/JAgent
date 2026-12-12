@@ -15,6 +15,7 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Mapping
 from typing import Any
 
@@ -51,13 +52,20 @@ def check_references(
     return issues
 
 
-def _references_in(value: Any) -> list[str]:
-    """从参数里找出 `{{...}}` 引用（整串或嵌在长字符串里）。"""
-    import re
+#: 与执行器 `_BINDING` 同源：`{{step_id.path}}`，step_id 必须有、且路径至少一段。
+#: 不含点的 `{{title}}`、`{{ 1 + 2 }}` 不是引用，不参与校验。
+_REFERENCE = re.compile(r"\{\{\s*([A-Za-z0-9_\-]+)\.([^{}]+?)\s*\}\}")
 
-    pattern = re.compile(r"\{\{\s*([^{}]+?)\s*\}\}")
+
+def referenced_keys(value: Any) -> set[str]:
+    """参数里被引用的步骤 id 集合（冻结时用来补依赖）。"""
+    return {match.group(1) for match in _REFERENCE.finditer(value)} if isinstance(value, str) else set()
+
+
+def _references_in(value: Any) -> list[str]:
+    """从参数里找出真正的跨步引用（`step.path`）。"""
     if isinstance(value, str):
-        return [match.group(1) for match in pattern.finditer(value)]
+        return [match.group(0).strip("{} ").strip() for match in _REFERENCE.finditer(value)]
     if isinstance(value, Mapping):
         return [ref for item in value.values() for ref in _references_in(item)]
     if isinstance(value, (list, tuple)):
@@ -80,8 +88,8 @@ def _check_one(
     upstream = next((item for item in plan.steps if item.id == head), None)
     if upstream is None:
         return [f"{step.id}.{arg_key}: 引用了不存在的步骤 {head!r}"]
-    if upstream.id not in _ancestors(plan, step.id):
-        return [f"{step.id}.{arg_key}: 引用了非上游步骤 {head!r}（没有依赖关系）"]
+    # 依赖不在这里卡：`freeze` 会把"被引用的步"自动补进 depends_on（见 planning.to_steps）。
+    # 校验器只负责"这个步存不存在"，不要求模型手填依赖（否则会误拒合法计划）。
 
     schema = schemas.get(upstream.tool)
     if not isinstance(schema, Mapping) or not schema:
@@ -125,8 +133,8 @@ def _walk(schema: Mapping[str, Any], segments: list[str]) -> tuple[dict[str, Any
                 continue
             return None, f"的 {walked} 需要下标，实际写了 {segment!r}"
         properties = current.get("properties")
-        if not isinstance(properties, Mapping):
-            return {}, None  # 自由对象：放行
+        if not isinstance(properties, Mapping) or not properties:
+            return {}, None  # 自由对象 / 空对象：结构未知，放行
         if segment.lstrip("-").isdigit():
             # 模型常把 `data.item[0]` 写成 `data.0`：唯一数组容器自动下钻。
             arrays = [

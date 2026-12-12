@@ -155,9 +155,7 @@ def build_pes(
             mcp_bundles = discover_mcp_tools(servers)
         except Exception:  # 外部工具源不可用不该阻止服务起来
             mcp_bundles = []
-    registry = observed_schemas.apply_to(
-        build_tool_registry(workspace, protect=config.protect, external_bundles=mcp_bundles)
-    )
+    registry = build_tool_registry(workspace, protect=config.protect, external_bundles=mcp_bundles)
 
     providers: list[Any] = [LocalToolProvider(registry)]
     for server in servers if with_mcp else ():

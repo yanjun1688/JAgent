@@ -747,14 +747,18 @@ class PesPipeline:
                 self.deps.observed_schemas.record(step.tool, result.outcome.observations)
 
     def _tool_schemas(self) -> dict[str, dict[str, Any]]:
-        """工具名 → 输出结构：优先用学到的（W1），退回落厂商声明的。"""
+        """工具名 → 输出结构：**厂商声明优先**，没声明才用学到的（W1）。
+
+        学到的结构来自一次观测，可能不完整；拿它压过厂商声明会把合法计划拒掉。
+        """
         schemas: dict[str, dict[str, Any]] = {}
         for spec in self.deps.registry.specs():
+            if spec.observations_schema:
+                schemas[spec.name] = spec.observations_schema
+                continue
             learned = self.deps.observed_schemas.get(spec.name)
             if learned:
                 schemas[spec.name] = learned
-            elif spec.observations_schema:
-                schemas[spec.name] = spec.observations_schema
         return schemas
 
     def _tool_specs(self) -> dict[str, Any]:

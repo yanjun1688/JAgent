@@ -104,7 +104,10 @@ class ObservedSchemaStore:
             data = json.loads(self.path.read_text(encoding="utf-8"))
         except (OSError, json.JSONDecodeError):
             return
-        for tool, entry in (data.get("tools") or {}).items():
+        tools = data.get("tools") if isinstance(data, dict) else None
+        if not isinstance(tools, dict):
+            return
+        for tool, entry in tools.items():
             schema = entry.get("schema") if isinstance(entry, dict) else None
             if isinstance(schema, dict):
                 self._schemas[str(tool)] = schema
@@ -112,9 +115,13 @@ class ObservedSchemaStore:
     def _save(self) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         payload = {"tools": {tool: {"schema": schema} for tool, schema in sorted(self._schemas.items())}}
-        tmp = self.path.with_suffix(".json.tmp")
-        tmp.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
-        tmp.replace(self.path)
+        try:
+            tmp = self.path.with_suffix(".json.tmp")
+            tmp.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+            tmp.replace(self.path)
+        except OSError:
+            # 派生缓存写不进去（只读盘/文件锁）不该让请求失败；下次再试。
+            return
 
     # ---------------------------------------------------------------- read --
     def get(self, tool: str) -> dict[str, Any] | None:

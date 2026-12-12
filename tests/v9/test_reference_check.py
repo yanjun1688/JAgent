@@ -112,14 +112,15 @@ def test_missing_field_lists_available() -> None:
     assert issues and "可用字段" in issues[0], issues
 
 
-def test_non_upstream_reference_is_rejected() -> None:
+def test_reference_without_declared_dependency_is_accepted() -> None:
+    """P0 回归：模型忘了写 depends_on 也不能误拒——freeze 会把被引用步补进依赖。"""
     issues = _check(
         [
             Step(id="t1", tool=SEARCH_TOOL),
             Step(id="t2", tool=PRICES_TOOL, args={"thscode": "{{t1.data.item[0].thscode}}"}),
         ]
     )
-    assert issues and "非上游" in issues[0], issues
+    assert issues == [], issues
 
 
 def test_type_mismatch_is_rejected() -> None:
