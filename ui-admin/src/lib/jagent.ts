@@ -165,6 +165,8 @@ export interface ConsoleStep {
   verified: boolean
   approval: string
   error_code: string
+  /** 单次执行耗时（毫秒）；PES 后端在 step.finished 里给。 */
+  duration_ms?: number | null
 }
 
 export interface FlowRow {
@@ -219,6 +221,8 @@ export interface ConsoleDecision {
   threshold: number
   attempt?: number
   failure_class?: string
+  /** 失败发生在第几版计划上（v1/v2…），避免两次失败看起来像重复。 */
+  plan_version?: number
 }
 
 export interface ConsoleWriteback {

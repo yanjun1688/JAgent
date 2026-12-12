@@ -8,7 +8,7 @@ I9：至少一条理由必须是 `sourced` 且 ref 指向本次**已通过**的�
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from typing import Any
 
 from .contracts import StepOutcome
@@ -95,6 +95,7 @@ def llm_summary(
     *,
     failure: str = "",
     max_chars: int = 16000,
+    on_reply: Callable[[Any], None] | None = None,
 ) -> Summary:
     facts = _facts(plan, results)
     if failure:
@@ -105,6 +106,8 @@ def llm_summary(
     prompt = "\n".join([fence.open, *fence.data_lines(body), fence.close])
     try:
         reply = model.complete(system=_SYSTEM, prompt=prompt, temperature=0.0)
+        if on_reply is not None:
+            on_reply(reply)
     except (ModelUnavailable, ModelCallFailed):
         # 模型不可用 / 配额耗尽：退回模板收口，不让整条链路失败。
         return template_summary(plan, results, failure=failure)

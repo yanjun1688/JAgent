@@ -108,6 +108,9 @@ class EventType(StrEnum):
     #: 用户取消（架构 §2：用户 / 人工确认中心取消）。终态，无出边；
     #: 载荷 {reason 必填, at_step 可选}——没有理由的取消不允许落账本（D-028）。
     RUN_CANCELLED = "run.cancelled"
+    #: 取消**请求**（非终态）：执行体在阶段边界看到它才自己收口，避免
+    #: "终态先落地、执行体还在写事件"把流写脏（B2）。
+    CANCEL_REQUESTED = "cancel.requested"
     # 拒绝留痕：run 级非法转移也是事实（§2「拒绝本身也落事件」），但**不改投影**。
     RUN_TRANSITION_REJECTED = "run.transition_rejected"
     REPORT_RENDERED = "report.rendered"
@@ -180,6 +183,7 @@ REQUIRED_FIELDS: dict[EventType, tuple[str, ...]] = {
     EventType.RUN_COMPLETED: ("result",),
     EventType.RUN_FAILED: ("reason",),
     EventType.RUN_CANCELLED: ("reason",),
+    EventType.CANCEL_REQUESTED: ("reason",),
     EventType.RUN_TRANSITION_REJECTED: ("from", "to", "reason", "illegal"),
     EventType.REPORT_RENDERED: ("result",),
     EventType.ADVICE_DELIVERED: ("advice", "mode", "delivery"),
@@ -189,7 +193,7 @@ REQUIRED_FIELDS: dict[EventType, tuple[str, ...]] = {
     EventType.STAGE_FINISHED: ("stage", "stage_version", "duration_ms", "ok"),
     EventType.PLAN_DEGRADED: ("reason",),
     EventType.PLAN_REVISED: ("plan", "plan_hash", "version", "kind", "invalidated"),
-    EventType.COMMITMENT_DECIDED: ("step_id", "decision", "damage", "threshold"),
+    EventType.COMMITMENT_DECIDED: ("step_id", "decision", "damage", "threshold", "plan_version"),
     EventType.SUMMARY_RENDERED: ("generated_by", "sourced_count", "inferred_count"),
     EventType.WRITEBACK_COMMITTED: ("target", "payload_digest"),
 }

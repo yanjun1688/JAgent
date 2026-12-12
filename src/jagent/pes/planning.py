@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import json
 import time
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from typing import Any
 
 from .capability import CapabilityCatalog
@@ -162,6 +162,8 @@ def llm_plan(
     *,
     max_steps: int,
     memory_digest: str = "",
+    samples: str = "",
+    on_reply: Callable[[Any], None] | None = None,
 ) -> PlanningResult | None:
     """一次模型调用 → PlanningResult。模型不可用/输出不可解析返回 None。"""
     head = [
@@ -171,11 +173,21 @@ def llm_plan(
         "",
         f"任务数上限：{max_steps}",
     ]
+    if samples:
+        head.extend(
+            [
+                "",
+                "## 已知的返回结构（来自历史成功调用；写跨步引用时按这个层级）",
+                samples,
+            ]
+        )
     if memory_digest:
         head.extend(["", "## 会话记忆（可能有帮助）", memory_digest])
     head.extend(["", "## 用户目标", text])
     try:
         reply = model.complete(system=_SYSTEM, prompt="\n".join(head), temperature=0.0)
+        if on_reply is not None:
+            on_reply(reply)
     except (ModelUnavailable, ModelCallFailed):
         # 没有模型 / 配额耗尽 / 网络失败：都按"这一跳拿不到计划"处理，
         # 由调用方降级到 rule_planner。模型故障不该变成 500。

@@ -108,6 +108,7 @@ export function ControlPlane({ control }: { control?: ConsoleControl }) {
             <span className='space-x-3'>
               {decisions.map((decision, index) => (
                 <span key={`${decision.step_id}-${index}`}>
+                  {decision.plan_version ? `v${decision.plan_version} · ` : ''}
                   {decision.step_id}：{DECISION_LABEL[decision.decision] ?? decision.decision}
                   <span className='ml-1 text-muted-foreground'>
                     损伤 {decision.damage?.toFixed?.(2) ?? decision.damage} / 阈值{' '}

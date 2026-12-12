@@ -38,6 +38,7 @@ from ..contracts import (
     digest_of,
 )
 from .artifacts import ArtifactStore
+from .binding import BindingError, resolve
 from .contract_snapshot import verify as verify_contract
 from .registry import ToolRegistry
 from .writer import Writer
@@ -48,10 +49,6 @@ _OBS_LIMIT = 4000
 #: 步骤间取值：`{{step_id.path.to.value}}`。整串是占位符时保留原类型，
 #: 嵌在长字符串里时按字符串替换（例如 shell 命令拼参数）。
 _BINDING = re.compile(r"\{\{\s*([A-Za-z0-9_\-]+)\.([^{}]+?)\s*\}\}")
-
-
-class BindingError(Exception):
-    """占位符解析不到值；这一步直接判失败，不把占位符发给工具。"""
 
 
 def _idempotency_key(run_id: str, step_id: str, args_hash: str) -> str:
@@ -228,37 +225,16 @@ def _contains_binding(value: Any) -> bool:
 
 
 def _resolve_path(observations: dict[str, dict[str, Any]], step_id: str, path: str) -> Any:
-    """按 `step_id.a.b.0.c` 从观测里取值；取不到就抛 BindingError。"""
-    if step_id not in observations:
-        raise BindingError(f"unknown or unfinished step {step_id!r}")
-    current: Any = observations[step_id]
-    walked = step_id
-    for part in path.split("."):
-        walked = f"{walked}.{part}"
-        if isinstance(current, dict):
-            if part not in current:
-                # 唯一容器自动下钻：MCP 常见 `{"item": [...]}` 包裹，
-                # 模型写 `data.0` 时按 `data.item.0` 解析。只有唯一候选才下钻，
-                # 多个容器时保持 fail-closed（不猜）。
-                containers = [key for key, value in current.items() if isinstance(value, (list, tuple))]
-                if len(containers) == 1 and part.isdigit():
-                    current = current[containers[0]]
-                    try:
-                        current = current[int(part)]
-                    except IndexError:
-                        raise BindingError(f"{walked} is not a valid list index") from None
-                    continue
-                available = ", ".join(sorted(str(key) for key in current)[:12]) or "（空）"
-                raise BindingError(f"{walked} not found; available: {available}")
-            current = current[part]
-        elif isinstance(current, (list, tuple)):
-            try:
-                current = current[int(part)]
-            except (ValueError, IndexError):
-                raise BindingError(f"{walked} is not a valid list index") from None
-        else:
-            raise BindingError(f"{walked} is not reachable ({type(current).__name__})")
-    return current
+    """按 `step_id.a.b.0.c` 从观测里取值；取不到就抛 BindingError。
+
+    解析策略（严格 → 容错 → 可诊断）在 `harness/binding.py` 里，本函数只做转发：
+    模型看不到 MCP 返回的真实结构，单复数/下标写法的偏差必须被容忍，
+    否则一次猜错就让整条链失败（B5）。
+    """
+    try:
+        return resolve(f"{step_id}.{path}", observations)
+    except BindingError as exc:
+        raise BindingError(str(exc)) from None
 
 
 def _bind_value(value: Any, observations: dict[str, dict[str, Any]]) -> Any:
@@ -349,6 +325,7 @@ class Executor:
                 "observations": observations,
                 "attempt": attempt,
                 "error_message": result.error_message,
+                "duration_ms": duration_ms,
             },
             run_id=run_id,
             step_id=step.id,

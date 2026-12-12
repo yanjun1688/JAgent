@@ -269,3 +269,18 @@ damage > thr → REPLAN（version+1，≤max_revisions，plan.revised{kind:repla
 - **复用**：`harness/{executor,verify,store,writer,fold,artifacts,registry,sandbox,human,classify,contract_snapshot,plancheck}`、`adapters/{http_tools,mcp,knowledge_tools}`、`contracts.py`（扩展）、`agent/model.py`、`config.py`、`llm_text.py`、`logsupport.py`。
 - **不搬**：`app/session.py`、`app/runner.py`（PES 用 `pipeline.py` + `execute.py` 取代）。
 - **事件**：沿用 `run.*`/`step.*`/`approval.*`（D-PES-002），新增 PES 专属 6 个。
+
+---
+
+## 附录 · 实现修订（2026-12-12，Bug 修复批）
+
+这一批修的是实现与规格的偏差，**不改变三段式与不变量**：
+
+| 主题 | 规格补充 |
+|---|---|
+| 取消 | 新增非终态事件 `cancel.requested{reason}`；终态 `run.cancelled` 只能由执行体（关闭阶段后）或"无执行体时"的取消方写入。取消幂等。 |
+| 承诺裁决 | 损伤深度 = **下游**受影响步数 / 总步数（不含自身）。`transient → retry`；`deterministic → replan`；`assertion → 浅损伤 repair（有上限）否则 replan`。`commitment.decided` 必填 `plan_version`。 |
+| 跨步绑定 | 解析三段式：严格 → 容错（大小写/单复数/列表内唯一命中）→ 失败时列出可用键。观测结构样本可注入 Planning 作为提示（不是事实）。 |
+| 预算 | 每次步骤执行 emit `budget.consumed{kind:"step",delta,total}`；执行循环检查 `max_wall_s`，超限以 `budget_exhausted: wall` 失败。 |
+| 记忆 | 收口后写会话记忆 `last_conclusion`/`last_request`；记忆是派生缓存，不参与判定。 |
+| 审批 | 恢复前比对 `payload_hash` 与当前计划该步的 `args` 摘要，不一致拒绝恢复。 |

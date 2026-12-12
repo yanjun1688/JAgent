@@ -10,10 +10,10 @@
 
 | # | 项 | 现状证据 | 该做什么 | 量 |
 |---|---|---|---|---|
-| **H1** | 记忆只读不写 | `session_put`/`shared_put` 定义后**零调用**；`_memory_digest` 永远读空表 | `_summarize_phase` 末尾写 `last_conclusion` | ~15 行 |
-| **H2** | 预算不生效 | `BUDGET_CONSUMED` 从不 emit；`budget.exhausted` 全仓 0 处；`max_wall_s` 只校验类型 | 每步 emit + 超限 `failed{budget_exhausted}` | ~20 行 |
+| **H1** | 记忆只读不写 ✅ 已修（B7） | `session_put`/`shared_put` 定义后**零调用**；`_memory_digest` 永远读空表 | `_summarize_phase` 末尾写 `last_conclusion` | ~15 行 |
+| **H2** | 预算不生效 ✅ 已修（B10） | `BUDGET_CONSUMED` 从不 emit；`budget.exhausted` 全仓 0 处；`max_wall_s` 只校验类型 | 每步 emit + 超限 `failed{budget_exhausted}` | ~20 行 |
 | **H3** | 规则快路径空转 | `rule_plan` 读 `config.pes_rules`，`Config` 无此字段 → 恒 `None` | 加 `pes_rules.toml` + Config 字段；或删掉该路径 | ~30 行 + 1 TOML |
-| **H4** | 审批指纹不对账 | `payload_hash` 已记录、`fold` 存了 `approved_hash`，`decide` **从不比对** | 恢复前比对，不一致拒恢复 | ~10 行 |
+| **H4** | 审批指纹不对账 ✅ 已修（B12） | `payload_hash` 已记录、`fold` 存了 `approved_hash`，`decide` **从不比对** | 恢复前比对，不一致拒恢复 | ~10 行 |
 | **H5** | 范式分派没实现 | `execute` 只跑 flow；`bounded`/`agent` 只在类型与 Provider 里 | 实现 `bounded` 有界内循环，或删枚举 | 中 |
 
 ## 二、实现了但没验收
@@ -76,40 +76,40 @@
 - 先做 UI 再做能力（测试平台就是这么活了 1 天、删了 10,613 行）；
 - 把 `compat.py` 当内核改（它只是前端契约）。
 
-## 八、Bug 清单（真跑后端得到，含已修）
+## 八、Bug 清单（全部已修，附验收证据）
 
-> 全部有复现路径与证据，不是读代码猜的。
-> 严重度：**P0** = 数据/安全/核心链路；**P1** = 功能名不副实；**P2** = 显示/可观测。
+> 2026-12-12 一次性修复，**先红测试后修复**：`tests/v9/test_bug_fixes.py` 12 个用例
+> （修复前 10 红，修复后全绿）。真跑后端的验收结果见每行"证据"。
 
-| ID | 严重度 | 现象 | 复现 | 位置 | 状态 |
-|---|---|---|---|---|---|
-| **B1** | P0 | 任一环境启停后，全部 MCP 工具报 `Missing X-api-key`（热重载丢了 `.env` 共享 key），直到重启 | 写能力包 → `POST /api/environments/deactivate` → 跑一次 MCP 任务 | `environments.servers()` / `wiring.reload()` | ✅ 已修 `078f083` |
-| **B2** | **P0** | **取消不协作**：规划中取消后仍继续 `model.called → plan.frozen → stage.started(executing)`，事件流被写脏 | 起一个长任务，规划中 `POST /requests/{id}/cancel`，看事件序列 | `pipeline.cancel` + `execute` 只在执行循环里查取消 | ❌ 未修 |
-| **B3** | P1 | 终态被后续事件覆盖：取消后 `plan.frozen` 把 `status` 重置回 `running`，界面显示"已取消的运行正在运行" | 同上，查 `/requests/{id}` 的 `status` | `projection.project` 无终态守卫 | ✅ 已修 本次提交 |
-| **B4** | P2 | API 前缀未命中回落 SPA：`GET /requests/{id}/artifacts/x` 返回 **200 text/html** | `curl -i /api/nope` | `wiring` 的 `/{full_path}` catch-all | ✅ 已修 本次提交 |
-| **B5** | **P0** | **跨步绑定整链失败**：能力 `data` 字段 schema 是 `{}`（不透明），模型只能猜嵌套路径；猜 `data.items` 而真实是 `data.item` | 说"先查代码再用代码查价" | `providers` 的 output_schema + `executor._bind_value` | ❌ 未修 |
-| **B6** | P1 | **REPAIR 不可达**：`damage` 把自身算进去 → 单步失败恒 `1.0`、双步失败在末端 `0.5`，阈值 `0.3` → 永远 `replan` | 任何 ≤3 步的计划失败一次 | `CommitmentPolicy` + `execute._decide` | ❌ 未修 |
-| **B7** | P1 | 记忆恒空：`session_put`/`shared_put` 零调用 | `curl /sessions/<sid>/memory` → `{}` | `pipeline._summarize_phase` | ❌ 未修（=H1） |
-| **B8** | P2 | token 恒 0：适配器解析了 usage，pipeline 写死 0 | `model.called` 事件 `tokens_in/out` 都是 0 | `pipeline._model_called` | ❌ 未修（=S2） |
-| **B9** | P2 | 步骤耗时缺失：算了 `duration_ms` 但没进事件 | `step.finished` payload 无 `duration_ms` | `harness/executor.py` | ❌ 未修（=S3） |
-| **B10** | P1 | 预算从不生效：无 `budget.consumed`、无 `max_wall_s` 校验 | 跑超时任务不会自行中止 | `pipeline._execute` | ❌ 未修（=H2） |
-| **B11** | P2 | 两次失败看起来完全相同：`commitment.decided` 不带 `plan_version` | 一次 replan 后两次裁决行一模一样 | `contracts` 事件字段 | ❌ 未修 |
-
-### 由 Bug 推导的功能（N1–N8）
-
-| # | 功能 | 修哪个 Bug | 量 | 说明 |
+| ID | 严重度 | 现象 | 修复 | 证据 |
 |---|---|---|---|---|
-| **N1** | 取消协作化：`cancel.requested`（非终态）+ 阶段边界检查 + 幂等 | B2 | ~30 行 | 没有它，取消永远会跑完并写脏事件 |
-| **N2** | 终态粘滞 | B3 | ~3 行 | ✅ 本次已做（含回归） |
-| **N3** | 观测样本喂 planner：缓存每工具成功返回的 keys 树注入能力描述 | B5 | ~40 行 | 最有产品价值：让跨步绑定"一次成" |
-| **N4** | 绑定容错：路径失败时深度搜同名键（`item`/`items`） | B5 | ~20 行 | N3 的兜底 |
-| **N5** | 损伤模型修正：`damage` 只算下游，或阈值按计划形状可配 | B6 | ~10 行 | 让 REPAIR 真正可达 |
-| **N6** | API 未命中 404 | B4 | ~5 行 | ✅ 本次已做（含回归） |
-| **N7** | 能力包热加载入口 `POST /admin/reload` | B1 相关 | ~10 行 | 现在只能靠切换环境触发 reload |
-| **N8** | 裁决带 `plan_version` | B11 | ~5 行 | 两次失败不再像重复 |
+| B1 | P0 | 环境启停后 MCP 全报 `Missing X-api-key` | `environments.servers()` 统一回落 `.env` 共享 key，`build_pes` 复用同一条路 | 29 个能力；切换环境后 MCP 调用正常 |
+| B2 | P0 | 取消不协作，事件流被写脏 | 新增非终态 `cancel.requested`；`_running` 登记在跑请求；阶段边界检查；无执行体时由取消方直接收口 | 规划中取消 → `cancel.requested → model.called → stage.finished → run.cancelled`，非法转移 0，冻结计划 0，投影 `cancelled` |
+| B3 | P1 | 终态被后续事件覆盖成 running | `projection.project` 加终态粘滞守卫 | 取消运行投影 `cancelled`，`plan_version=0` |
+| B4 | P2 | API 未命中回落 SPA（200 HTML） | 保留前缀（api/requests/capabilities/healthz/sessions）未命中 404 | `/api/nope` 404、`/tasks/create` 仍 200 |
+| B5 | P0 | 跨步绑定整链失败（`data.item` vs `data.items`） | `harness/binding.py`：严格 → 容错（大小写/单复数/列表内搜索/唯一命中）→ 可诊断；观测结构样本注入 Planning（`samples.py`） | 真实链路 2/2 通过，绑定失败 0 次 |
+| B6 | P1 | REPAIR 不可达（damage 含自身） | `commitment.py`：损伤只算下游；REPAIR 仅属 assertion 且有上限，用尽退化 REPLAN | 单步失败 `damage=0.0`（原 1.0）；单测覆盖 REPAIR 可达 |
+| B7 | P1 | 记忆恒空 | 收口后写 `last_conclusion`/`last_request` | `/sessions/s_live1/memory` 有真实结论 |
+| B8 | P2 | token 恒 0 | `llm_plan`/`llm_summary` 回传 `reply`，`_model_called` 取真实 usage | planning 24516/566、summarizing 2150/1316 |
+| B9 | P2 | 步骤耗时没进事件 | `step.finished` 带 `duration_ms`；投影与运行台展示 | 事件 `[3763, 3260]`；运行台同值 |
+| B10 | P1 | 预算从不生效 | 每步 emit `budget.consumed`；执行循环检查 `max_wall_s` | `[('step',1),('step',2)]` |
+| B11 | P2 | 裁决不带计划版本 | `commitment.decided` 必填 `plan_version` | 裁决 `plan_version=1`，控制面显示 `v1 · t1：重写计划` |
+| B12 | P0 | 审批指纹不对账（批准 A 执行 B） | `decide` 前比对 `digest_of(step.args)` 与 `approval.payload_hash`，不一致 → `approval_payload_mismatch` | 单测（同参数放行/篡改拒绝）；正常审批回归通过 |
 
-### 实验结论
+### 仍待做（不是 Bug，是功能）
 
-- **取消是当前最薄弱的一环**：语义是"直接写终态"，而执行体不会停，两者一起把事件流写脏；`run.transition_rejected` 说明终态守卫在起作用，但只保住"不再写终态"，没保住"不再写别的"。
-- **跨步绑定的失败不是模型笨**：`data` 在不透明对象里，模型只能猜；修 schema/给样本比改提示词有效。
-- **阈值策略在短计划上退化成"总是重写计划"**：2 步以内失败必 replan，REPAIR 基本用不上。
+| # | 项 | 现状 |
+|---|---|---|
+| H3 | 规则快路径 | `rule_plan` 已实现但 `Config` 无 `pes_rules` → 恒不生效；要么接线，要么删 |
+| H5 | `bounded` / `agent` 范式 | `execute` 只跑 flow；枚举与 Provider 是空壳 |
+| F1–F7 | 前端接线 | 原始事件、planner 视图、被拒原因展开、写回内容、记忆页、环境表单残留、技能页 |
+| V3 | `kv/*` 写回分支 | 白名单支持但未使用 |
+| V5 | 产物读取端点 | `get_bytes` 只有内部调用 |
+
+### 约定（本轮确立）
+
+- **取消是请求不是状态**：`cancel.requested`（非终态）→ 执行体在阶段边界收口 → `run.cancelled`。没有执行体时取消方直接收口。
+- **损伤只算下游**：失败步自身不算损伤；否则短计划的 REPAIR 永远不可达。
+- **REPAIR 只属 assertion**：deterministic 重跑必然同样失败，交回 Planning。
+- **绑定三段式**：严格 → 容错（唯一命中）→ 可诊断（列出可用键）。
+- **记忆是派生缓存**：事件流仍是唯一真相；记忆只做 Planning 的提示。

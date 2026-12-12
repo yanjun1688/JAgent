@@ -31,6 +31,8 @@ class StepView:
     artifacts: tuple[str, ...] = ()
     attempts: int = 0
     decision: str | None = None
+    #: 单次执行耗时（毫秒），来自 step.finished；用于定位慢步。
+    duration_ms: int | None = None
 
 
 @dataclass
@@ -53,6 +55,8 @@ class RequestView:
     revised: list[dict[str, Any]] = field(default_factory=list)
     clarify: dict[str, Any] | None = None
     terminal: bool = False
+    #: 已收到取消请求（非终态）；执行体收口后 status 才变 cancelled。
+    cancel_requested: bool = False
     failure_reason: str = ""
     events: int = 0
     #: Planning 的每一次尝试与拒绝（模型起草了几次、被拒几次、为什么）。
@@ -180,6 +184,7 @@ def project(events: list[Event]) -> RequestView:  # noqa: C901 - 事件投影就
         elif kind is EventType.STEP_FINISHED:
             step = _step(view, payload.get("step_id"))
             step.status = "ok" if payload.get("status") == "ok" else "failed"
+            step.duration_ms = payload.get("duration_ms")
             step.error_code = payload.get("error_code")
             step.observations = dict(payload.get("observations") or {})
             step.artifacts = tuple(payload.get("artifact_refs") or ())
@@ -226,6 +231,8 @@ def project(events: list[Event]) -> RequestView:  # noqa: C901 - 事件投影就
             view.status = "failed"
             view.terminal = True
             view.failure_reason = str(payload.get("reason") or "")
+        elif kind is EventType.CANCEL_REQUESTED:
+            view.cancel_requested = True
         elif kind is EventType.RUN_CANCELLED:
             view.status = "cancelled"
             view.terminal = True

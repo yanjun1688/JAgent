@@ -206,6 +206,8 @@ class CommitmentPolicy:
     repair_threshold: float = 0.30
     max_revisions: int = 1
     max_retries_transient: int = 2
+    #: 同一步"局部重跑"的次数上限；用尽后退化为 REPLAN，避免确定性失败无限重跑。
+    max_repair_attempts: int = 1
 
     def threshold_for(self, parallelism: int) -> float:
         return self.repair_threshold * min(2.0, float(max(1, parallelism)))

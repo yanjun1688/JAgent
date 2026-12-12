@@ -28,6 +28,14 @@ export function formatDateTime(at?: number | null): string {
 }
 
 /** Seconds -> `1m 23s` / `12.4s`. */
+/** 毫秒 → 人读：步骤耗时这类小数值用它，别拿秒函数换算。 */
+export function formatMillis(value?: number | null): string {
+  if (value === null || value === undefined) return '—'
+  if (value < 1000) return `${value}ms`
+  if (value < 60_000) return `${(value / 1000).toFixed(1)}s`
+  return `${Math.floor(value / 60_000)}m ${Math.round((value % 60_000) / 1000)}s`
+}
+
 export function formatDuration(seconds?: number | null): string {
   if (seconds === null || seconds === undefined) return '—'
   if (seconds < 1) return `${Math.round(seconds * 1000)}ms`

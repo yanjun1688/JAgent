@@ -34,8 +34,9 @@ from .harness.store import EventStore
 from .harness.verify import Verifier
 from .harness.writer import Writer
 from .planning import check_draft, freeze, llm_plan, rule_plan
-from .ports import ModelPort
+from .ports import ModelPort, ModelReply
 from .projection import RequestView, frozen_from_payload, project
+from .samples import ObservationSampleBook
 from .state import PesState
 from .summarize import llm_summary, template_summary
 from .types import CommitmentPolicy, FrozenPlan, PlanDraft, PlanningResult, Summary
@@ -73,6 +74,8 @@ class PipelineDeps:
     stage_versions: dict[str, str] = field(default_factory=lambda: {"planning": "llm", "summarizing": "llm"})
     rules: tuple[dict[str, Any], ...] = ()
     cancel_events: dict[str, threading.Event] = field(default_factory=dict)
+    #: 观测结构样本：只做 Planning 的提示，不参与判定。
+    samples: ObservationSampleBook = field(default_factory=ObservationSampleBook)
 
 
 class PesPipeline:
@@ -80,6 +83,9 @@ class PesPipeline:
 
     def __init__(self, *, deps: PipelineDeps) -> None:
         self.deps = deps
+        #: 正在执行的请求。取消要区分"有人在跑"（协作收口）与"没人跑"（直接收口）。
+        self._running: set[str] = set()
+        self._running_lock = threading.Lock()
 
     # ================================================================ handle ==
     def handle(self, spec: RequestSpec) -> PesOutcome:
@@ -88,45 +94,49 @@ class PesPipeline:
         writer = Writer(self.deps.store, world, spec.session_id)
         workspace = self.deps.root / "ws" / request_id
         workspace.mkdir(parents=True, exist_ok=True)
-        cancel = threading.Event()
-        self.deps.cancel_events[request_id] = cancel
+        self.deps.cancel_events[request_id] = threading.Event()
+        self._enter_running(request_id)
+        try:
+            self._emit(
+                writer,
+                EventType.RUN_STARTED,
+                {"run_id": request_id, "kind": "pes", "env": self._env()},
+                request_id,
+            )
+            self._emit(
+                writer,
+                EventType.CONTEXT_CREATED,
+                {
+                    "request_id": request_id,
+                    "session_id": spec.session_id,
+                    "pipeline": spec.pipeline,
+                    "tenant_id": spec.tenant_id,
+                    "stage_versions": dict(self.deps.stage_versions),
+                    "ab_bucket": _bucket(request_id),
+                    "text_hash": digest_of({"text": spec.text})[:16],
+                    # 会话/消息投影需要原文；本地单用户，按需读，不进日志。
+                    "text": spec.text,
+                },
+                request_id,
+            )
 
-        self._emit(
-            writer,
-            EventType.RUN_STARTED,
-            {"run_id": request_id, "kind": "pes", "env": self._env()},
-            request_id,
-        )
-        self._emit(
-            writer,
-            EventType.CONTEXT_CREATED,
-            {
-                "request_id": request_id,
-                "session_id": spec.session_id,
-                "pipeline": spec.pipeline,
-                "tenant_id": spec.tenant_id,
-                "stage_versions": dict(self.deps.stage_versions),
-                "ab_bucket": _bucket(request_id),
-                "text_hash": digest_of({"text": spec.text})[:16],
-                # 会话/消息投影需要原文；本地单用户，按需读，不进日志。
-                "text": spec.text,
-            },
-            request_id,
-        )
+            plan = self._planning_phase(request_id, writer, spec.text)
+            if plan is None:
+                if self._cancel_requested(request_id):
+                    return self._settle_cancelled(request_id, writer)
+                view = self._view(request_id)
+                if view.status == "needs_input":
+                    return PesOutcome(
+                        request_id=request_id,
+                        status="needs_input",
+                        view=view,
+                        question=str((view.clarify or {}).get("question") or ""),
+                    )
+                return self._fail(request_id, writer, "plan_unavailable")
 
-        plan = self._planning_phase(request_id, writer, spec.text)
-        if plan is None:
-            view = self._view(request_id)
-            if view.status == "needs_input":
-                return PesOutcome(
-                    request_id=request_id,
-                    status="needs_input",
-                    view=view,
-                    question=str((view.clarify or {}).get("question") or ""),
-                )
-            return self._fail(request_id, writer, "plan_unavailable")
-
-        return self._run_plan(request_id, writer, plan, text=spec.text, approved=frozenset(), revisions=0)
+            return self._run_plan(request_id, writer, plan, text=spec.text, approved=frozenset(), revisions=0)
+        finally:
+            self._leave_running(request_id)
 
     # ================================================================ decide ==
     def decide(self, request_id: str, *, approval_id: str, decision: str, delta: str = "") -> PesOutcome:
@@ -144,6 +154,21 @@ class PesPipeline:
             raise KeyError(f"approval {approval_id}")
 
         approved_ok = decision in ("approve", "approved", "yes")
+        if approved_ok and _approval_payload_changed(events, approval):
+            # 批准的是 A、要执行的是 B：拒绝恢复，并把这次拒绝落成事实。
+            self._emit(
+                writer,
+                EventType.APPROVAL_RECEIVED,
+                {"token": approval_id, "decision": "approved", "delta": delta},
+                request_id,
+            )
+            self._emit(
+                writer,
+                EventType.APPROVAL_RESOLVED,
+                {"token": approval_id, "applied": False, "reason": "payload_mismatch"},
+                request_id,
+            )
+            return self._fail(request_id, writer, "approval_payload_mismatch")
         self._emit(
             writer,
             EventType.APPROVAL_RECEIVED,
@@ -165,14 +190,18 @@ class PesPipeline:
         if plan is None:
             return self._fail(request_id, writer, "plan_missing")
         step_id = str(approval.get("step_id") or "")
-        return self._run_plan(
-            request_id,
-            writer,
-            plan,
-            text="",
-            approved=frozenset({step_id}),
-            revisions=len(_revisions(events)),
-        )
+        self._enter_running(request_id)
+        try:
+            return self._run_plan(
+                request_id,
+                writer,
+                plan,
+                text="",
+                approved=frozenset({step_id}),
+                revisions=len(_revisions(events)),
+            )
+        finally:
+            self._leave_running(request_id)
 
     # ================================================================ answer ==
     def answer(self, request_id: str, *, text: str) -> PesOutcome:
@@ -182,39 +211,73 @@ class PesPipeline:
             raise KeyError(request_id)
         world = fold(events)
         writer = Writer(self.deps.store, world, events[0].session_id)
-        plan = self._planning_phase(request_id, writer, text)
-        if plan is None:
-            view = self._view(request_id)
-            if view.status == "needs_input":
-                return PesOutcome(
-                    request_id=request_id,
-                    status="needs_input",
-                    view=view,
-                    question=str((view.clarify or {}).get("question") or ""),
-                )
-            return self._fail(request_id, writer, "plan_unavailable")
-        return self._run_plan(request_id, writer, plan, text=text, approved=frozenset(), revisions=0)
+        self._enter_running(request_id)
+        try:
+            plan = self._planning_phase(request_id, writer, text)
+            if plan is None:
+                if self._cancel_requested(request_id):
+                    return self._settle_cancelled(request_id, writer)
+                view = self._view(request_id)
+                if view.status == "needs_input":
+                    return PesOutcome(
+                        request_id=request_id,
+                        status="needs_input",
+                        view=view,
+                        question=str((view.clarify or {}).get("question") or ""),
+                    )
+                return self._fail(request_id, writer, "plan_unavailable")
+            return self._run_plan(request_id, writer, plan, text=text, approved=frozenset(), revisions=0)
+        finally:
+            self._leave_running(request_id)
 
     # ================================================================ cancel ==
     def cancel(self, request_id: str, reason: str = "user cancelled") -> None:
-        event = self.deps.cancel_events.get(request_id)
-        if event is not None:
-            event.set()
+        """请求取消：先落**非终态**的取消请求，再由执行体在阶段边界收口。
+
+        没有执行体在跑（等人工 / 已挂起 / 规划已结束）时，由调用方直接收口；
+        否则执行体收口会产生 `stage.finished` 落在终态之后（B2）。重复取消是幂等的。
+        """
         events = self.deps.store.read(run_id=request_id)
         if not events:
             return
-        world = fold(events)
-        writer = Writer(self.deps.store, world, events[0].session_id)
-        if any(e.type is EventType.RUN_COMPLETED for e in events):
+        view = self._view(request_id)
+        if view.terminal:
             return
-        try:
+        writer = Writer(self.deps.store, fold(events), events[0].session_id)
+        if not view.cancel_requested:
+            self._emit(writer, EventType.CANCEL_REQUESTED, {"reason": reason}, request_id)
+        event = self.deps.cancel_events.get(request_id)
+        if event is not None:
+            event.set()
+        with self._running_lock:
+            live = request_id in self._running
+        if not live:
             self._emit(writer, EventType.RUN_CANCELLED, {"reason": reason}, request_id)
-        except Exception:  # 终态吸收：已经终态就什么都不用做
-            return
+
+    # ------------------------------------------------------------ 运行时状态 --
+    def _enter_running(self, request_id: str) -> None:
+        with self._running_lock:
+            self._running.add(request_id)
+
+    def _leave_running(self, request_id: str) -> None:
+        with self._running_lock:
+            self._running.discard(request_id)
+
+    def _cancel_requested(self, request_id: str) -> bool:
+        event = self.deps.cancel_events.get(request_id)
+        return bool(event is not None and event.is_set())
+
+    def _settle_cancelled(self, request_id: str, writer: Writer, reason: str = "user cancelled") -> PesOutcome:
+        """取消的唯一落盘点：调用方已关闭阶段，这里只写终态。"""
+        self._emit(writer, EventType.RUN_CANCELLED, {"reason": reason}, request_id)
+        return PesOutcome(request_id=request_id, status="cancelled", view=self._view(request_id))
 
     # ========================================================== stage 1 plan ==
     def _planning_phase(self, request_id: str, writer: Writer, text: str) -> FrozenPlan | None:  # noqa: C901 - 三段式的第一段：快路径/模型/重拒/降级都在这里，线性可读
         self._open_stage(writer, request_id, "planning")
+        if self._cancel_requested(request_id):
+            self._close_stage(writer, request_id, "planning", ok=False)
+            return None
         catalog = self.deps.catalog
         budget = self.deps.config.budget
         max_steps = int(getattr(budget, "max_steps", 8))
@@ -233,14 +296,20 @@ class PesPipeline:
             attempts = int(getattr(budget, "max_plan_attempts", 3))
             for attempt in range(1, attempts + 1):
                 began = time.perf_counter()
+                captured: list[ModelReply] = []
                 result = llm_plan(
                     self.deps.model,
                     catalog,
                     text,
                     max_steps=max_steps,
                     memory_digest=self._memory_digest(request_id),
+                    samples=self.deps.samples.describe(),
+                    on_reply=captured.append,
                 )
-                self._model_called(writer, request_id, "planning", began)
+                self._model_called(writer, request_id, "planning", began, captured[0] if captured else None)
+                if self._cancel_requested(request_id):
+                    self._close_stage(writer, request_id, "planning", ok=False)
+                    return None
                 if result is None:
                     continue
                 if result.kind == "clarify":
@@ -297,6 +366,7 @@ class PesPipeline:
         already = frozenset(self._view(request_id).passed_steps())
         self._open_stage(writer, request_id, "executing")
         outcome = self._execute(request_id, writer, plan, already=already, approved=approved)
+        self._record_samples(plan, outcome)
 
         while outcome.replan_for is not None and revisions < self.deps.policy.max_revisions:
             revisions += 1
@@ -306,6 +376,7 @@ class PesPipeline:
             plan = revised
             already = frozenset(self._view(request_id).passed_steps())
             outcome = self._execute(request_id, writer, plan, already=already, approved=approved)
+            self._record_samples(plan, outcome)
 
         if outcome.suspended is not None:
             return PesOutcome(
@@ -315,8 +386,9 @@ class PesPipeline:
                 approval_id=outcome.suspended.approval_id,
             )
         if outcome.cancelled:
+            # 先关阶段再写终态：否则 stage.finished 落在 run.cancelled 之后（B2）。
             self._close_stage(writer, request_id, "executing", ok=False)
-            return PesOutcome(request_id=request_id, status="cancelled", view=self._view(request_id))
+            return self._settle_cancelled(request_id, writer)
         if outcome.failed:
             self._close_stage(writer, request_id, "executing", ok=False)
             return self._fail(request_id, writer, outcome.reason or "execution_failed")
@@ -360,6 +432,8 @@ class PesPipeline:
             policy=self.deps.policy,
             auto_approve=frozenset(getattr(self.deps.config.budget, "auto_approve_tools", ()) or ()),
             cancel=self.deps.cancel_events.get(request_id),
+            plan_version=plan.version,
+            max_wall_s=float(getattr(self.deps.config.budget, "max_wall_s", 120.0)),
         )
         return execution.run(request_id, plan, already_passed=already, approved=approved)
 
@@ -384,13 +458,16 @@ class PesPipeline:
             f"旧计划：{_draft_lines(plan)}"
         )
         began = time.perf_counter()
+        captured: list[ModelReply] = []
         result = llm_plan(
             self.deps.model,
             self.deps.catalog,
             (text or "") + hint,
             max_steps=int(getattr(self.deps.config.budget, "max_steps", 8)),
+            samples=self.deps.samples.describe(),
+            on_reply=captured.append,
         )
-        self._model_called(writer, request_id, "executing", began)
+        self._model_called(writer, request_id, "executing", began, captured[0] if captured else None)
         max_steps = int(getattr(self.deps.config.budget, "max_steps", 8))
         draft = result.plan if result is not None and result.kind == "plan" else None
         if draft is None or check_draft(draft, self.deps.catalog, max_steps=max_steps):
@@ -416,6 +493,9 @@ class PesPipeline:
         outcome: ExecutionOutcome,
     ) -> PesOutcome:
         self._open_stage(writer, request_id, "summarizing")
+        if self._cancel_requested(request_id):
+            self._close_stage(writer, request_id, "summarizing", ok=False)
+            return self._settle_cancelled(request_id, writer)
         # 事实源必须是**事件流**，不是本次执行的 outcome：审批挂起会中断执行，
         # 恢复后的 outcome 只含恢复后跑过的步骤，用它收口会丢掉挂起前的步骤事实。
         results = self._results_from_events(request_id)
@@ -425,8 +505,9 @@ class PesPipeline:
             summary = template_summary(plan, results)
         else:
             began = time.perf_counter()
-            summary = llm_summary(self.deps.model, plan, results)
-            self._model_called(writer, request_id, "summarizing", began)
+            captured: list[ModelReply] = []
+            summary = llm_summary(self.deps.model, plan, results, on_reply=captured.append)
+            self._model_called(writer, request_id, "summarizing", began, captured[0] if captured else None)
 
         sourced, inferred = summary.counts()
         self._emit(
@@ -446,6 +527,15 @@ class PesPipeline:
             },
             request_id,
         )
+
+        # 会话记忆：收口之后把结论写进去，供下一轮 Planning 参考（B7）。
+        # 记忆是派生缓存，不是事实源；事件流仍是唯一真相。
+        session_id = self._view(request_id).session_id
+        if session_id:
+            self.deps.state.session_put(
+                session_id,
+                {"last_conclusion": summary.conclusion[:400], "last_request": request_id},
+            )
 
         if plan.has_side_effect():
             payload = {
@@ -551,14 +641,22 @@ class PesPipeline:
             request_id,
         )
 
-    def _model_called(self, writer: Writer, request_id: str, stage: str, began: float) -> None:
+    def _model_called(
+        self,
+        writer: Writer,
+        request_id: str,
+        stage: str,
+        began: float,
+        reply: ModelReply | None = None,
+    ) -> None:
+        """落一次模型调用的事实；token 直接取适配器解析出的 usage（B8）。"""
         self._emit(
             writer,
             EventType.MODEL_CALLED,
             {
                 "purpose": stage,
-                "tokens_in": 0,
-                "tokens_out": 0,
+                "tokens_in": int(getattr(reply, "tokens_in", 0) or 0),
+                "tokens_out": int(getattr(reply, "tokens_out", 0) or 0),
                 "duration_ms": int((time.perf_counter() - began) * 1000),
             },
             request_id,
@@ -615,6 +713,14 @@ class PesPipeline:
                 attempt=int(event.payload.get("attempt") or 1),
             )
         return results
+
+    def _record_samples(self, plan: FrozenPlan, outcome: ExecutionOutcome) -> None:
+        """把成功步骤的返回结构记进样本簿，供下一轮 Planning 参考（B5）。"""
+        by_id = {step.id: step for step in plan.steps}
+        for step_id, result in outcome.results.items():
+            step = by_id.get(step_id)
+            if step is not None and result.outcome.ok:
+                self.deps.samples.record(step.tool, result.outcome.observations)
 
     def _memory_digest(self, request_id: str) -> str:
         events = self.deps.store.read(run_id=request_id)
@@ -678,6 +784,23 @@ def _draft_to_payload(draft: PlanDraft) -> dict[str, Any]:
 
 def _draft_lines(plan: FrozenPlan) -> str:
     return "；".join(f"{s.id}:{s.tool}({s.args})" for s in plan.steps)
+
+
+def _approval_payload_changed(events: list[Any], approval: dict[str, Any]) -> bool:
+    """审批时记下的载荷摘要是否仍等于当前计划的这一步（H4/B12）。
+
+    挂起期间计划理论上不变；一旦变了（事件被改写、或恢复到了另一版计划），
+    批准就不再代表"人看过的那份参数"，必须拒绝而不是照跑。
+    """
+    expected = str(approval.get("payload_hash") or "")
+    step_id = str(approval.get("step_id") or "")
+    plan = _current_plan(events)
+    if not expected or plan is None or not step_id:
+        return False
+    for step in plan.steps:
+        if step.id == step_id:
+            return digest_of(dict(step.args or {})) != expected
+    return False
 
 
 def _pending_approval(events: list[Any], approval_id: str) -> dict[str, Any] | None:

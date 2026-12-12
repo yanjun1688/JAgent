@@ -70,6 +70,8 @@ def _step_views(view: RequestView) -> list[dict[str, Any]]:
                 "status": "passed" if step.status == "passed" else (step.status or "pending"),
                 "verification": step.verification or "not_applicable",
                 "postcondition": step.error_code or "",
+                "duration_ms": step.duration_ms,
+                "tool": step.tool,
             }
         )
     return out
@@ -110,6 +112,8 @@ def run_view(events: list[Event]) -> dict[str, Any]:
     """`GET /runs/{id}` → RunView。"""
     view = project(events)
     summary = (view.summary or {}).get("conclusion") or view.failure_reason or ""
+    if view.status == "cancelled" and not summary:
+        summary = "已取消本次执行。"
     question = None
     if view.clarify:
         question = {
@@ -313,6 +317,7 @@ def console_view(events: list[Event]) -> dict[str, Any]:
             "status": view.steps[step_id].status,
             "verification": view.steps[step_id].verification or "not_applicable",
             "attempts": view.steps[step_id].attempts,
+            "duration_ms": view.steps[step_id].duration_ms,
             "dispatched": True,
             "finished": view.steps[step_id].status in {"passed", "failed"},
             "verified": bool(view.steps[step_id].verification),

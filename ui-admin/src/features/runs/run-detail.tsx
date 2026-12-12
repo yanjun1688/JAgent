@@ -12,7 +12,7 @@ import {
 } from 'lucide-react'
 import { toast } from 'sonner'
 import { api, type VerifyView } from '@/lib/jagent'
-import { formatDuration, formatTime, isTerminal, statusLabel } from '@/lib/format'
+import { formatDuration, formatMillis, formatTime, isTerminal, statusLabel } from '@/lib/format'
 import { ControlPlane } from './control-plane'
 import { AppHeader } from '@/components/layout/app-header'
 import { Main } from '@/components/layout/main'
@@ -322,6 +322,7 @@ export function RunDetail({ runId }: { runId: string }) {
                         <TableHead>状态</TableHead>
                         <TableHead>验证</TableHead>
                         <TableHead className='text-right'>尝试</TableHead>
+                        <TableHead className='text-right'>耗时</TableHead>
                       </TableRow>
                     </TableHeader>
                     <TableBody>
@@ -342,6 +343,9 @@ export function RunDetail({ runId }: { runId: string }) {
                           </TableCell>
                           <TableCell className='text-right font-mono text-xs'>
                             {step.attempts}
+                          </TableCell>
+                          <TableCell className='text-right font-mono text-xs'>
+                            {formatMillis(step.duration_ms)}
                           </TableCell>
                         </TableRow>
                       ))}
