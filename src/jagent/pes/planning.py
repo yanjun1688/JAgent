@@ -162,7 +162,7 @@ def llm_plan(
     *,
     max_steps: int,
     memory_digest: str = "",
-    samples: str = "",
+    output_schemas: str = "",
     on_reply: Callable[[Any], None] | None = None,
 ) -> PlanningResult | None:
     """一次模型调用 → PlanningResult。模型不可用/输出不可解析返回 None。"""
@@ -173,12 +173,12 @@ def llm_plan(
         "",
         f"任务数上限：{max_steps}",
     ]
-    if samples:
+    if output_schemas:
         head.extend(
             [
                 "",
-                "## 已知的返回结构（来自历史成功调用；写跨步引用时按这个层级）",
-                samples,
+                "## 已知的返回结构（来自真实调用；写跨步引用时按这个层级，带 ? 的键不一定存在）",
+                output_schemas,
             ]
         )
     if memory_digest:

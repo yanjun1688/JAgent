@@ -40,6 +40,7 @@ from .compat import (
 from .config import Config, load_config, load_mcp_servers
 from .environments import EnvironmentStore
 from .harness.artifacts import ArtifactStore
+from .harness.observed_schemas import ObservedSchemaStore
 from .harness.registry import build_tool_registry
 from .harness.store import EventStore
 from .knowledge import chapter_markdown, index_markdown
@@ -89,6 +90,7 @@ class PesApp:
     log_buffer: Any = None
     environments: Any = None
     artifacts: Any = None
+    observed_schemas: Any = None
     _lock: Any = field(default_factory=threading.Lock, repr=False)
 
     def close(self) -> None:
@@ -138,6 +140,9 @@ def build_pes(
     workspace = root / "ws"
     workspace.mkdir(parents=True, exist_ok=True)
 
+    # 从真实调用学到的输出结构：装配期给"没声明结构"的工具补上（W1）。
+    observed_schemas = ObservedSchemaStore(root / "observed_schemas.json")
+
     # 环境 = MCP 服务 + 凭据：清单落 data/environments.json，首次从 config/mcp.toml 播种。
     default_key = env_map.get("JAGENT_MCP_API_KEY", "")
     environments = EnvironmentStore(root / "environments.json", defaults=load_mcp_servers(), default_key=default_key)
@@ -150,7 +155,9 @@ def build_pes(
             mcp_bundles = discover_mcp_tools(servers)
         except Exception:  # 外部工具源不可用不该阻止服务起来
             mcp_bundles = []
-    registry = build_tool_registry(workspace, protect=config.protect, external_bundles=mcp_bundles)
+    registry = observed_schemas.apply_to(
+        build_tool_registry(workspace, protect=config.protect, external_bundles=mcp_bundles)
+    )
 
     providers: list[Any] = [LocalToolProvider(registry)]
     for server in servers if with_mcp else ():
@@ -177,6 +184,7 @@ def build_pes(
         policy=policy or CommitmentPolicy(),
         stage_versions=stage_versions or {"planning": "llm", "summarizing": "llm"},
         rules=tuple(getattr(config, "pes_rules", ()) or ()),
+        observed_schemas=observed_schemas,
     )
     return PesApp(
         root=root,
@@ -191,6 +199,7 @@ def build_pes(
         log_buffer=install(LogBuffer()),
         environments=environments,
         artifacts=artifacts,
+        observed_schemas=observed_schemas,
     )
 
 

@@ -29,6 +29,7 @@ from .harness.artifacts import ArtifactStore
 from .harness.contract_snapshot import snapshot as snapshot_tools
 from .harness.executor import Executor
 from .harness.fold import World, fold
+from .harness.observed_schemas import ObservedSchemaStore
 from .harness.registry import ToolRegistry
 from .harness.store import EventStore
 from .harness.verify import Verifier
@@ -36,7 +37,6 @@ from .harness.writer import Writer
 from .planning import check_draft, freeze, llm_plan, rule_plan
 from .ports import ModelPort, ModelReply
 from .projection import RequestView, frozen_from_payload, project
-from .samples import ObservationSampleBook
 from .state import PesState
 from .summarize import llm_summary, template_summary
 from .types import CommitmentPolicy, FrozenPlan, PlanDraft, PlanningResult, Summary
@@ -74,8 +74,8 @@ class PipelineDeps:
     stage_versions: dict[str, str] = field(default_factory=lambda: {"planning": "llm", "summarizing": "llm"})
     rules: tuple[dict[str, Any], ...] = ()
     cancel_events: dict[str, threading.Event] = field(default_factory=dict)
-    #: 观测结构样本：只做 Planning 的提示，不参与判定。
-    samples: ObservationSampleBook = field(default_factory=ObservationSampleBook)
+    #: 从真实观测学到的输出结构：只做 Planning 的提示与引用校验，不参与判定。
+    observed_schemas: ObservedSchemaStore = field(default_factory=lambda: ObservedSchemaStore("observed_schemas.json"))
 
 
 class PesPipeline:
@@ -303,7 +303,7 @@ class PesPipeline:
                     text,
                     max_steps=max_steps,
                     memory_digest=self._memory_digest(request_id),
-                    samples=self.deps.samples.describe(),
+                    output_schemas=self.deps.observed_schemas.describe(),
                     on_reply=captured.append,
                 )
                 self._model_called(writer, request_id, "planning", began, captured[0] if captured else None)
@@ -366,7 +366,7 @@ class PesPipeline:
         already = frozenset(self._view(request_id).passed_steps())
         self._open_stage(writer, request_id, "executing")
         outcome = self._execute(request_id, writer, plan, already=already, approved=approved)
-        self._record_samples(plan, outcome)
+        self._learn_observation_schemas(plan, outcome)
 
         while outcome.replan_for is not None and revisions < self.deps.policy.max_revisions:
             revisions += 1
@@ -376,7 +376,7 @@ class PesPipeline:
             plan = revised
             already = frozenset(self._view(request_id).passed_steps())
             outcome = self._execute(request_id, writer, plan, already=already, approved=approved)
-            self._record_samples(plan, outcome)
+            self._learn_observation_schemas(plan, outcome)
 
         if outcome.suspended is not None:
             return PesOutcome(
@@ -464,7 +464,7 @@ class PesPipeline:
             self.deps.catalog,
             (text or "") + hint,
             max_steps=int(getattr(self.deps.config.budget, "max_steps", 8)),
-            samples=self.deps.samples.describe(),
+            output_schemas=self.deps.observed_schemas.describe(),
             on_reply=captured.append,
         )
         self._model_called(writer, request_id, "executing", began, captured[0] if captured else None)
@@ -714,13 +714,13 @@ class PesPipeline:
             )
         return results
 
-    def _record_samples(self, plan: FrozenPlan, outcome: ExecutionOutcome) -> None:
-        """把成功步骤的返回结构记进样本簿，供下一轮 Planning 参考（B5）。"""
+    def _learn_observation_schemas(self, plan: FrozenPlan, outcome: ExecutionOutcome) -> None:
+        """把成功步骤的真实返回结构学下来，供下一轮 Planning 与引用校验使用（W1）。"""
         by_id = {step.id: step for step in plan.steps}
         for step_id, result in outcome.results.items():
             step = by_id.get(step_id)
             if step is not None and result.outcome.ok:
-                self.deps.samples.record(step.tool, result.outcome.observations)
+                self.deps.observed_schemas.record(step.tool, result.outcome.observations)
 
     def _memory_digest(self, request_id: str) -> str:
         events = self.deps.store.read(run_id=request_id)
