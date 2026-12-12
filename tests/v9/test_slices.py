@@ -13,6 +13,7 @@ from fastapi.testclient import TestClient
 from jagent.pes import config as config_module
 from jagent.pes.planning import check_draft
 from jagent.pes.state import PesState, WritebackError, target_allowed
+from jagent.pes.contracts import ToolSpec
 from jagent.pes.types import Capability, PlanDraft, TaskDraft
 from jagent.pes.wiring import build_pes, create_app
 
@@ -77,3 +78,33 @@ def test_artifact_endpoint_serves_and_404s(tmp_path: Path) -> None:
 def test_capability_has_no_dead_timeout_knob() -> None:
     """S4：`timeout_s` 从未被消费，已从 Capability 删除。"""
     assert "timeout_s" not in {field.name for field in dataclasses.fields(Capability)}
+
+
+def test_capability_output_schema_carries_declared_structure() -> None:
+    """厂商声明的 outputSchema 必须进能力描述（模型据此写跨步引用）。"""
+    from jagent.pes.providers import _output_schema
+
+    spec = ToolSpec(
+        name="demo.tool",
+        version="1",
+        args_schema={},
+        observations=("ok", "data"),
+        observations_schema={
+            "type": "object",
+            "properties": {
+                "ok": {"type": "boolean"},
+                "data": {"type": "object", "properties": {"thscode": {"type": "string"}}},
+            },
+        },
+    )
+    out = _output_schema(spec)
+    assert out["properties"]["ok"]["type"] == "boolean"
+    assert out["properties"]["data"]["properties"]["thscode"]["type"] == "string"
+
+
+def test_capability_output_schema_is_empty_when_undeclared() -> None:
+    """没声明就只给观测名，不猜结构。"""
+    from jagent.pes.providers import _output_schema
+
+    spec = ToolSpec(name="demo.tool", version="1", args_schema={}, observations=("ok", "data"))
+    assert _output_schema(spec)["properties"] == {"ok": {}, "data": {}}

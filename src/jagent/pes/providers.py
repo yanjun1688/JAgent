@@ -49,8 +49,15 @@ def capability_name_for_tool(tool: str) -> str:
 
 
 def _output_schema(spec: ToolSpec) -> dict[str, Any]:
-    """工具声明的观测名 → 可被下游引用的字段形状。"""
-    properties: dict[str, Any] = {name: {} for name in spec.observations}
+    """能力矩阵里的"产出什么"：观测名 → 字段形状。
+
+    工具声明了 `observations_schema`（厂商的 outputSchema）时**原样带出**，
+    这样 Planning 在能力块里就能看到真实结构，不必猜 `data.item` 还是 `data.items`。
+    没声明时只给观测名 + 空结构（不猜）。
+    """
+    declared = spec.observations_schema if isinstance(spec.observations_schema, dict) else {}
+    shapes = declared.get("properties") if isinstance(declared.get("properties"), dict) else {}
+    properties: dict[str, Any] = {name: shapes.get(name, {}) if shapes else {} for name in spec.observations}
     return {"type": "object", "properties": properties}
 
 

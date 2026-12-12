@@ -106,7 +106,7 @@
 
 | # | 项 | 现状 | 要做到什么 / 动作 |
 |---|---|---|---|
-| **W1** | **输出 schema** ✅ 已完成 | 已实现 `harness/observed_schemas.py`：从真实调用学习结构并持久化；装配期只给"没声明"的工具补；数组取首/中/尾并集，缺任一元素的键不进 `required`。原 `samples.py` 已合并进来（单一来源）。 |
+| **W1** | **输出 schema** ✅ 已完成 | 已实现两条路：① 厂商声明的 `observations_schema` **直接进能力描述**（`providers._output_schema`）；② 没声明的由 `harness/observed_schemas.py` 从真实调用学习、持久化，并作为提示词的结构小节。数组取首/中/尾并集，缺任一元素的键不进 `required`；原 `samples.py` 已合并进来。 |
 | **W2** | **上游类型 → 下游入参校验** | 引用是字符串模板，执行期才解析；类型/单位不对要浪费一次执行 + 一次 replan | 计划冻结（或派发）前，用上游 step 的输出结构校验引用路径与目标入参类型（含单位）。不通过就**提前**回 Planning。 |
 | H3 | 规则快路径 | `rule_plan` 已实现但 `Config` 无 `pes_rules` → 恒不生效 | 加 `pes_rules.toml` + Config 字段，或删掉该路径（二选一） |
 | H5 | `bounded` / `agent` 范式 | `execute` 只跑 flow；枚举与 Provider 是空壳 | 实现 `bounded` 有界内循环，或删枚举 |
