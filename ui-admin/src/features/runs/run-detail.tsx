@@ -1,6 +1,11 @@
 import { useMemo, useState } from 'react'
+import {
+  useMutation,
+  useQuery,
+  useQueryClient,
+  type UseQueryResult,
+} from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
-import { useMutation, useQuery, useQueryClient, type UseQueryResult } from '@tanstack/react-query'
 import {
   AlertTriangle,
   ArrowLeft,
@@ -11,13 +16,14 @@ import {
   XCircle,
 } from 'lucide-react'
 import { toast } from 'sonner'
-import { api, type VerifyView } from '@/lib/jagent'
-import { formatDuration, formatMillis, formatTime, isTerminal, statusLabel } from '@/lib/format'
-import { ControlPlane } from './control-plane'
-import { AppHeader } from '@/components/layout/app-header'
-import { Main } from '@/components/layout/main'
-import { StatusBadge } from '@/components/status-badge'
-import { ErrorState } from '@/components/error-state'
+import {
+  formatDuration,
+  formatMillis,
+  formatTime,
+  isTerminal,
+  statusLabel,
+} from '@/lib/format'
+import { api, type VerifyStep, type VerifyView } from '@/lib/jagent'
 import { Button } from '@/components/ui/button'
 import {
   Card,
@@ -44,6 +50,11 @@ import {
   TableRow,
 } from '@/components/ui/table'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import { ErrorState } from '@/components/error-state'
+import { AppHeader } from '@/components/layout/app-header'
+import { Main } from '@/components/layout/main'
+import { StatusBadge } from '@/components/status-badge'
+import { ControlPlane } from './control-plane'
 
 export function RunDetail({ runId }: { runId: string }) {
   const queryClient = useQueryClient()
@@ -74,6 +85,16 @@ export function RunDetail({ runId }: { runId: string }) {
     queryKey: ['verify', runId],
     queryFn: () => api.verifyRun(runId),
     retry: false,
+  })
+
+  // 原始事件只在「事件」页打开时读；运行没结束就跟着轮询。
+  const eventsQuery = useQuery({
+    queryKey: ['events', runId],
+    queryFn: () => api.requestEvents(runId),
+    enabled: tab === 'events',
+    retry: false,
+    refetchInterval: () =>
+      isTerminal(consoleQuery.data?.terminal.status) ? false : 2000,
   })
 
   const [exportEnabled, setExportEnabled] = useState(false)
@@ -109,10 +130,14 @@ export function RunDetail({ runId }: { runId: string }) {
   const run = runQuery.data
   const status = view?.terminal.status ?? run?.status ?? 'running'
   const terminal = isTerminal(status)
-  const contract = view?.steps.filter((step) => step.verification === 'contract').length ?? 0
+  const contract =
+    view?.steps.filter((step) => step.verification === 'contract').length ?? 0
   const executionOnly =
-    view?.steps.filter((step) => step.verification === 'execution_only').length ?? 0
-  const notRun = view?.steps.filter((step) => step.verification === 'not_applicable').length ?? 0
+    view?.steps.filter((step) => step.verification === 'execution_only')
+      .length ?? 0
+  const notRun =
+    view?.steps.filter((step) => step.verification === 'not_applicable')
+      .length ?? 0
 
   const rows = useMemo(() => (view?.flow.rows ?? []).slice(-120), [view])
 
@@ -164,11 +189,17 @@ export function RunDetail({ runId }: { runId: string }) {
                 </Link>
               ) : null}
               {view ? <span>开始 {formatTime(view.started_at)}</span> : null}
-              {view ? <span>时长 {formatDuration(view.loop.duration_s)}</span> : null}
+              {view ? (
+                <span>时长 {formatDuration(view.loop.duration_s)}</span>
+              ) : null}
             </div>
           </div>
           <div className='flex flex-wrap gap-2'>
-            <Button variant='outline' size='sm' onClick={() => void consoleQuery.refetch()}>
+            <Button
+              variant='outline'
+              size='sm'
+              onClick={() => void consoleQuery.refetch()}
+            >
               <RefreshCw className='size-4' />
               刷新
             </Button>
@@ -223,7 +254,10 @@ export function RunDetail({ runId }: { runId: string }) {
               运行时在等一个回答：
               <span className='font-medium'>{run.question.text}</span>
               <Button variant='link' size='sm' asChild>
-                <Link to='/tasks/$sessionId' params={{ sessionId: view.session_id }}>
+                <Link
+                  to='/tasks/$sessionId'
+                  params={{ sessionId: view.session_id }}
+                >
                   回到任务回答
                 </Link>
               </Button>
@@ -238,10 +272,13 @@ export function RunDetail({ runId }: { runId: string }) {
             value={view ? `${view.loop.settled}/${view.loop.total}` : '—'}
           />
           <Metric label='合同证据' value={contract} />
-          <Metric label='仅执行 / 未跑' value={`${executionOnly} / ${notRun}`} />
+          <Metric
+            label='仅执行 / 未跑'
+            value={`${executionOnly} / ${notRun}`}
+          />
         </div>
 
-        <ControlPlane control={view?.control} />
+        <ControlPlane control={view?.control} runId={runId} />
 
         <Tabs
           value={tab}
@@ -252,6 +289,7 @@ export function RunDetail({ runId }: { runId: string }) {
             <TabsTrigger value='conclusion'>结论</TabsTrigger>
             <TabsTrigger value='evidence'>证据</TabsTrigger>
             <TabsTrigger value='process'>过程</TabsTrigger>
+            <TabsTrigger value='events'>事件</TabsTrigger>
             <TabsTrigger value='export'>导出</TabsTrigger>
           </TabsList>
 
@@ -266,7 +304,9 @@ export function RunDetail({ runId }: { runId: string }) {
                   ) : null}
                   {statusLabel(status)}
                 </CardTitle>
-                <CardDescription>{view?.terminal.summary || run?.summary || '—'}</CardDescription>
+                <CardDescription>
+                  {view?.terminal.summary || run?.summary || '—'}
+                </CardDescription>
               </CardHeader>
               <CardContent className='space-y-3'>
                 <p className='text-sm text-muted-foreground'>
@@ -328,11 +368,16 @@ export function RunDetail({ runId }: { runId: string }) {
                     <TableBody>
                       {view.steps.map((step) => (
                         <TableRow key={step.id}>
-                          <TableCell className='font-mono text-xs'>{step.id}</TableCell>
+                          <TableCell className='font-mono text-xs'>
+                            {step.id}
+                          </TableCell>
                           <TableCell className='text-xs'>
                             {step.tool}
                             {step.arg ? (
-                              <span className='text-muted-foreground'> · {step.arg}</span>
+                              <span className='text-muted-foreground'>
+                                {' '}
+                                · {step.arg}
+                              </span>
                             ) : null}
                           </TableCell>
                           <TableCell>
@@ -360,7 +405,9 @@ export function RunDetail({ runId }: { runId: string }) {
             <Card>
               <CardHeader>
                 <CardTitle className='text-base'>事件</CardTitle>
-                <CardDescription>最近 {rows.length} 条；时间线按 seq 升序。</CardDescription>
+                <CardDescription>
+                  最近 {rows.length} 条；时间线按 seq 升序。
+                </CardDescription>
               </CardHeader>
               <CardContent>
                 <div className='max-h-[520px] overflow-y-auto'>
@@ -385,7 +432,9 @@ export function RunDetail({ runId }: { runId: string }) {
                           </TableCell>
                           <TableCell className='text-xs'>
                             {row.src} → {row.dst}
-                            <span className='ms-1 text-muted-foreground'>{row.verb}</span>
+                            <span className='ms-1 text-muted-foreground'>
+                              {row.verb}
+                            </span>
                           </TableCell>
                           <TableCell className='max-w-[520px] truncate text-xs'>
                             {row.brief}
@@ -402,11 +451,72 @@ export function RunDetail({ runId }: { runId: string }) {
             </Card>
           </TabsContent>
 
+          <TabsContent value='events' className='space-y-4'>
+            <Card>
+              <CardHeader>
+                <CardTitle className='text-base'>原始事件</CardTitle>
+                <CardDescription>
+                  事件库是唯一真相，这里原样列出、不做折叠；点开一行看落账的
+                  payload。
+                </CardDescription>
+              </CardHeader>
+              <CardContent>
+                {eventsQuery.error ? (
+                  <ErrorState
+                    message={String(eventsQuery.error)}
+                    onRetry={() => void eventsQuery.refetch()}
+                  />
+                ) : eventsQuery.isPending ? (
+                  <p className='text-sm text-muted-foreground'>读取事件中…</p>
+                ) : !eventsQuery.data?.events.length ? (
+                  <p className='text-sm text-muted-foreground'>还没有事件。</p>
+                ) : (
+                  <div className='max-h-[560px] space-y-1 overflow-y-auto'>
+                    <p className='pb-1 text-xs text-muted-foreground'>
+                      共 {eventsQuery.data.events.length} 条
+                    </p>
+                    {eventsQuery.data.events.map((event) => (
+                      <details
+                        key={event.seq}
+                        className='rounded-md border px-2 py-1.5'
+                      >
+                        <summary className='flex cursor-pointer flex-wrap items-center gap-2 text-xs'>
+                          <span className='font-mono text-muted-foreground'>
+                            #{event.seq}
+                          </span>
+                          <span className='font-mono'>{event.type}</span>
+                          {event.stage ? (
+                            <span className='text-muted-foreground'>
+                              {event.stage}
+                            </span>
+                          ) : null}
+                          {event.step_id ? (
+                            <span className='font-mono text-muted-foreground'>
+                              {event.step_id}
+                            </span>
+                          ) : null}
+                          <span className='ms-auto text-muted-foreground'>
+                            {formatTime(event.at)}
+                          </span>
+                        </summary>
+                        <pre className='mt-2 max-h-64 overflow-auto text-xs whitespace-pre-wrap'>
+                          {JSON.stringify(event.payload, null, 2)}
+                        </pre>
+                      </details>
+                    ))}
+                  </div>
+                )}
+              </CardContent>
+            </Card>
+          </TabsContent>
+
           <TabsContent value='export'>
             <Card>
               <CardHeader>
                 <CardTitle className='text-base'>导出</CardTitle>
-                <CardDescription>一页结论 + 证据清单（Markdown：结论 / 理由 / 事实 / 事件）。</CardDescription>
+                <CardDescription>
+                  一页结论 + 证据清单（Markdown：结论 / 理由 / 事实 / 事件）。
+                </CardDescription>
               </CardHeader>
               <CardContent className='space-y-3'>
                 {!exportEnabled ? (
@@ -427,7 +537,12 @@ export function RunDetail({ runId }: { runId: string }) {
                       <Button
                         size='sm'
                         variant='outline'
-                        onClick={() => download(`${runId}-one-pager.md`, exportQuery.data.one_pager)}
+                        onClick={() =>
+                          download(
+                            `${runId}-one-pager.md`,
+                            exportQuery.data.one_pager
+                          )
+                        }
                       >
                         下载一页结论
                       </Button>
@@ -435,7 +550,10 @@ export function RunDetail({ runId }: { runId: string }) {
                         size='sm'
                         variant='outline'
                         onClick={() =>
-                          download(`${runId}-evidence.md`, exportQuery.data.evidence_package)
+                          download(
+                            `${runId}-evidence.md`,
+                            exportQuery.data.evidence_package
+                          )
                         }
                       >
                         下载证据包
@@ -446,7 +564,9 @@ export function RunDetail({ runId }: { runId: string }) {
                       {exportQuery.data.one_pager}
                     </pre>
                     <details className='rounded-md border p-3'>
-                      <summary className='cursor-pointer text-sm font-medium'>证据包</summary>
+                      <summary className='cursor-pointer text-sm font-medium'>
+                        证据包
+                      </summary>
                       <pre className='mt-2 max-h-[420px] overflow-auto text-xs whitespace-pre-wrap'>
                         {exportQuery.data.evidence_package}
                       </pre>
@@ -503,9 +623,15 @@ function Metric({ label, value }: { label: string; value: string | number }) {
 }
 
 function EvidencePanel({ query }: { query: UseQueryResult<VerifyView> }) {
-  if (query.isPending) return <p className='text-sm text-muted-foreground'>读取证据中…</p>
+  if (query.isPending)
+    return <p className='text-sm text-muted-foreground'>读取证据中…</p>
   if (query.error) {
-    return <ErrorState message={String(query.error)} onRetry={() => void query.refetch()} />
+    return (
+      <ErrorState
+        message={String(query.error)}
+        onRetry={() => void query.refetch()}
+      />
+    )
   }
   const view = query.data
   if (!view) return null
@@ -529,46 +655,60 @@ function EvidencePanel({ query }: { query: UseQueryResult<VerifyView> }) {
       </CardHeader>
       <CardContent className='space-y-3'>
         {view.steps.map((step) => (
-          <details key={step.step_id} className='rounded-lg border p-3'>
-            <summary className='flex cursor-pointer flex-wrap items-center gap-2 text-sm'>
-              <span className='font-mono text-xs'>{step.step_id}</span>
-              <span className='text-muted-foreground'>{step.tool}</span>
-              <StatusBadge status={step.status} />
-              <span className='text-xs text-muted-foreground'>{step.verification}</span>
-              {step.invalidated ? (
-                <span className='text-xs text-amber-600'>已失效</span>
-              ) : null}
-            </summary>
-            <div className='mt-3 grid gap-3 lg:grid-cols-2'>
-              <div>
-                <p className='mb-1 text-xs font-medium text-muted-foreground'>工具参数</p>
-                <pre className='max-h-56 overflow-auto rounded-md bg-muted/40 p-2 text-xs whitespace-pre-wrap'>
-                  {JSON.stringify(step.args, null, 2)}
-                </pre>
-              </div>
-              <div>
-                <p className='mb-1 text-xs font-medium text-muted-foreground'>观测</p>
-                <pre className='max-h-56 overflow-auto rounded-md bg-muted/40 p-2 text-xs whitespace-pre-wrap'>
-                  {JSON.stringify(step.observations, null, 2)}
-                </pre>
-              </div>
-            </div>
-            {step.checks.length ? (
-              <div className='mt-3'>
-                <p className='mb-1 text-xs font-medium text-muted-foreground'>检查</p>
-                <ul className='space-y-1 text-xs'>
-                  {step.checks.map((check, index) => (
-                    <li key={index} className='text-muted-foreground'>
-                      {JSON.stringify(check)}
-                    </li>
-                  ))}
-                </ul>
-              </div>
-            ) : null}
-          </details>
+          <StepEvidence key={step.step_id} step={step} />
         ))}
       </CardContent>
     </Card>
+  )
+}
+
+/** 一步的证据：参数（有才显示）、观测、检查项（有才显示）。 */
+function StepEvidence({ step }: { step: VerifyStep }) {
+  const hasArgs = Object.keys(step.args ?? {}).length > 0
+  return (
+    <details className='rounded-lg border p-3'>
+      <summary className='flex cursor-pointer flex-wrap items-center gap-2 text-sm'>
+        <span className='font-mono text-xs'>{step.step_id}</span>
+        <span className='text-muted-foreground'>{step.tool}</span>
+        <StatusBadge status={step.status} />
+        <span className='text-xs text-muted-foreground'>
+          {step.verification}
+        </span>
+        {step.invalidated ? (
+          <span className='text-xs text-amber-600'>已失效</span>
+        ) : null}
+      </summary>
+      <div className={hasArgs ? 'mt-3 grid gap-3 lg:grid-cols-2' : 'mt-3'}>
+        {hasArgs ? (
+          <div>
+            <p className='mb-1 text-xs font-medium text-muted-foreground'>
+              工具参数
+            </p>
+            <pre className='max-h-56 overflow-auto rounded-md bg-muted/40 p-2 text-xs whitespace-pre-wrap'>
+              {JSON.stringify(step.args, null, 2)}
+            </pre>
+          </div>
+        ) : null}
+        <div>
+          <p className='mb-1 text-xs font-medium text-muted-foreground'>观测</p>
+          <pre className='max-h-56 overflow-auto rounded-md bg-muted/40 p-2 text-xs whitespace-pre-wrap'>
+            {JSON.stringify(step.observations, null, 2)}
+          </pre>
+        </div>
+      </div>
+      {step.checks.length ? (
+        <div className='mt-3'>
+          <p className='mb-1 text-xs font-medium text-muted-foreground'>检查</p>
+          <ul className='space-y-1 text-xs'>
+            {step.checks.map((check, index) => (
+              <li key={index} className='text-muted-foreground'>
+                {JSON.stringify(check)}
+              </li>
+            ))}
+          </ul>
+        </div>
+      ) : null}
+    </details>
   )
 }
 

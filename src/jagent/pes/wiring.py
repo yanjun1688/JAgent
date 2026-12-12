@@ -297,13 +297,22 @@ def create_app(app: PesApp) -> FastAPI:  # noqa: C901 - 10 个端点集中注册
 
     @api.get("/requests/{request_id}/events")
     def get_events(request_id: str) -> dict[str, Any]:
+        """原始事件流：append-only 的唯一真相，原样给前端（不折叠、不改写）。"""
         events = app.store.read(run_id=request_id)
         if not events:
             raise HTTPException(status_code=404, detail="unknown request")
         return {
             "request_id": request_id,
             "events": [
-                {"seq": e.seq, "type": e.type.value, "stage": e.payload.get("stage", ""), "payload": e.payload}
+                {
+                    "seq": e.seq,
+                    "type": e.type.value,
+                    "stage": e.payload.get("stage", ""),
+                    # 时间与步骤归属：没有它们，事件查看器只能看 seq，看不出卡在哪一步。
+                    "at": e.at,
+                    "step_id": e.step_id,
+                    "payload": e.payload,
+                }
                 for e in events
             ],
         }

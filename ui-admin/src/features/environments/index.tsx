@@ -1,17 +1,11 @@
-﻿import { useMemo, useState } from 'react'
+import { useMemo, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
 import { Pencil, Plus, Power, Server, Trash2 } from 'lucide-react'
 import { toast } from 'sonner'
 import { api, type EnvironmentRow, type EnvironmentUpsert } from '@/lib/jagent'
-import { AppHeader } from '@/components/layout/app-header'
-import { Main } from '@/components/layout/main'
-import { PageHeader } from '@/components/page-header'
-import { StatusBadge } from '@/components/status-badge'
-import { EmptyState } from '@/components/empty-state'
-import { ErrorState } from '@/components/error-state'
-import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
+import { Button } from '@/components/ui/button'
 import {
   Dialog,
   DialogContent,
@@ -38,6 +32,12 @@ import {
   TableRow,
 } from '@/components/ui/table'
 import { Textarea } from '@/components/ui/textarea'
+import { EmptyState } from '@/components/empty-state'
+import { ErrorState } from '@/components/error-state'
+import { AppHeader } from '@/components/layout/app-header'
+import { Main } from '@/components/layout/main'
+import { PageHeader } from '@/components/page-header'
+import { StatusBadge } from '@/components/status-badge'
 
 type FormState = {
   env_id: string
@@ -45,8 +45,6 @@ type FormState = {
   base_url: string
   auth_type: string
   auth_value: string
-  headers: string
-  tls_allow_self_signed: boolean
   note: string
 }
 
@@ -56,8 +54,6 @@ const EMPTY_FORM: FormState = {
   base_url: '',
   auth_type: 'none',
   auth_value: '',
-  headers: '',
-  tls_allow_self_signed: false,
   note: '',
 }
 
@@ -72,10 +68,14 @@ export function Environments() {
   const [form, setForm] = useState<FormState>(EMPTY_FORM)
   const [formError, setFormError] = useState<string | null>(null)
 
-  const environments = query.data?.environments ?? []
+  const environments = useMemo(
+    () => query.data?.environments ?? [],
+    [query.data]
+  )
   const activeId = query.data?.active ?? null
 
-  const refresh = () => queryClient.invalidateQueries({ queryKey: ['environments'] })
+  const refresh = () =>
+    queryClient.invalidateQueries({ queryKey: ['environments'] })
 
   const save = useMutation({
     mutationFn: async () => {
@@ -125,7 +125,7 @@ export function Environments() {
 
   const active = useMemo(
     () => environments.find((row) => row.env_id === activeId),
-    [environments, activeId],
+    [environments, activeId]
   )
 
   function openCreate() {
@@ -143,10 +143,6 @@ export function Environments() {
       base_url: row.base_url,
       auth_type: row.auth.type || 'none',
       auth_value: '',
-      headers: Object.keys(row.headers ?? {}).length
-        ? JSON.stringify(row.headers, null, 2)
-        : '',
-      tls_allow_self_signed: row.tls_allow_self_signed,
       note: row.note,
     })
     setFormError(null)
@@ -208,7 +204,9 @@ export function Environments() {
                     <TableRow key={row.env_id}>
                       <TableCell>
                         <div className='flex flex-col gap-0.5'>
-                          <span className='font-medium'>{row.name || row.env_id}</span>
+                          <span className='font-medium'>
+                            {row.name || row.env_id}
+                          </span>
                           <span className='font-mono text-xs text-muted-foreground'>
                             {row.env_id}
                           </span>
@@ -223,7 +221,9 @@ export function Environments() {
                       <TableCell>
                         <div className='flex items-center gap-2'>
                           <StatusBadge status={row.status} />
-                          {isActive ? <Badge variant='secondary'>当前</Badge> : null}
+                          {isActive ? (
+                            <Badge variant='secondary'>当前</Badge>
+                          ) : null}
                         </div>
                       </TableCell>
                       <TableCell className='max-w-[220px] truncate text-sm text-muted-foreground'>
@@ -252,7 +252,11 @@ export function Environments() {
                               激活
                             </Button>
                           )}
-                          <Button variant='ghost' size='icon' onClick={() => openEdit(row)}>
+                          <Button
+                            variant='ghost'
+                            size='icon'
+                            onClick={() => openEdit(row)}
+                          >
                             <Pencil className='size-4' />
                           </Button>
                           <Button
@@ -260,7 +264,11 @@ export function Environments() {
                             size='icon'
                             className='text-destructive'
                             onClick={() => {
-                              if (window.confirm(`删除环境 ${row.env_id}？软删，历史保留。`)) {
+                              if (
+                                window.confirm(
+                                  `删除环境 ${row.env_id}？软删，历史保留。`
+                                )
+                              ) {
                                 remove.mutate(row.env_id)
                               }
                             }}
@@ -279,7 +287,10 @@ export function Environments() {
 
         {active ? (
           <p className='text-xs text-muted-foreground'>
-            当前环境：<span className='font-medium text-foreground'>{active.name || active.env_id}</span>
+            当前环境：
+            <span className='font-medium text-foreground'>
+              {active.name || active.env_id}
+            </span>
             {' · '}
             <Link to='/tasks/create' className='underline underline-offset-4'>
               去新建任务
@@ -291,27 +302,37 @@ export function Environments() {
       <Dialog open={open} onOpenChange={setOpen}>
         <DialogContent className='max-h-[90vh] overflow-y-auto sm:max-w-xl'>
           <DialogHeader>
-            <DialogTitle>{editing ? '编辑 MCP 服务' : '新建 MCP 服务'}</DialogTitle>
+            <DialogTitle>
+              {editing ? '编辑 MCP 服务' : '新建 MCP 服务'}
+            </DialogTitle>
             <DialogDescription>
-              凭据只存在本地数据根，接口永远返回掩码。留空则沿用 `.env` 里的共享 key。
+              凭据只存在本地数据根，接口永远返回掩码。留空则沿用 `.env` 里的共享
+              key。
             </DialogDescription>
           </DialogHeader>
 
           <div className='grid gap-4 py-2'>
             <div className='grid grid-cols-2 gap-3'>
-              <Field label='服务 ID' hint='能力矩阵里作为工具前缀，例如 meta / a_share'>
+              <Field
+                label='服务 ID'
+                hint='能力矩阵里作为工具前缀，例如 meta / a_share'
+              >
                 <Input
                   value={form.env_id}
                   disabled={Boolean(editing)}
                   placeholder='a_share'
-                  onChange={(event) => setForm({ ...form, env_id: event.target.value })}
+                  onChange={(event) =>
+                    setForm({ ...form, env_id: event.target.value })
+                  }
                 />
               </Field>
               <Field label='显示名'>
                 <Input
                   value={form.name}
                   placeholder='同花顺行情'
-                  onChange={(event) => setForm({ ...form, name: event.target.value })}
+                  onChange={(event) =>
+                    setForm({ ...form, name: event.target.value })
+                  }
                 />
               </Field>
             </div>
@@ -320,7 +341,9 @@ export function Environments() {
               <Input
                 value={form.base_url}
                 placeholder='https://example.com/mcp/a-share'
-                onChange={(event) => setForm({ ...form, base_url: event.target.value })}
+                onChange={(event) =>
+                  setForm({ ...form, base_url: event.target.value })
+                }
               />
             </Field>
 
@@ -328,7 +351,9 @@ export function Environments() {
               <Field label='凭据类型' hint='PES 目前只发送 Bearer'>
                 <Select
                   value={form.auth_type}
-                  onValueChange={(value) => setForm({ ...form, auth_type: value })}
+                  onValueChange={(value) =>
+                    setForm({ ...form, auth_type: value })
+                  }
                 >
                   <SelectTrigger>
                     <SelectValue />
@@ -344,8 +369,14 @@ export function Environments() {
                   type='password'
                   value={form.auth_value}
                   disabled={form.auth_type === 'none'}
-                  placeholder={editing ? '重新填写（不回显）' : '服务端 key；留空用共享 key'}
-                  onChange={(event) => setForm({ ...form, auth_value: event.target.value })}
+                  placeholder={
+                    editing
+                      ? '重新填写（不回显）'
+                      : '服务端 key；留空用共享 key'
+                  }
+                  onChange={(event) =>
+                    setForm({ ...form, auth_value: event.target.value })
+                  }
                 />
               </Field>
             </div>
@@ -354,11 +385,15 @@ export function Environments() {
               <Textarea
                 rows={2}
                 value={form.note}
-                onChange={(event) => setForm({ ...form, note: event.target.value })}
+                onChange={(event) =>
+                  setForm({ ...form, note: event.target.value })
+                }
               />
             </Field>
 
-            {formError ? <p className='text-sm text-destructive'>{formError}</p> : null}
+            {formError ? (
+              <p className='text-sm text-destructive'>{formError}</p>
+            ) : null}
           </div>
 
           <DialogFooter>
@@ -400,19 +435,6 @@ function Field({
 }
 
 function toPayload(form: FormState): EnvironmentUpsert {
-  let headers: Record<string, string> = {}
-  if (form.headers.trim()) {
-    const parsed = JSON.parse(form.headers) as unknown
-    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-      throw new Error('Headers 必须是 JSON 对象。')
-    }
-    headers = Object.fromEntries(
-      Object.entries(parsed as Record<string, unknown>).map(([key, value]) => [
-        key,
-        String(value),
-      ]),
-    )
-  }
   if (form.auth_type !== 'none' && !form.auth_value.trim()) {
     throw new Error('认证类型不是 none 时必须填写凭据；编辑时也要重新填写。')
   }
@@ -421,8 +443,6 @@ function toPayload(form: FormState): EnvironmentUpsert {
     name: form.name.trim(),
     base_url: form.base_url.trim(),
     auth: { type: form.auth_type, value: form.auth_value },
-    headers,
-    tls_allow_self_signed: form.tls_allow_self_signed,
     note: form.note,
   }
 }

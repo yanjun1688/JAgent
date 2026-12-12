@@ -1,14 +1,10 @@
 import { useEffect, useRef, useState } from 'react'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
-import { useMutation, useQuery } from '@tanstack/react-query'
-import { ArrowUpRight, MessageSquare, Send } from 'lucide-react'
+import { ArrowUpRight, Brain, MessageSquare, Send } from 'lucide-react'
 import { toast } from 'sonner'
-import { api, type ChatReply } from '@/lib/jagent'
 import { formatTime } from '@/lib/format'
-import { AppHeader } from '@/components/layout/app-header'
-import { Main } from '@/components/layout/main'
-import { PageHeader } from '@/components/page-header'
-import { ErrorState } from '@/components/error-state'
+import { api, type ChatReply } from '@/lib/jagent'
 import { Button } from '@/components/ui/button'
 import {
   Card,
@@ -17,7 +13,18 @@ import {
   CardHeader,
   CardTitle,
 } from '@/components/ui/card'
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog'
 import { Textarea } from '@/components/ui/textarea'
+import { ErrorState } from '@/components/error-state'
+import { AppHeader } from '@/components/layout/app-header'
+import { Main } from '@/components/layout/main'
+import { PageHeader } from '@/components/page-header'
 
 type UiMessage = {
   id: string
@@ -28,6 +35,7 @@ type UiMessage = {
 }
 
 export function TaskDetail({ sessionId }: { sessionId: string }) {
+  const queryClient = useQueryClient()
   const history = useQuery({
     queryKey: ['messages', sessionId],
     queryFn: () => api.sessionMessages(sessionId),
@@ -37,6 +45,12 @@ export function TaskDetail({ sessionId }: { sessionId: string }) {
     queryFn: () => api.listSessions(),
     staleTime: 15_000,
   })
+  // 记忆是收口阶段写的派生缓存；这里只读，不做编辑。
+  const memory = useQuery({
+    queryKey: ['memory', sessionId],
+    queryFn: () => api.sessionMemory(sessionId),
+    retry: false,
+  })
 
   const [messages, setMessages] = useState<UiMessage[]>([])
   const [input, setInput] = useState('')
@@ -45,6 +59,7 @@ export function TaskDetail({ sessionId }: { sessionId: string }) {
   const [lastInput, setLastInput] = useState('')
   const [runId, setRunId] = useState<string | null>(null)
   const [gate, setGate] = useState<{ runId: string; what: string } | null>(null)
+  const [memoryOpen, setMemoryOpen] = useState(false)
   const loaded = useRef(false)
   const bottomRef = useRef<HTMLDivElement>(null)
 
@@ -58,7 +73,7 @@ export function TaskDetail({ sessionId }: { sessionId: string }) {
         text: message.text,
         facts: message.facts || undefined,
         at: message.at,
-      })),
+      }))
     )
   }, [history.data])
 
@@ -66,11 +81,11 @@ export function TaskDetail({ sessionId }: { sessionId: string }) {
     bottomRef.current?.scrollIntoView({ block: 'end' })
   }, [messages.length, busy, pending, gate])
 
-  const session = sessions.data?.sessions.find((row) => row.session_id === sessionId)
-
-  useEffect(() => {
-    if (!runId && session?.last_run_id) setRunId(session.last_run_id)
-  }, [runId, session?.last_run_id])
+  const session = sessions.data?.sessions.find(
+    (row) => row.session_id === sessionId
+  )
+  // 还没发过消息时接上会话最近一次运行；派生即可，不写回 state（少一轮渲染）。
+  const shownRunId = runId ?? session?.last_run_id ?? null
 
   const decision = useMutation({
     mutationFn: (value: 'approve' | 'reject') =>
@@ -82,7 +97,11 @@ export function TaskDetail({ sessionId }: { sessionId: string }) {
     onError: (error) => toast.error(String(error)),
   })
 
-  async function send(text: string, answers?: Record<string, string>, label?: string) {
+  async function send(
+    text: string,
+    answers?: Record<string, string>,
+    label?: string
+  ) {
     const trimmed = text.trim()
     if (!trimmed || busy) return
     setBusy(true)
@@ -111,7 +130,8 @@ export function TaskDetail({ sessionId }: { sessionId: string }) {
 
   function applyReply(reply: ChatReply) {
     const facts = reply.delivery?.facts?.trim()
-    const text = reply.delivery?.interpretation?.trim() || reply.message?.trim() || ''
+    const text =
+      reply.delivery?.interpretation?.trim() || reply.message?.trim() || ''
     if (facts || text) {
       setMessages((current) => [
         ...current,
@@ -129,6 +149,8 @@ export function TaskDetail({ sessionId }: { sessionId: string }) {
     if (reply.approval && reply.run_id) {
       setGate({ runId: reply.run_id, what: reply.approval.what })
     }
+    // 收口可能刚写过记忆，让下一次打开对话框读新的。
+    void queryClient.invalidateQueries({ queryKey: ['memory', sessionId] })
   }
 
   function choose(value: string) {
@@ -149,14 +171,24 @@ export function TaskDetail({ sessionId }: { sessionId: string }) {
             title={session?.title || '任务'}
             description={`${sessionId}${session ? ` · ${session.turns} 轮 / ${session.runs} 次运行` : ''}`}
             actions={
-              runId ? (
-                <Button variant='outline' size='sm' asChild>
-                  <Link to='/runs/$runId' params={{ runId }}>
-                    最近运行
-                    <ArrowUpRight className='size-4' />
-                  </Link>
+              <div className='flex gap-2'>
+                <Button
+                  variant='outline'
+                  size='sm'
+                  onClick={() => setMemoryOpen(true)}
+                >
+                  <Brain className='size-4' />
+                  记忆
                 </Button>
-              ) : undefined
+                {shownRunId ? (
+                  <Button variant='outline' size='sm' asChild>
+                    <Link to='/runs/$runId' params={{ runId: shownRunId }}>
+                      最近运行
+                      <ArrowUpRight className='size-4' />
+                    </Link>
+                  </Button>
+                ) : null}
+              </div>
             }
           />
         </div>
@@ -167,7 +199,9 @@ export function TaskDetail({ sessionId }: { sessionId: string }) {
               <MessageSquare className='size-4' />
               对话
             </CardTitle>
-            <CardDescription>历史消息来自事件流；发送后直接接在新的运行上。</CardDescription>
+            <CardDescription>
+              历史消息来自事件流；发送后直接接在新的运行上。
+            </CardDescription>
           </CardHeader>
           <CardContent className='flex min-h-0 flex-1 flex-col gap-3 pt-4'>
             <div className='min-h-0 flex-1 space-y-4 overflow-y-auto pe-1'>
@@ -203,7 +237,9 @@ export function TaskDetail({ sessionId }: { sessionId: string }) {
                         {message.facts}
                       </pre>
                     ) : null}
-                    <p className='text-sm leading-6 whitespace-pre-wrap'>{message.text}</p>
+                    <p className='text-sm leading-6 whitespace-pre-wrap'>
+                      {message.text}
+                    </p>
                   </div>
                 ))
               )}
@@ -262,13 +298,19 @@ export function TaskDetail({ sessionId }: { sessionId: string }) {
                 placeholder='继续追问，或说下一步要做什么…'
                 onChange={(event) => setInput(event.target.value)}
                 onKeyDown={(event) => {
-                  if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) {
+                  if (
+                    event.key === 'Enter' &&
+                    (event.metaKey || event.ctrlKey)
+                  ) {
                     event.preventDefault()
                     void send(input)
                   }
                 }}
               />
-              <Button onClick={() => void send(input)} disabled={busy || !input.trim()}>
+              <Button
+                onClick={() => void send(input)}
+                disabled={busy || !input.trim()}
+              >
                 <Send className='size-4' />
                 发送
               </Button>
@@ -276,6 +318,43 @@ export function TaskDetail({ sessionId }: { sessionId: string }) {
           </CardContent>
         </Card>
       </Main>
+
+      <Dialog open={memoryOpen} onOpenChange={setMemoryOpen}>
+        <DialogContent className='sm:max-w-lg'>
+          <DialogHeader>
+            <DialogTitle>记忆</DialogTitle>
+            <DialogDescription>
+              收口阶段写进会话的结论，下一轮 Planning
+              会把它当提示；事件流仍是唯一真相。
+            </DialogDescription>
+          </DialogHeader>
+          {memory.error ? (
+            <ErrorState
+              message={String(memory.error)}
+              onRetry={() => void memory.refetch()}
+            />
+          ) : memory.isPending ? (
+            <p className='text-sm text-muted-foreground'>读取中…</p>
+          ) : !Object.keys(memory.data?.memory ?? {}).length ? (
+            <p className='text-sm text-muted-foreground'>
+              这个会话还没有记忆。一次请求收口后才会写入 last_conclusion。
+            </p>
+          ) : (
+            <div className='space-y-2'>
+              {Object.entries(memory.data?.memory ?? {}).map(([key, value]) => (
+                <div key={key}>
+                  <p className='font-mono text-xs text-muted-foreground'>
+                    {key}
+                  </p>
+                  <pre className='mt-1 max-h-40 overflow-auto rounded-md bg-muted/40 p-2 text-xs whitespace-pre-wrap'>
+                    {value}
+                  </pre>
+                </div>
+              ))}
+            </div>
+          )}
+        </DialogContent>
+      </Dialog>
     </>
   )
 }

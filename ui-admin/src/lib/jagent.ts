@@ -95,45 +95,25 @@ export interface RunRow {
   at?: string
 }
 
-/** One fact from the append-only log. No token ever reaches this type. */
-export interface ServerEvent {
+/**
+ * 一条原始事件：append-only 事件库的原样投影。
+ *
+ * 不折叠、不改写；`payload` 是落账时的原样字典。
+ */
+export interface RequestEvent {
   seq: number
   type: string
+  /** 所属阶段（planning / executing / summarizing）；没有阶段的事件为空串。 */
+  stage: string
+  /** 落账时间（epoch 秒）。 */
   at: number
+  step_id: string | null
   payload: Record<string, unknown>
 }
 
-export interface EventsPage {
-  events: ServerEvent[]
-  next_seq: number
-}
-
-/** One row of the run timeline: the backend already turned events into words. */
-export interface TimelineItem {
-  seq: number
-  at: number
-  phase: string
-  phase_label: string
-  title: string
-  detail: string
-  status: string
-  step_id: string | null
-  node: boolean
-  index?: number
-  /** Raw tool observations for `step.finished` items; rendered by ToolOutputCard. */
-  raw_outputs?: Record<string, string> | null
-  raw_truncated?: boolean
-  /** D-062 verification kind for `step.verified` items. */
-  verification?: string
-}
-
-export interface TimelineView {
-  run_id: string
-  verdict: string
-  verification?: VerificationView
-  step_statuses: Record<string, string>
-  items: TimelineItem[]
-  nodes: TimelineItem[]
+export interface RequestEventsPage {
+  request_id: string
+  events: RequestEvent[]
 }
 
 export interface RunsPage {
@@ -273,21 +253,6 @@ export interface ConsoleView {
   control?: ConsoleControl
 }
 
-export interface FlowComponent {
-  id: string
-  label: string
-  short: string
-  group: string
-  layer: string
-}
-
-export interface FlowTopology {
-  groups: { id: string; label: string }[]
-  components: FlowComponent[]
-  phases: { id: string; label: string }[]
-  invariants: string[]
-}
-
 export type Decision = 'approve' | 'reject'
 
 // --------------------------------------------------------------------------- //
@@ -323,30 +288,26 @@ export interface SessionMessagesPage {
 }
 
 // --------------------------------------------------------------------------- //
-// 指标（D-031 S2，纯派生）
+// 能力矩阵对 Planning 的投影（模型视角）
 // --------------------------------------------------------------------------- //
 
-export interface PurposeTokens {
-  calls: number
-  tokens_in: number
-  tokens_out: number
+/** Planning 真正看到的四个字段；工具名、命令模板、鉴权一律不下发。 */
+export interface PlannerCapability {
+  name: string
+  when_to_use: string
+  input_schema: Record<string, unknown>
+  output_schema: Record<string, unknown>
 }
 
-export interface SessionMetrics {
-  turns: number
-  runs: number
-  verdicts: { completed: number; failed: number; cancelled: number }
-  completion_rate: number | null
-  human_interventions: number
-  human_intervention_rate: number | null
-  model_calls: number
-  tokens_in: number
-  tokens_out: number
-  model_tokens_by_purpose: Record<string, PurposeTokens>
-  repairs: number
-  invalidations: number
-  memory_proposed: number
-  memory_confirmed: number
+export interface PlannerCapabilitiesPage {
+  count: number
+  capabilities: PlannerCapability[]
+}
+
+/** 会话记忆：键值小表，来自收口阶段（`last_conclusion` 等）。 */
+export interface SessionMemoryPage {
+  session_id: string
+  memory: Record<string, string>
 }
 
 // --------------------------------------------------------------------------- //
@@ -360,16 +321,13 @@ export interface VerifyCheck {
 export interface VerifyStep {
   step_id: string
   tool: string
+  /** 当前投影不给参数（PES 计划里是绑定模板，不是最终值）。 */
   args: Record<string, unknown>
   status: string
-  attempts: number
-  verified: string
   verification: string
-  postcondition: string
+  /** 断言检查项；PES 目前恒为空，证据看 observations。 */
   checks: VerifyCheck[]
   observations: Record<string, unknown>
-  error_code: string | null
-  failure: { class?: unknown; error_code?: unknown; reason?: unknown } | null
   invalidated: boolean
 }
 
@@ -377,7 +335,8 @@ export interface VerifyView {
   run_id: string
   claimed: { verdict: string; fail_reason: string }
   verification: VerificationView
-  execution_only_steps: string[]
+  /** 仅执行、没有合同断言的步数（是计数，不是名单）。 */
+  execution_only_steps: number
   steps: VerifyStep[]
   model_calls: Array<Record<string, unknown>>
   invalidations: Array<{ step_id?: unknown; reason?: unknown }>
@@ -406,7 +365,7 @@ export interface LogsPage {
 export class ApiError extends Error {
   constructor(
     readonly detail: string,
-    readonly status: number,
+    readonly status: number
   ) {
     super(detail)
     this.name = 'ApiError'
@@ -414,6 +373,22 @@ export class ApiError extends Error {
 }
 
 const BASE = (import.meta.env.VITE_API_BASE as string | undefined) ?? ''
+
+/** 非 2xx 一律转 `ApiError`：运行时通常给 `{status, message}`，纯文本也要能报错。 */
+async function refuse(response: Response): Promise<never> {
+  let detail = `${response.status} ${response.statusText}`
+  try {
+    const body = (await response.json()) as {
+      message?: unknown
+      detail?: unknown
+    }
+    const message = body.message ?? body.detail
+    if (message) detail = String(message)
+  } catch {
+    // A non-JSON refusal is still a refusal; keep the status line.
+  }
+  throw new ApiError(detail, response.status)
+}
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   let response: Response
@@ -425,29 +400,30 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   } catch {
     throw new ApiError('连不上本地服务，请确认它还在运行。', 0)
   }
-
-  if (!response.ok) {
-    let detail = `${response.status} ${response.statusText}`
-    try {
-      const body = (await response.json()) as { message?: unknown; detail?: unknown }
-      const message = body.message ?? body.detail
-      if (message) detail = String(message)
-    } catch {
-      // A non-JSON refusal is still a refusal; keep the status line.
-    }
-    throw new ApiError(detail, response.status)
-  }
-
+  if (!response.ok) await refuse(response)
   return (await response.json()) as T
 }
 
-const post = <T,>(path: string, body: unknown): Promise<T> =>
+/** `text/plain` 端点（写回正文、产物内容）：不假设 JSON。 */
+async function requestText(path: string): Promise<string> {
+  let response: Response
+  try {
+    response = await fetch(`${BASE}${path}`)
+  } catch {
+    throw new ApiError('连不上本地服务，请确认它还在运行。', 0)
+  }
+  if (!response.ok) await refuse(response)
+  return await response.text()
+}
+
+const post = <T>(path: string, body: unknown): Promise<T> =>
   request<T>(path, { method: 'POST', body: JSON.stringify(body) })
 
-const put = <T,>(path: string, body: unknown): Promise<T> =>
+const put = <T>(path: string, body: unknown): Promise<T> =>
   request<T>(path, { method: 'PUT', body: JSON.stringify(body) })
 
-const del = <T,>(path: string): Promise<T> => request<T>(path, { method: 'DELETE' })
+const del = <T>(path: string): Promise<T> =>
+  request<T>(path, { method: 'DELETE' })
 
 /** 被测环境（D-086 W1）：API 恒脱敏视图——auth.value 永远是 `***`。 */
 export interface EnvironmentAuth {
@@ -460,7 +436,9 @@ export interface EnvironmentRow {
   name: string
   base_url: string
   auth: EnvironmentAuth
+  /** 后端恒为 `{}`：PES 没有 per-env 头，形参只为兼容老响应形状。 */
   headers: Record<string, string>
+  /** 后端恒为 `false`：PES 没有自签证书开关。 */
   tls_allow_self_signed: boolean
   note: string
   status: string
@@ -473,13 +451,12 @@ export interface EnvironmentsPage {
   active: string | null
 }
 
+/** 新建/编辑只发 PES 真正会用的字段：端点 + 凭据。 */
 export interface EnvironmentUpsert {
   env_id: string
   name: string
   base_url: string
   auth: EnvironmentAuth
-  headers: Record<string, string>
-  tls_allow_self_signed: boolean
   note: string
 }
 
@@ -530,33 +507,24 @@ export const api = {
 
   /** Approve or reject the command the runtime is parked on. */
   decide: (runId: string, decision: Decision, comment = '') =>
-    post<ChatReply>(`/runs/${encodeURIComponent(runId)}/decision`, { decision, comment }),
+    post<ChatReply>(`/runs/${encodeURIComponent(runId)}/decision`, {
+      decision,
+      comment,
+    }),
 
   /** Cancel a live run (D-028). Terminal runs answer 409. */
   cancel: (runId: string, reason = '') =>
     post<ChatReply>(`/runs/${encodeURIComponent(runId)}/cancel`, { reason }),
 
-  getRun: (runId: string) => request<RunView>(`/runs/${encodeURIComponent(runId)}`),
+  getRun: (runId: string) =>
+    request<RunView>(`/runs/${encodeURIComponent(runId)}`),
 
   /** Newest first, already sorted by the runtime. */
   listRuns: (limit = 50) => request<RunsPage>(`/api/runs?limit=${limit}`),
 
-  /** Incremental poll: pass the previous `next_seq` back in. */
-  pollEvents: (runId: string, afterSeq = 0) =>
-    request<EventsPage>(
-      `/api/runs/${encodeURIComponent(runId)}/events?after_seq=${afterSeq}`,
-    ),
-
-  /** Events already folded into a readable chain plus star map nodes. */
-  timeline: (runId: string) =>
-    request<TimelineView>(`/api/runs/${encodeURIComponent(runId)}/timeline`),
-
   /** 运行台单快照（环/步骤/事件流/部件活跃度）；一次轮询只读一个端点。 */
   consoleView: (runId: string) =>
     request<ConsoleView>(`/api/runs/${encodeURIComponent(runId)}/console`),
-
-  /** 部件拓扑是静态骨架，前端缓存一次。 */
-  flowTopology: () => request<FlowTopology>('/api/flow/topology'),
 
   /** Sessions (D-034). New conversations register their stack on creation. */
   listSessions: () => request<SessionsPage>('/api/sessions'),
@@ -564,42 +532,69 @@ export const api = {
   /** 会话历史消息（只读投影）：刷新/切任务时把对话接回来。 */
   sessionMessages: (sessionId: string, limit = 200) =>
     request<SessionMessagesPage>(
-      `/api/sessions/${encodeURIComponent(sessionId)}/messages?limit=${limit}`,
+      `/api/sessions/${encodeURIComponent(sessionId)}/messages?limit=${limit}`
     ),
 
   /** 被测环境管理（M1/W1）：CRUD + 激活绑定。激活触发后端重建工具表。 */
   listEnvironments: () => request<EnvironmentsPage>('/api/environments'),
-  addEnvironment: (payload: EnvironmentUpsert) => post<{ status: string }>('/api/environments', payload),
+  addEnvironment: (payload: EnvironmentUpsert) =>
+    post<{ status: string }>('/api/environments', payload),
   updateEnvironment: (envId: string, payload: EnvironmentUpsert) =>
-    put<{ status: string }>(`/api/environments/${encodeURIComponent(envId)}`, payload),
+    put<{ status: string }>(
+      `/api/environments/${encodeURIComponent(envId)}`,
+      payload
+    ),
   deleteEnvironment: (envId: string) =>
     del<{ status: string }>(`/api/environments/${encodeURIComponent(envId)}`),
   activateEnvironment: (envId: string) =>
-    post<{ status: string }>(`/api/environments/${encodeURIComponent(envId)}/activate`, {}),
-  deactivateEnvironment: () => post<{ status: string }>('/api/environments/deactivate', {}),
-
+    post<{ status: string }>(
+      `/api/environments/${encodeURIComponent(envId)}/activate`,
+      {}
+    ),
+  deactivateEnvironment: () =>
+    post<{ status: string }>('/api/environments/deactivate', {}),
 
   /** 导出（M6/W4）：终态 run 的一页结论与证据包。 */
-  runExport: (runId: string) => request<RunExport>(`/api/runs/${encodeURIComponent(runId)}/export`),
+  runExport: (runId: string) =>
+    request<RunExport>(`/api/runs/${encodeURIComponent(runId)}/export`),
 
   /** 知识档案（M7/W5）：读端点即投影再物化——资产地图 = 索引页 + 章节。 */
   knowledgePage: (envId?: string) =>
-    request<KnowledgePage>(`/api/knowledge${envId ? `?env_id=${encodeURIComponent(envId)}` : ''}`),
+    request<KnowledgePage>(
+      `/api/knowledge${envId ? `?env_id=${encodeURIComponent(envId)}` : ''}`
+    ),
   knowledgeChapter: (envId: string, name: string) =>
     request<{ env_id: string; file: string; content: string }>(
-      `/api/knowledge/${encodeURIComponent(envId)}/${encodeURIComponent(name)}`,
-    ),
-
-  /** Session metrics projection (D-031 S2); empty `sessionId` = all. */
-  sessionMetrics: (sessionId = '') =>
-    request<SessionMetrics>(
-      `/api/metrics/session${sessionId ? `?session_id=${encodeURIComponent(sessionId)}` : ''}`,
+      `/api/knowledge/${encodeURIComponent(envId)}/${encodeURIComponent(name)}`
     ),
 
   /** Claimed vs evidence, side by side (D-032). */
   verifyRun: (runId: string) =>
     request<VerifyView>(`/api/runs/${encodeURIComponent(runId)}/verify`),
 
+  // ---- PES 原生端点（非 v8 兼容层）-------------------------------------- //
+
+  /** 原始事件流：append-only 的唯一真相，只读、不折叠。 */
+  requestEvents: (requestId: string) =>
+    request<RequestEventsPage>(
+      `/requests/${encodeURIComponent(requestId)}/events`
+    ),
+
+  /** 写回正文：target → 落账时的 JSON 字符串（后端 `read_back` 原样给）。 */
+  requestWriteback: async (requestId: string) =>
+    JSON.parse(
+      await requestText(`/requests/${encodeURIComponent(requestId)}/writeback`)
+    ) as Record<string, string>,
+
+  /** 会话记忆：收口阶段写入的键值缓存，Planning 的提示。 */
+  sessionMemory: (sessionId: string) =>
+    request<SessionMemoryPage>(
+      `/sessions/${encodeURIComponent(sessionId)}/memory`
+    ),
+
+  /** 模型视角：Planning 唯一可见的四个字段（其余一律不下发）。 */
+  plannerCapabilities: () =>
+    request<PlannerCapabilitiesPage>('/capabilities?view=planner'),
 
   /** Process log tail (D-036). `after=-1` returns the whole ring window. */
   pollLogs: (after: number) => request<LogsPage>(`/api/logs?after=${after}`),
@@ -607,16 +602,19 @@ export const api = {
   /** Skills (D-084): install/remove takes effect next turn; no restart. */
   listSkills: () => request<SkillsPage>('/api/skills'),
   addSkill: (repo: string, skill: string) =>
-    post<{ status: string; skill: { name: string; description: string }; effect: string }>(
-      '/api/skills',
-      { repo, skill },
-    ),
+    post<{
+      status: string
+      skill: { name: string; description: string }
+      effect: string
+    }>('/api/skills', { repo, skill }),
   removeSkill: (name: string) =>
-    del<{ status: string; effect: string }>(`/api/skills/${encodeURIComponent(name)}`),
+    del<{ status: string; effect: string }>(
+      `/api/skills/${encodeURIComponent(name)}`
+    ),
 
   /** Knowledge coverage: known chapters touched by this run. */
   knowledgeCoverage: (runId: string, envId?: string) =>
     request<KnowledgeCoverage>(
-      `/api/knowledge/coverage?run_id=${encodeURIComponent(runId)}${envId ? `&env_id=${encodeURIComponent(envId)}` : ''}`,
+      `/api/knowledge/coverage?run_id=${encodeURIComponent(runId)}${envId ? `&env_id=${encodeURIComponent(envId)}` : ''}`
     ),
 }

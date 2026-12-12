@@ -25,18 +25,18 @@
 | V3 | ✅ 白名单收窄为 `content_status` | 白名单支持，pipeline 只发 `content_status` | 要么用起来，要么收窄白名单 |
 | V4 | 技能 | 路由返回空形状，页面是"规划中" | 等"技能 = 能力预设组合"的定义 |
 | V5 | ✅ 已加 `GET /requests/{id}/artifacts/{aid}` | `ArtifactStore.get_bytes` 只有内部调用 | 加 `GET /requests/{id}/artifacts/{aid}`（~20 行） |
-| V6 | 前端 4 个死声明 | `/api/runs/{id}/events`、`/timeline`、`/api/flow/topology`、`/api/metrics/session` 后端没有、前端也没调用过 | 从 client 删掉 |
+| V6 | 前端 4 个死声明 ✅ 已删 | `/api/runs/{id}/events`、`/timeline`、`/api/flow/topology`、`/api/metrics/session` 后端没有、前端也没调用过 | 已从 client 删除（连带 7 个孤儿类型） |
 
 ## 三、前端待接线 / 文案遗留
 
 | # | 项 | 现状 | 动作 |
 |---|---|---|---|
-| F1 | 原始事件查看器 | 后端 `/requests/{id}/events` 已有，前端无入口 | 加"事件"页签（纯前端） |
-| F2 | planner 视图 | 后端 `/capabilities?view=planner` 已有，前端无入口 | 做"模型视角"页（纯前端） |
-| F3 | 被拒原因展开 | `control.plan_rejections` 只有计数 | 点击展开校验错误（纯前端） |
-| F4 | 写回内容 | `/requests/{id}/writeback` 已有，前端只显示 digest | 加查看（纯前端） |
-| F5 | 记忆查看 | `/sessions/{id}/memory` 已有，但 H1 导致恒空 | 等 H1 后加页 |
-| F6 | 环境表单残留 | 已隐藏 Headers/TLS，但 `state` 仍带着并随请求发送 | 从 state 与请求体真正删掉 |
+| F1 | 原始事件查看器 ✅ | 后端 `/requests/{id}/events` 带 `at`/`step_id`；前端「事件」页签逐条展开 payload | 完成（纯前端 + 端点补两个字段） |
+| F2 | planner 视图 ✅ | 能力清单页内「模型看到什么」视图：四个字段 + schema 折叠 + 字符数 | 完成（页内视图，未新增路由） |
+| F3 | 被拒原因展开 ✅ | 控制面「被拒 N 次」可展开；`code` / `kind` 两种 issue 形状都认 | 完成（纯前端） |
+| F4 | 写回内容 ✅ | 控制面摘要旁「查看正文」，按需读 `/requests/{id}/writeback` | 完成（client 新增 `requestText`） |
+| F5 | 记忆查看 ✅ | 任务详情「记忆」对话框；读 `/sessions/{id}/memory` | 完成（H1 已写入，页面不再恒空） |
+| F6 | 环境表单残留 ✅ | `FormState` / 请求体 / `EnvironmentUpsert` 已无 Headers 与 TLS | 完成（后端入参保留默认值兼容） |
 | F7 | 技能页 | 已改成"规划中"说明页 | 随 V4 |
 
 ## 四、可选小扩展（地基已有、只差接线）
@@ -157,10 +157,18 @@
 | V5 | 产物读取端点 | ✅ 2026-12-12 |
 | V3 | 写回白名单收窄 | ✅ 2026-12-12 |
 | S4 | 删除假旋钮 `Capability.timeout_s` | ✅ 2026-12-12 |
-| F1–F7 | 前端接线（7 条） | 待做 |
+| F1–F7 | 前端接线（7 条） | ✅ 2026-12-12（F1–F6；F7 随 V4） |
+| V6 | client 死声明清理 | ✅ 2026-12-12（4 个端点 + 7 个孤儿类型） |
 | H5 | `bounded` 范式 | ✅ 计划期拒绝（不静默当 flow） |
 
 每片的完成定义不变：**代码 + 测试 + 文档一行 + 提交**；真实链路验收等模型额度恢复后统一补。
+
+前端这片的验收口径（不用模型额度）：`npm run build`（含 `tsc -b`）通过；`eslint` 0 error；
+起服务后 `/requests/{id}/events` 带 `at`/`step_id`、`/capabilities?view=planner` 只回四个字段、
+`/requests/{id}/writeback` 回 JSON 正文、`/sessions/{id}/memory` 有 `last_conclusion`。
+
+顺手修掉的三处前端旧账：证据页不再渲染空的「工具参数/检查」盒子（后端本来就没给）；
+日志页 ref 不在渲染期写；能力清单三个 queryKey 补全 `envId`。
 
 ## 十一、审查遗留（第二轮，未做）
 

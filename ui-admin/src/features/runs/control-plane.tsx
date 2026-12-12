@@ -1,5 +1,13 @@
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
-import type { ConsoleControl } from '@/lib/jagent'
+import { useState } from 'react'
+import { useQuery } from '@tanstack/react-query'
+import { api, type ConsoleControl } from '@/lib/jagent'
+import {
+  Card,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+} from '@/components/ui/card'
 
 const STAGE_LABEL: Record<string, string> = {
   planning: '计划',
@@ -20,11 +28,49 @@ function ms(value?: number | null): string {
   return value >= 1000 ? `${(value / 1000).toFixed(1)}s` : `${value}ms`
 }
 
-function Row({ label, children }: { label: string; children: React.ReactNode }) {
+function clip(text: string, max = 12): string {
+  return text.length > max ? `${text.slice(0, max)}…` : text
+}
+
+/** 校验问题有两种形状：`{code, detail}`（确定性校验）与 `{kind, detail}`（引用校验）。 */
+function issueCode(issue: unknown): string {
+  if (issue && typeof issue === 'object') {
+    const record = issue as Record<string, unknown>
+    return String(record.code ?? record.kind ?? 'issue')
+  }
+  return 'issue'
+}
+
+function issueDetail(issue: unknown): string {
+  if (typeof issue === 'string') return issue
+  if (issue && typeof issue === 'object') {
+    const record = issue as Record<string, unknown>
+    if (record.detail != null) return String(record.detail)
+    return JSON.stringify(issue)
+  }
+  return String(issue ?? '')
+}
+
+/** 写回正文是落账时的 JSON 字符串；解析失败就原样展示，不吞内容。 */
+function prettyPayload(payload: string): string {
+  try {
+    return JSON.stringify(JSON.parse(payload), null, 2)
+  } catch {
+    return payload
+  }
+}
+
+function Row({
+  label,
+  children,
+}: {
+  label: string
+  children: React.ReactNode
+}) {
   return (
     <div className='flex flex-wrap items-baseline gap-x-3 gap-y-1 text-sm'>
       <span className='w-14 shrink-0 text-muted-foreground'>{label}</span>
-      <span className='min-w-0 flex-1'>{children}</span>
+      <div className='min-w-0 flex-1'>{children}</div>
     </div>
   )
 }
@@ -33,8 +79,24 @@ function Row({ label, children }: { label: string; children: React.ReactNode }) 
  * 控制面：阶段耗时 / 模型分布 / 计划修订 / 承诺裁决 / 写回。
  *
  * 这些是 PES 与"只会跑步骤的脚本"真正的差别，只读展示，不参与任何判定。
+ * 写回正文按需再取（`/requests/{id}/writeback`），控件里只留摘要。
  */
-export function ControlPlane({ control }: { control?: ConsoleControl }) {
+export function ControlPlane({
+  control,
+  runId,
+}: {
+  control?: ConsoleControl
+  runId: string
+}) {
+  const [showWriteback, setShowWriteback] = useState(false)
+  const writebacks = control?.writebacks ?? []
+  const writebackQuery = useQuery({
+    queryKey: ['writeback', runId],
+    queryFn: () => api.requestWriteback(runId),
+    enabled: showWriteback && writebacks.length > 0,
+    retry: false,
+  })
+
   if (!control) return null
 
   const stages = Object.entries(control.stages ?? {})
@@ -45,7 +107,6 @@ export function ControlPlane({ control }: { control?: ConsoleControl }) {
   const rejections = control.plan_rejections ?? []
   const revisions = control.revisions ?? []
   const decisions = control.decisions ?? []
-  const writebacks = control.writebacks ?? []
 
   return (
     <Card>
@@ -82,23 +143,66 @@ export function ControlPlane({ control }: { control?: ConsoleControl }) {
               {attempts.length > 0 ? (
                 <span className='ml-2 text-muted-foreground'>
                   草案 {attempts.length} 次
-                  {rejections.length > 0 ? `，被拒 ${rejections.length} 次` : ''}
                 </span>
               ) : null}
               {control.degraded ? (
-                <span className='ml-2 text-amber-600'>规则兜底（未走模型）</span>
+                <span className='ml-2 text-amber-600'>
+                  规则兜底（未走模型）
+                </span>
               ) : null}
             </span>
           ) : (
             <span className='space-x-2'>
               {revisions.map((revision, index) => (
                 <span key={`${revision.version}-${index}`}>
-                  v{revision.version} {DECISION_LABEL[revision.kind] ?? revision.kind}
-                  {revision.invalidated?.length ? `（失效 ${revision.invalidated.join(', ')}）` : ''}
+                  v{revision.version}{' '}
+                  {DECISION_LABEL[revision.kind] ?? revision.kind}
+                  {revision.invalidated?.length
+                    ? `（失效 ${revision.invalidated.join(', ')}）`
+                    : ''}
                 </span>
               ))}
             </span>
           )}
+
+          {rejections.length > 0 ? (
+            <details className='mt-2 rounded-md border bg-muted/20 p-2'>
+              <summary className='cursor-pointer text-xs'>
+                被拒 {rejections.length} 次（展开看校验原因）
+              </summary>
+              <ul className='mt-2 space-y-2'>
+                {rejections.map((rejection, index) => (
+                  <li
+                    key={`${rejection.attempt}-${index}`}
+                    className='rounded-md border bg-background p-2 text-xs'
+                  >
+                    <p className='font-mono text-muted-foreground'>
+                      第 {rejection.attempt ?? '?'} 次草案 · 计划{' '}
+                      {clip(String(rejection.plan_hash ?? ''))}
+                    </p>
+                    {rejection.issues.length ? (
+                      <ul className='mt-1 space-y-1'>
+                        {rejection.issues.map((issue, issueIndex) => (
+                          <li key={issueIndex} className='flex gap-2'>
+                            <span className='shrink-0 font-mono text-amber-700 dark:text-amber-300'>
+                              {issueCode(issue)}
+                            </span>
+                            <span className='min-w-0 whitespace-pre-wrap'>
+                              {issueDetail(issue)}
+                            </span>
+                          </li>
+                        ))}
+                      </ul>
+                    ) : (
+                      <p className='mt-1 text-muted-foreground'>
+                        没有给出原因（老事件）。
+                      </p>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            </details>
+          ) : null}
         </Row>
 
         <Row label='裁决'>
@@ -109,9 +213,11 @@ export function ControlPlane({ control }: { control?: ConsoleControl }) {
               {decisions.map((decision, index) => (
                 <span key={`${decision.step_id}-${index}`}>
                   {decision.plan_version ? `v${decision.plan_version} · ` : ''}
-                  {decision.step_id}：{DECISION_LABEL[decision.decision] ?? decision.decision}
+                  {decision.step_id}：
+                  {DECISION_LABEL[decision.decision] ?? decision.decision}
                   <span className='ml-1 text-muted-foreground'>
-                    损伤 {decision.damage?.toFixed?.(2) ?? decision.damage} / 阈值{' '}
+                    损伤 {decision.damage?.toFixed?.(2) ?? decision.damage} /
+                    阈值{' '}
                     {decision.threshold?.toFixed?.(2) ?? decision.threshold}
                   </span>
                 </span>
@@ -122,15 +228,54 @@ export function ControlPlane({ control }: { control?: ConsoleControl }) {
 
         <Row label='写回'>
           {writebacks.length === 0 ? (
-            <span className='text-muted-foreground'>无（纯读任务，不需要写回）</span>
-          ) : (
-            <span className='space-x-3'>
-              {writebacks.map((writeback, index) => (
-                <span key={`${writeback.target}-${index}`} className='font-mono text-xs'>
-                  {writeback.target} · {String(writeback.payload_digest ?? '').slice(0, 12)}
-                </span>
-              ))}
+            <span className='text-muted-foreground'>
+              无（纯读任务，不需要写回）
             </span>
+          ) : (
+            <div className='space-y-2'>
+              <div className='flex flex-wrap items-center gap-3'>
+                {writebacks.map((writeback, index) => (
+                  <span
+                    key={`${writeback.target}-${index}`}
+                    className='font-mono text-xs'
+                  >
+                    {writeback.target} ·{' '}
+                    {clip(String(writeback.payload_digest ?? ''))}
+                  </span>
+                ))}
+                <button
+                  type='button'
+                  className='text-xs underline underline-offset-4'
+                  onClick={() => setShowWriteback((open) => !open)}
+                >
+                  {showWriteback ? '收起正文' : '查看正文'}
+                </button>
+              </div>
+              {showWriteback ? (
+                writebackQuery.isPending ? (
+                  <p className='text-xs text-muted-foreground'>读取中…</p>
+                ) : writebackQuery.error ? (
+                  <p className='text-xs text-destructive'>
+                    {String(writebackQuery.error)}
+                  </p>
+                ) : (
+                  <div className='space-y-2'>
+                    {Object.entries(writebackQuery.data ?? {}).map(
+                      ([target, payload]) => (
+                        <div key={target}>
+                          <p className='font-mono text-xs text-muted-foreground'>
+                            {target}
+                          </p>
+                          <pre className='mt-1 max-h-56 overflow-auto rounded-md bg-muted/40 p-2 text-xs whitespace-pre-wrap'>
+                            {prettyPayload(payload)}
+                          </pre>
+                        </div>
+                      )
+                    )}
+                  </div>
+                )
+              ) : null}
+            </div>
           )}
         </Row>
       </CardContent>

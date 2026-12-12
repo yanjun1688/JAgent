@@ -361,6 +361,63 @@ def test_shape_sample_keeps_uniform_keys_plain() -> None:
     assert describe_shape([{"a": 1}, {"a": 2}]) == [{"a": "int"}]
 
 
+# --------------------------------------------------------------------------- #
+# F1：原始事件查看器要能看到时间与步骤归属
+# --------------------------------------------------------------------------- #
+def test_events_endpoint_carries_time_and_step(tmp_path: Path) -> None:
+    """F1：事件接口必须带 `at` / `step_id`，否则界面只能看 seq，看不出卡点。"""
+    app, client = _app(tmp_path, [PLAN_WRITE, SUMMARY_OK])
+    try:
+        run_id = client.post("/chat", json={"text": "写文件", "session_id": "f1"}).json()["run_id"]
+        events = client.get(f"/requests/{run_id}/events").json()["events"]
+        assert events, "原始事件不该为空"
+        assert all(isinstance(event["at"], float) and event["at"] > 0 for event in events), events[0]
+        finished = [event for event in events if event["type"] == EventType.STEP_FINISHED.value]
+        assert finished and finished[0]["step_id"] == "t1", finished[:1]
+    finally:
+        app.close()
+
+
+def test_console_control_exposes_rejection_reasons(tmp_path: Path) -> None:
+    """F3：被拒原因要能从控制面展开（issues 是带 code/detail 的字典，不是一句话）。"""
+    bad_plan = {
+        "kind": "plan",
+        "rationale": "用不存在的能力",
+        "tasks": [{"key": "t1", "capability": "no_such_capability", "args": {}, "depends_on": []}],
+    }
+    app, client = _app(tmp_path, [bad_plan, PLAN_WRITE, SUMMARY_OK])
+    try:
+        run_id = client.post("/chat", json={"text": "写文件", "session_id": "f3"}).json()["run_id"]
+        control = client.get(f"/api/runs/{run_id}/console").json()["control"]
+        rejections = control["plan_rejections"]
+        assert rejections, "坏计划必须落 plan.rejected"
+        issue = rejections[0]["issues"][0]
+        assert isinstance(issue, dict), issue
+        assert "unknown_capability" in (issue.get("code"), issue.get("kind")), issue
+        assert issue.get("detail"), issue
+        assert len(control["plan_attempts"]) == 2, control["plan_attempts"]
+    finally:
+        app.close()
+
+
+def test_writeback_endpoint_returns_payload(tmp_path: Path) -> None:
+    """F4：控制面只有摘要，写回正文要能从 `/requests/{id}/writeback` 取到。"""
+    app, client = _app(tmp_path, [PLAN_WRITE, SUMMARY_OK])
+    try:
+        run_id = client.post("/chat", json={"text": "写文件", "session_id": "f4"}).json()["run_id"]
+        control = client.get(f"/api/runs/{run_id}/console").json()["control"]
+        assert control["writebacks"], "有副作用的计划必须写回"
+        assert control["writebacks"][0]["target"] == "content_status"
+
+        response = client.get(f"/requests/{run_id}/writeback")
+        assert response.status_code == 200
+        payload = json.loads(response.text)
+        assert "content_status" in payload, payload
+        assert json.loads(payload["content_status"])["conclusion"] == SUMMARY_OK["conclusion"]
+    finally:
+        app.close()
+
+
 def test_binding_guards_millisecond_unit() -> None:
     """B16：声明是"毫秒时间戳"的整数，传 YYYYMMDD 要当场指出单位不符。
 
