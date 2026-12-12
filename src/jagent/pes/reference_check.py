@@ -60,8 +60,14 @@ _REFERENCE = re.compile(r"\{\{\s*([A-Za-z0-9_\-]+)\.([^{}]+?)\s*\}\}")
 
 
 def referenced_keys(value: Any) -> set[str]:
-    """参数里被引用的步骤 id 集合（冻结时用来补依赖）。"""
-    return {match.group(1) for match in _REFERENCE.finditer(value)} if isinstance(value, str) else set()
+    """参数（任意嵌套）里被引用的步骤 id 集合；冻结时用来补依赖。"""
+    if isinstance(value, str):
+        return {match.group(1) for match in _REFERENCE.finditer(value)}
+    if isinstance(value, Mapping):
+        return {key for item in value.values() for key in referenced_keys(item)}
+    if isinstance(value, (list, tuple)):
+        return {key for item in value for key in referenced_keys(item)}
+    return set()
 
 
 def _references_in(value: Any) -> list[str]:

@@ -758,15 +758,7 @@ class PesPipeline:
 
         学到的结构来自一次观测，可能不完整；拿它压过厂商声明会把合法计划拒掉。
         """
-        schemas: dict[str, dict[str, Any]] = {}
-        for spec in self.deps.registry.specs():
-            if spec.observations_schema:
-                schemas[spec.name] = spec.observations_schema
-                continue
-            learned = self.deps.observed_schemas.get(spec.name)
-            if learned:
-                schemas[spec.name] = learned
-        return schemas
+        return {spec.name: spec.observations_schema for spec in self.deps.registry.specs() if spec.observations_schema}
 
     def _tool_specs(self) -> dict[str, Any]:
         return {spec.name: spec for spec in self.deps.registry.specs()}

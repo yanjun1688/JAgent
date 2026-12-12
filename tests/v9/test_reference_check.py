@@ -180,9 +180,12 @@ BAD_PLAN = {
 }
 
 
-def test_bad_reference_is_rejected_before_execution(tmp_path: Path) -> None:
-    """W2：坏引用在计划期就被拒，不会执行任何一步。"""
-    # 先有"学到的结构"，计划期校验才有据可依（W1 的产物）
+def test_learned_schema_does_not_reject_at_plan_time(tmp_path: Path) -> None:
+    """学到的结构只做提示：即使引用了一个"学到但没出现"的字段，也不在计划期拒绝。
+
+    它来自一次观测，缺字段很常见；硬判定会把合法计划拒掉（P0-2）。
+    声明式（厂商 outputSchema）的校验另见 `test_missing_field_lists_available`。
+    """
     (tmp_path / "observed_schemas.json").write_text(
         json.dumps(
             {
@@ -190,10 +193,7 @@ def test_bad_reference_is_rejected_before_execution(tmp_path: Path) -> None:
                     "fs.write": {
                         "schema": {
                             "type": "object",
-                            "properties": {
-                                "ok": {"type": "boolean"},
-                                "data": {"type": "object", "properties": {"path": {"type": "string"}}},
-                            },
+                            "properties": {"ok": {"type": "boolean"}, "data": {"type": "object"}},
                             "required": ["ok"],
                         }
                     }
@@ -203,45 +203,41 @@ def test_bad_reference_is_rejected_before_execution(tmp_path: Path) -> None:
         ),
         encoding="utf-8",
     )
-    app = build_pes(
-        tmp_path,
-        model=ScriptedModel([BAD_PLAN, BAD_PLAN, BAD_PLAN]),
-        with_mcp=False,
-    )
+    app = build_pes(tmp_path, model=ScriptedModel([BAD_PLAN, BAD_PLAN, BAD_PLAN]), with_mcp=False)
     try:
         client = TestClient(create_app(app))
         reply = client.post("/chat", json={"text": "写再读", "session_id": "w2"}).json()
-        assert reply["status"] != "answered" or reply["result"]["steps"] == [], reply["status"]
         events = app.store.read(run_id=reply["run_id"])
         rejected = [event for event in events if event.type.value == "plan.rejected"]
-        assert rejected, [event.type.value for event in events]
-        details = [
-            issue.get("detail") or issue.get("kind")
-            for event in rejected
-            for issue in (event.payload.get("issues") or [])
-        ]
-        assert any("nope" in str(item) or "可用字段" in str(item) for item in details), details
-        assert not [event for event in events if event.type.value == "step.finished"]
+        assert not rejected, "学到的结构不该在计划期拒绝"
+        assert [event for event in events if event.type.value == "step.finished"], "应当进入执行"
     finally:
         app.close()
 
 
-def test_string_arg_accepts_integer_reference() -> None:
-    """类型矩阵与运行时对齐：整数能进字符串参数，计划期不该拒。"""
-    from jagent.pes.contracts import ToolSpec as Spec
+def test_referenced_keys_walks_nested_args() -> None:
+    """P0-1 回归：参数是 dict/list 时也必须找出引用（之前只处理 str → 死代码）。"""
+    from jagent.pes.reference_check import referenced_keys
 
-    counter = Spec(
-        name="b.counter",
-        version="1",
-        args_schema={"type": "object", "properties": {"label": {"type": "string"}}},
-    )
-    plan = _frozen(
-        Step(id="t1", tool="a.stats"),
-        Step(id="t2", tool="b.counter", args={"label": "{{t1.n}}"}, depends_on=("t1",)),
-    )
-    issues = check_references(
-        plan,
-        {"a.stats": {"type": "object", "properties": {"n": {"type": "integer"}}}},
-        {"b.counter": counter},
-    )
-    assert issues == [], issues
+    args = {"a": "{{t1.x}}", "b": ["{{t2.y}}", 1], "c": {"d": "{{t3.z}}"}}
+    assert referenced_keys(args) == {"t1", "t2", "t3"}
+
+
+def test_to_steps_adds_dependency_for_reference(tmp_path: Path) -> None:
+    """P0-1：引用一个没有 depends_on 的步，冻结时也要补出依赖（否则执行顺序错）。"""
+    from jagent.pes.planning import to_steps
+    from jagent.pes.types import PlanDraft, TaskDraft
+
+    app = build_pes(tmp_path, with_mcp=False)
+    try:
+        draft = PlanDraft(
+            tasks=(
+                TaskDraft(key="t1", capability="fs_write", args={"path": "a.txt", "content": "x"}),
+                TaskDraft(key="t2", capability="fs_read", args={"path": "{{t1.data.path}}"}),
+            ),
+            rationale="引用但没写依赖",
+        )
+        steps = {step.id: step for step in to_steps(draft, app.catalog)}
+        assert "t1" in steps["t2"].depends_on, steps["t2"].depends_on
+    finally:
+        app.close()

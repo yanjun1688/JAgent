@@ -106,6 +106,11 @@ class Execution:
     ) -> ExecutionOutcome:
         outcome = ExecutionOutcome()
         order = self._order(plan)
+        if len(order) != len(plan.steps):
+            # 依赖图有环/不可解时 `_topological` 会漏步；宁可失败，也不能"零执行却报完成"。
+            outcome.failed = True
+            outcome.reason = "plan_not_executable"
+            return outcome
         retries: dict[str, int] = {}
         repairs: dict[str, int] = {}
         deadline = time.perf_counter() + self.max_wall_s if self.max_wall_s is not None else None

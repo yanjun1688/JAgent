@@ -86,7 +86,7 @@ def _capability_block(catalog: CapabilityCatalog) -> str:
     nonce = deterministic_nonce("capabilities:" + ",".join(c.name for c in catalog.all())[:64])
     fence = make_fence("capabilities", nonce)
     body = fence.escape(clip(dump(catalog.expose()), 24000))
-    return "\n".join([fence.open, *fence.data_lines(body), fence.close])
+    return "\n".join([fence.open, fence.data_lines(body), fence.close])
 
 
 def parse_json_object(text: str, *, prefer_keys: tuple[str, ...] = ()) -> dict[str, Any] | None:
