@@ -120,8 +120,6 @@ class EnvironmentStore:
                 # 前端把 type/value 直接渲染成"鉴权：Bearer ***"。
                 # 凭据可能来自本条，也可能来自 `.env` 的共享 key；两者都算"已配置"。
                 "auth": {"type": "bearer" if configured else "none", "value": MASK if configured else ""},
-                "headers": {},
-                "tls_allow_self_signed": False,
                 "note": entry.note,
                 "status": status,
             }

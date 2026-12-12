@@ -23,7 +23,12 @@ import {
   isTerminal,
   statusLabel,
 } from '@/lib/format'
-import { api, type VerifyStep, type VerifyView } from '@/lib/jagent'
+import {
+  api,
+  type RequestEvent,
+  type VerifyStep,
+  type VerifyView,
+} from '@/lib/jagent'
 import { Button } from '@/components/ui/button'
 import {
   Card,
@@ -87,14 +92,14 @@ export function RunDetail({ runId }: { runId: string }) {
     retry: false,
   })
 
-  // 原始事件只在「事件」页打开时读；运行没结束就跟着轮询。
+  // 原始事件是只读快照：打开页签时读一次，之后手动刷新。
+  // 不自动轮询：一条 plan.frozen 里可能带几十万字符的 capability_snapshot，
+  // 每 2 秒重下全部事件没有收益（实时过程看「过程」页）。
   const eventsQuery = useQuery({
     queryKey: ['events', runId],
     queryFn: () => api.requestEvents(runId),
     enabled: tab === 'events',
     retry: false,
-    refetchInterval: () =>
-      isTerminal(consoleQuery.data?.terminal.status) ? false : 2000,
   })
 
   const [exportEnabled, setExportEnabled] = useState(false)
@@ -454,11 +459,24 @@ export function RunDetail({ runId }: { runId: string }) {
           <TabsContent value='events' className='space-y-4'>
             <Card>
               <CardHeader>
-                <CardTitle className='text-base'>原始事件</CardTitle>
-                <CardDescription>
-                  事件库是唯一真相，这里原样列出、不做折叠；点开一行看落账的
-                  payload。
-                </CardDescription>
+                <div className='flex flex-wrap items-start justify-between gap-3'>
+                  <div>
+                    <CardTitle className='text-base'>原始事件</CardTitle>
+                    <CardDescription>
+                      事件库是唯一真相，这里原样列出、不做折叠；点开一行才解析
+                      payload（快照里可能带很大的 capability_snapshot）。
+                    </CardDescription>
+                  </div>
+                  <Button
+                    variant='outline'
+                    size='sm'
+                    onClick={() => void eventsQuery.refetch()}
+                    disabled={eventsQuery.isFetching}
+                  >
+                    <RefreshCw className='size-4' />
+                    刷新事件
+                  </Button>
+                </div>
               </CardHeader>
               <CardContent>
                 {eventsQuery.error ? (
@@ -473,36 +491,11 @@ export function RunDetail({ runId }: { runId: string }) {
                 ) : (
                   <div className='max-h-[560px] space-y-1 overflow-y-auto'>
                     <p className='pb-1 text-xs text-muted-foreground'>
-                      共 {eventsQuery.data.events.length} 条
+                      共 {eventsQuery.data.events.length}{' '}
+                      条（快照，运行中要看实时过程请切「过程」）
                     </p>
                     {eventsQuery.data.events.map((event) => (
-                      <details
-                        key={event.seq}
-                        className='rounded-md border px-2 py-1.5'
-                      >
-                        <summary className='flex cursor-pointer flex-wrap items-center gap-2 text-xs'>
-                          <span className='font-mono text-muted-foreground'>
-                            #{event.seq}
-                          </span>
-                          <span className='font-mono'>{event.type}</span>
-                          {event.stage ? (
-                            <span className='text-muted-foreground'>
-                              {event.stage}
-                            </span>
-                          ) : null}
-                          {event.step_id ? (
-                            <span className='font-mono text-muted-foreground'>
-                              {event.step_id}
-                            </span>
-                          ) : null}
-                          <span className='ms-auto text-muted-foreground'>
-                            {formatTime(event.at)}
-                          </span>
-                        </summary>
-                        <pre className='mt-2 max-h-64 overflow-auto text-xs whitespace-pre-wrap'>
-                          {JSON.stringify(event.payload, null, 2)}
-                        </pre>
-                      </details>
+                      <EventRow key={event.seq} event={event} />
                     ))}
                   </div>
                 )}
@@ -659,6 +652,38 @@ function EvidencePanel({ query }: { query: UseQueryResult<VerifyView> }) {
         ))}
       </CardContent>
     </Card>
+  )
+}
+
+/** 一行原始事件：payload 只在展开时序列化，列表渲染不做无谓的 JSON 格式化。 */
+function EventRow({ event }: { event: RequestEvent }) {
+  const [open, setOpen] = useState(false)
+  return (
+    <details
+      className='rounded-md border px-2 py-1.5'
+      onToggle={(toggleEvent) => setOpen(toggleEvent.currentTarget.open)}
+    >
+      <summary className='flex cursor-pointer flex-wrap items-center gap-2 text-xs'>
+        <span className='font-mono text-muted-foreground'>#{event.seq}</span>
+        <span className='font-mono'>{event.type}</span>
+        {event.stage ? (
+          <span className='text-muted-foreground'>{event.stage}</span>
+        ) : null}
+        {event.step_id ? (
+          <span className='font-mono text-muted-foreground'>
+            {event.step_id}
+          </span>
+        ) : null}
+        <span className='ms-auto text-muted-foreground'>
+          {formatTime(event.at)}
+        </span>
+      </summary>
+      {open ? (
+        <pre className='mt-2 max-h-64 overflow-auto text-xs whitespace-pre-wrap'>
+          {JSON.stringify(event.payload, null, 2)}
+        </pre>
+      ) : null}
+    </details>
   )
 }
 

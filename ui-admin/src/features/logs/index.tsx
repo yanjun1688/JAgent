@@ -1,12 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Pause, Play, RefreshCw, ScrollText, Trash2 } from 'lucide-react'
-import { api, type LogEntry } from '@/lib/jagent'
 import { formatDateTime } from '@/lib/format'
-import { AppHeader } from '@/components/layout/app-header'
-import { Main } from '@/components/layout/main'
-import { PageHeader } from '@/components/page-header'
-import { EmptyState } from '@/components/empty-state'
+import { api, type LogEntry } from '@/lib/jagent'
 import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
 import {
   Select,
   SelectContent,
@@ -14,9 +11,21 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select'
-import { Input } from '@/components/ui/input'
+import { EmptyState } from '@/components/empty-state'
+import { AppHeader } from '@/components/layout/app-header'
+import { Main } from '@/components/layout/main'
+import { PageHeader } from '@/components/page-header'
 
 const KEEP = 800
+
+/** 按 id 合并并按 id 排序：历史轮询与 SSE 谁先到都不该互相覆盖。 */
+function mergeLogs(current: LogEntry[], incoming: LogEntry[]): LogEntry[] {
+  const byId = new Map<number, LogEntry>()
+  for (const row of [...incoming, ...current]) byId.set(row.id, row)
+  return [...byId.values()]
+    .sort((left, right) => left.id - right.id)
+    .slice(-KEEP)
+}
 
 export function Logs() {
   const [logs, setLogs] = useState<LogEntry[]>([])
@@ -36,13 +45,14 @@ export function Logs() {
       .pollLogs(-1)
       .then((page) => {
         if (cancelled) return
-        setLogs(page.logs.slice(-KEEP))
+        // 不能整段替换：SSE 可能已经先送来了更早/更新的行。
+        setLogs((current) => mergeLogs(current, page.logs))
       })
       .catch(() => {
         // 历史日志读不到不影响实时流；页面会显示空态。
       })
 
-    const source = new EventSource('/api/logs/stream')
+    const source = new EventSource(api.logStreamUrl())
     source.onopen = () => setLive(true)
     source.onerror = () => setLive(false)
     source.onmessage = (message) => {
@@ -53,7 +63,7 @@ export function Logs() {
         setLogs((current) =>
           current.some((row) => row.id === entry.id)
             ? current
-            : [...current, entry].slice(-KEEP),
+            : [...current, entry].slice(-KEEP)
         )
       } catch {
         // 一行坏数据不打断整条流
@@ -68,7 +78,7 @@ export function Logs() {
   async function loadLogs() {
     try {
       const page = await api.pollLogs(-1)
-      setLogs(page.logs.slice(-KEEP))
+      setLogs((current) => mergeLogs(current, page.logs))
     } catch {
       // ignore; the stream is still the primary source
     }
@@ -114,7 +124,11 @@ export function Logs() {
                 size='sm'
                 onClick={() => setPaused((value) => !value)}
               >
-                {paused ? <Play className='size-4' /> : <Pause className='size-4' />}
+                {paused ? (
+                  <Play className='size-4' />
+                ) : (
+                  <Pause className='size-4' />
+                )}
                 {paused ? '继续' : '暂停'}
               </Button>
               <Button variant='outline' size='sm' onClick={() => setLogs([])}>
@@ -154,7 +168,9 @@ export function Logs() {
             placeholder='搜索日志…'
             onChange={(event) => setSearch(event.target.value)}
           />
-          <span className='text-xs text-muted-foreground'>{rows.length} 条</span>
+          <span className='text-xs text-muted-foreground'>
+            {rows.length} 条
+          </span>
         </div>
 
         <div className='min-h-0 flex-1 overflow-y-auto rounded-xl border bg-card'>
@@ -189,7 +205,7 @@ export function Logs() {
                   <span className='w-44 shrink-0 truncate pe-4 text-muted-foreground'>
                     {entry.logger}
                   </span>
-                  <span className='min-w-0 flex-1 whitespace-pre-wrap break-words'>
+                  <span className='min-w-0 flex-1 break-words whitespace-pre-wrap'>
                     {entry.message}
                   </span>
                 </div>

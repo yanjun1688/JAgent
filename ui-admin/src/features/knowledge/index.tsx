@@ -90,8 +90,9 @@ export function Knowledge() {
                   Planning
                   只看到这四个字段：工具名、命令模板、鉴权一律不下发。共{' '}
                   <span className='font-mono'>{planner.data.count}</span>{' '}
-                  个能力，约 <span className='font-mono'>{plannerChars}</span>{' '}
-                  字符（进提示词的能力块）。
+                  个能力；能力矩阵 JSON 约{' '}
+                  <span className='font-mono'>{plannerChars}</span>{' '}
+                  字符（不含围栏与截断）。
                 </p>
                 <p className='text-xs text-muted-foreground'>
                   运行时从真实调用学到的结构只作为提示词小节，不是合同，不在这里；这里只有能力矩阵的投影。
@@ -292,18 +293,25 @@ function SchemaBlock({
   label: string
   schema: Record<string, unknown>
 }) {
+  const [open, setOpen] = useState(false)
   const empty = !schema || Object.keys(schema).length === 0
   return (
-    <details className='rounded-md border bg-muted/20 px-2 py-1.5'>
+    <details
+      className='rounded-md border bg-muted/20 px-2 py-1.5'
+      onToggle={(event) => setOpen(event.currentTarget.open)}
+    >
       <summary className='cursor-pointer text-xs'>
         {label}
         <span className='ms-1 text-muted-foreground'>
           {empty ? '（没声明）' : ''}
         </span>
       </summary>
-      <pre className='mt-2 max-h-64 overflow-auto text-xs whitespace-pre-wrap'>
-        {empty ? '—' : JSON.stringify(schema, null, 2)}
-      </pre>
+      {/* 展开才格式化：厂商 outputSchema 可能几十万字符，折叠时不该付这个代价。 */}
+      {open ? (
+        <pre className='mt-2 max-h-64 overflow-auto text-xs whitespace-pre-wrap'>
+          {empty ? '—' : JSON.stringify(schema, null, 2)}
+        </pre>
+      ) : null}
     </details>
   )
 }

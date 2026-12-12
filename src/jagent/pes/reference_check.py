@@ -54,6 +54,19 @@ def check_references(
     return issues
 
 
+def reference_issues(
+    plan: FrozenPlan,
+    schemas: Mapping[str, Mapping[str, Any]],
+    specs: Mapping[str, ToolSpec],
+) -> list[dict[str, Any]]:
+    """`plan.rejected` 里引用类问题的**唯一**形状：`{kind: "reference", detail}`。
+
+    问题有两种来源：确定性校验是 `{code, detail}`，引用校验是这里；
+    两个调用点（首次冻结 / replan）共用本函数，避免各写一份形状。
+    """
+    return [{"kind": "reference", "detail": text} for text in check_references(plan, schemas, specs)]
+
+
 #: 与执行器 `_BINDING` 同源：`{{step_id.path}}`，step_id 必须有、且路径至少一段。
 #: 不含点的 `{{title}}`、`{{ 1 + 2 }}` 不是引用，不参与校验。
 _REFERENCE = re.compile(r"\{\{\s*([A-Za-z0-9_\-]+)\.([^{}]+?)\s*\}\}")

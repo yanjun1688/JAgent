@@ -37,7 +37,7 @@ from .harness.writer import Writer
 from .planning import check_draft, freeze, llm_plan, rule_plan
 from .ports import ModelPort, ModelReply
 from .projection import RequestView, frozen_from_payload, project
-from .reference_check import check_references
+from .reference_check import reference_issues
 from .state import PesState
 from .summarize import llm_summary, template_summary
 from .types import CommitmentPolicy, FrozenPlan, PlanDraft, PlanningResult, Summary
@@ -337,10 +337,7 @@ class PesPipeline:
                 rejected = list(issues)
                 if not rejected:
                     candidate = self._freeze(result.plan, version=1)
-                    rejected = [
-                        {"kind": "reference", "detail": text}
-                        for text in check_references(candidate, self._tool_schemas(), self._tool_specs())
-                    ]
+                    rejected = reference_issues(candidate, self._tool_schemas(), self._tool_specs())
                     if not rejected:
                         frozen = candidate
                         draft = result.plan
@@ -490,14 +487,14 @@ class PesPipeline:
         if draft is None or check_draft(draft, self.deps.catalog, max_steps=max_steps):
             return None
         revised = self._freeze(draft, version=version)
-        reference_issues = check_references(revised, self._tool_schemas(), self._tool_specs())
-        if reference_issues:
+        reference_problems = reference_issues(revised, self._tool_schemas(), self._tool_specs())
+        if reference_problems:
             self._emit(
                 writer,
                 EventType.PLAN_REJECTED,
                 {
                     "attempt": version,
-                    "issues": [{"kind": "reference", "detail": text} for text in reference_issues],
+                    "issues": reference_problems,
                     "plan_hash": _draft_hash(draft),
                 },
                 request_id,

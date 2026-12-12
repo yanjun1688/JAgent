@@ -237,14 +237,16 @@ class CancelIn(BaseModel):
 
 
 class EnvironmentIn(BaseModel):
-    """前端 `EnvironmentUpsert`：`base_url` 是 MCP 端点，`auth.value` 是凭据。"""
+    """前端 `EnvironmentUpsert`：`base_url` 是 MCP 端点，`auth.value` 是凭据。
+
+    只收 PES 真正会用的字段。旧前端发来的 `headers` / `tls_allow_self_signed`
+    会被 Pydantic 静默忽略（不是报错），避免升级瞬间 422。
+    """
 
     env_id: str = ""
     name: str = ""
     base_url: str = ""
     auth: dict[str, str] = {}
-    headers: dict[str, str] = {}
-    tls_allow_self_signed: bool = False
     note: str = ""
 
 
@@ -356,6 +358,9 @@ def create_app(app: PesApp) -> FastAPI:  # noqa: C901 - 10 个端点集中注册
 
     @api.get("/requests/{request_id}/writeback", response_class=PlainTextResponse)
     def writeback(request_id: str) -> str:
+        """写回正文：`target → 落账 JSON 字符串`。未知请求 404，与事件端点一致。"""
+        if not app.store.read(run_id=request_id):
+            raise HTTPException(status_code=404, detail="unknown request")
         return json.dumps(app.state.read_back(request_id), ensure_ascii=False, indent=2)
 
     # ====================================================================== #

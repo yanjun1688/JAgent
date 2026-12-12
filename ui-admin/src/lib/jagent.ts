@@ -9,6 +9,7 @@
  * a step, or a verdict. Logs (`/api/logs`) are operational telemetry — they
  * are NOT events; the event stream and the log stream never merge.
  */
+import { parseWritebackBody } from './pes-format'
 
 export type ChatStatus = 'needs_input' | 'answered' | 'waiting_human'
 
@@ -436,10 +437,6 @@ export interface EnvironmentRow {
   name: string
   base_url: string
   auth: EnvironmentAuth
-  /** 后端恒为 `{}`：PES 没有 per-env 头，形参只为兼容老响应形状。 */
-  headers: Record<string, string>
-  /** 后端恒为 `false`：PES 没有自签证书开关。 */
-  tls_allow_self_signed: boolean
   note: string
   status: string
   /** 仅 invalid 行携带原因。 */
@@ -581,10 +578,17 @@ export const api = {
     ),
 
   /** 写回正文：target → 落账时的 JSON 字符串（后端 `read_back` 原样给）。 */
-  requestWriteback: async (requestId: string) =>
-    JSON.parse(
-      await requestText(`/requests/${encodeURIComponent(requestId)}/writeback`)
-    ) as Record<string, string>,
+  requestWriteback: async (requestId: string) => {
+    const text = await requestText(
+      `/requests/${encodeURIComponent(requestId)}/writeback`
+    )
+    try {
+      return parseWritebackBody(text)
+    } catch {
+      // 200 但 body 被网关/代理改写：报可读错误，不要静默当"没有写回"。
+      throw new ApiError('写回正文不是 JSON（可能被网关或代理改写）', 200)
+    }
+  },
 
   /** 会话记忆：收口阶段写入的键值缓存，Planning 的提示。 */
   sessionMemory: (sessionId: string) =>
@@ -598,6 +602,9 @@ export const api = {
 
   /** Process log tail (D-036). `after=-1` returns the whole ring window. */
   pollLogs: (after: number) => request<LogsPage>(`/api/logs?after=${after}`),
+
+  /** 日志流地址：`EventSource` 不走 fetch 封装，单独给 URL（含 VITE_API_BASE）。 */
+  logStreamUrl: () => `${BASE}/api/logs/stream`,
 
   /** Skills (D-084): install/remove takes effect next turn; no restart. */
   listSkills: () => request<SkillsPage>('/api/skills'),

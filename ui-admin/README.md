@@ -10,7 +10,7 @@ npm run dev
 ```
 
 - 开发地址：`http://127.0.0.1:5273`
-- API 代理：`/api`、`/chat`、`/runs`、`/healthz` → `http://127.0.0.1:8021`
+- API 代理：`/api`、`/chat`、`/runs`、`/healthz`、`/requests`、`/sessions`、`/capabilities` → `http://127.0.0.1:8021`
 - 生产构建：`npm run build`，后端直接读取 `ui-admin/dist`（不需要复制）
 
 ## 路由

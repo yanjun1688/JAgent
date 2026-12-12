@@ -36,6 +36,7 @@ type UiMessage = {
 
 export function TaskDetail({ sessionId }: { sessionId: string }) {
   const queryClient = useQueryClient()
+  const [memoryOpen, setMemoryOpen] = useState(false)
   const history = useQuery({
     queryKey: ['messages', sessionId],
     queryFn: () => api.sessionMessages(sessionId),
@@ -45,10 +46,11 @@ export function TaskDetail({ sessionId }: { sessionId: string }) {
     queryFn: () => api.listSessions(),
     staleTime: 15_000,
   })
-  // 记忆是收口阶段写的派生缓存；这里只读，不做编辑。
+  // 记忆是收口阶段写的派生缓存；打开对话框才读，避免每次进任务页都打一次。
   const memory = useQuery({
     queryKey: ['memory', sessionId],
     queryFn: () => api.sessionMemory(sessionId),
+    enabled: memoryOpen,
     retry: false,
   })
 
@@ -59,7 +61,6 @@ export function TaskDetail({ sessionId }: { sessionId: string }) {
   const [lastInput, setLastInput] = useState('')
   const [runId, setRunId] = useState<string | null>(null)
   const [gate, setGate] = useState<{ runId: string; what: string } | null>(null)
-  const [memoryOpen, setMemoryOpen] = useState(false)
   const loaded = useRef(false)
   const bottomRef = useRef<HTMLDivElement>(null)
 

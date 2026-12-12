@@ -1,6 +1,12 @@
 import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { api, type ConsoleControl } from '@/lib/jagent'
+import { api, ApiError, type ConsoleControl } from '@/lib/jagent'
+import {
+  issueCode,
+  issueDetail,
+  issueList,
+  prettyPayload,
+} from '@/lib/pes-format'
 import {
   Card,
   CardContent,
@@ -30,34 +36,6 @@ function ms(value?: number | null): string {
 
 function clip(text: string, max = 12): string {
   return text.length > max ? `${text.slice(0, max)}…` : text
-}
-
-/** 校验问题有两种形状：`{code, detail}`（确定性校验）与 `{kind, detail}`（引用校验）。 */
-function issueCode(issue: unknown): string {
-  if (issue && typeof issue === 'object') {
-    const record = issue as Record<string, unknown>
-    return String(record.code ?? record.kind ?? 'issue')
-  }
-  return 'issue'
-}
-
-function issueDetail(issue: unknown): string {
-  if (typeof issue === 'string') return issue
-  if (issue && typeof issue === 'object') {
-    const record = issue as Record<string, unknown>
-    if (record.detail != null) return String(record.detail)
-    return JSON.stringify(issue)
-  }
-  return String(issue ?? '')
-}
-
-/** 写回正文是落账时的 JSON 字符串；解析失败就原样展示，不吞内容。 */
-function prettyPayload(payload: string): string {
-  try {
-    return JSON.stringify(JSON.parse(payload), null, 2)
-  } catch {
-    return payload
-  }
 }
 
 function Row({
@@ -171,35 +149,39 @@ export function ControlPlane({
                 被拒 {rejections.length} 次（展开看校验原因）
               </summary>
               <ul className='mt-2 space-y-2'>
-                {rejections.map((rejection, index) => (
-                  <li
-                    key={`${rejection.attempt}-${index}`}
-                    className='rounded-md border bg-background p-2 text-xs'
-                  >
-                    <p className='font-mono text-muted-foreground'>
-                      第 {rejection.attempt ?? '?'} 次草案 · 计划{' '}
-                      {clip(String(rejection.plan_hash ?? ''))}
-                    </p>
-                    {rejection.issues.length ? (
-                      <ul className='mt-1 space-y-1'>
-                        {rejection.issues.map((issue, issueIndex) => (
-                          <li key={issueIndex} className='flex gap-2'>
-                            <span className='shrink-0 font-mono text-amber-700 dark:text-amber-300'>
-                              {issueCode(issue)}
-                            </span>
-                            <span className='min-w-0 whitespace-pre-wrap'>
-                              {issueDetail(issue)}
-                            </span>
-                          </li>
-                        ))}
-                      </ul>
-                    ) : (
-                      <p className='mt-1 text-muted-foreground'>
-                        没有给出原因（老事件）。
+                {rejections.map((rejection, index) => {
+                  // 老事件里 issues 可能不是数组；渲染层不该因此崩。
+                  const issues = issueList(rejection.issues)
+                  return (
+                    <li
+                      key={`${rejection.attempt}-${index}`}
+                      className='rounded-md border bg-background p-2 text-xs'
+                    >
+                      <p className='font-mono text-muted-foreground'>
+                        第 {rejection.attempt ?? '?'} 次草案 · 计划{' '}
+                        {clip(String(rejection.plan_hash ?? ''))}
                       </p>
-                    )}
-                  </li>
-                ))}
+                      {issues.length ? (
+                        <ul className='mt-1 space-y-1'>
+                          {issues.map((issue, issueIndex) => (
+                            <li key={issueIndex} className='flex gap-2'>
+                              <span className='shrink-0 font-mono text-amber-700 dark:text-amber-300'>
+                                {issueCode(issue)}
+                              </span>
+                              <span className='min-w-0 whitespace-pre-wrap'>
+                                {issueDetail(issue)}
+                              </span>
+                            </li>
+                          ))}
+                        </ul>
+                      ) : (
+                        <p className='mt-1 text-muted-foreground'>
+                          没有给出原因（老事件）。
+                        </p>
+                      )}
+                    </li>
+                  )
+                })}
               </ul>
             </details>
           ) : null}
@@ -256,7 +238,7 @@ export function ControlPlane({
                   <p className='text-xs text-muted-foreground'>读取中…</p>
                 ) : writebackQuery.error ? (
                   <p className='text-xs text-destructive'>
-                    {String(writebackQuery.error)}
+                    {errorText(writebackQuery.error)}
                   </p>
                 ) : (
                   <div className='space-y-2'>
@@ -281,4 +263,9 @@ export function ControlPlane({
       </CardContent>
     </Card>
   )
+}
+
+/** 查询错误：`ApiError` 带后端给的 detail，其余按普通错误显示。 */
+function errorText(error: unknown): string {
+  return error instanceof ApiError ? error.detail : String(error)
 }

@@ -418,6 +418,16 @@ def test_writeback_endpoint_returns_payload(tmp_path: Path) -> None:
         app.close()
 
 
+def test_unknown_request_endpoints_answer_404(tmp_path: Path) -> None:
+    """F1/F4：未知请求要 404；"空事件 200 / 空写回 200" 会让前端分不清真假。"""
+    app, client = _app(tmp_path, [PLAN_WRITE, SUMMARY_OK])
+    try:
+        assert client.get("/requests/req_nope/events").status_code == 404
+        assert client.get("/requests/req_nope/writeback").status_code == 404
+    finally:
+        app.close()
+
+
 def test_binding_guards_millisecond_unit() -> None:
     """B16：声明是"毫秒时间戳"的整数，传 YYYYMMDD 要当场指出单位不符。
 

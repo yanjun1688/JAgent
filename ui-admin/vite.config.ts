@@ -23,6 +23,11 @@ export default defineConfig({
       '@': path.resolve(__dirname, './src'),
     },
   },
+  // 组件测试直接 import react-query；不预打包会在首次运行时触发依赖优化 + 重载，
+  // 表现为 "Invalid hook call" 的假失败（冷缓存首次跑必现）。
+  optimizeDeps: {
+    include: ['@tanstack/react-query'],
+  },
   server: {
     // 显式 IPv4：Vite 默认只绑 ::1，127.0.0.1:5273 会连不上（用户踩过）。
     host: '127.0.0.1',
@@ -33,6 +38,11 @@ export default defineConfig({
       '/chat': BACKEND,
       '/runs': BACKEND,
       '/healthz': BACKEND,
+      // PES 原生端点（事件 / 写回 / 记忆 / 模型视角）：`npm run dev` 也走同源代理，
+      // 否则 Vite 的 SPA 回退会给 index.html（200 HTML），前端解析直接报错。
+      '/requests': BACKEND,
+      '/sessions': BACKEND,
+      '/capabilities': BACKEND,
     },
   },
   preview: {

@@ -14,7 +14,7 @@ from fastapi.testclient import TestClient
 
 from jagent.pes.contracts import Step, ToolSpec
 from jagent.pes.model import ScriptedModel
-from jagent.pes.reference_check import check_references
+from jagent.pes.reference_check import check_references, reference_issues
 from jagent.pes.types import FrozenPlan
 from jagent.pes.wiring import build_pes, create_app
 
@@ -100,6 +100,18 @@ def test_single_array_container_drill_is_accepted() -> None:
         ]
     )
     assert issues == []
+
+
+def test_reference_issues_carry_kind_shape() -> None:
+    """`plan.rejected` 的引用问题固定 `{kind: "reference", detail}`（F3 展开依赖它）。"""
+    plan = _frozen(
+        Step(id="t1", tool=SEARCH_TOOL),
+        Step(id="t2", tool=PRICES_TOOL, args={"thscode": "{{t1.data.nope}}"}, depends_on=("t1",)),
+    )
+    issues = reference_issues(plan, {SEARCH_TOOL: SEARCH_SCHEMA}, {PRICES_TOOL: PRICES_SPEC})
+    assert issues, "缺字段必须被拒"
+    assert issues[0]["kind"] == "reference", issues[0]
+    assert "nope" in issues[0]["detail"], issues[0]
 
 
 def test_missing_field_lists_available() -> None:

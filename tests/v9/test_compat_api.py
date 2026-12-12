@@ -129,11 +129,20 @@ def test_environments_are_mcp_servers(client: TestClient) -> None:
     assert page["environments"], "应当从 config/mcp.toml 播种出 MCP 服务"
     row = page["environments"][0]
     assert set(row) >= {"env_id", "name", "base_url", "auth", "status"}
+    # 已废弃的 V8 字段不再出现：PES 没有 per-env 头与自签开关，留着就是"看似可配实际无效"。
+    assert "headers" not in row and "tls_allow_self_signed" not in row, row
     assert row["auth"]["value"] in ("", "***"), "凭据只允许掩码或空"
 
     created = client.post(
         "/api/environments",
-        json={"env_id": "smoke_env", "name": "smoke_env", "base_url": "https://example.invalid/mcp"},
+        json={
+            "env_id": "smoke_env",
+            "name": "smoke_env",
+            "base_url": "https://example.invalid/mcp",
+            # 旧前端仍会带这两个字段：必须静默忽略，而不是 422。
+            "headers": {"X-Legacy": "1"},
+            "tls_allow_self_signed": True,
+        },
     )
     assert created.json() == {"status": "ok"}
     names = [item["env_id"] for item in client.get("/api/environments").json()["environments"]]
