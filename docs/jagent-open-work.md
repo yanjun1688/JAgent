@@ -169,7 +169,7 @@
 
 | ID | 严重度 | 问题 | 证据 / 位置 | 动作 |
 |---|---|---|---|---|
-| **R1** | **P1（唯一影响真实效果）** | 提示词预算失控：单条 MCP `outputSchema` 上限 2 万字符，进能力块后 `clip(24000)` 可能**截在 JSON 中间**并丢掉后续能力；`capability_snapshot` 还嵌整份 schema（事件库膨胀） | `mcp.py:265`、`planning.py:89`、`pipeline.py:635` | 进能力描述前 `shrink`（限深 3/限宽 12/字符串截断）；每能力设上限；`capability_snapshot` 存 digest 而非全量 |
+| **R1** | **P1** ✅ 已解决（2026-12-12） | 提示词预算：能力块 clip 24k、单条 MCP outputSchema 上限 2 万 → 深结构会被截断 | `planning.py:_CAPABILITY_BUDGET_CHARS = 400_000`（≈100k tokens）；`adapters/mcp.py:_MAX_OUTPUT_SCHEMA_CHARS = 200_000`；回归 `test_capability_block_keeps_large_output_schema`（60k schema 不被截） | 纯预算调大，不做 shrink；`capability_snapshot` 仍带全量（按 1M 上下文取舍） |
 | **R2** | P1 | `retry_hint` 无 `clip`、无 fence、不过滤控制字符；schema 键名里的换行可伪造指令段 | `pipeline.py:354`、`planning.py:188` | `clip(200)` + 去控制字符 + 与能力块同款 fence |
 | **R3** | P1 | 自引用 / 下游引用能过计划期，执行期才报 `unknown step` | `reference_check.py:90` | 拒 `head == step.id`；下游引用用依赖闭包再判 |
 | **R4** | P1 | 校验器与绑定器仍两套：数组上写名字（`item.thscode`）binding 能唯一命中、校验器判"需要下标"；并集类型 `["array","null"]` 容器不下钻 | `reference_check.py:129-170` vs `binding.py:95-113` | 只做"结构上界"检查；歧义留给执行期 |

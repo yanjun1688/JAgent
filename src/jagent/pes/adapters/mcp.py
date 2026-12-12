@@ -262,7 +262,7 @@ def _tool_capability(tool: Mapping[str, Any]) -> tuple[SideEffect, Idempotency, 
 
 #: MCP 是外部不可信输入：outputSchema 只做**可选**的 schema_valid 依据，
 #: 超过这个体积或本身非法的 schema 一律忽略（不把它变成新的攻击面）。
-_MAX_OUTPUT_SCHEMA_CHARS = 20_000
+_MAX_OUTPUT_SCHEMA_CHARS = 200_000
 
 
 def _observations_schema(tool: Mapping[str, Any]) -> dict[str, Any] | None:

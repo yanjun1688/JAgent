@@ -108,3 +108,28 @@ def test_capability_output_schema_is_empty_when_undeclared() -> None:
 
     spec = ToolSpec(name="demo.tool", version="1", args_schema={}, observations=("ok", "data"))
     assert _output_schema(spec)["properties"] == {"ok": {}, "data": {}}
+
+
+def test_capability_block_keeps_large_output_schema() -> None:
+    """R1：能力块预算拉大后，深/大 outputSchema 不会被截断（1M 上下文时代）。"""
+    from jagent.pes.capability import CapabilityCatalog
+    from jagent.pes.harness.registry import ToolBundle, ToolRegistry
+    from jagent.pes.planning import _capability_block
+    from jagent.pes.providers import LocalToolProvider
+
+    big = "x" * 60_000
+    spec = ToolSpec(
+        name="big.tool",
+        version="1",
+        args_schema={"type": "object", "properties": {}},
+        observations=("data",),
+        observations_schema={
+            "type": "object",
+            "properties": {"data": {"type": "string", "description": big}},
+        },
+    )
+    registry = ToolRegistry([ToolBundle(spec, lambda **kw: None)])
+    catalog = CapabilityCatalog.from_providers([LocalToolProvider(registry)])
+    block = _capability_block(catalog)
+    assert len(block) > 60_000, len(block)
+    assert big[:200] in block

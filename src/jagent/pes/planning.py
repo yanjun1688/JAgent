@@ -82,10 +82,15 @@ def rule_plan(text: str, catalog: CapabilityCatalog, rules: Sequence[dict[str, A
 # --------------------------------------------------------------------------- #
 # 模型规划
 # --------------------------------------------------------------------------- #
+#: 能力块（含厂商 outputSchema）的字符预算。主流模型上下文已到 1M，
+#: 这里给足 400k 字符（约 100k tokens），避免深结构被截断在 JSON 中间。
+_CAPABILITY_BUDGET_CHARS = 400_000
+
+
 def _capability_block(catalog: CapabilityCatalog) -> str:
     nonce = deterministic_nonce("capabilities:" + ",".join(c.name for c in catalog.all())[:64])
     fence = make_fence("capabilities", nonce)
-    body = fence.escape(clip(dump(catalog.expose()), 24000))
+    body = fence.escape(clip(dump(catalog.expose()), _CAPABILITY_BUDGET_CHARS))
     return "\n".join([fence.open, fence.data_lines(body), fence.close])
 
 
