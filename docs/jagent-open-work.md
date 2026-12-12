@@ -20,8 +20,8 @@
 
 | # | 项 | 现状 | 动作 |
 |---|---|---|---|
-| V1 | `replan` 路径 | 代码可达，两条验收链路都没触发 | 造一个"计划前提失效"任务（如删除被 protect 保护的文件） |
-| V2 | `cancel` | 代码可达，无测试 | 加一条长任务 + cancel |
+| V1 | `replan` 路径 ✅ 已覆盖（hermetic） | B11 用例（确定性失败 → replan → v2 再执行）已跑出 `plan.revised` + 两次 `commitment.decided` | 真实链路仍待验收 |
+| V2 | `cancel` ✅ 已覆盖（管线级） | `test_cancel_during_planning_settles_cleanly`、`test_cancel_is_idempotent` | HTTP 面与真实链路各补一次 |
 | V3 | ✅ 白名单收窄为 `content_status` | 白名单支持，pipeline 只发 `content_status` | 要么用起来，要么收窄白名单 |
 | V4 | 技能 | 路由返回空形状，页面是"规划中" | 等"技能 = 能力预设组合"的定义 |
 | V5 | ✅ 已加 `GET /requests/{id}/artifacts/{aid}` | `ArtifactStore.get_bytes` 只有内部调用 | 加 `GET /requests/{id}/artifacts/{aid}`（~20 行） |
@@ -36,7 +36,7 @@
 | F3 | 被拒原因展开 ✅ | 控制面「被拒 N 次」可展开；`code` / `kind` 两种 issue 形状都认 | 完成（纯前端） |
 | F4 | 写回内容 ✅ | 控制面摘要旁「查看正文」，按需读 `/requests/{id}/writeback` | 完成（client 新增 `requestText`） |
 | F5 | 记忆查看 ✅ | 任务详情「记忆」对话框；读 `/sessions/{id}/memory` | 完成（H1 已写入，页面不再恒空） |
-| F6 | 环境表单残留 ✅ | `FormState` / 请求体 / `EnvironmentUpsert` 已无 Headers 与 TLS | 完成（后端入参保留默认值兼容） |
+| F6 | 环境表单残留 ✅ | `FormState` / 请求体 / `EnvironmentUpsert` 已无 Headers 与 TLS；后端 `EnvironmentIn` / `rows()` 同步删除 | 完成（旧请求的多余字段静默忽略） |
 | F7 | 技能页 | 已改成"规划中"说明页 | 随 V4 |
 
 ## 四、可选小扩展（地基已有、只差接线）
@@ -54,19 +54,20 @@
 
 | 级别 | 内容 | 量 |
 |---|---|---|
-| A | `contracts.py` 里 16 个零引用 dataclass（`Advice`/`EvidenceBundle`/`IntentDecision`/`Slot`/`Question`/`Delivery`/`RunVerdict`/`StepReport`…） | ~200 行 |
+| A | `contracts.py` 里 18 个包外零引用类（`Advice`/`EvidenceBundle`/`IntentDecision`/`Slot`/`Question`/`Delivery`/`RunVerdict`/`StepReport` + 2 个枚举…，2026-12-12 实测） | ~200 行 |
 | A | `compat.empty_domain()` 只剩 skills 用 → 内联 | ~20 行 |
-| B | 14 个无生产者事件 + `fold` 的 14 个 handler + `writer._expand_amended/step_to` + `statemachine` 的 stale 支路（**必须同批**） | ~180 行 |
+| B | 12 个无生产者事件（`turn.received`/`intent.routed`/`slot.updated`…）+ `fold` 对应 handler + `writer._expand_amended/step_to` + `statemachine` 的 stale 支路（**必须同批**） | ~180 行 |
 
 ## 六、建议顺序
 
 ```text
-第 1 批（小、零风险）：S3 每步耗时 → S2 token → S1 能力包示例
-第 2 批（安全 + 可控）：H4 审批对账 → H2 预算
-第 3 批（连续性）：H1 记忆写入 → F5 记忆页
-第 4 批（省钱）：H3 规则快路径
-第 5 批（清理）：A 级 → B 级（单独提交，跑全套验收）
-待定：H5 bounded、V4 技能（需要先定概念）
+第 1–4 批（S3/S2/S1 → H4/H2 → H1/F5 → H3）与前端 F1–F6、V6：2026-12-12 全部完成。
+剩余按这个顺序：
+  R2 retry_hint 注入面 → R3 自引用/下游引用 → R4 校验器与绑定器收敛
+  → R5/R6/R7/R8/R9（小不一致与测试缺口）
+  → §五 A 级 → §五 B 级（单独提交，跑全套验收）
+  → S5 成本展示（需先补 compat 字段）
+  → F7/V4 技能、H5 bounded 细化（要先定概念）
 ```
 
 ## 七、不要做
@@ -113,9 +114,9 @@
 | V3 | `kv/*` 写回分支 | 白名单支持但 pipeline 只用 `content_status` | 要么用起来，要么收窄白名单 |
 | V5 | 产物读取端点 | `ArtifactStore.get_bytes` 只有内部调用 | `GET /requests/{id}/artifacts/{aid}`（~20 行） |
 | V6 | 前端 4 个死声明 | `/api/runs/{id}/events`、`/timeline`、`/api/flow/topology`、`/api/metrics/session` 后端没有、前端也没调用 | 从 client 删掉 |
-| F1–F7 | 前端接线 | 原始事件、planner 视图、被拒原因展开、写回内容、记忆页、环境表单残留、技能页 | 逐条接后端已有端点 |
+| F1–F6 | 前端接线 ✅ 2026-12-12 | 事件 / 模型视角 / 被拒原因 / 写回正文 / 记忆 / 环境表单 | 已接（F7 技能页随 V4） |
 | S1 | ✅ 示例在 `examples/providers/demo/` | `DirectoryProvider` 已实现，`data/pes/providers/` 是空的 | 加 1 个示例 TOML（0 行代码） |
-| S5 | 成本展示 | token 已真实（B8），界面没显示 | 运行详情显示 tokens / 估算费用（纯前端） |
+| S5 | 成本展示 | token 已真实（B8），界面没显示 | `compat.console_view` 补 `budget`/`tokens`，再在运行详情显示（**不是纯前端**） |
 
 ### 约定（本轮确立）
 
@@ -140,7 +141,7 @@
 | N-5 | 流式输出 | 请求一次性返回；无 SSE 增量（只有日志流） |
 | N-6 | 并发与限流 | 同步执行、无队列、无限流；同会话并发未定义 |
 | N-7 | 部署与运维 | 无容器/CI 部署、无指标导出、无告警、无备份 |
-| N-8 | 评测与回归集 | 只有 61 条 pytest（2026-12-12）；无 eval harness、无基线集、无回归对比 |
+| N-8 | 评测与回归集 | 只有 68 条 pytest（67 passed + 1 skipped，2026-12-12）；无 eval harness、无基线集、无回归对比 |
 | N-9 | 产物与事件库治理 | 无 GC、无压缩、无导出/迁移 |
 | N-10 | 模型路由 / 兜底 | `ab_bucket` 落了账但**没有路由**；无备用模型、无降级链 |
 | N-11 | 审批过期处理 | `expires_at` 只写不读；过期审批仍可被批准 |
@@ -157,15 +158,17 @@
 | V5 | 产物读取端点 | ✅ 2026-12-12 |
 | V3 | 写回白名单收窄 | ✅ 2026-12-12 |
 | S4 | 删除假旋钮 `Capability.timeout_s` | ✅ 2026-12-12 |
-| F1–F7 | 前端接线（7 条） | ✅ 2026-12-12（F1–F6；F7 随 V4） |
+| F1–F6 | 前端接线（6 条） | ✅ 2026-12-12 |
+| F7 | 技能页 | 随 V4（概念未定） |
 | V6 | client 死声明清理 | ✅ 2026-12-12（4 个端点 + 7 个孤儿类型） |
 | H5 | `bounded` 范式 | ✅ 计划期拒绝（不静默当 flow） |
 
 每片的完成定义不变：**代码 + 测试 + 文档一行 + 提交**；真实链路验收等模型额度恢复后统一补。
 
-前端这片的验收口径（不用模型额度）：`npm run build`（含 `tsc -b`）通过；`eslint` 0 error；
-起服务后 `/requests/{id}/events` 带 `at`/`step_id`、`/capabilities?view=planner` 只回四个字段、
-`/requests/{id}/writeback` 回 JSON 正文、`/sessions/{id}/memory` 有 `last_conclusion`。
+前端这片的验收口径（2026-12-12 实跑）：`npm run build`（含 `tsc -b`）通过；`eslint` 0 error；
+`vitest` 新增 11 条（`pes-format` 9 + `ControlPlane` 2）通过；起服务后 `/requests/{id}/events`
+带 `at`/`step_id`、`/capabilities?view=planner` 只回四个字段、`/requests/{id}/writeback` 回 JSON 正文、
+`/sessions/{id}/memory` 有 `last_conclusion`、未知请求统一 404。
 
 顺手修掉的三处前端旧账：证据页不再渲染空的「工具参数/检查」盒子（后端本来就没给）；
 日志页 ref 不在渲染期写；能力清单三个 queryKey 补全 `envId`。
@@ -193,3 +196,28 @@
 - 真实模型是否会为引用填 `depends_on`（R3 之外还有没有别的形状）；
 - 审批恢复跨 `reload()` 是否还会 `tool_contract_changed`；
 - 588170/600519 这类真实调用下，W1/W2 的误拒率。
+
+## 十二、第三轮审查（前端接线，2026-12-12）
+
+> 子代理审查 `1418d76` / `02dc838` 后的处置。**已修的在这里，不修的写明理由**，避免下一轮重复讨论。
+
+| 级别 | 发现 | 处置 |
+|---|---|---|
+| **P0** | Vite dev 代理只包 `/api`、`/chat`、`/runs`、`/healthz` → F1/F2/F4/F5 在 `npm run dev` 下命中 SPA 回退（200 HTML），前端解析报错 | ✅ `vite.config.ts` 补 `/requests`、`/sessions`、`/capabilities`；README 代理清单同步 |
+| P1 | 事件页每 2s 全量重下，且对每条 payload 无条件 `JSON.stringify`；`plan.frozen` 可带 200k 的 `capability_snapshot` | ✅ 改成只读快照 + 「刷新事件」按钮；payload 只在展开时序列化 |
+| P1 | `requestWriteback` 的 `JSON.parse` 失败无兜底（200 HTML/空 body 抛 `SyntaxError`） | ✅ `parseWritebackBody`：空 body→`{}`，非 JSON→可读 `ApiError`（用例覆盖） |
+| P1 | F2 的"字符数"不是提示词能力块真实长度；schema 折叠时也 `JSON.stringify` | ✅ 文案改为"能力矩阵 JSON，不含围栏与截断"；schema 展开才序列化 |
+| P2 | `issues` 非数组时 `.length`/`.map` 会崩 | ✅ `issueList()` 兜底 + `ControlPlane` 组件测试 |
+| P2 | 记忆查询页面挂载即发；别的入口收口后缓存不刷新 | ✅ 打开对话框才读（`enabled: memoryOpen`），每次打开按 stale 重取 |
+| P2 | 日志页 SSE 忽略 `VITE_API_BASE`；历史轮询覆盖已到的 SSE 行 | ✅ `api.logStreamUrl()`；按 id 合并 |
+| P2 | 事件轮询依赖 console 终态，console 报错会无限每 2s 重试 | ✅ 改为手动刷新后自然消失 |
+| P2 | 后端 `EnvironmentIn`/`rows()` 仍留着不生效的 `headers`/`tls_allow_self_signed` | ✅ 两端删除；旧请求多余字段被 Pydantic 静默忽略（用例锁定） |
+| P2 | `/requests/{id}/writeback` 未知请求返回 `{}` 200，与 events 的 404 不一致 | ✅ 改 404（用例覆盖） |
+| P2 | 文档口径：F1–F7 ✅、61 条 pytest、16/14 个死代码 | ✅ 改为 F1–F6、68 条、18/12 |
+| P2 | 前端无测试 | ✅ 新增 11 条（`pes-format` 9 + `ControlPlane` 2）；`optimizeDeps` 预打包避免冷缓存首次运行的 "Invalid hook call" 假失败 |
+| P2 | `ControlPlane` 内嵌 `useQuery`，不再是纯展示组件 | **接受**：查询只在展开写回正文时启用；上移要加四个 props，不值 |
+| P2 | `RequestEvent.at`（秒）与 `RunRow.at`（ISO）同名不同义 | **接受**：两处类型注释已写明语义；改名要动后端契约 |
+| P2 | `ui-admin/dist` 不入库 | **接受**：构建产物；部署前 `npm run build`，本轮验收已用新 dist |
+
+> 遗留：`npm test` 仍有 3 个**既有**失败文件（`sidebar-data` 的「技能（规划中）」断言、`search-provider`、`config-drawer`），
+> 与本轮改动的模块无导入关系，未在本次范围处理。
