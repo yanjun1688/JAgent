@@ -132,15 +132,21 @@ class ObservedSchemaStore:
         with self._lock:
             return sorted(self._schemas)
 
+    #: 提示词里最多列多少条；超出按字典序截断（避免提示词无界增长）。
+    MAX_TOOLS = 24
+    MAX_CHARS_PER_TOOL = 600
+
     def describe(self) -> str:
         """给 Planning 的一段文本；没有学到任何东西时返回空串。"""
         with self._lock:
             if not self._schemas:
                 return ""
             lines = []
-            for tool in sorted(self._schemas):
+            for tool in sorted(self._schemas)[: self.MAX_TOOLS]:
                 schema = json.dumps(self._schemas[tool], ensure_ascii=False, separators=(",", ":"))
-                lines.append(f"- {tool}: {schema[:600]}")
+                if len(schema) > self.MAX_CHARS_PER_TOOL:
+                    schema = schema[: self.MAX_CHARS_PER_TOOL] + "…"
+                lines.append(f"- {tool}: {schema}")
             return "\n".join(lines)
 
     # --------------------------------------------------------------- write --

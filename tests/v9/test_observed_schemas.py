@@ -114,3 +114,13 @@ def test_run_learns_observation_schema(tmp_path: Path) -> None:
         assert (tmp_path / "observed_schemas.json").is_file()
     finally:
         app.close()
+
+
+def test_describe_is_bounded(tmp_path: Path) -> None:
+    """提示词有界：工具数封顶、单条超长加省略号（半截 JSON 会误导模型）。"""
+    store = ObservedSchemaStore(tmp_path / "s.json")
+    for index in range(30):
+        store.record(f"tool.{index}", {f"k{item}": item for item in range(80)})
+    text = store.describe()
+    assert len(text.splitlines()) <= store.MAX_TOOLS
+    assert "…" in text

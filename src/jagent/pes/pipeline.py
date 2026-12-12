@@ -294,6 +294,7 @@ class PesPipeline:
 
         result: PlanningResult | None = None
         frozen: FrozenPlan | None = None
+        retry_hint = ""
         if draft is None:
             attempts = int(getattr(budget, "max_plan_attempts", 3))
             for attempt in range(1, attempts + 1):
@@ -305,6 +306,7 @@ class PesPipeline:
                     text,
                     max_steps=max_steps,
                     memory_digest=self._memory_digest(request_id),
+                    retry_hint=retry_hint,
                     output_schemas=self.deps.observed_schemas.describe(),
                     on_reply=captured.append,
                 )
@@ -348,6 +350,9 @@ class PesPipeline:
                     EventType.PLAN_REJECTED,
                     {"attempt": attempt, "issues": rejected, "plan_hash": _draft_hash(result.plan)},
                     request_id,
+                )
+                retry_hint = "\n".join(
+                    f"- {item.get('detail') or item.get('code')}" for item in rejected[:5] if isinstance(item, dict)
                 )
 
         if draft is None:
@@ -411,7 +416,8 @@ class PesPipeline:
             return self._fail(
                 request_id,
                 writer,
-                f"replan_unavailable: {info.step_id}:{info.failure_class}:{info.error_code or 'assertion'}",
+                outcome.replan_reason
+                or f"replan_unavailable: {info.step_id}:{info.failure_class}:{info.error_code or 'assertion'}",
                 step_id=info.step_id,
             )
 
@@ -496,6 +502,7 @@ class PesPipeline:
                 },
                 request_id,
             )
+            outcome.replan_reason = "replan_rejected:reference"
             return None
         self._emit_frozen(
             writer,

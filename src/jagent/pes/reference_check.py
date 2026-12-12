@@ -24,11 +24,13 @@ from .harness.binding import split_reference
 from .types import FrozenPlan
 
 #: 下游声明类型 → 可接受的上游类型。
+#: 下游声明类型 → 可接受的上游类型。与 `binding.coerce_to_schema` 的可转换性一致：
+#: 整数能进字符串参数、数字能进整数参数（运行时本来就会转），计划期不该拒。
 _TYPE_COMPATIBLE: dict[str, set[str]] = {
-    "integer": {"integer"},
+    "integer": {"integer", "number"},
     "number": {"integer", "number"},
-    "string": {"string"},
-    "boolean": {"boolean"},
+    "string": {"string", "integer", "number", "boolean"},
+    "boolean": {"boolean", "string"},
     "array": {"array"},
     "object": {"object"},
 }

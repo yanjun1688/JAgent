@@ -61,6 +61,8 @@ class ExecutionOutcome:
     failed: bool = False
     cancelled: bool = False
     reason: str = ""
+    #: 修订被拒的原因（与"修订产不出计划"区分开）。
+    replan_reason: str = ""
 
     def passed_ids(self) -> tuple[str, ...]:
         return tuple(k for k, r in self.results.items() if r.outcome.ok and r.verify.passed)

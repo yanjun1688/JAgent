@@ -163,6 +163,7 @@ def llm_plan(
     *,
     max_steps: int,
     memory_digest: str = "",
+    retry_hint: str = "",
     output_schemas: str = "",
     on_reply: Callable[[Any], None] | None = None,
 ) -> PlanningResult | None:
@@ -178,12 +179,14 @@ def llm_plan(
         head.extend(
             [
                 "",
-                "## 已知的返回结构（来自真实调用；写跨步引用时按这个层级，带 ? 的键不一定存在）",
+                "## 已知的返回结构（来自真实调用；写跨步引用时按这个层级）",
                 output_schemas,
             ]
         )
     if memory_digest:
         head.extend(["", "## 会话记忆（可能有帮助）", memory_digest])
+    if retry_hint:
+        head.extend(["", "## 上一轮被拒的原因（必须修正）", retry_hint])
     head.extend(["", "## 用户目标", text])
     try:
         reply = model.complete(system=_SYSTEM, prompt="\n".join(head), temperature=0.0)

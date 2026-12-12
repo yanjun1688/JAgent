@@ -6,7 +6,7 @@
 * **会话级** —— `session_id`，跨请求保持多轮上下文；
 * **共享级** —— `namespace`，跨 Agent 的知识配置。
 
-写回（D-PES-014）：`target` 固定白名单 —— `content_status` 或 `kv/<namespace>`。
+写回（D-PES-014）：`target` 固定白名单 —— 只有 `content_status`（`kv/*` 已收窄）。
 白名单在代码里判一次，DB 层再加一道 CHECK。
 """
 
@@ -35,7 +35,7 @@ CREATE TABLE IF NOT EXISTS writeback (
     request_id TEXT NOT NULL, target TEXT NOT NULL,
     payload TEXT NOT NULL, committed_at REAL NOT NULL,
     PRIMARY KEY(request_id, target),
-    CHECK (target = 'content_status' OR target LIKE 'kv/%')
+    CHECK (target = 'content_status' OR target LIKE 'kv/%')  -- 旧行兼容；应用层只放 content_status
 );
 """
 

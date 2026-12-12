@@ -224,3 +224,24 @@ def test_bad_reference_is_rejected_before_execution(tmp_path: Path) -> None:
         assert not [event for event in events if event.type.value == "step.finished"]
     finally:
         app.close()
+
+
+def test_string_arg_accepts_integer_reference() -> None:
+    """类型矩阵与运行时对齐：整数能进字符串参数，计划期不该拒。"""
+    from jagent.pes.contracts import ToolSpec as Spec
+
+    counter = Spec(
+        name="b.counter",
+        version="1",
+        args_schema={"type": "object", "properties": {"label": {"type": "string"}}},
+    )
+    plan = _frozen(
+        Step(id="t1", tool="a.stats"),
+        Step(id="t2", tool="b.counter", args={"label": "{{t1.n}}"}, depends_on=("t1",)),
+    )
+    issues = check_references(
+        plan,
+        {"a.stats": {"type": "object", "properties": {"n": {"type": "integer"}}}},
+        {"b.counter": counter},
+    )
+    assert issues == [], issues
