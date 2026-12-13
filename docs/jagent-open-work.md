@@ -184,7 +184,7 @@
 |---|---|---|---|---|
 | **R1** | **P1** ✅ 已解决（2026-12-12） | 提示词预算：能力块 clip 24k、单条 MCP outputSchema 上限 2 万 → 深结构会被截断 | `planning.py:_CAPABILITY_BUDGET_CHARS = 400_000`（≈100k tokens）；`adapters/mcp.py:_MAX_OUTPUT_SCHEMA_CHARS = 200_000`；回归 `test_capability_block_keeps_large_output_schema`（60k schema 不被截） | 纯预算调大，不做 shrink；`capability_snapshot` 仍带全量（按 1M 上下文取舍） |
 | **R2** | P1 ✅ 已解决（2026-12-13，第四轮补全） | 提示词注入面：retry / replan / 学到的返回结构 / 会话记忆全是裸拼，换行与 Unicode 行分隔符可伪造指令段 | `planning._single_line`（控制字符、U+200B–200F/202A–202E/2066–2069、U+2028/2029 → 空格）+ `_hint_block`/`_fenced_text`；`retry_hint_block`、`replan_hint_block`、`output_schemas`、`memory_digest`、能力块全部走 `untrusted_block`（声明 + 确定性 nonce + `| ` 前缀）；`llm_plan` 只收结构化 `retry_issues`/`replan_context` | 回归 `tests/v9/test_retry_hint.py` 15 条 |
-| **R3** | P1 ✅ 已解决（2026-12-13，第四轮补强） | 自引用 / 下游引用能过计划期，执行期才报 `unknown step` 或成环 | `reference_check._check_one`：先拒 `head == step.id`，再用 `_ancestors` 依赖闭包拒"引用下游"；后定义但无环的引用仍放行（freeze 补依赖重排）；大小写写错时提示真实 id | 回归 `tests/v9/test_reference_check.py` 新增 7 条 |
+| **R3** | P1 ✅ 已解决（2026-12-13，第四轮补强） | 自引用 / 下游引用能过计划期，执行期才报 `unknown step` 或成环 | `reference_check._check_one`：先拒 `head == step.id`，再用 `_ancestors` 依赖闭包拒"引用下游"；后定义但无环的引用仍放行（freeze 补依赖重排）；大小写写错时提示真实 id | 回归 `tests/v9/test_reference_check.py` 新增 8 条 |
 | **R4** | P1 | 校验器与绑定器仍两套：数组上写名字（`item.thscode`）binding 能唯一命中、校验器判"需要下标"；并集类型 `["array","null"]` 容器不下钻 | `reference_check.py:129-170` vs `binding.py:95-113` | 只做"结构上界"检查；歧义留给执行期 |
 | **R5** | P2 | `reload()` 忽略 `with_mcp=False`，永远 `discover_mcp_tools` → hermetic 实例会打真实 MCP | `wiring.py:100-118` | `with_mcp` 存进 `PesApp` 或传参给 `reload` |
 | **R6** | P2 | 死代码：`ObservedSchemaStore.apply_to`（无生产调用，仍有测试在测）、`last_updated`（返回假时间戳）。（`_ancestors` 已由 R3 启用，不再是死代码） | `observed_schemas.py:163/168`、`tests/v9/test_observed_schemas.py:68` | 删除或标注；测试同步 |
@@ -240,5 +240,5 @@
 | P2 | 能力块只有标题、没有数据声明与规则 | ✅ 统一走 `_hint_block`（能力块、retry、replan、observed、memory 同一口径） |
 | P2 | 提示词渲染仍分三层（`describe()`/`_memory_digest()` 各自拼文本） | 部分：围栏已集中在 planning；生产者仍返回文本，暂不改签名（与 R8 的"契约收敛"一起做） |
 | P2 | 重试 detail 截断在字段列表中间 | **接受**：`clip` 已带"…（已截断）"标注；提高上限会挤掉别的上下文 |
-| P2 | 测试缺口（确定性、U+2028、非 dict issue、互引用环、后定义步经 freeze） | ✅ 补 13 条（R2 +9 / R3 +4） |
+| P2 | 测试缺口（确定性、U+2028、非 dict issue、互引用环、后定义步经 freeze） | ✅ 补 10 条（R2 +6 / R3 +4）；两个文件共 34 条 |
 | P2 | 规则计划（`rule_plan`/降级兜底）绕过 `check_references` | 记录为 **R10**，本轮不改（规则由作者保证；执行器已 fail-closed） |
