@@ -25,116 +25,54 @@ index   := 数字 | "-" 数字          # 列表下标，支持负（Python 语�
 
 from __future__ import annotations
 
-import re
 from collections.abc import Mapping, Sequence
 from typing import Any
 
-_SEGMENT = re.compile(r"[^.\[\]]+|\[\s*(-?\d+)\s*\]")
-_INDEX = re.compile(r"-?\d+")
+from ..reference_path import (
+    Policy,
+    Reference,
+    ReferencePathError,
+    ValueNode,
+    parse_reference,
+    render_binding,
+    split_reference,
+    walk,
+)
+
+__all__ = [
+    "BindingError",
+    "coerce_to_schema",
+    "describe_shape",
+    "resolve",
+    "resolve_reference",
+    "split_reference",
+]
 
 
 class BindingError(ValueError):
     """跨步引用解析失败；消息里必须带可用键或候选，便于 replan 修正。"""
 
 
-def split_reference(reference: str) -> list[str]:
-    """`t1.data.item[-1].thscode` → `["t1", "data", "item", "-1", "thscode"]`。"""
-    segments: list[str] = []
-    for match in _SEGMENT.finditer(reference):
-        index = match.group(1)
-        segments.append(index if index is not None else match.group(0).strip())
-    return [segment for segment in segments if segment]
-
-
-def _is_index(segment: str) -> bool:
-    return bool(_INDEX.fullmatch(segment))
-
-
-def _singular(word: str) -> str:
-    lowered = word.lower()
-    return lowered[:-1] if lowered.endswith("s") and len(lowered) > 1 else lowered
-
-
-def _keys(value: Mapping[str, Any]) -> str:
-    return ", ".join(str(key) for key in value) or "(空对象)"
-
-
-def _candidates(value: Mapping[str, Any], segment: str) -> list[str]:
-    """在对象的键里找与 segment 等价的名字：大小写、单复数。"""
-    exact = [key for key in value if str(key) == segment]
-    if exact:
-        return exact
-    lowered = [key for key in value if str(key).lower() == segment.lower()]
-    if lowered:
-        return lowered
-    target = _singular(segment)
-    return [key for key in value if _singular(str(key)) == target]
-
-
-def _from_mapping(value: Mapping[str, Any], segment: str, *, path: str) -> Any:
-    if segment in value:
-        return value[segment]
-    found = _candidates(value, segment)
-    if len(found) == 1:
-        return value[found[0]]
-    if len(found) > 1:
-        raise BindingError(f"{path}: 歧义，候选 {found}")
-
-    if _is_index(segment):
-        # 模型常把 `data.item[0]` 写成 `data.0`：唯一列表容器自动下钻。
-        containers = [key for key, item in value.items() if isinstance(item, Sequence) and not isinstance(item, str)]
-        if len(containers) == 1:
-            inner = value[containers[0]]
-            return _from_sequence(inner, segment, path=f"{path}.{containers[0]}")
-        if len(containers) > 1:
-            raise BindingError(f"{path}: 下标 {segment} 不知道该进哪个列表，候选 {containers}")
-
-    raise BindingError(f"{path} not found; available: {_keys(value)}")
-
-
-def _from_sequence(value: Sequence[Any], segment: str, *, path: str) -> Any:
-    length = len(value)
-    if _is_index(segment):
-        index = int(segment)
-        if -length <= index < length:
-            return value[index]
-        raise BindingError(f"{path}: 下标 {index} 越界（长度 {length}，可用 -{length}..{length - 1}）")
-
-    hits: list[Any] = []
-    for item in value:
-        if isinstance(item, Mapping):
-            found = [key for key in item if str(key) == segment] or _candidates(item, segment)
-            if found:
-                hits.extend(item[key] for key in found)
-    if len(hits) == 1:
-        return hits[0]
-    if len(hits) > 1:
-        raise BindingError(f"{path}: 列表内 {len(hits)} 个元素都有 {segment!r}，请写下标")
-    raise BindingError(f"{path}: 列表元素里没有 {segment!r}（长度 {length}）")
-
-
-def _descend(value: Any, segment: str, *, path: str) -> Any:
-    if isinstance(value, Mapping):
-        return _from_mapping(value, segment, path=path)
-    if isinstance(value, Sequence) and not isinstance(value, (str, bytes)):
-        return _from_sequence(value, segment, path=path)
-    raise BindingError(f"{path}: {type(value).__name__} 上不能取 {segment!r}")
-
-
 def resolve(reference: str, roots: Mapping[str, Any]) -> Any:
-    """解析引用。`roots` 是"步 id → 该步观测"的映射。"""
-    segments = split_reference(reference)
-    if not segments:
-        raise BindingError(f"空引用: {reference!r}")
-    head, rest = segments[0], segments[1:]
-    if head not in roots:
-        raise BindingError(f"unknown step {head!r}; available: {sorted(roots)}")
-    value: Any = roots[head]
-    path = head
-    for segment in rest:
-        path = f"{path}.{segment}"
-        value = _descend(value, segment, path=path)
-    return value
+    """解析引用文本（`t1.a.b` 或 `{{t1.a.b}}`），返回真实值。"""
+    try:
+        parsed = parse_reference(reference)
+    except ReferencePathError as problem:
+        raise BindingError(render_binding(problem)) from None
+    return resolve_reference(parsed, roots)
+
+
+def resolve_reference(reference: Reference, roots: Mapping[str, Any]) -> Any:
+    """已解析引用的绑定入口（executor 用，避免二次解析）。"""
+    if reference.step_id not in roots:
+        raise BindingError(f"unknown step {reference.step_id!r}; available: {sorted(roots)}")
+    try:
+        node = walk(ValueNode(roots[reference.step_id]), reference.segments, policy=Policy.STRICT)
+    except ReferencePathError as problem:
+        raise BindingError(render_binding(problem)) from None
+    if not isinstance(node, ValueNode):  # pragma: no cover - 值模式不会返回 None
+        raise BindingError(f"{reference.text}: 无法解析")
+    return node.value
 
 
 def describe_shape(value: Any, *, depth: int = 0, max_keys: int = 12) -> Any:

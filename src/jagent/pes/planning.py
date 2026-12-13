@@ -22,7 +22,7 @@ from .contracts import Step, Verify
 from .llm_text import clip, dump, strip_fence, untrusted_block
 from .model import ModelCallFailed
 from .ports import ModelPort, ModelUnavailable
-from .reference_check import referenced_keys
+from .reference_path import referenced_keys
 from .types import (
     Capability,
     ClarifyRequest,

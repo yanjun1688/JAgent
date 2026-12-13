@@ -294,7 +294,24 @@ def test_reference_without_declared_dependency_is_accepted() -> None:
     assert issues == [], issues
 
 
-def test_type_mismatch_is_rejected() -> None:
+def test_container_into_scalar_is_rejected() -> None:
+    """Y1：容器 → 标量是结构性错配（coerce 不会拆容器），计划期拒。"""
+    issues = _check(
+        [
+            Step(id="t1", tool=SEARCH_TOOL),
+            Step(
+                id="t2",
+                tool=PRICES_TOOL,
+                args={"limit": "{{t1.data}}"},
+                depends_on=("t1",),
+            ),
+        ]
+    )
+    assert issues and "需要 integer" in issues[0], issues
+
+
+def test_string_into_integer_is_deferred() -> None:
+    """Y1：`string → integer` 可能被 coerce_to_schema 修好，计划期不能拒（单调性）。"""
     issues = _check(
         [
             Step(id="t1", tool=SEARCH_TOOL),
@@ -306,22 +323,7 @@ def test_type_mismatch_is_rejected() -> None:
             ),
         ]
     )
-    assert issues and "需要 integer" in issues[0], issues
-
-
-def test_millisecond_hint_is_named() -> None:
-    issues = _check(
-        [
-            Step(id="t1", tool=SEARCH_TOOL),
-            Step(
-                id="t2",
-                tool=PRICES_TOOL,
-                args={"start": "{{t1.data.item[0].thscode}}"},
-                depends_on=("t1",),
-            ),
-        ]
-    )
-    assert issues and "毫秒" in issues[0], issues
+    assert issues == [], issues
 
 
 def test_unknown_schema_passes() -> None:
@@ -388,7 +390,7 @@ def test_learned_schema_does_not_reject_at_plan_time(tmp_path: Path) -> None:
 
 def test_referenced_keys_walks_nested_args() -> None:
     """P0-1 回归：参数是 dict/list 时也必须找出引用（之前只处理 str → 死代码）。"""
-    from jagent.pes.reference_check import referenced_keys
+    from jagent.pes.reference_path import referenced_keys
 
     args = {"a": "{{t1.x}}", "b": ["{{t2.y}}", 1], "c": {"d": "{{t3.z}}"}}
     assert referenced_keys(args) == {"t1", "t2", "t3"}

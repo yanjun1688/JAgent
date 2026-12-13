@@ -20,7 +20,6 @@ from __future__ import annotations
 
 import hashlib
 import math
-import re
 import time
 from pathlib import Path
 from typing import Any, cast
@@ -37,18 +36,15 @@ from ..contracts import (
     canonical_json,
     digest_of,
 )
+from ..reference_path import Reference, find_references
 from .artifacts import ArtifactStore
-from .binding import BindingError, coerce_to_schema, resolve
+from .binding import BindingError, coerce_to_schema, resolve_reference
 from .contract_snapshot import verify as verify_contract
 from .registry import ToolRegistry
 from .writer import Writer
 
 #: 观测里 stdout/stderr 保留的字符数。全文在 artifact 里。
 _OBS_LIMIT = 4000
-
-#: 步骤间取值：`{{step_id.path.to.value}}`。整串是占位符时保留原类型，
-#: 嵌在长字符串里时按字符串替换（例如 shell 命令拼参数）。
-_BINDING = re.compile(r"\{\{\s*([A-Za-z0-9_\-]+)\.([^{}]+?)\s*\}\}")
 
 
 def _idempotency_key(run_id: str, step_id: str, args_hash: str) -> str:
@@ -216,7 +212,7 @@ def _read_back_observation(
 
 def _contains_binding(value: Any) -> bool:
     if isinstance(value, str):
-        return bool(_BINDING.search(value))
+        return bool(find_references(value))
     if isinstance(value, dict):
         return any(_contains_binding(item) for item in value.values())
     if isinstance(value, (list, tuple)):
@@ -224,29 +220,29 @@ def _contains_binding(value: Any) -> bool:
     return False
 
 
-def _resolve_path(observations: dict[str, dict[str, Any]], step_id: str, path: str) -> Any:
-    """按 `step_id.a.b.0.c` 从观测里取值；取不到就抛 BindingError。
-
-    解析策略（严格 → 容错 → 可诊断）在 `harness/binding.py` 里，本函数只做转发：
-    模型看不到 MCP 返回的真实结构，单复数/下标写法的偏差必须被容忍，
-    否则一次猜错就让整条链失败（B5）。
-    """
-    try:
-        return resolve(f"{step_id}.{path}", observations)
-    except BindingError as exc:
-        raise BindingError(str(exc)) from None
+def _bind_reference(reference: Reference, observations: dict[str, dict[str, Any]]) -> Any:
+    """按已解析的引用从观测里取值；诊断由 `reference_path` 统一渲染。"""
+    return resolve_reference(reference, observations)
 
 
 def _bind_value(value: Any, observations: dict[str, dict[str, Any]]) -> Any:
     """整串占位符保留原类型；嵌在长字符串里按字符串替换。"""
     if isinstance(value, str):
-        whole = _BINDING.fullmatch(value.strip())
-        if whole is not None:
-            return _resolve_path(observations, whole.group(1), whole.group(2))
-        return _BINDING.sub(
-            lambda match: str(_resolve_path(observations, match.group(1), match.group(2))),
-            value,
-        )
+        stripped = value.strip()
+        whole = find_references(stripped)
+        if len(whole) == 1 and whole[0].start == 0 and whole[0].end == len(stripped):
+            return _bind_reference(whole[0].reference, observations)
+        matches = find_references(value)
+        if not matches:
+            return value
+        pieces: list[str] = []
+        cursor = 0
+        for match in matches:
+            pieces.append(value[cursor : match.start])
+            pieces.append(str(_bind_reference(match.reference, observations)))
+            cursor = match.end
+        pieces.append(value[cursor:])
+        return "".join(pieces)
     if isinstance(value, dict):
         return {key: _bind_value(item, observations) for key, item in value.items()}
     if isinstance(value, list):
