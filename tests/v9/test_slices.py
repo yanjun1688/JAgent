@@ -40,11 +40,35 @@ def test_rules_fail_closed_on_malformed_rule(tmp_path: Path) -> None:
         '[[rule]]\nwhen = "contains:列出"\nuse = "fs.list"\nargs = "x"\n',
         '[[rule]]\nwhen = "列出"\nuse = "fs.list"\n',
         '[[rule]]\nwhen = "contains:列出"\nuse = "fs.list"\nbogus = 1\n',
+        "rule = {}\n",
+        'rule = ""\n',
     )
     for text in malformed:
         (root / "rules.toml").write_text(text, encoding="utf-8")
         with pytest.raises(config_module.ConfigError):
             config_module.load_config(root)
+
+
+def test_rules_whitespace_is_canonicalized_and_matches(tmp_path: Path) -> None:
+    """P1-2：`contains: 列出` 的冒号后空白要归一，否则配置合法但规则永远不命中。"""
+    from jagent.pes.planning import rule_plan
+
+    root = tmp_path / "config"
+    shutil.copytree(Path(config_module.__file__).parent / "config", root)
+    (root / "rules.toml").write_text(
+        '[[rule]]\nwhen = "contains: 列出"\nuse = "fs.list"\nargs = {}\n',
+        encoding="utf-8",
+    )
+    config = config_module.load_config(root)
+    assert config.pes_rules[0]["when"] == "contains:列出", config.pes_rules
+
+    app = build_pes(tmp_path / "data", config=config, with_mcp=False)
+    try:
+        draft = rule_plan("列出当前目录", app.catalog, config.pes_rules)
+        assert draft is not None, "canonical when 必须能命中"
+        assert draft.tasks[0].capability == "fs_list", draft.tasks[0].capability
+    finally:
+        app.close()
 
 
 def test_unsupported_paradigm_is_rejected_at_plan_time() -> None:
@@ -105,6 +129,28 @@ def test_artifact_endpoint_serves_and_404s(tmp_path: Path) -> None:
         # 归属：别的请求不能读（r2 没有事件 → 未知请求）。
         assert client.get(f"/requests/r2/artifacts/{ref.artifact_id}").status_code == 404
         assert client.get("/requests/r1/artifacts/not-a-sha").status_code == 404
+        # mime 被污染（含换行）→ 回退 octet-stream，不把响应头拼坏。
+        app.store.append(
+            [
+                EventDraft(
+                    type=EventType.ARTIFACT_WRITTEN,
+                    payload={
+                        "run_id": "r3",
+                        "artifact_id": ref.artifact_id,
+                        "sha256": ref.sha256,
+                        "bytes": ref.nbytes,
+                        "mime": "text/plain\r\nX-Evil: 1",
+                    },
+                    session_id="s1",
+                )
+            ]
+        )
+        shady = client.get(f"/requests/r3/artifacts/{ref.artifact_id}")
+        assert shady.headers["content-type"].startswith("application/octet-stream")
+        # 完整性：文件被替换 → 409（不把污染内容当证据）。
+        path = app.artifacts.root / ref.artifact_id[:2] / ref.artifact_id
+        path.write_bytes(b"tampered")
+        assert client.get(f"/requests/r1/artifacts/{ref.artifact_id}").status_code == 409
     finally:
         app.close()
 
@@ -133,6 +179,12 @@ def test_artifact_endpoint_rejects_oversize(tmp_path: Path, monkeypatch) -> None
             ]
         )
         monkeypatch.setattr(wiring, "_ARTIFACT_INLINE_MAX_BYTES", 4)
+        # 体积先判：超限时不该把内容读进内存（get_bytes 被调用即失败）。
+        monkeypatch.setattr(
+            app.artifacts,
+            "get_bytes",
+            lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("should not read")),
+        )
         assert client.get(f"/requests/r1/artifacts/{ref.artifact_id}").status_code == 413
     finally:
         app.close()

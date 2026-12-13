@@ -267,6 +267,11 @@ def is_clarify_budget_cycle_end(event: Event) -> bool:
     return event.type is EventType.TURN_ENDED and event.payload.get("outcome") in ("answered", "handed_off")
 
 
+def _is_positive_int(value: object) -> bool:
+    """正整数的严格判定（bool 是 int 子类，不能混进来）。"""
+    return isinstance(value, int) and not isinstance(value, bool) and value >= 1
+
+
 def validate_draft(draft: EventDraft) -> None:
     if not isinstance(draft.type, EventType):
         raise ValueError(f"unknown event type: {draft.type!r}")
@@ -275,8 +280,17 @@ def validate_draft(draft: EventDraft) -> None:
     missing = [key for key in REQUIRED_FIELDS.get(draft.type, ()) if key not in draft.payload]
     if missing:
         raise ValueError(f"{draft.type.value} is missing {', '.join(missing)}")
-    if draft.type is EventType.PLAN_REJECTED and "attempt" not in draft.payload and "plan_version" not in draft.payload:
-        raise ValueError("plan.rejected needs attempt (首次草案) or plan_version (replan)")
+    if draft.type is EventType.PLAN_REJECTED:
+        attempt = draft.payload.get("attempt")
+        plan_version = draft.payload.get("plan_version")
+        has_attempt = "attempt" in draft.payload
+        has_version = "plan_version" in draft.payload
+        if not has_attempt and not has_version:
+            raise ValueError("plan.rejected needs attempt (首次草案) or plan_version (replan)")
+        if has_attempt and not _is_positive_int(attempt):
+            raise ValueError(f"plan.rejected.attempt must be a positive int, got {attempt!r}")
+        if has_version and not _is_positive_int(plan_version):
+            raise ValueError(f"plan.rejected.plan_version must be a positive int, got {plan_version!r}")
     if "run_id" in draft.payload:
         payload_id = draft.payload["run_id"]
         if not isinstance(payload_id, str) or not payload_id:

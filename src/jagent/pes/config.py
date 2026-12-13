@@ -104,7 +104,7 @@ def _load_rules(path: Path) -> tuple[dict[str, Any], ...]:
         data = tomllib.loads(path.read_text(encoding="utf-8"))
     except (OSError, tomllib.TOMLDecodeError) as exc:
         raise ConfigError(f"rules.toml 解析失败：{exc}") from exc
-    raw_rules = data.get("rule") or []
+    raw_rules = data.get("rule", [])
     if not isinstance(raw_rules, list):
         raise ConfigError("rules.toml 的 [[rule]] 必须是数组")
     rules: list[dict[str, Any]] = []
@@ -114,19 +114,21 @@ def _load_rules(path: Path) -> tuple[dict[str, Any], ...]:
         unknown = sorted(set(item) - {"when", "use", "args"})
         if unknown:
             raise ConfigError(f"rules.toml 第 {index} 条规则有未知字段：{unknown}")
-        when = item.get("when")
+        raw_when = item.get("when")
         use = item.get("use")
-        if not isinstance(when, str) or not when.strip():
+        if not isinstance(raw_when, str) or not raw_when.strip():
             raise ConfigError(f"rules.toml 第 {index} 条规则缺非空 when")
-        kind, separator, needle = when.partition(":")
-        if kind != "contains" or not separator or not needle.strip():
-            raise ConfigError(f'rules.toml 第 {index} 条规则的 when 必须是 "contains:<非空文本>"，实际 {when!r}')
+        kind, separator, needle = raw_when.strip().partition(":")
+        needle = needle.strip()
+        if kind != "contains" or not separator or not needle:
+            raise ConfigError(f'rules.toml 第 {index} 条规则的 when 必须是 "contains:<非空文本>"，实际 {raw_when!r}')
         if not isinstance(use, str) or not use.strip():
             raise ConfigError(f"rules.toml 第 {index} 条规则缺非空 use")
         raw_args = item.get("args", {})
         if not isinstance(raw_args, dict):
             raise ConfigError(f"rules.toml 第 {index} 条规则的 args 必须是表")
-        rules.append({"when": when.strip(), "use": use.strip(), "args": dict(raw_args)})
+        # 存 canonical 形式：冒号后的空白归一，配置校验与匹配用同一个 needle。
+        rules.append({"when": f"{kind}:{needle}", "use": use.strip(), "args": dict(raw_args)})
     return tuple(rules)
 
 

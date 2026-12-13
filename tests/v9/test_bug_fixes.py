@@ -424,8 +424,40 @@ def test_plan_rejection_projection_carries_plan_version(tmp_path: Path) -> None:
         view = project(app.store.read(run_id="r1"))
         assert view.plan_rejections[0]["plan_version"] == 2
         assert view.plan_rejections[0]["attempt"] is None
+
+        # 旧流兼容：只有 attempt 的老事件仍能投影。
+        app.store.append(
+            [
+                EventDraft(
+                    type=EventType.PLAN_REJECTED,
+                    payload={
+                        "run_id": "r2",
+                        "attempt": 2,
+                        "plan_hash": "h",
+                        "issues": [{"kind": "reference", "detail": "legacy"}],
+                    },
+                    session_id="s1",
+                )
+            ]
+        )
+        legacy = project(app.store.read(run_id="r2"))
+        assert legacy.plan_rejections[0]["attempt"] == 2
+        assert legacy.plan_rejections[0]["plan_version"] is None
     finally:
         app.close()
+
+
+def test_plan_rejected_requires_positive_integer_identity(tmp_path: Path) -> None:
+    """R8：attempt / plan_version 必须是正整数，字符串版本不能写进新事件。"""
+    from jagent.pes.contracts import EventDraft, validate_draft
+
+    for payload in (
+        {"plan_version": "2", "issues": [], "plan_hash": "h"},
+        {"attempt": 0, "issues": [], "plan_hash": "h"},
+        {"issues": [], "plan_hash": "h"},
+    ):
+        with pytest.raises(ValueError):
+            validate_draft(EventDraft(type=EventType.PLAN_REJECTED, payload=payload, session_id="s1"))
 
 
 def test_writeback_endpoint_returns_payload(tmp_path: Path) -> None:

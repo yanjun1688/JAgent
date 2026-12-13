@@ -59,6 +59,21 @@ describe('ControlPlane', () => {
     await expect.element(screen.getByText(/t1\.data\.nope/)).toBeInTheDocument()
   })
 
+  it('renders replan rejections with plan_version', async () => {
+    const screen = await renderPlane(
+      controlWith([
+        {
+          attempt: null,
+          plan_version: 2,
+          plan_hash: 'def456',
+          issues: [{ code: 'reference', detail: 't1.data.nope 不存在' }],
+        },
+      ])
+    )
+
+    await expect.element(screen.getByText(/v2 修订/)).toBeInTheDocument()
+  })
+
   it('does not crash when an old event carries a non-array issues field', async () => {
     const screen = await renderPlane(
       controlWith([

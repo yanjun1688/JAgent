@@ -68,7 +68,7 @@ def reference_issues(
     schemas: Mapping[str, Mapping[str, Any]],
     specs: Mapping[str, ToolSpec],
 ) -> list[dict[str, Any]]:
-    """`plan.rejected` 里引用类问题的**唯一**形状：`{kind: "reference", detail}`。
+    """`plan.rejected` 里引用类问题的**唯一**形状：`{code: "reference", detail}`。
 
     问题有两种来源：确定性校验是 `{code, detail}`，引用校验也统一成同一形状
     （`code="reference"`）；两个调用点（首次冻结 / replan）共用本函数，

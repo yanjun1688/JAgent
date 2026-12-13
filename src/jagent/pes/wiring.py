@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import threading
 import uuid
 from collections.abc import Iterator
@@ -58,6 +59,12 @@ from .types import CommitmentPolicy
 
 #: 产物正文内联查看的上限；超过拒绝内联（413），避免一次 GET 把内存/浏览器拖死。
 _ARTIFACT_INLINE_MAX_BYTES = 5 * 1024 * 1024
+
+#: 响应 mime 的白名单形状（防事件被污染时注入响应头）；不合法回退 octet-stream。
+_MIME_PATTERN = re.compile(
+    r"^[A-Za-z0-9][A-Za-z0-9!#$&^_.+\-]{0,127}/[A-Za-z0-9][A-Za-z0-9!#$&^_.+\-]{0,127}"
+    r"(?:\s*;\s*charset=[A-Za-z0-9._\-]{1,32})?$"
+)
 
 
 def load_dotenv() -> dict[str, str]:
@@ -501,15 +508,25 @@ def create_app(app: PesApp) -> FastAPI:  # noqa: C901 - 10 个端点集中注册
         if record is None:
             raise HTTPException(status_code=404, detail="unknown artifact")
         try:
-            data = app.artifacts.get_bytes(artifact_id)
+            size = app.artifacts.size(artifact_id)
         except (ValueError, FileNotFoundError):  # 非内容寻址 id / 文件不在
+            raise HTTPException(status_code=404, detail="unknown artifact") from None
+        if size > _ARTIFACT_INLINE_MAX_BYTES:
+            # 先看体积再读内容：超大产物不该先被读进内存再拒绝。
+            raise HTTPException(status_code=413, detail="artifact too large for inline view")
+        try:
+            data = app.artifacts.get_bytes(artifact_id)
+        except (ValueError, FileNotFoundError):
             raise HTTPException(status_code=404, detail="unknown artifact") from None
         except ArtifactIntegrityError:
             # fail-closed：内容被替换时不把污染内容当证据。
             raise HTTPException(status_code=409, detail="artifact integrity check failed") from None
-        if len(data) > _ARTIFACT_INLINE_MAX_BYTES:
+        if len(data) > _ARTIFACT_INLINE_MAX_BYTES:  # stat 与读取之间文件变大的兜底
             raise HTTPException(status_code=413, detail="artifact too large for inline view")
-        return Response(content=data, media_type=str(record.get("mime") or "application/octet-stream"))
+        mime = str(record.get("mime") or "")
+        if not _MIME_PATTERN.fullmatch(mime):
+            mime = "application/octet-stream"
+        return Response(content=data, media_type=mime)
 
     @api.get("/api/logs")
     def logs(after: int = -1) -> dict[str, Any]:

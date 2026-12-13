@@ -67,6 +67,7 @@ def rule_plan(text: str, catalog: CapabilityCatalog, rules: Sequence[dict[str, A
         if not when or not use:
             continue
         kind, _, needle = when.partition(":")
+        needle = needle.strip()
         if kind == "contains" and needle and needle.lower() in lowered:
             cap = catalog.maybe(use) or catalog.maybe(catalog.canonical_name(use))
             if cap is None:

@@ -104,3 +104,10 @@ class ArtifactStore:
 
     def exists(self, artifact_id: str) -> bool:
         return self._path_for(artifact_id).exists()
+
+    def size(self, artifact_id: str) -> int:
+        """产物体积（不读内容）：端点先用它判上限，避免"读完 5MB 才拒绝"。"""
+        path = self._path_for(artifact_id)
+        if not path.exists():
+            raise FileNotFoundError(f"artifact {artifact_id} not found under {self.root}")
+        return path.stat().st_size
