@@ -30,7 +30,6 @@ from .capability import CapabilityCatalog
 from .compat import (
     chat_reply,
     console_view,
-    empty_domain,
     export_view,
     messages_page,
     run_view,
@@ -623,7 +622,7 @@ def create_app(app: PesApp) -> FastAPI:  # noqa: C901 - 10 个端点集中注册
 
     @api.get("/api/skills")
     def skills() -> Any:
-        return empty_domain("skills")
+        return {"skills": []}
 
     @api.post("/api/skills")
     @api.delete("/api/skills/{name}")

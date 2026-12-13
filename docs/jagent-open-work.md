@@ -54,8 +54,8 @@
 
 | 级别 | 内容 | 量 |
 |---|---|---|
-| A | `contracts.py` 里 18 个包外零引用类（`Advice`/`EvidenceBundle`/`IntentDecision`/`Slot`/`Question`/`Delivery`/`RunVerdict`/`StepReport` + 2 个枚举…，2026-12-12 实测） | ~200 行 |
-| A | `compat.empty_domain()` 只剩 skills 用 → 内联 | ~20 行 |
+| A | ✅ 2026-12-13 已清理：实际核查后删 **14 个**零引用类/枚举（`ApprovalResolution`/`IntentType`/`IntentDecision`/`Question`/`Citation`/`Advice`/`EvidenceItem`/`EvidenceBundle`/`ClarifyDraft`/`ReplyDraft`/`AdviceDraft`/`MemoryEntry`/`MemoryDraft`/`Delivery`）+ `PlannerDraft` 别名。原清单里的 `Slot`/`OnFail`/`EvidenceReq`/`RunVerdict`/`StepReport` 仍被活代码引用（fold / Step / Plan / Result），**未删** | -163 行 |
+| A | ✅ 2026-12-13 已清理：`compat.empty_domain()` 只剩 skills 用 → 端点内联 `{"skills": []}`，函数删除 | -12 行 |
 | B | 12 个无生产者事件（`turn.received`/`intent.routed`/`slot.updated`…）+ `fold` 对应 handler + `writer._expand_amended/step_to` + `statemachine` 的 stale 支路（**必须同批**） | ~180 行 |
 
 ## 六、建议顺序
@@ -65,7 +65,7 @@
 剩余按这个顺序：
   R2 retry_hint 注入面 → R3 自引用/下游引用 → R4 校验器与绑定器收敛
   → R5/R6/R7/R8/R9（小不一致与测试缺口）
-  → §五 A 级 → §五 B 级（单独提交，跑全套验收）
+  → §五 A 级（✅ 2026-12-13，净删 169 行）→ §五 B 级（单独提交，跑全套验收）
   → S5 成本展示（需先补 compat 字段）
   → F7/V4 技能、H5 bounded 细化（要先定概念）
 ```
@@ -169,6 +169,7 @@
 | R7 | 测试缺口补回归（非引用花括号/空计划/重规划原因/写盘失败/能力块/出参形状） | ✅ 2026-12-13 |
 | R8 | 五处小不一致（replan 版本 / issue 形状 / rules / 产物端点 / 注释） | ✅ 2026-12-13 |
 | R9 | `_planning_phase` 拆分（90→58 行） | ✅ 2026-12-13 |
+| §五 A 级 | 删除零引用类型 + 内联 `empty_domain`（净删 169 行） | ✅ 2026-12-13 |
 | H5 | `bounded` 范式 | ✅ 计划期拒绝（不静默当 flow） |
 
 每片的完成定义不变：**代码 + 测试 + 文档一行 + 提交**；真实链路验收等模型额度恢复后统一补。

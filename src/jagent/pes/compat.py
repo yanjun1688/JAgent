@@ -452,15 +452,3 @@ def export_view(events: list[Event]) -> dict[str, Any]:
 
 #: 前端仍有页面、但 PES 没有对应领域概念的接口：返回空形状而不是 404，
 #: 让页面显示空态而不是报错（README §7 里写明"未接入"）。
-def empty_domain(path: str) -> Any:
-    if path == "environments":
-        return {"environments": [], "active": None}
-    if path == "knowledge":
-        return {"env_id": "", "index": {}, "chapters": []}
-    if path == "coverage":
-        return {"known": [], "touched": [], "unexplored": []}
-    if path == "skills":
-        return {"skills": []}
-    if path == "logs":
-        return {"logs": [], "next": -1}
-    return {}

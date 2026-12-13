@@ -3,7 +3,7 @@
 只放类型，不放行为。`agent/` 与 `harness/` 都只依赖这个文件，互相不认识。
 
 设计约束（来自架构图的 16 个框 + Session）：
-- 一个 run 的产物是 Result；一次对话的产物是 Delivery（事实块 + 解读）。
+- 一个 run 的产物是 Result。
 - 步级验证（verify）是二值 pass/fail，判不了按 fail（evidence_missing）；
   事实块由代码写，解读由模型写且不参与判定。
 - 每一步都带 verify 断言，断言由代码求值，模型不参与。
@@ -138,15 +138,6 @@ class EventType(StrEnum):
     SUMMARY_RENDERED = "summary.rendered"
     #: 写回系统的凭证（条件必达：计划含副作用能力时）。
     WRITEBACK_COMMITTED = "writeback.committed"
-
-
-class ApprovalResolution(StrEnum):
-    """一次审批解析的四种结果；只有 APPLIED 让 run 前进。"""
-
-    APPLIED = "applied"
-    DUPLICATE = "duplicate"
-    EXPIRED = "expired"
-    AMEND = "amend"
 
 
 #: 每个事件必须具备的 payload 字段（多可以，少不行）。
@@ -298,29 +289,8 @@ def validate_draft(draft: EventDraft) -> None:
 
 
 # --------------------------------------------------------------------------- #
-# 意图与槽位
+# 槽位
 # --------------------------------------------------------------------------- #
-
-
-class IntentType(StrEnum):
-    ADVISE = "advise"  # 模糊：价值判断，无 ground truth
-    EXECUTE = "execute"  # 确定：有可机器验证的完成态
-    #: 需要外部事实 + 结论是价值判断：先取数（只读计划），再基于证据给建议。
-    GATHER = "gather"
-
-
-@dataclass(frozen=True)
-class IntentDecision:
-    type: IntentType
-    confidence: float
-    missing_params: tuple[str, ...] = ()
-    single_step: bool = False
-    target_tool: str | None = None
-    reason: str = ""
-
-    @property
-    def needs_path_choice(self) -> bool:
-        return self.confidence < 0.7
 
 
 @dataclass(frozen=True)
@@ -329,13 +299,6 @@ class Slot:
     value: Any
     source: str = "user"  # user | inferred
     asked_round: int = 0
-
-
-@dataclass(frozen=True)
-class Question:
-    slot: str
-    text: str
-    options: tuple[str, ...] = ()
 
 
 # --------------------------------------------------------------------------- #
@@ -725,114 +688,8 @@ def classify_error(error_code: str | None) -> FailureClass:
 
 
 # --------------------------------------------------------------------------- #
-# 建议 / 合规 / 结果
+# 结果
 # --------------------------------------------------------------------------- #
-
-
-@dataclass(frozen=True)
-class Citation:
-    """建议里对某条观测的引用。
-
-    ``seq`` **由系统回填**（Session 按 ``(step_id, field)`` 从 ``step.finished`` 或
-    artifact 查），模型输出的 schema 里不出现此字段——模型看不到事件序号，给了就能伪造。
-    """
-
-    step_id: str  # 必须是本次 run 的已通过步骤
-    field: str  # 观测名，例如 "data.pe" / "stdout"
-    label: str = ""  # 给人看的来源名
-    seq: int | None = None
-
-
-@dataclass(frozen=True)
-class Advice:
-    info: tuple[str, ...] = ()
-    risks: tuple[str, ...] = ()
-    framework: tuple[str, ...] = ()
-    #: 对账用；有 refs 时展示层用 refs 渲染【信息来源】，忽略 sources。
-    refs: tuple[Citation, ...] = ()
-    sources: tuple[str, ...] = ()
-    disclaimer: str = ""
-    body: str = ""
-
-
-@dataclass(frozen=True)
-class EvidenceItem:
-    """一次 run 里某一步产出的证据（观测值已截断）。"""
-
-    step_id: str
-    seq: int
-    status: str
-    observations: dict[str, str]
-    truncated: tuple[str, ...]
-    artifact_ids: tuple[str, ...]
-
-
-@dataclass(frozen=True)
-class EvidenceBundle:
-    """gather / execute 收尾时交给 Propose 的证据包；内部对象，不落事件。"""
-
-    run_id: str
-    items: tuple[EvidenceItem, ...]
-    omitted_steps: int = 0
-
-
-# --------------------------------------------------------------------------- #
-# Planner 草稿（planner 除计划外的三种输出模式）
-# --------------------------------------------------------------------------- #
-
-
-@dataclass(frozen=True)
-class ClarifyDraft:
-    """Planner 判定信息不足时的澄清草稿。
-
-    问题由模型根据工具 args schema 现场生成，不来自静态槽位表；
-    Session 只校验形状与合法性（slot 名、数量、长度），内容不校验。
-    """
-
-    questions: tuple[Question, ...]
-
-
-@dataclass(frozen=True)
-class ReplyDraft:
-    """无需工具的直接回答（闲聊 / 常识问答）。
-
-    正文只做旧槽位语法清洗；指令词表已删除（D-060 ④：报告解读仍保留一条绊网，
-    闲聊直答不再扫描）。
-    """
-
-    text: str
-
-
-@dataclass(frozen=True)
-class AdviceDraft:
-    """结论性建议草稿；正文直接作为解读投递（不再过闸门）。"""
-
-    advice: Advice
-
-
-#: PlannerPort 的返回值：计划或三种草稿之一。
-@dataclass(frozen=True)
-class MemoryEntry:
-    """一条长期记忆（D-030 L2）：四类之一，内容一句话，来源在落盘时标注。
-
-    ``category`` ∈ ``user / feedback / project / reference``——写入口收敛，
-    不允许第四种自造类别。"""
-
-    category: str
-    content: str
-
-
-@dataclass(frozen=True)
-class MemoryDraft:
-    """模型起草的长期记忆（planner mode ``"memory"``）。
-
-    起草不是写入：Session 落 ``memory.proposed`` 并等用户确认，确认后才进
-    ``memory.md``（M6-A：模型起草、人点头、写入落事件留痕）。"""
-
-    entries: tuple[MemoryEntry, ...] = ()
-
-
-PlannerDraft = Plan | ClarifyDraft | ReplyDraft | AdviceDraft | MemoryDraft
 
 
 class RunStateError(RuntimeError):
@@ -929,20 +786,6 @@ def result_from_dict(data: dict[str, Any]) -> Result:
         verified_steps=int(data.get("verified_steps") or 0),
         execution_only_steps=int(data.get("execution_only_steps") or 0),
     )
-
-
-@dataclass(frozen=True)
-class Delivery:
-    """一次对外回答：事实块 + 解读。两者都由 ``app.answer.compose_answer`` 组装。"""
-
-    text: str
-    #: 代码写的事实块。
-    facts: str = ""
-    #: 模型写的解读（可为空）。
-    interpretation: str = ""
-    #: 只表达"模型没给出话"这一类降级。
-    fallback: dict[str, Any] = field(default_factory=dict)
-    artifact_id: str | None = None
 
 
 # --------------------------------------------------------------------------- #
