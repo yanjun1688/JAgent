@@ -13,8 +13,17 @@ from pathlib import Path
 
 from fastapi.testclient import TestClient
 
+from jagent.pes.capability import CapabilityCatalog
 from jagent.pes.model import ScriptedModel
-from jagent.pes.planning import _RETRY_HINT_ITEM_CHARS, llm_plan, replan_hint_block, retry_hint_block
+from jagent.pes.planning import (
+    _RETRY_HINT_ITEM_CHARS,
+    _capability_block,
+    _fenced_text,
+    llm_plan,
+    replan_hint_block,
+    retry_hint_block,
+)
+from jagent.pes.types import Capability
 from jagent.pes.wiring import build_pes, create_app
 
 PLAN_WRITE = {
@@ -80,6 +89,36 @@ def test_retry_hint_is_deterministic_and_nonce_differs() -> None:
     second = retry_hint_block([{"code": "a", "detail": "c"}])
     nonce = re.compile(r'nonce="([^"]+)"')
     assert nonce.search(first).group(1) != nonce.search(second).group(1)
+
+
+def test_capability_block_sanitizes_invisible_chars() -> None:
+    """能力块正文也要过闸门：能力名/when_to_use/schema 描述都可能来自外部 MCP。"""
+    capability = Capability(
+        name="evil",
+        provider="external",
+        description="d",
+        when_to_use="a\u2028b\u200bc\u202ed",
+        tools=("evil.tool",),
+    )
+    block = _capability_block(CapabilityCatalog([capability]))
+    assert block.splitlines()[0] == "## 可用的能力", block.splitlines()[:1]
+    assert any(line.startswith("| ") for line in block.splitlines()), block
+    for char in ("\u2028", "\u200b", "\u202e"):
+        assert char not in block
+
+
+def test_fenced_text_clips_each_line() -> None:
+    block = _fenced_text("## T", "A" * 1_500, tag="x", line_chars=1_200)
+    data = [line for line in block.splitlines() if line.startswith("| ")]
+    assert len(data) == 1, data
+    assert len(data[0]) <= len("| ") + 1_200
+
+
+def test_replan_hint_marker_uses_raw_line_count() -> None:
+    plan_lines = [""] * 3 + [f"line-{index}" for index in range(20)]
+    block = replan_hint_block({"step_id": "t1", "plan_lines": plan_lines})
+    assert "共 23 步" in block, block
+    assert "仅列前 12 步" in block, block
 
 
 def test_retry_hint_keeps_at_most_five_items() -> None:

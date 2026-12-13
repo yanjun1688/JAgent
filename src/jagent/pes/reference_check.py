@@ -109,9 +109,12 @@ def _check_one(
     head, path = segments[0], segments[1:]
     if head == step.id:
         return [f"{step.id}.{arg_key}: 引用 {reference} 指向自身（自引用永远拿不到值）"]
+    if head.lower() == step.id.lower():
+        # 大小写写错的"自引用"：此时提示原始 id 才是对的，不能让模型去写当前步。
+        return [f"{step.id}.{arg_key}: 引用 {reference} 指向自身（步骤 id 大小写敏感，应为 {step.id!r}）"]
     upstream = next((item for item in plan.steps if item.id == head), None)
     if upstream is None:
-        similar = next((item.id for item in plan.steps if item.id.lower() == head.lower()), "")
+        similar = next((item.id for item in plan.steps if item.id != step.id and item.id.lower() == head.lower()), "")
         hint = f"（步骤 id 大小写敏感，是否想写 {similar!r}？）" if similar else ""
         return [f"{step.id}.{arg_key}: 引用了不存在的步骤 {head!r}{hint}"]
     if step.id in _ancestors(plan, head):

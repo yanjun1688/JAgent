@@ -187,6 +187,12 @@ def test_case_variant_reference_names_the_real_step() -> None:
     assert issues and "大小写" in issues[0] and "t2" in issues[0], issues
 
 
+def test_case_variant_self_reference_is_named_as_self() -> None:
+    """R3：`{{T1.x}}` 指向当前步的 case 变体，提示的必须是"自身"，不能让模型去写 t1。"""
+    issues = _check([Step(id="t1", tool=PRICES_TOOL, args={"thscode": "{{T1.data.item[0].thscode}}"})])
+    assert issues and "自身" in issues[0] and "t1" in issues[0], issues
+
+
 def test_ancestors_includes_self_only_on_cycle() -> None:
     """R3 依赖的闭包语义：无环时不含自身，成环时包含自身。"""
     from jagent.pes.reference_check import _ancestors
