@@ -131,7 +131,11 @@ def _prediction_issues(
     leaf_schema: Mapping[str, Any],
     specs: Mapping[str, ToolSpec],
 ) -> list[str]:
-    """Y1：只拒"容器 ↔ 标量"的结构性错配；可能被 coerce 修好的组合放行。"""
+    """Y1：只拒"容器 ↔ 标量"的结构性错配；可能被 coerce 修好的组合放行。
+
+    这一层是**策略**，不是不变量的一部分：将来按模型放宽时，让本函数直接返回 []
+    即可退化为纯结构校验；`walk` 与绑定都不依赖它，别在结构层里加类型特判。
+    """
     spec = specs.get(step.tool)
     if spec is None:
         return []

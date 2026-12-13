@@ -13,6 +13,10 @@
 这是口径，不是遗漏；若将来改为严格 JSON Schema 语义，只需换 `SchemaNode.closed`
 的判定，不动遍历。
 
+严格度是**策略**而非语言：`SchemaNode.closed()`（缺失键是否即拒）与
+`reference_check._prediction_issues()`（容器↔标量预测）是仅有的两个放宽点；
+按模型放宽只动这两处，绝不往遍历里加特例。
+
 本模块是纯函数层：不 import `pes` 里的任何其它模块（避免 planning/执行互相反向依赖）。
 """
 
@@ -268,6 +272,13 @@ class SchemaNode:
         return False
 
     def closed(self) -> bool:
+        """对象是否封闭（合同模式 X1）。
+
+        当前恒 True：非空 `properties` 即该层全集，"缺失键"算确定失败。
+        将来若某个模型/工具明显需要放宽，**只改这里**为 False（缺失键变成
+        不透明放行）；语法、遍历、绑定都不动，不要在 `_step_object` 里加按模型的
+        特例，否则又会回到补丁式演进。
+        """
         return True
 
     def properties(self) -> Mapping[str, Node] | None:
