@@ -30,6 +30,11 @@ from .reference_path import (
 )
 from .types import FrozenPlan
 
+#: 当前计划期严格度口径，写进 `run.started.env.reference_policy`（回放/AB 对账用）。
+#: X1 = 合同封闭（缺失键即拒）；Y1 = 容器↔标量预测层。
+#: 将来按模型放宽时，改这里 + 对应实现（`SchemaNode.closed` / `_prediction_issues`）。
+REFERENCE_POLICY = "x1-closed+y1"
+
 
 def check_references(
     plan: FrozenPlan,

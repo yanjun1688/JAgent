@@ -183,6 +183,7 @@ def build_pes(
         stage_versions=stage_versions or {"planning": "llm", "summarizing": "llm"},
         rules=tuple(getattr(config, "pes_rules", ()) or ()),
         observed_schemas=observed_schemas,
+        model_name=model_name,
     )
     return PesApp(
         root=root,

@@ -428,6 +428,25 @@ def test_unknown_request_endpoints_answer_404(tmp_path: Path) -> None:
         app.close()
 
 
+def test_run_started_env_records_model_and_reference_policy(tmp_path: Path) -> None:
+    """按模型统计误拒率 / AB 对比需要 `run.started.env` 里的模型与严格度口径。"""
+    app = build_pes(
+        tmp_path,
+        model=ScriptedModel([PLAN_WRITE, SUMMARY_OK]),
+        with_mcp=False,
+        env={"LLM_MODEL_NAME": "demo-model"},
+    )
+    try:
+        client = TestClient(create_app(app))
+        run_id = client.post("/chat", json={"text": "写文件", "session_id": "env"}).json()["run_id"]
+        started = app.store.read(run_id=run_id)[0]
+        env = started.payload["env"]
+        assert env["model"] == "demo-model", env
+        assert env["reference_policy"] == "x1-closed+y1", env
+    finally:
+        app.close()
+
+
 def test_binding_guards_millisecond_unit() -> None:
     """B16：声明是"毫秒时间戳"的整数，传 YYYYMMDD 要当场指出单位不符。
 

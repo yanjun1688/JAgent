@@ -310,6 +310,20 @@ def test_container_into_scalar_is_rejected() -> None:
     assert issues and "需要 integer" in issues[0], issues
 
 
+def test_prediction_layer_is_separable(monkeypatch) -> None:
+    """Y1 可整层关闭：关掉后只剩结构层，容器→标量不再拒。"""
+    from jagent.pes import reference_check
+
+    monkeypatch.setattr(reference_check, "_prediction_issues", lambda *args, **kwargs: [])
+    issues = _check(
+        [
+            Step(id="t1", tool=SEARCH_TOOL),
+            Step(id="t2", tool=PRICES_TOOL, args={"limit": "{{t1.data}}"}, depends_on=("t1",)),
+        ]
+    )
+    assert issues == [], issues
+
+
 def test_string_into_integer_is_deferred() -> None:
     """Y1：`string → integer` 可能被 coerce_to_schema 修好，计划期不能拒（单调性）。"""
     issues = _check(

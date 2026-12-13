@@ -141,7 +141,7 @@
 | N-5 | 流式输出 | 请求一次性返回；无 SSE 增量（只有日志流） |
 | N-6 | 并发与限流 | 同步执行、无队列、无限流；同会话并发未定义 |
 | N-7 | 部署与运维 | 无容器/CI 部署、无指标导出、无告警、无备份 |
-| N-8 | 评测与回归集 | 只有 115 条 pytest（114 passed + 1 skipped，2026-12-13）；无 eval harness、无基线集、无回归对比 |
+| N-8 | 评测与回归集 | 只有 119 条 pytest（118 passed + 1 skipped，2026-12-13）；无 eval harness、无基线集、无回归对比 |
 | N-9 | 产物与事件库治理 | 无 GC、无压缩、无导出/迁移 |
 | N-10 | 模型路由 / 兜底 | `ab_bucket` 落了账但**没有路由**；无备用模型、无降级链 |
 | N-11 | 审批过期处理 | `expires_at` 只写不读；过期审批仍可被批准 |
@@ -186,7 +186,7 @@
 | **R1** | **P1** ✅ 已解决（2026-12-12） | 提示词预算：能力块 clip 24k、单条 MCP outputSchema 上限 2 万 → 深结构会被截断 | `planning.py:_CAPABILITY_BUDGET_CHARS = 400_000`（≈100k tokens）；`adapters/mcp.py:_MAX_OUTPUT_SCHEMA_CHARS = 200_000`；回归 `test_capability_block_keeps_large_output_schema`（60k schema 不被截） | 纯预算调大，不做 shrink；`capability_snapshot` 仍带全量（按 1M 上下文取舍） |
 | **R2** | P1 ✅ 已解决（2026-12-13，第四轮补全） | 提示词注入面：retry / replan / 学到的返回结构 / 会话记忆全是裸拼，换行与 Unicode 行分隔符可伪造指令段 | `planning._single_line`（控制字符、U+200B–200F/202A–202E/2060–2069、U+2028/2029 → 空格）+ `_hint_block`/`_fenced_text`；`retry_hint_block`、`replan_hint_block`、`output_schemas`、`memory_digest`、能力块全部走 `untrusted_block`（声明 + 确定性 nonce + `| ` 前缀）；`llm_plan` 只收结构化 `retry_issues`/`replan_context` | 回归 `tests/v9/test_retry_hint.py` 18 条 |
 | **R3** | P1 ✅ 已解决（2026-12-13，第四轮补强） | 自引用 / 下游引用能过计划期，执行期才报 `unknown step` 或成环 | `reference_check._check_one`：先拒 `head == step.id`，再用 `_ancestors` 依赖闭包拒"引用下游"；后定义但无环的引用仍放行（freeze 补依赖重排）；大小写写错时提示真实 id（含"指向当前步"的变体） | 回归 `tests/v9/test_reference_check.py` 本文件 20 条（R3 累计新增 9 条） |
-| **R4** | P1 ✅ 已解决（2026-12-13） | 校验器与绑定器两套：数组名字误拒、并集容器不下钻、语法三份、歧义文案不一 | 新增 `pes/reference_path.py`：唯一语法（含 span）+ `ValueNode/SchemaNode` + `walk(STRICT/MONOTONE)`；binding / reference_check / executor 全部接入；X1 合同语义、Y1 预测层；矩阵测试验单调性 | 回归 `tests/v9/test_reference_matrix.py` 20 条 + 既有用例 |
+| **R4** | P1 ✅ 已解决（2026-12-13） | 校验器与绑定器两套：数组名字误拒、并集容器不下钻、语法三份、歧义文案不一 | 新增 `pes/reference_path.py`：唯一语法（含 span）+ `ValueNode/SchemaNode` + `walk(STRICT/MONOTONE)`；binding / reference_check / executor 全部接入；X1 合同语义、Y1 预测层；矩阵测试验单调性 | 回归 `tests/v9/test_reference_matrix.py` 22 条 + 既有用例 |
 | **R5** | P2 | `reload()` 忽略 `with_mcp=False`，永远 `discover_mcp_tools` → hermetic 实例会打真实 MCP | `wiring.py:100-118` | `with_mcp` 存进 `PesApp` 或传参给 `reload` |
 | **R6** | P2 | 死代码：`ObservedSchemaStore.apply_to`（无生产调用，仍有测试在测）、`last_updated`（返回假时间戳）。（`_ancestors` 已由 R3 启用，不再是死代码） | `observed_schemas.py:163/168`、`tests/v9/test_observed_schemas.py:68` | 删除或标注；测试同步 |
 | **R7** | P2 | 测试缺口：`{{title}}`/`{{ 1 + 2 }}` 不校验、空 events 放行、`retry_hint`/`replan_reason`、`_save` mkdir 失败、能力块可读性、`_output_schema` 名称不一致/`required` 丢失 | — | 逐条补回归 |
@@ -265,7 +265,7 @@
 | 语法单源 | executor 的 `_BINDING` 删除，改用 `find_references` 的 span 做整串/嵌入替换；binding 保留 `split_reference` 兼容别名 |
 | **X1 合同语义** | 非空 `properties` 即该层全集；空/缺失 `properties` 视为不透明、放行；`additionalProperties` / `patternProperties` / `$ref` 刻意不读（口径写进模块 doc） |
 | **Y1 预测层** | 只拒容器 ↔ 标量；`string → integer/number/boolean` 放行（`coerce_to_schema` 可能修好）；计划期单位检查移除，派发时 `_guard_unit` 负责 |
-| 不变量 | 结构层：拒绝 ⇒ 任意合同内值 `binder+coerce` 必失败；`tests/v9/test_reference_matrix.py`（20 条）做最小可执行验证 |
+| 不变量 | 结构层：拒绝 ⇒ 任意合同内值 `binder+coerce` 必失败；`tests/v9/test_reference_matrix.py`（22 条）做最小可执行验证 |
 | 阶段二/三 | 阶段二可解析输出不变，仅错误文案统一；阶段三零改动；事件形状不变（文案变化会改**新**事件 digest，旧回放不变） |
 
 ### 模型差异与严格度（将来可能要放宽）
@@ -278,10 +278,17 @@
 
 | 放宽项 | 改哪里 | 效果 |
 |---|---|---|
-| 封闭对象的"缺失键即拒" | `reference_path.SchemaNode.closed()` 返回 `False` | 缺失键变为不透明放行；语法/遍历/绑定都不动 |
-| 容器 ↔ 标量的预测层 | 关闭 `reference_check._prediction_issues()` | 只剩结构层；类型错误交给 `coerce_to_schema` / `_guard_unit` + 阶段二 |
+| "缺失键即拒"（对象属性 + 数组元素名字） | `reference_path.SchemaNode.closed()` 返回 `False` | 两处缺失键都变为不透明放行；语法/遍历/绑定都不动。**注意：这是关闭 X1 合同模式**，不变量里"合同内值"的口径随之改变，不是调阈值 |
+| 容器 ↔ 标量的预测层 | 关闭 `reference_check._prediction_issues()` | 只剩结构层。这类错配在 `coerce_to_schema` 里是原样透传（不会失败），真正失败在工具契约层；所以它是预测，不是 `binder+coerce` 的定理 |
 | 容忍范围（大小写/单复数/唯一数组下钻） | `reference_path._match_keys` / `_step_object` | **不建议按模型改**：运行期绑定同样依赖这套容错 |
 
-触发条件：真实链路按模型统计 reference 类计划拒绝的占比与重试耗尽率；超过阈值再引入
-"按模型 / 按工具"的配置，并把统计写进验收记录。放宽只允许动上表前两行；遍历与绑定
-共用一套，任何"模型语法差异"都不该进核心。
+触发条件（当前可用的统计口径）：`run.started.env` 已记录 `model` 与 `reference_policy`
+（当前 `x1-closed+y1`）。按模型统计"含 reference 类 `plan.rejected` 的 run 数 / 该模型总
+run 数"，以及"`plan.degraded{reason:"llm_exhausted"}` 的 run 数 / 总 run 数"；阈值 TBD。
+超阈值再引入"按模型 / 按工具"的配置，并把统计写进验收记录。
+
+约束：
+
+- 放宽只允许动上表前两行；遍历与绑定共用一套，任何"模型语法差异"都不该进核心；
+- 若将来把 `closed` 改成实例状态（按模型/按工具构造 `SchemaNode(..., closed=...)`），
+  必须同时传播到 `properties()`/`items()` 新建的子节点，否则"单点"会悄悄失效。

@@ -21,6 +21,14 @@ index   := 数字 | "-" 数字          # 列表下标，支持负（Python 语�
    - 对象上遇到下标：如果只有一个列表容器，自动下钻（`data.0` → `data.item[0]`）；
    - 列表上遇到名字：在所有元素里找同名字段，唯一命中才采用。
 3. **可诊断**：失败时报出"这里到底有哪些键 / 可用下标范围"，让 replan 能据此修正。
+
+R4 之后，语法/容错/遍历都不在本模块，而在 `pes/reference_path.py`（与计划期校验
+共用）。本模块只保留：绑定入口 + 诊断到 `BindingError` 的转换 + 类型对齐。
+
+契约细节：
+- 引用必须至少一段路径（`t1` 这种整步引用不再支持，`split_reference("t1")` 会抛
+  `ReferencePathError`）；
+- "数组"只认 `list` / `tuple`；`range` / `bytearray` 不再算数组（JSON 链路无影响）。
 """
 
 from __future__ import annotations

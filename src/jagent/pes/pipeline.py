@@ -37,7 +37,7 @@ from .harness.writer import Writer
 from .planning import check_draft, freeze, llm_plan, rule_plan
 from .ports import ModelPort, ModelReply
 from .projection import RequestView, frozen_from_payload, project
-from .reference_check import reference_issues
+from .reference_check import REFERENCE_POLICY, reference_issues
 from .state import PesState
 from .summarize import llm_summary, template_summary
 from .types import CommitmentPolicy, FrozenPlan, PlanDraft, PlanningResult, Summary
@@ -77,6 +77,8 @@ class PipelineDeps:
     cancel_events: dict[str, threading.Event] = field(default_factory=dict)
     #: 从真实观测学到的输出结构：只做 Planning 的提示与引用校验，不参与判定。
     observed_schemas: ObservedSchemaStore = field(default_factory=lambda: ObservedSchemaStore("observed_schemas.json"))
+    #: 装配时的模型名（`run.started.env.model`）：按模型统计误拒率/AB 对比要用。
+    model_name: str = ""
 
 
 class PesPipeline:
@@ -778,6 +780,9 @@ class PesPipeline:
             "policy": "pes-v2",
             "stages": dict(self.deps.stage_versions),
             "max_steps": int(getattr(getattr(cfg, "budget", None), "max_steps", 8)),
+            # 按模型统计误拒率 / AB 对比需要模型身份；未配置模型时如实写 unknown。
+            "model": self.deps.model_name or "unknown",
+            "reference_policy": REFERENCE_POLICY,
         }
 
     def _downstream(self, plan: FrozenPlan, step_id: str) -> set[str]:

@@ -170,6 +170,30 @@ def test_structure_rejection_implies_binding_failure(
         assert _bind(value, segments) is MISSING, (schema, segments, value)
 
 
+def test_closed_false_relaxes_object_and_array_item_missing(monkeypatch: pytest.MonkeyPatch) -> None:
+    """`closed=False` 必须同时放宽对象缺失键与数组元素缺失键（否则不是单点）。"""
+    monkeypatch.setattr(SchemaNode, "closed", lambda self: False)
+    assert _structure_ok(CLOSED_SCHEMA, ("b",))
+    assert _structure_ok(ARRAY_OF_OBJECTS, ("nope",))
+    # 值模式仍是真实封闭：没有"额外键"可放行。
+    assert _bind({"a": "x"}, ("b",)) is MISSING
+
+
+def test_reference_path_is_pure_stdlib() -> None:
+    """模块 doc 承诺纯 stdlib：不 import 任何 pes/jagent 模块（防层级回退）。"""
+    import ast
+    from pathlib import Path
+
+    source = Path(__file__).resolve().parents[2] / "src/jagent/pes/reference_path.py"
+    tree = ast.parse(source.read_text(encoding="utf-8"))
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom):
+            assert node.level == 0, node.module
+            assert node.module and not node.module.startswith(("jagent", "pes")), node.module
+        elif isinstance(node, ast.Import):
+            assert all(not alias.name.startswith(("jagent", "pes")) for alias in node.names), node.names
+
+
 def test_reference_language_has_one_parser() -> None:
     """语法只有一份：带括号/不带括号、负下标、点下标都归一到同一组段。"""
     assert split_reference("t1.data.item[-1].thscode") == ["t1", "data", "item", "-1", "thscode"]

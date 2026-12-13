@@ -274,10 +274,10 @@ class SchemaNode:
     def closed(self) -> bool:
         """对象是否封闭（合同模式 X1）。
 
-        当前恒 True：非空 `properties` 即该层全集，"缺失键"算确定失败。
-        将来若某个模型/工具明显需要放宽，**只改这里**为 False（缺失键变成
-        不透明放行）；语法、遍历、绑定都不动，不要在 `_step_object` 里加按模型的
-        特例，否则又会回到补丁式演进。
+        当前恒 True：非空 `properties` 即该层全集，"缺失键"（对象属性、数组元素
+        名字两处）算确定失败。将来若某个模型/工具明显需要放宽，**只改这里**为
+        False（两处缺失键都变成不透明放行）；语法、遍历、绑定都不动，不要在
+        `_step_object` / `_array_by_name` 里加按模型的特例，否则又会回到补丁式演进。
         """
         return True
 
@@ -375,9 +375,29 @@ def _array_by_name(node: Node, segment: str, *, policy: Policy, path: str) -> No
     elements = node.elements()
     if elements is None:
         return None
+    scan = _scan_array_elements(elements, segment, dynamic=node.dynamic())
+    if scan is None:
+        return None  # 元素结构未知：放行
+    hits, hit_keys, available, allow_missing = scan
+    if len(hits) == 1:
+        return hits[0]
+    if len(hits) > 1:
+        if policy is Policy.STRICT:
+            raise ReferencePathError("ambiguous_key", path, segment=segment, candidates=tuple(hit_keys))
+        return None
+    if allow_missing:
+        return None  # 合同模式关闭：数组元素的"缺失键"不拒
+    raise ReferencePathError("missing_key", path, segment=segment, available=available)
+
+
+def _scan_array_elements(
+    elements: Sequence[Node], segment: str, *, dynamic: bool
+) -> tuple[list[Node], list[str], tuple[str, ...], bool] | None:
+    """扫元素里的同名键；`None` = 元素结构未知，调用方放行。"""
     hits: list[Node] = []
     hit_keys: list[str] = []
     available: tuple[str, ...] = ()
+    allow_missing = False
     for element in elements:
         element_kinds = element.kinds()
         if "unknown" in element_kinds:
@@ -386,21 +406,17 @@ def _array_by_name(node: Node, segment: str, *, policy: Policy, path: str) -> No
             continue
         properties = element.properties()
         if properties is None:
-            if not node.dynamic():
-                return None  # schema 元素不透明：放行
+            if not dynamic:
+                return None
             continue
         available = tuple(properties)
+        if not element.closed():
+            allow_missing = True
         found = _match_keys(properties, segment)
         if found:
             hit_keys.extend(found)
             hits.extend(properties[key] for key in found)
-    if len(hits) == 1:
-        return hits[0]
-    if len(hits) > 1:
-        if policy is Policy.STRICT:
-            raise ReferencePathError("ambiguous_key", path, segment=segment, candidates=tuple(hit_keys))
-        return None
-    raise ReferencePathError("missing_key", path, segment=segment, available=available)
+    return hits, hit_keys, available, allow_missing
 
 
 def _step_object(node: Node, segment: str, *, policy: Policy, path: str) -> Node | None:
