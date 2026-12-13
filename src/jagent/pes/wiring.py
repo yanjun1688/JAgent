@@ -87,6 +87,9 @@ class PesApp:
     model: ModelPort
     pipeline: PesPipeline
     model_name: str = ""
+    #: 装配时是否启用 MCP。hermetic 实例（测试/回放）必须为 False：
+    #: `reload()` 也不该去 discover 真实服务，否则一次环境改动就会打网络。
+    with_mcp: bool = True
     log_buffer: Any = None
     environments: Any = None
     artifacts: Any = None
@@ -98,13 +101,18 @@ class PesApp:
         self.state.close()
 
     def reload(self) -> CapabilityCatalog:
-        """按当前环境清单重建注册表与能力矩阵（改完 MCP 配置立即生效，不用重启）。"""
+        """按当前环境清单重建注册表与能力矩阵（改完 MCP 配置立即生效，不用重启）。
+
+        `with_mcp=False` 的 hermetic 实例永远不 discover：测试/回放不该因为一次
+        环境 CRUD 就访问真实 MCP 服务。
+        """
         with self._lock:
             workspace = self.root / "ws"
-            bundles = discover_mcp_tools(self.environments.servers()) if self.environments else []
+            use_mcp = self.with_mcp and self.environments is not None
+            bundles = discover_mcp_tools(self.environments.servers()) if use_mcp else []
             registry = build_tool_registry(workspace, protect=self.config.protect, external_bundles=bundles)
             providers: list[Any] = [LocalToolProvider(registry)]
-            namespaces = [entry.name for entry in self.environments.enabled()] if self.environments else []
+            namespaces = [entry.name for entry in self.environments.enabled()] if use_mcp else []
             for namespace in namespaces:
                 provider = McpToolProvider(registry, namespace=namespace)
                 if provider._tools():  # noqa: SLF001 - 该 Provider 自检有无该命名空间的工具
@@ -195,6 +203,7 @@ def build_pes(
         model=model,
         pipeline=PesPipeline(deps=deps),
         model_name=model_name,
+        with_mcp=with_mcp,
         log_buffer=install(LogBuffer()),
         environments=environments,
         artifacts=artifacts,

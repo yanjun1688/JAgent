@@ -16,13 +16,9 @@ from __future__ import annotations
 
 import json
 import threading
-import time
 from collections.abc import Mapping
-from dataclasses import replace
 from pathlib import Path
 from typing import Any
-
-from .registry import ToolRegistry
 
 #: 数组最多采样几个元素来推断 item 结构（首/中/尾）。
 _SAMPLE_ELEMENTS = 3
@@ -159,23 +155,3 @@ class ObservedSchemaStore:
                 return
             self._schemas[tool] = schema
             self._save()
-
-    def last_updated(self, tool: str) -> float | None:
-        """兼容调试：文件里没有时间戳时返回 None（结构比较才是去重依据）。"""
-        return None if self.get(tool) is None else time.time()
-
-    # -------------------------------------------------------------- 装配期 --
-    def apply_to(self, registry: ToolRegistry) -> ToolRegistry:
-        """给**没有声明**输出结构的工具补上"学到的结构"。
-
-        只改 `observations_schema`，不动 `postconditions`——学来的结构不是合同。
-        """
-        enriched = registry
-        for bundle in registry.bundles():
-            if bundle.spec.observations_schema is not None:
-                continue
-            learned = self.get(bundle.spec.name)
-            if learned is None:
-                continue
-            enriched = enriched.with_bundle(replace(bundle.spec, observations_schema=learned), bundle.fn)
-        return enriched

@@ -10,12 +10,10 @@ from pathlib import Path
 
 from fastapi.testclient import TestClient
 
-from jagent.pes.contracts import ToolSpec
 from jagent.pes.harness.observed_schemas import (
     ObservedSchemaStore,
     infer_observation_schema,
 )
-from jagent.pes.harness.registry import ToolBundle, ToolRegistry
 from jagent.pes.model import ScriptedModel
 from jagent.pes.wiring import build_pes, create_app
 
@@ -63,43 +61,6 @@ def test_store_round_trip(tmp_path: Path) -> None:
     reloaded = ObservedSchemaStore(path)
     assert reloaded.get("demo.tool") == store.get("demo.tool")
     assert "demo.tool" in reloaded.describe()
-
-
-def test_apply_to_only_fills_missing_schema(tmp_path: Path) -> None:
-    """已有声明的工具不动；没有声明的补上；没学过的保持原样。"""
-    declared = ToolSpec(
-        name="a.declared",
-        version="1",
-        args_schema={"type": "object", "properties": {}},
-        observations_schema={"type": "object", "properties": {"ok": {}}},
-    )
-    missing = ToolSpec(
-        name="b.missing",
-        version="1",
-        args_schema={"type": "object", "properties": {}},
-    )
-    unknown = ToolSpec(
-        name="c.unknown",
-        version="1",
-        args_schema={"type": "object", "properties": {}},
-    )
-    registry = ToolRegistry(
-        [
-            ToolBundle(declared, lambda **kw: None),
-            ToolBundle(missing, lambda **kw: None),
-            ToolBundle(unknown, lambda **kw: None),
-        ]
-    )
-
-    store = ObservedSchemaStore(tmp_path / "s.json")
-    store.record("b.missing", {"ok": True})
-
-    enriched = store.apply_to(registry)
-    assert enriched.get("a.declared").observations_schema == declared.observations_schema
-    assert enriched.get("b.missing").observations_schema == store.get("b.missing")
-    assert enriched.get("c.unknown").observations_schema is None
-    # 学到的结构不是合同：后置条件不能被偷偷加上
-    assert enriched.get("b.missing").postconditions == missing.postconditions
 
 
 def test_run_learns_observation_schema(tmp_path: Path) -> None:

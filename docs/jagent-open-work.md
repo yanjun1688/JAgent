@@ -164,6 +164,8 @@
 | R2 | 重试 / 重规划提示围栏化（不可信数据块） | ✅ 2026-12-13 |
 | R3 | 自引用 / 下游引用计划期拒绝 | ✅ 2026-12-13 |
 | R4 | 引用引擎收敛（唯一语法 + STRICT/MONOTONE） | ✅ 2026-12-13 |
+| R5 | `reload()` 尊重 `with_mcp=False` | ✅ 2026-12-13 |
+| R6 | 删除 `apply_to` / `last_updated` 死代码 | ✅ 2026-12-13 |
 | H5 | `bounded` 范式 | ✅ 计划期拒绝（不静默当 flow） |
 
 每片的完成定义不变：**代码 + 测试 + 文档一行 + 提交**；真实链路验收等模型额度恢复后统一补。
@@ -187,8 +189,8 @@
 | **R2** | P1 ✅ 已解决（2026-12-13，第四轮补全） | 提示词注入面：retry / replan / 学到的返回结构 / 会话记忆全是裸拼，换行与 Unicode 行分隔符可伪造指令段 | `planning._single_line`（控制字符、U+200B–200F/202A–202E/2060–2069、U+2028/2029 → 空格）+ `_hint_block`/`_fenced_text`；`retry_hint_block`、`replan_hint_block`、`output_schemas`、`memory_digest`、能力块全部走 `untrusted_block`（声明 + 确定性 nonce + `| ` 前缀）；`llm_plan` 只收结构化 `retry_issues`/`replan_context` | 回归 `tests/v9/test_retry_hint.py` 18 条 |
 | **R3** | P1 ✅ 已解决（2026-12-13，第四轮补强） | 自引用 / 下游引用能过计划期，执行期才报 `unknown step` 或成环 | `reference_check._check_one`：先拒 `head == step.id`，再用 `_ancestors` 依赖闭包拒"引用下游"；后定义但无环的引用仍放行（freeze 补依赖重排）；大小写写错时提示真实 id（含"指向当前步"的变体） | 回归 `tests/v9/test_reference_check.py` 本文件 20 条（R3 累计新增 9 条） |
 | **R4** | P1 ✅ 已解决（2026-12-13） | 校验器与绑定器两套：数组名字误拒、并集容器不下钻、语法三份、歧义文案不一 | 新增 `pes/reference_path.py`：唯一语法（含 span）+ `ValueNode/SchemaNode` + `walk(STRICT/MONOTONE)`；binding / reference_check / executor 全部接入；X1 合同语义、Y1 预测层；矩阵测试验单调性 | 回归 `tests/v9/test_reference_matrix.py` 22 条 + 既有用例 |
-| **R5** | P2 | `reload()` 忽略 `with_mcp=False`，永远 `discover_mcp_tools` → hermetic 实例会打真实 MCP | `wiring.py:100-118` | `with_mcp` 存进 `PesApp` 或传参给 `reload` |
-| **R6** | P2 | 死代码：`ObservedSchemaStore.apply_to`（无生产调用，仍有测试在测）、`last_updated`（返回假时间戳）。（`_ancestors` 已由 R3 启用，不再是死代码） | `observed_schemas.py:163/168`、`tests/v9/test_observed_schemas.py:68` | 删除或标注；测试同步 |
+| **R5** | P2 ✅ 已解决（2026-12-13） | `reload()` 忽略 `with_mcp=False`，永远 `discover_mcp_tools` → hermetic 实例会打真实 MCP | `PesApp.with_mcp` 落装配信息；`reload()` 对 `with_mcp=False` 跳过 discover 与 MCP Provider 构建；回归 `test_reload_respects_with_mcp_false`（monkeypatch discover 为抛错） | 只改 reload；阶段二/三无影响 |
+| **R6** | P2 ✅ 已解决（2026-12-13） | 死代码：`ObservedSchemaStore.apply_to`（无生产调用，仍有测试在测）、`last_updated`（返回假时间戳）。（`_ancestors` 已由 R3 启用） | 两方法与只服务于它们的 imports/测试一起删除；`describe/record/get` 不变 | 无行为变化 |
 | **R7** | P2 | 测试缺口：`{{title}}`/`{{ 1 + 2 }}` 不校验、空 events 放行、`retry_hint`/`replan_reason`、`_save` mkdir 失败、能力块可读性、`_output_schema` 名称不一致/`required` 丢失 | — | 逐条补回归 |
 | **R8** | P2 | `_replan` 的 `attempt` 实为 plan version；`fold._plan_rejected` 仍有 `code`/`kind` 两套形状；`rules.toml` 非 fail-closed（`args="x"` 请求期 500）；产物端点未校验 request 归属/mime/大小；`_TYPE_COMPATIBLE` 注释重复 | `pipeline.py:500`、`fold.py:493`、`config.py:92`、`wiring.py:458`、`reference_check.py:26` | 逐条收口 |
 | **R9** | P2 | `_planning_phase` 92 行（craftsmanship WARN），可抽 `_validate_and_freeze()` | `pipeline.py:277` | 重构 |

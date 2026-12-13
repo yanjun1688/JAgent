@@ -447,6 +447,24 @@ def test_run_started_env_records_model_and_reference_policy(tmp_path: Path) -> N
         app.close()
 
 
+def test_reload_respects_with_mcp_false(tmp_path: Path, monkeypatch) -> None:
+    """R5：hermetic 实例的 reload 不能去 discover 真实 MCP（测试/回放不该打网络）。"""
+    import jagent.pes.wiring as wiring
+
+    def _boom(*args, **kwargs):
+        raise AssertionError("with_mcp=False 的实例不该 discover MCP")
+
+    monkeypatch.setattr(wiring, "discover_mcp_tools", _boom)
+    app = build_pes(tmp_path, model=ScriptedModel([]), with_mcp=False)
+    try:
+        assert app.with_mcp is False
+        catalog = app.reload()
+        assert "fs_write" in catalog, sorted(catalog.snapshot())
+        assert app.pipeline.deps.catalog is catalog
+    finally:
+        app.close()
+
+
 def test_binding_guards_millisecond_unit() -> None:
     """B16：声明是"毫秒时间戳"的整数，传 YYYYMMDD 要当场指出单位不符。
 
