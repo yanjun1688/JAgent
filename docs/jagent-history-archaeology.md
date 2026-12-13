@@ -1,4 +1,4 @@
-﻿# JAgent 架构考古：六次绕圈、哪些是有意为之、哪些可以删
+# JAgent 架构考古：六次绕圈、哪些是有意为之、哪些可以删
 
 > 方法：读 git 全量历史（`local/full-history` 397 提交 + 公开树 164 提交），统计"建了又删"的文件、目录存活区间、决策台账（D-001…D-034）、以及当前树里的死符号。
 > 所有数字可复现；命令写在文末。
@@ -179,20 +179,22 @@
 | `Delivery` / `RunVerdict` / `StepReport` | 无 |
 | `OnFail` | 无 |
 
-### 4.2 无生产者的事件类型（只有 `fold.py` 还在"处理"）
+### 4.2 无生产者的事件类型（历史：已于 B 级清理删除）
 
 `TURN_RECEIVED`、`INTENT_ROUTED`、`INTENT_CONFIRMED`、`SLOT_UPDATED`、`TURN_ENDED`、`STEP_FINGERPRINTED`、`STEP_INVALIDATED`、`ENV_FINGERPRINTED`、`ADVICE_DELIVERED`、`MEMORY_PROPOSED`、`MEMORY_RESOLVED`、`REPORT_RENDERED`、`PLAN_AMENDED`、`STEP_STATE_CHANGED`。
 
 **共 14 个事件类型：PES 不发、投影不认、只有 `fold.py` 里那段死代码在"处理"它们。**
+2026-12-13 的 B 级清理已把事件成员、fold handler、writer 展开与 statemachine 的
+stale 支路一并删除；旧账本里的这些类型由 `EventStore.read` 校验哈希链后跳过。
 
-### 4.3 连带的历史包袱
+### 4.3 连带的历史包袱（清理后状态）
 
 | 位置 | 内容 | 说明 |
 |---|---|---|
-| `harness/fold.py`（690 行） | 14 个事件处理器 + Session/turn 投影 | PES 只用它折叠 run 状态与 `tool_snapshot`；一半 handler 永不触发 |
-| `harness/writer.py` | `step_to()`、`_expand_amended()`、`_RUN_STATE_TARGETS` 里的废弃项 | PES 不调 `step_to`，不产生 `plan.amended` |
-| `harness/statemachine.py` | step 的 `stale` 状态 | PES 不对账、不标 stale |
-| `compat.py`（438 行） | 前端旧字段形状 | **有意为之**：前端零改动的代价；PES 原生接口不受影响 |
+| `harness/fold.py` | 14 个事件处理器 + Session/turn 投影 | 已删除；PES 只折叠 run 状态与 `tool_snapshot` |
+| `harness/writer.py` | `step_to()`、`_expand_amended()` | 已删除；PES 不产生 `plan.amended` |
+| `harness/statemachine.py` | step 的 `stale` 状态 | 已删除；PES 不对账、不标 stale |
+| `compat.py` | 前端旧字段形状 | **有意为之**：前端零改动的代价；PES 原生接口不受影响 |
 
 ---
 

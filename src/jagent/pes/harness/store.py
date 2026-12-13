@@ -148,21 +148,28 @@ class EventStore:
             "SELECT seq, event_id, type, payload, session_id, step_id, at,"
             " schema_version, digest FROM events ORDER BY seq"
         ).fetchall()
-        events = [
-            Event(
-                event_id=r[1],
-                seq=r[0],
-                type=EventType(r[2]),
-                payload=json.loads(r[3]),
-                session_id=r[4],
-                step_id=r[5],
-                at=r[6],
-                schema_version=r[7],
-                digest=r[8],
+        # 哈希链先按原始类型字符串校验（旧事件的类型已从 EventType 删除，
+        # 但仍要覆盖在链里）；校验通过后再跳过已删除类型，旧账本仍可读。
+        self._verify_rows(rows)
+        events: list[Event] = []
+        for r in rows:
+            try:
+                event_type = EventType(r[2])
+            except ValueError:
+                continue
+            events.append(
+                Event(
+                    event_id=r[1],
+                    seq=r[0],
+                    type=event_type,
+                    payload=json.loads(r[3]),
+                    session_id=r[4],
+                    step_id=r[5],
+                    at=r[6],
+                    schema_version=r[7],
+                    digest=r[8],
+                )
             )
-            for r in rows
-        ]
-        self._verify_chain(events)
         if session_id is not None:
             events = [e for e in events if e.session_id == session_id]
         if run_id is not None:
@@ -172,14 +179,14 @@ class EventStore:
         return events
 
     @staticmethod
-    def _verify_chain(events: list[Event]) -> None:
-        """篡改检测：append-only 只是不提供写接口，文件本身还是可改的（红队 RT-06）。"""
+    def _verify_rows(rows: list[Any]) -> None:
+        """按原始 type 文本校验整条哈希链；已删类型也必须参与校验。"""
         prev = ""
-        for event in events:
-            expected = _digest(prev, event.seq, event.type.value, event.payload)
-            if event.digest != expected:
-                raise TamperedHistoryError(event.seq)
-            prev = event.digest
+        for r in rows:
+            expected = _digest(prev, r[0], str(r[2]), json.loads(r[3]))
+            if r[8] != expected:
+                raise TamperedHistoryError(r[0])
+            prev = r[8]
 
     def max_seq(self) -> int:
         row = self._conn.execute("SELECT COALESCE(MAX(seq), 0) FROM events").fetchone()

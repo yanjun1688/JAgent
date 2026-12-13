@@ -44,11 +44,10 @@ RUN_TRANSITIONS: dict[RunStatus, frozenset[RunStatus]] = {
 }
 
 STEP_TRANSITIONS: dict[StepStatus, frozenset[StepStatus]] = {
-    StepStatus.PENDING: frozenset({StepStatus.RUNNING, StepStatus.SKIPPED}),
+    StepStatus.PENDING: frozenset({StepStatus.RUNNING}),
     StepStatus.RUNNING: frozenset({StepStatus.PASSED, StepStatus.FAILED}),
-    StepStatus.FAILED: frozenset({StepStatus.PENDING, StepStatus.SKIPPED}),
-    StepStatus.PASSED: frozenset(),
-    StepStatus.SKIPPED: frozenset(),
+    StepStatus.FAILED: frozenset({StepStatus.PENDING}),
+    StepStatus.PASSED: frozenset({StepStatus.PENDING}),
 }
 
 RUN_TERMINAL = frozenset({RunStatus.COMPLETED, RunStatus.FAILED, RunStatus.CANCELLED})

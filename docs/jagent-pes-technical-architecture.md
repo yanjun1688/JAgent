@@ -520,15 +520,17 @@ report.rendered  model.called
 | `summary.rendered` | Summarize | `generated_by, chars, evidence_seqs[], sourced_count, inferred_count, fallback_reason` | 收口产物 + I9 依据 |
 | `writeback.committed` | Writeback | `target, payload_digest, committed_at` | **I6 依据** |
 
-**删除（14）**
+**删除（14，2026-12-13 B 级清理）**
 
 ```text
-turn.received  intent.routed  intent.confirmed  clarify.asked  slot.updated  turn.ended
+turn.received  intent.routed  intent.confirmed  slot.updated  turn.ended
 advice.delivered  memory.proposed  memory.resolved
 plan.amended            ← PES 禁止
 step.state_changed  step.fingerprinted  step.invalidated
-env.fingerprinted
+env.fingerprinted  report.rendered
 ```
+
+> `clarify.asked` 仍在用（澄清流程），不在此列。
 
 ### 7.2 存储 schema
 

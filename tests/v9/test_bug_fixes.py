@@ -447,6 +447,84 @@ def test_plan_rejection_projection_carries_plan_version(tmp_path: Path) -> None:
         app.close()
 
 
+def test_replan_updates_fold_plan_and_step_status(tmp_path: Path) -> None:
+    """R8/第六轮：PLAN_REVISED 必须进 fold；修订后的步骤事件按新计划折叠。"""
+    from jagent.pes.contracts import StepStatus
+    from jagent.pes.harness.fold import fold
+
+    plan_v1 = {
+        "kind": "plan",
+        "rationale": "先写再读一个不存在的文件",
+        "tasks": [
+            {"key": "t1", "capability": "fs_write", "args": {"path": "a.txt", "content": "x"}, "depends_on": []},
+            {"key": "t2", "capability": "fs_read", "args": {"path": "nope.txt"}, "depends_on": ["t1"]},
+        ],
+    }
+    plan_v2 = {
+        "kind": "plan",
+        "rationale": "改成读回刚写的文件",
+        "tasks": [
+            {"key": "t1", "capability": "fs_write", "args": {"path": "a.txt", "content": "x"}, "depends_on": []},
+            {"key": "t2", "capability": "fs_read", "args": {"path": "a.txt"}, "depends_on": ["t1"]},
+        ],
+    }
+    summary = {
+        "conclusion": "已写入。",
+        "reasons": [{"text": "读回通过", "kind": "sourced", "ref": "step:t2"}],
+    }
+    app = build_pes(tmp_path, model=ScriptedModel([plan_v1, plan_v2, summary]), with_mcp=False)
+    try:
+        client = TestClient(create_app(app))
+        run_id = client.post("/chat", json={"text": "写再读", "session_id": "fold-v2"}).json()["run_id"]
+        events = app.store.read(run_id=run_id)
+        assert any(event.type.value == "plan.revised" for event in events)
+        world = fold(events)
+        state = world.runs[run_id]
+        assert state.version == 2, state.version
+        assert state.plan is not None and {step.id for step in state.plan.steps} == {"t1", "t2"}
+        assert state.tool_snapshot, "plan.revised 必须刷新工具契约快照"
+        assert state.steps["t1"].status == StepStatus.PASSED, state.steps["t1"].status
+        assert state.steps["t2"].status == StepStatus.PASSED, state.steps["t2"].status
+    finally:
+        app.close()
+
+
+def test_read_skips_removed_legacy_events(tmp_path: Path) -> None:
+    """第六轮：旧账本里的已删事件仍参与哈希链校验，但不进入投影。"""
+    import json
+
+    from jagent.pes.contracts import EventDraft
+    from jagent.pes.harness.store import EventStore, _digest
+
+    store = EventStore(tmp_path / "events.db")
+    try:
+        first = store.append(
+            [EventDraft(EventType.RUN_STARTED, {"run_id": "r1", "kind": "x", "env": {}}, "s1")]
+        )[0]
+        legacy_payload = {"run_id": "r1", "text_hash": "x"}
+        legacy_seq = first.seq + 1
+        legacy_digest = _digest(first.digest, legacy_seq, "turn.received", legacy_payload)
+        store._conn.execute(
+            "INSERT INTO events (seq, event_id, type, payload, session_id, at, schema_version, digest)"
+            " VALUES (?,?,?,?,?,?,?,?)",
+            (
+                legacy_seq,
+                "legacy",
+                "turn.received",
+                json.dumps(legacy_payload),
+                "s1",
+                first.at + 1,
+                3,
+                legacy_digest,
+            ),
+        )
+        store._conn.commit()
+        events = store.read(run_id="r1")
+        assert [event.type for event in events] == [EventType.RUN_STARTED]
+    finally:
+        store.close()
+
+
 def test_plan_rejected_requires_positive_integer_identity(tmp_path: Path) -> None:
     """R8：attempt / plan_version 必须是正整数，字符串版本不能写进新事件。"""
     from jagent.pes.contracts import EventDraft, validate_draft

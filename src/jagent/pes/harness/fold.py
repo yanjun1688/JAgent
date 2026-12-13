@@ -99,11 +99,6 @@ class RunState:
     #: 用户在会话流里收到的只是 reply 通知（D-028）。
     cancel_reason: str = ""
     last_seq: int = 0
-    #: 冻结时采的环境指纹（G-05）。恢复时重采，和它比对得出「变没变」。
-    env_fp: str = ""
-    #: 冻结时逐步骤记下的 `step.env_probes` 指纹：`{step_id: {声明路径: sha256}}`。
-    #: 恢复时逐项比，才能只失效「自己探测的文件真变了」的那些步骤。
-    probe_fps: dict[str, dict[str, str]] = field(default_factory=dict)
     #: 冻结时的工具契约快照（缺口 4）：派发前对当前 registry 复核，不符即拒。
     tool_snapshot: str = ""
 
@@ -119,8 +114,6 @@ class SessionState:
     model_calls: list[dict[str, Any]] = field(default_factory=list)
     tokens_in: int = 0
     tokens_out: int = 0
-    clarify_round: int = 0
-    runs: list[str] = field(default_factory=list)
     diagnostics: list[str] = field(default_factory=list)
 
 
@@ -198,12 +191,6 @@ class World:
                 }
                 for rid, r in sorted(self.runs.items())
             },
-            "sessions": {
-                sid: {
-                    "clarify_round": s.clarify_round,
-                }
-                for sid, s in sorted(self.sessions.items())
-            },
         }
         return json.dumps(body, sort_keys=True, ensure_ascii=False)
 
@@ -220,7 +207,7 @@ def apply_event(world: World, event: Event) -> None:
     world.digest = event.digest
     if _after_terminal(world, event):
         # 双保险：写侧已经拒绝并改写成 run.transition_rejected；这里兜住**历史日志**
-        # （BUG2-01 之前写下的“完成后又被 step.finished / plan.amended 改写”的流）。
+        # （BUG2-01 之前写下的“完成后又被 step.finished 改写”的流）。
         # 重放必须得到未被改写的投影，否则审计无法通过重放发现事后改写。
         world.diagnostics.append(f"ignored {event.type.value} on terminal run {payload_run_id(event)}")
         return
@@ -256,18 +243,12 @@ def _run(world: World, event: Event) -> RunState | None:
     return world.runs.get(payload_run_id(event) or "")
 
 
-def _clarify_asked(world: World, event: Event) -> None:
-    state = _session(world, event)
-    state.clarify_round = max(state.clarify_round, int(event.payload["round"]))
-
-
 def _run_started(world: World, event: Event) -> None:
     run_id = payload_run_id(event)
     if run_id is None:
         world.diagnostics.append(f"run.started without run_id at seq {event.seq}: ignored")
         return
     world.runs[run_id] = RunState(run_id=run_id, kind=event.payload["kind"], last_seq=event.seq)
-    _session(world, event).runs.append(run_id)
 
 
 def _plan_frozen(world: World, event: Event) -> None:
@@ -279,16 +260,50 @@ def _plan_frozen(world: World, event: Event) -> None:
     run.plan = plan
     run.plan_hash = event.payload["plan_hash"]
     run.version = int(event.payload.get("version", 1))
-    run.env_fp = str(event.payload.get("env_fp") or "")
-    run.probe_fps = {
-        str(step_id): {str(path): str(sha) for path, sha in (probes or {}).items()}
-        for step_id, probes in (event.payload.get("probe_fps") or {}).items()
-    }
     # 缺口 4：工具契约快照随事件流持久；派发前 executor 对当前 registry 复核。
     run.tool_snapshot = str(event.payload.get("tool_snapshot") or "")
     run.status = RunStatus.RUNNING
     for step in plan.steps:
         run.steps.setdefault(step.id, StepState(id=step.id))
+
+
+def _plan_revised(world: World, event: Event) -> None:
+    """有界修订后的计划也要进 fold：否则 executor 仍按旧 plan/tool_snapshot 派发。"""
+    run = _run(world, event)
+    if run is None:
+        world.diagnostics.append(f"plan.revised without run {payload_run_id(event)}")
+        return
+    plan = plan_from_dict(event.payload["plan"])
+    run.plan = plan
+    run.plan_hash = event.payload["plan_hash"]
+    run.version = int(event.payload["version"])
+    run.tool_snapshot = str(event.payload.get("tool_snapshot") or "")
+    run.status = RunStatus.RUNNING
+    allowed = plan.by_id()
+    run.steps = {step_id: state for step_id, state in run.steps.items() if step_id in allowed}
+    for step in plan.steps:
+        run.steps.setdefault(step.id, StepState(id=step.id))
+    for step_id in event.payload.get("invalidated") or ():
+        state = run.steps.get(step_id)
+        if state is None:
+            continue
+        _set_step_status(
+            world,
+            event,
+            state,
+            StepStatus.PENDING,
+            allowed_from=frozenset({StepStatus.RUNNING, StepStatus.PASSED, StepStatus.FAILED}),
+        )
+        state.evidence_seqs = _EvidenceSeqs()
+        state.observations = {}
+        state.artifact_refs = []
+        state.checks = []
+        state.result_status = None
+        state.error_code = None
+        state.verified_result = ""
+        state.verified_reason = ""
+        state.verification = VerificationKind.NOT_APPLICABLE.value
+        state.postcondition = ""
 
 
 def _model_called(world: World, event: Event) -> None:
@@ -357,7 +372,7 @@ def _step_started(world: World, event: Event) -> None:
         event,
         step,
         StepStatus.RUNNING,
-        allowed_from=frozenset({StepStatus.PENDING, StepStatus.RUNNING}),
+        allowed_from=frozenset({StepStatus.PENDING, StepStatus.RUNNING, StepStatus.FAILED}),
     )
 
 
@@ -395,12 +410,29 @@ def _step_verified(world: World, event: Event) -> None:
     if step is None:
         return
     step.checks = list(event.payload.get("checks") or [])
-    step.verified_result = str(event.payload.get("result") or "")
+    result = str(event.payload.get("result") or "")
+    step.verified_result = result
     step.verified_reason = str(event.payload.get("reason") or "")
     step.verification = str(event.payload.get("verification") or VerificationKind.EXECUTION_ONLY.value)
     step.postcondition = str(event.payload.get("postcondition") or "")
     step.verified_seq = event.seq
     step.evidence_seqs.append(event.seq)
+    if result == "passed":
+        _set_step_status(
+            world,
+            event,
+            step,
+            StepStatus.PASSED,
+            allowed_from=frozenset({StepStatus.RUNNING, StepStatus.PASSED, StepStatus.FAILED}),
+        )
+    elif result == "failed":
+        _set_step_status(
+            world,
+            event,
+            step,
+            StepStatus.FAILED,
+            allowed_from=frozenset({StepStatus.RUNNING, StepStatus.FAILED}),
+        )
 
 
 def _failure_classified(world: World, event: Event) -> None:
@@ -509,10 +541,11 @@ def _run_transition_rejected(world: World, event: Event) -> None:
 
 
 _HANDLERS = {
-    EventType.CLARIFY_ASKED: _clarify_asked,
     EventType.PLAN_PROPOSED: lambda w, e: None,
     EventType.PLAN_REJECTED: _plan_rejected,
     EventType.PLAN_FROZEN: _plan_frozen,
+    #: 首次草案与 replan 修订都进 fold；否则 executor 仍按旧 plan/tool_snapshot 派发。
+    EventType.PLAN_REVISED: _plan_revised,
     EventType.STEP_STARTED: _step_started,
     EventType.STEP_FINISHED: _step_finished,
     EventType.ARTIFACT_WRITTEN: _artifact_written,

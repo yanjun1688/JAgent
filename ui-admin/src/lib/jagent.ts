@@ -237,6 +237,14 @@ export interface ConsoleControl {
   degraded: boolean
 }
 
+/** S5：预算消耗与真实 token 用量。 */
+export interface ConsoleCost {
+  budget: Record<string, number>
+  tokens_in: number
+  tokens_out: number
+  calls: number
+}
+
 export interface ConsoleView {
   run_id: string
   /** 这次 run 所属会话；对话页用它把历史接回来。 */
@@ -254,6 +262,8 @@ export interface ConsoleView {
   empty: boolean
   /** 控制面（PES 专有）；老响应没有这个字段时为 undefined。 */
   control?: ConsoleControl
+  /** 成本（S5）；老响应没有这个字段时为 undefined。 */
+  cost?: ConsoleCost
 }
 
 export type Decision = 'approve' | 'reject'
@@ -331,7 +341,6 @@ export interface VerifyStep {
   /** 断言检查项；PES 目前恒为空，证据看 observations。 */
   checks: VerifyCheck[]
   observations: Record<string, unknown>
-  invalidated: boolean
 }
 
 export interface VerifyView {
@@ -342,7 +351,6 @@ export interface VerifyView {
   execution_only_steps: number
   steps: VerifyStep[]
   model_calls: Array<Record<string, unknown>>
-  invalidations: Array<{ step_id?: unknown; reason?: unknown }>
   consistent: boolean
   problems: string[]
 }

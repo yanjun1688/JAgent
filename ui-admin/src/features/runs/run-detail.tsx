@@ -270,7 +270,7 @@ export function RunDetail({ runId }: { runId: string }) {
           </Card>
         ) : null}
 
-        <div className='grid gap-3 sm:grid-cols-2 xl:grid-cols-4'>
+        <div className='grid gap-3 sm:grid-cols-2 xl:grid-cols-6'>
           <Metric label='事件' value={view?.loop.events ?? '—'} />
           <Metric
             label='已结算'
@@ -280,6 +280,24 @@ export function RunDetail({ runId }: { runId: string }) {
           <Metric
             label='仅执行 / 未跑'
             value={`${executionOnly} / ${notRun}`}
+          />
+          <Metric
+            label='Token（入 / 出）'
+            value={
+              view?.cost
+                ? `${view.cost.tokens_in} / ${view.cost.tokens_out}`
+                : '—'
+            }
+          />
+          <Metric
+            label='预算（步数 / 墙钟）'
+            value={
+              view?.cost
+                ? `${Math.round(view.cost.budget.steps ?? 0)} / ${Math.round(
+                    view.cost.budget.wall_s ?? 0
+                  )}s`
+                : '—'
+            }
           />
         </div>
 
@@ -699,9 +717,6 @@ function StepEvidence({ step }: { step: VerifyStep }) {
         <span className='text-xs text-muted-foreground'>
           {step.verification}
         </span>
-        {step.invalidated ? (
-          <span className='text-xs text-amber-600'>已失效</span>
-        ) : null}
       </summary>
       <div className={hasArgs ? 'mt-3 grid gap-3 lg:grid-cols-2' : 'mt-3'}>
         {hasArgs ? (

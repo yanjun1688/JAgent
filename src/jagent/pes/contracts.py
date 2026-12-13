@@ -20,7 +20,8 @@ from typing import Any
 
 #: D-062 起事件形状与旧日志不兼容（verify.expr 已删除）；2 = 新形状。
 #: B10：run_id 列退役、身份只放 payload，旧事件库必须清除；3 = 单身份形状。
-SCHEMA_VERSION = 3
+#: 事件/契约版本。4：B 级清理删掉了 14 个 V8 事件类型；旧行仍按 3 读。
+SCHEMA_VERSION = 4
 
 
 # --------------------------------------------------------------------------- #
@@ -649,7 +650,6 @@ class StepStatus(StrEnum):
     RUNNING = "running"
     PASSED = "passed"
     FAILED = "failed"
-    SKIPPED = "skipped"
 
 
 class RunVerdict(StrEnum):

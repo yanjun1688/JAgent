@@ -77,6 +77,9 @@ def test_run_view_console_verify_export(client: TestClient) -> None:
     assert console["flow"]["rows"] and console["flow"]["rows"][0]["seq"] > 0
     assert console["terminal"]["status"] == "completed"
     assert console["loop"]["settled"] == 2
+    cost = console["cost"]
+    assert cost["calls"] >= 2, cost
+    assert cost["budget"], cost
 
     control = console.get("control") or {}
     assert set(control) >= {

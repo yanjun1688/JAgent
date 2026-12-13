@@ -46,7 +46,7 @@
 | **S1** | 外置能力包示例 | `DirectoryProvider` 已实现，`data/pes/providers/` 是空的 | 用户加能力不写 Python；可复制模板 | **0 行**（1 个 TOML） |
 | **S2** | token 真实化 ✅ 已修（B8） | — | 成本可见；模型对比 | 完成 |
 | **S3** | 每步耗时进事件 ✅ 已修（B9） | — | 慢步定位 | 完成 |
-| S5 | 预算/成本展示 | 依赖 S2 + H2 | 运行详情显示花费 | 纯前端 |
+| S5 | ✅ 预算/成本展示（2026-12-13） | `compat.console_view` 已补 `cost`（budget / tokens_in / tokens_out / calls）；运行详情显示 Token 与预算 | 完成 | 纯前端 + compat |
 
 **建议先做 S3 → S2 → S1**（合计 ~28 行 + 1 文件），一次提交补齐控制面与成本可见。
 
@@ -58,9 +58,9 @@
 | A | ✅ 2026-12-13 已清理：`compat.empty_domain()` 只剩 skills 用 → 端点内联 `{"skills": []}`，函数删除 | -12 行 |
 | B | ✅ 2026-12-13 已清理：实际核查为 **14 个无生产者事件**（`turn.received` / `intent.routed` / `intent.confirmed` / `slot.updated` / `turn.ended` / `plan.amended` / `step.state_changed` / `step.fingerprinted` / `step.invalidated` / `env.fingerprinted` / `report.rendered` / `advice.delivered` / `memory.proposed` / `memory.resolved`）；同批删 fold 14 个 handler + dispatch、`writer._expand_amended/_amended_state_draft/step_to`、`statemachine` 的 stale 支路，以及只被这些 handler 写的会话/步骤字段（`Slot` / `dynamic_slots` / `history` / `pending_memory` / `last_intent` / `last_outcome` / `invalidated_by` / `end_fp`）。`step.state_changed` 的唯一生产者就是同样删掉的 `writer.step_to` | -381 行 |
 
-> B 级删掉了事件类型本身：旧账本若含这些事件，`EventType` 解析会失败。本机
-> `data/pes/events.db`（352 条）已核查不含这些类型；如需保留旧 V8 日志，先做迁移
-> 或保留对应枚举成员。
+> B 级删掉了事件类型本身；`EventStore.read` 先按原始 type 字符串校验哈希链，再跳过已删
+> 类型（旧账本仍可读，但这些事件不再进投影）；`SCHEMA_VERSION` 升到 4。本机
+> `data/pes/events.db`（352 条）已核查不含这些类型。
 
 ## 六、建议顺序
 
@@ -70,7 +70,7 @@
   R2 retry_hint 注入面 → R3 自引用/下游引用 → R4 校验器与绑定器收敛
   → R5/R6/R7/R8/R9（小不一致与测试缺口）
   → §五 A 级（✅ 2026-12-13，净删 169 行）→ §五 B 级（✅ 2026-12-13，净删 381 行）
-  → S5 成本展示（需先补 compat 字段）
+  → S5 成本展示（✅ 2026-12-13）
   → F7/V4 技能、H5 bounded 细化（要先定概念）
 ```
 
@@ -120,7 +120,7 @@
 | V6 | ✅ 前端 4 个死声明 | 后端没有、前端也没调用 | 已从 client 删除 |
 | F1–F6 | 前端接线 ✅ 2026-12-12 | 事件 / 模型视角 / 被拒原因 / 写回正文 / 记忆 / 环境表单 | 已接（F7 技能页随 V4） |
 | S1 | ✅ 示例在 `examples/providers/demo/` | `DirectoryProvider` 已实现，`data/pes/providers/` 是空的 | 加 1 个示例 TOML（0 行代码） |
-| S5 | 成本展示 | token 已真实（B8），界面没显示 | `compat.console_view` 补 `budget`/`tokens`，再在运行详情显示（**不是纯前端**） |
+| S5 | ✅ 成本展示 | token 已真实（B8），compat 已补 `cost`，运行详情显示 | 完成 |
 
 ### 约定（本轮确立）
 
@@ -145,7 +145,7 @@
 | N-5 | 流式输出 | 请求一次性返回；无 SSE 增量（只有日志流） |
 | N-6 | 并发与限流 | 同步执行、无队列、无限流；同会话并发未定义 |
 | N-7 | 部署与运维 | 无容器/CI 部署、无指标导出、无告警、无备份 |
-| N-8 | 评测与回归集 | 只有 131 条 pytest（130 passed + 1 skipped，2026-12-13）；无 eval harness、无基线集、无回归对比 |
+| N-8 | 评测与回归集 | 只有 135 条 pytest（134 passed + 1 skipped，2026-12-13）；无 eval harness、无基线集、无回归对比 |
 | N-9 | 产物与事件库治理 | 无 GC、无压缩、无导出/迁移 |
 | N-10 | 模型路由 / 兜底 | `ab_bucket` 落了账但**没有路由**；无备用模型、无降级链 |
 | N-11 | 审批过期处理 | `expires_at` 只写不读；过期审批仍可被批准 |
@@ -176,7 +176,7 @@
 | §五 A 级 | 删除零引用类型 + 内联 `empty_domain`（净删 169 行） | ✅ 2026-12-13 |
 | §五 B 级 | 删 14 个无生产者事件 + fold/writer/statemachine 同批（净删 381 行） | ✅ 2026-12-13 |
 | H5 | `bounded` 范式 | ✅ 计划期拒绝（不静默当 flow） |
-| S5 | 成本展示（compat 补 budget/tokens + 运行详情） | ⏳ 待做 |
+| S5 | 成本展示（compat 补 budget/tokens + 运行详情） | ✅ 2026-12-13 |
 | V4/F7 | 技能页（"技能 = 能力预设组合"定义未定） | ⏳ 待定 |
 | V1/V2 | 真实链路 / HTTP 取消验收 | ⏳ 等模型额度 |
 
@@ -238,8 +238,8 @@
 | P2 | `RequestEvent.at`（秒）与 `RunRow.at`（ISO）同名不同义 | **接受**：两处类型注释已写明语义；改名要动后端契约 |
 | P2 | `ui-admin/dist` 不入库 | **接受**：构建产物；部署前 `npm run build`，本轮验收已用新 dist |
 
-> 遗留：`npm test` 仍有 3 个**既有**失败文件（`sidebar-data` 的「技能（规划中）」断言、`search-provider`、`config-drawer`），
-> 与本轮改动的模块无导入关系，未在本次范围处理。
+> 2026-12-13：这 3 个文件已按中文化后的标签修正断言；当前 `npm test` 为
+> 11 files / 84 tests 全绿（`sidebar-data`、`search-provider`、`config-drawer`）。
 
 ## 十三、第四轮审查（R2/R3 后续，2026-12-13）
 
@@ -318,8 +318,8 @@ run 数"，以及"`plan.degraded{reason:"llm_exhausted"}` 的 run 数 / 总 run 
 | 级别 | 发现 | 处置 |
 |---|---|---|
 | P2 | A 级文档还写 `Slot` 未删；A/B 净删行数与 commit 不符 | ✅ 已修正：`Slot` 改注"B 级同批删除"；A 净删 169、B 净删 381 |
-| P2 | `PLAN_REVISED` 只进 projection，fold 无 handler：`run.plan` / `tool_snapshot` 停在旧计划，replan 增删步后的 `step.*` 会被 `_plan_step` 当"不在当前计划"忽略 | **待做（单列）**：补与 `PLAN_FROZEN` 等价的 fold handler，或明确 `writer.world` 不用于修订后执行；补"replan 增删步 + 后续 step 事件"测试 |
-| P2 | 旧账本含已删事件时 `EventStore.read` 在 `EventType(...)` 处失败 | 已文档标注；本机 352 条核查不含。若旧 V8 日志必须可读，升 P1：保留枚举做 legacy 解析或 read 侧 skip，并 bump `SCHEMA_VERSION` |
-| P2 | 保留字段仍"只写不读"（`env_fp`/`probe_fps`/`model_calls`/`tokens_*`/`runs`/`clarify_round`）；`StepState.status` 只到 RUNNING，`PASSED/FAILED/SKIPPED` 无生产者 | **待评估**：确认 S2/恢复对账是否要用；否则删除字段或把状态机缩到 PENDING/RUNNING |
-| P2 | 残留注释/文档/UI：`writer` 示例 `step.state_changed`、`fold` 注释 `plan.amended`、技术架构文档事件清单、UI 仍渲染 `step.invalidated`（后端恒 false） | **待做**：清理注释与 UI 字段，架构文档标历史 |
-| P2 | 契约测试只证明 projection 提到枚举，不证明 fold 处理或有生产者 | **待做**：加 fold-handler / emit 点扫描测试；旧事件解析测试 |
+| P2 | `PLAN_REVISED` 只进 projection，fold 无 handler：`run.plan` / `tool_snapshot` 停在旧计划，replan 增删步后的 `step.*` 会被 `_plan_step` 当"不在当前计划"忽略 | ✅ 2026-12-13：补 `_plan_revised`（复用 PLAN_FROZEN 语义 + 失效步回 pending）；回归 `test_replan_updates_fold_plan_and_step_status` |
+| P2 | 旧账本含已删事件时 `EventStore.read` 在 `EventType(...)` 处失败 | ✅ 2026-12-13：read 先按原始 type 校验哈希链，再跳过已删类型；`SCHEMA_VERSION=4`；回归 `test_read_skips_removed_legacy_events` |
+| P2 | 保留字段仍"只写不读"（`env_fp`/`probe_fps`/`model_calls`/`tokens_*`/`runs`/`clarify_round`）；`StepState.status` 只到 RUNNING，`PASSED/FAILED/SKIPPED` 无生产者 | ✅ 2026-12-13：删 `env_fp`/`probe_fps`/`runs`/`clarify_round`；`model_calls/tokens` 由 S5 读取；`step.verified` 现在写 PASSED/FAILED（`StepStatus` 去掉无效的 SKIPPED） |
+| P2 | 残留注释/文档/UI：`writer` 示例 `step.state_changed`、`fold` 注释 `plan.amended`、技术架构文档事件清单、UI 仍渲染 `step.invalidated`（后端恒 false） | ✅ 2026-12-13：注释/技术架构/历史文档同步；`VerifyStep.invalidated`、`VerifyView.invalidations` 与 UI 渲染删除 |
+| P2 | 契约测试只证明 projection 提到枚举，不证明 fold 处理或有生产者 | ✅ 2026-12-13：新增 fold handler 覆盖 + emit 点 AST 扫描；旧事件解析回归 |

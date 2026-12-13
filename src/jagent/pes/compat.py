@@ -369,6 +369,13 @@ def console_view(events: list[Event]) -> dict[str, Any]:
             "plan_rejections": view.plan_rejections,
             "degraded": view.degraded,
         },
+        #: S5 成本展示：预算消耗与真实 token 用量（来自 model.called / budget.consumed）。
+        "cost": {
+            "budget": dict(view.budget),
+            "tokens_in": sum(int(call.get("tokens_in") or 0) for call in view.model_calls),
+            "tokens_out": sum(int(call.get("tokens_out") or 0) for call in view.model_calls),
+            "calls": len(view.model_calls),
+        },
         "empty": not events,
         "degraded": view.degraded,
         "plan_rejections": view.plan_rejections,
@@ -398,7 +405,6 @@ def verify_view(events: list[Event]) -> dict[str, Any]:
                 "verification": step.verification or "not_applicable",
                 "checks": [],
                 "observations": step.observations,
-                "invalidated": False,
             }
         )
     counts = _verification_counts(view)
@@ -412,7 +418,6 @@ def verify_view(events: list[Event]) -> dict[str, Any]:
         "execution_only_steps": counts["execution_only"],
         "steps": steps,
         "model_calls": view.model_calls,
-        "invalidations": [],
         "consistent": view.status == "completed",
         "problems": problems,
     }

@@ -5,6 +5,8 @@ V8 归档时带走了 `tests/v8_arch` 的两条"钉住"测试（事件枚举 ↔
 
 1. 每个 `EventType` 都必须有 `REQUIRED_FIELDS`（否则写入期校验会静默放行）；
 2. 每个 `EventType` 要么被 `pes/projection.py` 投影，要么在**已废弃清单**里显式登记。
+3. 每个 `EventType` 要么有 fold handler、要么是投影层专用（schema-only）事件；
+4. 每个 `EventType` 至少在一个生产文件里有 `EventType.X` 引用（防"零生产者"回归）。
 
 第 2 条的意图是"强迫登记"：新增事件如果既不投影、也不登记，测试就红，
 避免出现"事件写了但视图看不见"的静默缺口。
@@ -16,7 +18,23 @@ import ast
 from pathlib import Path
 
 from jagent.pes.contracts import REQUIRED_FIELDS, EventType
+from jagent.pes.harness.fold import _HANDLERS
 import jagent.pes.projection as projection_module
+
+#: 只进投影、没有 fold handler 的事件（PES 阶段事件 / 澄清展示）。
+PROJECTION_ONLY_EVENTS: frozenset[EventType] = frozenset(
+    {
+        EventType.CLARIFY_ASKED,
+        EventType.CANCEL_REQUESTED,
+        EventType.CONTEXT_CREATED,
+        EventType.STAGE_STARTED,
+        EventType.STAGE_FINISHED,
+        EventType.PLAN_DEGRADED,
+        EventType.COMMITMENT_DECIDED,
+        EventType.SUMMARY_RENDERED,
+        EventType.WRITEBACK_COMMITTED,
+    }
+)
 
 #: PES 自己新增的事件（用于自检：它们必须都在投影里被处理）。
 PES_EVENTS: frozenset[EventType] = frozenset(
@@ -55,6 +73,27 @@ def test_every_event_is_projected() -> None:
     projected = _projected_event_names()
     unhandled = [event.name for event in EventType if event.name not in projected]
     assert not unhandled, f"事件未投影：{sorted(unhandled)}"
+
+
+def test_every_event_has_fold_handler_or_is_projection_only() -> None:
+    missing = [
+        event.name for event in EventType if event not in _HANDLERS and event not in PROJECTION_ONLY_EVENTS
+    ]
+    assert not missing, f"事件既无 fold handler、也未登记为投影专用：{sorted(missing)}"
+
+
+def test_every_event_has_a_producer_reference() -> None:
+    """AST 扫生产文件：每个事件至少在一个 emit 侧文件里出现。"""
+    pes_dir = Path(projection_module.__file__).parent
+    producers = [pes_dir / "pipeline.py", pes_dir / "execute.py", pes_dir / "harness" / "executor.py", pes_dir / "harness" / "writer.py"]
+    names: set[str] = set()
+    for path in producers:
+        tree = ast.parse(path.read_text(encoding="utf-8-sig"))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name) and node.value.id == "EventType":
+                names.add(node.attr)
+    missing = [event.name for event in EventType if event.name not in names]
+    assert not missing, f"事件没有任何生产引用：{sorted(missing)}"
 
 
 def test_pes_events_are_all_projected() -> None:
