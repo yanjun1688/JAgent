@@ -54,9 +54,9 @@
 
 | 级别 | 内容 | 量 |
 |---|---|---|
-| A | ✅ 2026-12-13 已清理：实际核查后删 **14 个**零引用类/枚举（`ApprovalResolution`/`IntentType`/`IntentDecision`/`Question`/`Citation`/`Advice`/`EvidenceItem`/`EvidenceBundle`/`ClarifyDraft`/`ReplyDraft`/`AdviceDraft`/`MemoryEntry`/`MemoryDraft`/`Delivery`）+ `PlannerDraft` 别名。原清单里的 `Slot`/`OnFail`/`EvidenceReq`/`RunVerdict`/`StepReport` 仍被活代码引用（fold / Step / Plan / Result），**未删** | -163 行 |
+| A | ✅ 2026-12-13 已清理：实际核查后删 **14 个**零引用类/枚举（`ApprovalResolution`/`IntentType`/`IntentDecision`/`Question`/`Citation`/`Advice`/`EvidenceItem`/`EvidenceBundle`/`ClarifyDraft`/`ReplyDraft`/`AdviceDraft`/`MemoryEntry`/`MemoryDraft`/`Delivery`）+ `PlannerDraft` 别名。原清单里的 `OnFail`/`EvidenceReq`/`RunVerdict`/`StepReport` 仍被活代码引用（Step / Plan / Result），**未删**；`Slot` 在 A 级时仍被 fold 使用，随后由 B 级同批删除 | -163 行（整次 A 级净删 169 行） |
 | A | ✅ 2026-12-13 已清理：`compat.empty_domain()` 只剩 skills 用 → 端点内联 `{"skills": []}`，函数删除 | -12 行 |
-| B | ✅ 2026-12-13 已清理：实际核查为 **14 个无生产者事件**（`turn.received` / `intent.routed` / `intent.confirmed` / `slot.updated` / `turn.ended` / `plan.amended` / `step.state_changed` / `step.fingerprinted` / `step.invalidated` / `env.fingerprinted` / `report.rendered` / `advice.delivered` / `memory.proposed` / `memory.resolved`）；同批删 fold 14 个 handler + dispatch、`writer._expand_amended/_amended_state_draft/step_to`、`statemachine` 的 stale 支路，以及只被这些 handler 写的会话/步骤字段（`Slot` / `dynamic_slots` / `history` / `pending_memory` / `last_intent` / `last_outcome` / `invalidated_by` / `end_fp`）。`step.state_changed` 的唯一生产者就是同样删掉的 `writer.step_to` | -386 行 |
+| B | ✅ 2026-12-13 已清理：实际核查为 **14 个无生产者事件**（`turn.received` / `intent.routed` / `intent.confirmed` / `slot.updated` / `turn.ended` / `plan.amended` / `step.state_changed` / `step.fingerprinted` / `step.invalidated` / `env.fingerprinted` / `report.rendered` / `advice.delivered` / `memory.proposed` / `memory.resolved`）；同批删 fold 14 个 handler + dispatch、`writer._expand_amended/_amended_state_draft/step_to`、`statemachine` 的 stale 支路，以及只被这些 handler 写的会话/步骤字段（`Slot` / `dynamic_slots` / `history` / `pending_memory` / `last_intent` / `last_outcome` / `invalidated_by` / `end_fp`）。`step.state_changed` 的唯一生产者就是同样删掉的 `writer.step_to` | -381 行 |
 
 > B 级删掉了事件类型本身：旧账本若含这些事件，`EventType` 解析会失败。本机
 > `data/pes/events.db`（352 条）已核查不含这些类型；如需保留旧 V8 日志，先做迁移
@@ -69,7 +69,7 @@
 剩余按这个顺序：
   R2 retry_hint 注入面 → R3 自引用/下游引用 → R4 校验器与绑定器收敛
   → R5/R6/R7/R8/R9（小不一致与测试缺口）
-  → §五 A 级（✅ 2026-12-13，净删 169 行）→ §五 B 级（✅ 2026-12-13，净删 386 行）
+  → §五 A 级（✅ 2026-12-13，净删 169 行）→ §五 B 级（✅ 2026-12-13，净删 381 行）
   → S5 成本展示（需先补 compat 字段）
   → F7/V4 技能、H5 bounded 细化（要先定概念）
 ```
@@ -174,8 +174,11 @@
 | R8 | 五处小不一致（replan 版本 / issue 形状 / rules / 产物端点 / 注释） | ✅ 2026-12-13 |
 | R9 | `_planning_phase` 拆分（90→58 行） | ✅ 2026-12-13 |
 | §五 A 级 | 删除零引用类型 + 内联 `empty_domain`（净删 169 行） | ✅ 2026-12-13 |
-| §五 B 级 | 删 14 个无生产者事件 + fold/writer/statemachine 同批（净删 386 行） | ✅ 2026-12-13 |
+| §五 B 级 | 删 14 个无生产者事件 + fold/writer/statemachine 同批（净删 381 行） | ✅ 2026-12-13 |
 | H5 | `bounded` 范式 | ✅ 计划期拒绝（不静默当 flow） |
+| S5 | 成本展示（compat 补 budget/tokens + 运行详情） | ⏳ 待做 |
+| V4/F7 | 技能页（"技能 = 能力预设组合"定义未定） | ⏳ 待定 |
+| V1/V2 | 真实链路 / HTTP 取消验收 | ⏳ 等模型额度 |
 
 每片的完成定义不变：**代码 + 测试 + 文档一行 + 提交**；真实链路验收等模型额度恢复后统一补。
 
@@ -307,3 +310,16 @@ run 数"，以及"`plan.degraded{reason:"llm_exhausted"}` 的 run 数 / 总 run 
   按模型统计会拿到错误口径；
 - 若将来把 `closed` 改成实例状态（按模型/按工具构造 `SchemaNode(..., closed=...)`），
   必须同时传播到 `properties()`/`items()` 新建的子节点，否则"单点"会悄悄失效。
+
+## 十六、第六轮审查（A/B 清理，2026-12-13）
+
+> 子代理审计 `3a3506c` / `06f3a7f`：verdict **可接受**，P0/P1 无。P2 处置如下。
+
+| 级别 | 发现 | 处置 |
+|---|---|---|
+| P2 | A 级文档还写 `Slot` 未删；A/B 净删行数与 commit 不符 | ✅ 已修正：`Slot` 改注"B 级同批删除"；A 净删 169、B 净删 381 |
+| P2 | `PLAN_REVISED` 只进 projection，fold 无 handler：`run.plan` / `tool_snapshot` 停在旧计划，replan 增删步后的 `step.*` 会被 `_plan_step` 当"不在当前计划"忽略 | **待做（单列）**：补与 `PLAN_FROZEN` 等价的 fold handler，或明确 `writer.world` 不用于修订后执行；补"replan 增删步 + 后续 step 事件"测试 |
+| P2 | 旧账本含已删事件时 `EventStore.read` 在 `EventType(...)` 处失败 | 已文档标注；本机 352 条核查不含。若旧 V8 日志必须可读，升 P1：保留枚举做 legacy 解析或 read 侧 skip，并 bump `SCHEMA_VERSION` |
+| P2 | 保留字段仍"只写不读"（`env_fp`/`probe_fps`/`model_calls`/`tokens_*`/`runs`/`clarify_round`）；`StepState.status` 只到 RUNNING，`PASSED/FAILED/SKIPPED` 无生产者 | **待评估**：确认 S2/恢复对账是否要用；否则删除字段或把状态机缩到 PENDING/RUNNING |
+| P2 | 残留注释/文档/UI：`writer` 示例 `step.state_changed`、`fold` 注释 `plan.amended`、技术架构文档事件清单、UI 仍渲染 `step.invalidated`（后端恒 false） | **待做**：清理注释与 UI 字段，架构文档标历史 |
+| P2 | 契约测试只证明 projection 提到枚举，不证明 fold 处理或有生产者 | **待做**：加 fold-handler / emit 点扫描测试；旧事件解析测试 |
