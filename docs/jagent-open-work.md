@@ -12,9 +12,9 @@
 |---|---|---|---|---|
 | **H1** | 记忆只读不写 ✅ 已修（B7） | `session_put`/`shared_put` 定义后**零调用**；`_memory_digest` 永远读空表 | `_summarize_phase` 末尾写 `last_conclusion` | ~15 行 |
 | **H2** | 预算不生效 ✅ 已修（B10） | `BUDGET_CONSUMED` 从不 emit；`budget.exhausted` 全仓 0 处；`max_wall_s` 只校验类型 | 每步 emit + 超限 `failed{budget_exhausted}` | ~20 行 |
-| **H3** | 规则快路径 ✅ 已接（默认不启用） | `rule_plan` 读 `config.pes_rules`，`Config` 无此字段 → 恒 `None` | 加 `pes_rules.toml` + Config 字段；或删掉该路径 | ~30 行 + 1 TOML |
+| **H3** | 规则快路径 ✅ 已接（默认不启用） | `config/rules.toml` + `Config.pes_rules` 已接；坏配置启动即 `ConfigError` | 完成 | ~30 行 + 1 TOML |
 | **H4** | 审批指纹不对账 ✅ 已修（B12） | `payload_hash` 已记录、`fold` 存了 `approved_hash`，`decide` **从不比对** | 恢复前比对，不一致拒恢复 | ~10 行 |
-| **H5** | 范式分派 ✅ 计划期拒绝 | `execute` 只跑 flow；`bounded`/`agent` 只在类型与 Provider 里 | 实现 `bounded` 有界内循环，或删枚举 | 中 |
+| **H5** | 范式分派 ✅ 计划期拒绝（bounded 实现待概念） | `execute` 只跑 flow；`bounded`/`agent` 计划期直接拒 | 若要 `bounded` 再定"有界内循环"概念，不在当前范围 | 中 |
 
 ## 二、实现了但没验收
 
@@ -22,9 +22,9 @@
 |---|---|---|---|
 | V1 | `replan` 路径 ✅ 已覆盖（hermetic） | B11 用例（确定性失败 → replan → v2 再执行）已跑出 `plan.revised` + 两次 `commitment.decided` | 真实链路仍待验收 |
 | V2 | `cancel` ✅ 已覆盖（管线级） | `test_cancel_during_planning_settles_cleanly`、`test_cancel_is_idempotent` | HTTP 面与真实链路各补一次 |
-| V3 | ✅ 白名单收窄为 `content_status` | 白名单支持，pipeline 只发 `content_status` | 要么用起来，要么收窄白名单 |
+| V3 | ✅ 白名单收窄为 `content_status` | 白名单支持，pipeline 只发 `content_status` | 完成 |
 | V4 | 技能 | 路由返回空形状，页面是"规划中" | 等"技能 = 能力预设组合"的定义 |
-| V5 | ✅ 已加 `GET /requests/{id}/artifacts/{aid}` | `ArtifactStore.get_bytes` 只有内部调用 | 加 `GET /requests/{id}/artifacts/{aid}`（~20 行） |
+| V5 | ✅ 已加 `GET /requests/{id}/artifacts/{aid}` | `ArtifactStore.get_bytes` 只有内部调用 | 完成（含归属/mime/大小/完整性校验） |
 | V6 | 前端 4 个死声明 ✅ 已删 | `/api/runs/{id}/events`、`/timeline`、`/api/flow/topology`、`/api/metrics/session` 后端没有、前端也没调用过 | 已从 client 删除（连带 7 个孤儿类型） |
 
 ## 三、前端待接线 / 文案遗留
@@ -113,11 +113,11 @@
 |---|---|---|---|
 | **W1** | **输出 schema** ✅ 已完成 | 已实现两条路：① 厂商声明的 `observations_schema` **直接进能力描述**（`providers._output_schema`）；② 没声明的由 `harness/observed_schemas.py` 从真实调用学习、持久化，并作为提示词的结构小节。数组取首/中/尾并集，缺任一元素的键不进 `required`；原 `samples.py` 已合并进来。 |
 | **W2** | **引用结构校验（R4 收敛）** ✅ | 计划期与执行期共用 `reference_path.walk`；schema 按**合同**解释（X1：非空 properties 即全集） | 结构层（sound）：路径/索引/容器/封闭对象缺失键；预测层（Y1）：只拒容器 ↔ 标量错配，`string→integer` 放行；单位交给派发时 `_guard_unit` |
-| H3 | 规则快路径 | `rule_plan` 已实现但 `Config` 无 `pes_rules` → 恒不生效 | 加 `pes_rules.toml` + Config 字段，或删掉该路径（二选一） |
-| H5 | `bounded` / `agent` 范式 | `execute` 只跑 flow；枚举与 Provider 是空壳 | 实现 `bounded` 有界内循环，或删枚举 |
-| V3 | `kv/*` 写回分支 | 白名单支持但 pipeline 只用 `content_status` | 要么用起来，要么收窄白名单 |
-| V5 | 产物读取端点 | `ArtifactStore.get_bytes` 只有内部调用 | `GET /requests/{id}/artifacts/{aid}`（~20 行） |
-| V6 | 前端 4 个死声明 | `/api/runs/{id}/events`、`/timeline`、`/api/flow/topology`、`/api/metrics/session` 后端没有、前端也没调用 | 从 client 删掉 |
+| H3 | ✅ 规则快路径 | `config/rules.toml` + `Config.pes_rules` 已接；坏配置启动即 `ConfigError` | 完成（默认不启用） |
+| H5 | ✅ 计划期拒绝 | `execute` 只跑 flow；`bounded`/`agent` 计划期直接拒，不静默当 flow | `bounded` 有界内循环仍待概念，见 §六 |
+| V3 | ✅ 白名单收窄 | 只允许 `content_status`；`kv/*` 仅旧库行兼容 | 完成 |
+| V5 | ✅ 产物读取端点 | `GET /requests/{id}/artifacts/{aid}` 已加（归属/mime/大小/完整性校验） | 完成 |
+| V6 | ✅ 前端 4 个死声明 | 后端没有、前端也没调用 | 已从 client 删除 |
 | F1–F6 | 前端接线 ✅ 2026-12-12 | 事件 / 模型视角 / 被拒原因 / 写回正文 / 记忆 / 环境表单 | 已接（F7 技能页随 V4） |
 | S1 | ✅ 示例在 `examples/providers/demo/` | `DirectoryProvider` 已实现，`data/pes/providers/` 是空的 | 加 1 个示例 TOML（0 行代码） |
 | S5 | 成本展示 | token 已真实（B8），界面没显示 | `compat.console_view` 补 `budget`/`tokens`，再在运行详情显示（**不是纯前端**） |
