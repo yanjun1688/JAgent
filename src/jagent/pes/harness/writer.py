@@ -15,9 +15,9 @@ from __future__ import annotations
 from contextlib import contextmanager
 from typing import Any, Iterator, Sequence
 
-from ..contracts import Event, EventDraft, EventType, StepStatus, payload_run_id
+from ..contracts import Event, EventDraft, EventType, payload_run_id
 from .fold import World, apply_event, fold
-from .statemachine import RUN_TERMINAL, IllegalTransitionError, ensure_run, ensure_step
+from .statemachine import RUN_TERMINAL, IllegalTransitionError, ensure_run
 from .store import EventStore, SeqConflictError
 
 #: 会改变 `run.status` 的事件 → 它想让 run 去的状态（RT-04c）。
@@ -68,8 +68,7 @@ class Writer:
     def _emit_many_locked(self, drafts: Sequence[EventDraft]) -> list[Event]:
         # I1：终态是吸收态。run 一旦 completed/failed/cancelled，任何带这个 run_id
         # 的事件都拒绝——不只是会改 run.status 的 8 种 run 状态事件：`step.finished`
-        # 能清空 artifact_refs / 追加 evidence_seqs，`plan.amended` 能把 passed 改回
-        # pending，`artifact.written` 能往终态 run 里塞产物（BUG2-01）。
+        # 能清空 artifact_refs / 追加 evidence_seqs；`artifact.written` 能往终态 run 里塞产物（BUG2-01）。
         # 投影只是缓存，不能充当准入权威（D-064）。终态写入先固定账本尾部 seq，
         # 再从账本重算 run 状态做守卫：先固定 seq 保证"读到的终态"与"要写的位置"
         # 之间没有别人插队；若仍有插队，append 的 expected_seq 检查会冲突并重试。
@@ -80,7 +79,7 @@ class Writer:
         for attempt in range(self._CAS_RETRIES):
             expected_seq = self.store.max_seq() if run_scoped else None
             authoritative = self._authoritative_projection() if needs_authority or attempt else None
-            accepted = self._expand_amended(self._apply_terminal_guard(drafts, projected=authoritative))
+            accepted = self._apply_terminal_guard(drafts, projected=authoritative)
             try:
                 events = self.store.append(accepted, expected_seq=expected_seq)
                 break
@@ -136,49 +135,6 @@ class Writer:
                     current_projection[run_id] = target
             return accepted
 
-    def _expand_amended(self, drafts: list[EventDraft]) -> list[EventDraft]:
-        """PLAN_AMENDED 的失效步骤必须留下 STEP_STATE_CHANGED 审计痕迹（RVW-10）。
-
-        写只走 Writer：状态转移在草稿展开时显式发出，fold 不再直接写 step.status。
-        """
-
-        out: list[EventDraft] = []
-        for draft in drafts:
-            out.append(draft)
-            run_id = payload_run_id(draft)
-            if draft.type is not EventType.PLAN_AMENDED or run_id is None:
-                continue
-            run = self.world.runs.get(run_id)
-            if run is None:
-                continue
-            reason = str(draft.payload.get("reason") or "amended")
-            allowed = {str(step.get("id")) for step in draft.payload.get("plan", {}).get("steps", [])}
-            for step_id in draft.payload.get("invalidated") or ():
-                if step_id not in allowed:
-                    continue
-                state = run.steps.get(step_id)
-                if state is None:
-                    continue
-                if state.status == StepStatus.PASSED:
-                    out.append(self._amended_state_draft(draft, step_id, "passed", "stale", reason))
-                    out.append(self._amended_state_draft(draft, step_id, "stale", "pending", reason))
-                elif state.status == StepStatus.FAILED:
-                    out.append(self._amended_state_draft(draft, step_id, "failed", "pending", reason))
-        return out
-
-    @staticmethod
-    def _amended_state_draft(source: EventDraft, step_id: str, from_: str, to: str, reason: str) -> EventDraft:
-        payload: dict[str, Any] = {"step_id": step_id, "from": from_, "to": to, "reason": f"amended:{reason}"}
-        run_id = payload_run_id(source)
-        if run_id is not None:
-            payload["run_id"] = run_id
-        return EventDraft(
-            EventType.STEP_STATE_CHANGED,
-            payload,
-            source.session_id,
-            step_id,
-        )
-
     @staticmethod
     def _rejected_draft(draft: EventDraft, current: str, to: str, *, absorbing: bool) -> EventDraft:
         """把被拒的草稿替换成一条 `run.transition_rejected`（拒绝本身也是事实）。"""
@@ -200,28 +156,6 @@ class Writer:
             payload,
             draft.session_id,
             draft.step_id,
-        )
-
-    # ------------------------------------------------------------ transitions --
-    def step_to(self, run_id: str, step_id: str, to: str, reason: str) -> Event:
-        run = self.world.runs[run_id]
-        current = run.steps[step_id].status if step_id in run.steps else "pending"
-        try:
-            ensure_step(current, to)
-        except IllegalTransitionError:
-            # 拒绝也要留痕，然后再抛
-            self.emit(
-                EventType.STEP_STATE_CHANGED,
-                {"step_id": step_id, "from": current, "to": to, "reason": reason, "illegal": True},
-                run_id=run_id,
-                step_id=step_id,
-            )
-            raise
-        return self.emit(
-            EventType.STEP_STATE_CHANGED,
-            {"step_id": step_id, "from": current, "to": to, "reason": reason},
-            run_id=run_id,
-            step_id=step_id,
         )
 
     def run_to(self, run_id: str, to: str, reason: str = "illegal_run_transition") -> None:

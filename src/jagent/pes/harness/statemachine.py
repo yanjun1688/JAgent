@@ -2,9 +2,9 @@
 
 两张表，不合并：
 - run:   planning → running → (waiting_human ↔ running) → completed / failed / cancelled
-- step:  pending → running → passed / failed → (pending) / skipped；passed → stale → pending
+- step:  pending → running → passed / failed → pending / skipped
 
-`waiting_human` 只属于 run；`stale` 只属于 step。非法转移在**写入侧**拒绝，
+`waiting_human` 只属于 run。非法转移在**写入侧**拒绝，
 拒绝本身也写成事件（`illegal: true`），因为「拒过」也是事实。
 """
 
@@ -47,8 +47,7 @@ STEP_TRANSITIONS: dict[StepStatus, frozenset[StepStatus]] = {
     StepStatus.PENDING: frozenset({StepStatus.RUNNING, StepStatus.SKIPPED}),
     StepStatus.RUNNING: frozenset({StepStatus.PASSED, StepStatus.FAILED}),
     StepStatus.FAILED: frozenset({StepStatus.PENDING, StepStatus.SKIPPED}),
-    StepStatus.PASSED: frozenset({StepStatus.STALE}),
-    StepStatus.STALE: frozenset({StepStatus.PENDING, StepStatus.RUNNING}),
+    StepStatus.PASSED: frozenset(),
     StepStatus.SKIPPED: frozenset(),
 }
 

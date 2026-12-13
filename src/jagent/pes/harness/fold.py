@@ -20,10 +20,8 @@ from ..contracts import (
     Plan,
     Result,
     RunStatus,
-    Slot,
     StepStatus,
     VerificationKind,
-    is_clarify_budget_cycle_end,
     payload_run_id,
     plan_from_dict,
     result_from_dict,
@@ -55,7 +53,6 @@ class StepState:
     result_status: str | None = None
     failure_class: str | None = None
     evidence_seqs: _EvidenceSeqs = field(default_factory=_EvidenceSeqs)
-    invalidated_by: str | None = None
     #: 人拒绝过这一步的审批（RT-09/§4.12）：runner 遇到「已拒的必需步骤」
     #  直接 run.failed，遇到「已拒的非必需步骤」剪枝跳过——绝不重新发 token。
     rejected_by_human: bool = False
@@ -76,9 +73,6 @@ class StepState:
     #: D-062：这一步的验证等级与后置条件（contract / execution_only / not_applicable）。
     verification: str = VerificationKind.NOT_APPLICABLE.value
     postcondition: str = ""
-    #: 步骤**通过时**的整树指纹（缺口 3，`step.fingerprinted`）：恢复对账时
-    # 「世界在它结束之后没变」就不算受害者——写文件的步骤不再被自己的写多失效。
-    end_fp: str = ""
 
 
 @dataclass
@@ -107,10 +101,6 @@ class RunState:
     last_seq: int = 0
     #: 冻结时采的环境指纹（G-05）。恢复时重采，和它比对得出「变没变」。
     env_fp: str = ""
-    #: 最近一次恢复对账的结论（只记录，不在这里判定谁重跑）。
-    env_changed: bool = False
-    #: run epoch：冻结是 0，每采一次恢复指纹 +1。事件里带 epoch，日志能按「第几次恢复」切开。
-    epoch: int = 0
     #: 冻结时逐步骤记下的 `step.env_probes` 指纹：`{step_id: {声明路径: sha256}}`。
     #: 恢复时逐项比，才能只失效「自己探测的文件真变了」的那些步骤。
     probe_fps: dict[str, dict[str, str]] = field(default_factory=dict)
@@ -124,18 +114,6 @@ class RunState:
 @dataclass
 class SessionState:
     session_id: str
-    turns: list[str] = field(default_factory=list)
-    slots: dict[str, Slot] = field(default_factory=dict)
-    #: planner 现场澄清问过的槽位白名单（BUG2-04）：随 CLARIFY_ASKED 持久，
-    #: 重启后用户的回答才不会被静默丢弃。
-    dynamic_slots: set[str] = field(default_factory=set)
-    #: 对话历史（D-030 L1）：`{"role": "user"/"assistant", "text": 原文}`。
-    #: user 来自 TURN_RECEIVED.text，assistant 来自 advice.delivered 与
-    #: report.rendered——数据已在事件日志里，这里只是接线，零新存储。
-    history: list[dict[str, str]] = field(default_factory=list)
-    #: 待确认的长期记忆条目（D-030 L2）：`memory.proposed` 写入、
-    #: `memory.resolved` 清空——随事件持久，重启后确认流仍然成立。
-    pending_memory: list[dict[str, str]] = field(default_factory=list)
     #: 模型调用观测（D-031 S1）：每次 `model.called` 的载荷，token 合计随行。
     #: S2 metrics 的会话级成本/效率指标从这里派生。
     model_calls: list[dict[str, Any]] = field(default_factory=list)
@@ -143,8 +121,6 @@ class SessionState:
     tokens_out: int = 0
     clarify_round: int = 0
     runs: list[str] = field(default_factory=list)
-    last_intent: dict[str, Any] | None = None
-    last_outcome: str = ""
     diagnostics: list[str] = field(default_factory=list)
 
 
@@ -206,7 +182,6 @@ class World:
                 s.verified_result,
                 s.verification,
                 s.postcondition,
-                s.end_fp,
                 s.approved_hash,
                 s.rejected_by_human,
             ]
@@ -225,9 +200,7 @@ class World:
             },
             "sessions": {
                 sid: {
-                    "slots": {k: [v.value, v.source] for k, v in sorted(s.slots.items())},
                     "clarify_round": s.clarify_round,
-                    "last_outcome": s.last_outcome,
                 }
                 for sid, s in sorted(self.sessions.items())
             },
@@ -283,56 +256,9 @@ def _run(world: World, event: Event) -> RunState | None:
     return world.runs.get(payload_run_id(event) or "")
 
 
-def _turn_received(world: World, event: Event) -> None:
-    state = _session(world, event)
-    state.turns.append(event.payload["text_hash"])
-    # D-030 L1：user 轮原文进历史（事件载荷本来就有，零新存储）。
-    state.history.append({"role": "user", "text": str(event.payload.get("text") or "")})
-
-
-def _intent_routed(world: World, event: Event) -> None:
-    s = _session(world, event)
-    s.last_intent = {
-        "type": event.payload["type"],
-        "confidence": event.payload["confidence"],
-        "missing_params": list(event.payload.get("missing_params") or ()),
-        "phase": event.payload.get("phase", "initial"),
-        "single_step": event.payload.get("single_step", False),
-    }
-
-
-def _intent_confirmed(world: World, event: Event) -> None:
-    s = _session(world, event)
-    if s.last_intent is not None:
-        s.last_intent["type"] = event.payload["type"]
-        s.last_intent["confirmed"] = True
-
-
 def _clarify_asked(world: World, event: Event) -> None:
     state = _session(world, event)
     state.clarify_round = max(state.clarify_round, int(event.payload["round"]))
-    # BUG2-04：白名单随事件持久——CLARIFY_ASKED 载荷里本来就有 questions[].slot。
-    for question in event.payload.get("questions") or ():
-        slot = str(question.get("slot") or "")
-        if slot:
-            state.dynamic_slots.add(slot)
-
-
-def _slot_updated(world: World, event: Event) -> None:
-    _session(world, event).slots[event.payload["name"]] = Slot(
-        name=event.payload["name"],
-        value=event.payload["value"],
-        source=event.payload.get("source", "user"),
-    )
-
-
-def _turn_ended(world: World, event: Event) -> None:
-    s = _session(world, event)
-    s.last_outcome = event.payload["outcome"]
-    # 一个 turn 真正交付了（建议给了 / run 交出去了），本轮的阶梯预算就结束。
-    # 否则同一个会话问满 3 次之后，后续任何话题都没法再澄清。
-    if is_clarify_budget_cycle_end(event):
-        s.clarify_round = 0
 
 
 def _run_started(world: World, event: Event) -> None:
@@ -373,29 +299,6 @@ def _model_called(world: World, event: Event) -> None:
     state.tokens_out += int(event.payload.get("tokens_out") or 0)
 
 
-def _memory_proposed(world: World, event: Event) -> None:
-    """D-030 L2：模型起草的记忆条目进入待确认状态（重启后确认流不丢）。"""
-    entries = [
-        {"category": str(e.get("category") or ""), "content": str(e.get("content") or "")}
-        for e in (event.payload.get("entries") or [])
-        if isinstance(e, dict)
-    ]
-    _session(world, event).pending_memory = entries
-
-
-def _memory_resolved(world: World, event: Event) -> None:
-    """确认/取消都清空待确认状态：文件写入与否由 resolved.applied 表达。"""
-    _session(world, event).pending_memory = []
-
-
-def _advice_delivered(world: World, event: Event) -> None:
-    """D-030 L1：assistant 建议原文进对话历史（advice.body 是模型说出的话）。"""
-    advice = event.payload.get("advice") or {}
-    body = str((advice.get("body") if isinstance(advice, dict) else None) or "")
-    if body:
-        _session(world, event).history.append({"role": "assistant", "text": body})
-
-
 def _plan_step(world: World, event: Event, run: RunState, step_id: str) -> StepState | None:
     """当前计划里才允许有 StepState；删步后的迟到事件只留 diagnostic。"""
 
@@ -431,88 +334,12 @@ def _set_step_status(
         )
 
 
-def _step_fingerprinted(world: World, event: Event) -> None:
-    """缺口 3：记录步骤通过时的整树指纹（StepState.end_fp），供恢复对账精确判。"""
-    run = _run(world, event)
-    if run is None:
-        return
-    step_id = str(event.payload.get("step_id") or "")
-    if not step_id:
-        return
-    state = _plan_step(world, event, run, step_id)
-    if state is None:
-        return
-    state.end_fp = str(event.payload.get("fp_hash") or "")
-
-
-def _plan_amended(world: World, event: Event) -> None:
-    run = _run(world, event)
-    if run is None:
-        return
-    # 载荷是**完整计划**（与 plan.frozen 同形）。旧日志只有 steps：不猜、不拼装，
-    # 直接拒绝——按 steps 增量重建会让 then / evidence_requires 及以后新增的字段
-    # 在重放时静默丢失（D-019）。
-    if "plan" not in event.payload and "steps" not in event.payload:
-        # 完全缺 plan/steps 的历史事件：按 fold 契约记 diagnostic，不抛（RVW-11）。
-        # steps-only（D-019 旧形状）仍拒绝，否则会静默丢掉 then/evidence_requires。
-        world.diagnostics.append(f"plan.amended without plan on run {payload_run_id(event)}: nothing to apply")
-        return
-    if "plan" not in event.payload:
-        raise ValueError(
-            "plan.amended payload must carry the full plan (plan/plan_hash/version); "
-            "the legacy steps-only shape is not supported"
-        )
-    plan = plan_from_dict(event.payload["plan"])
-    run.plan = plan
-    run.plan_hash = event.payload["plan_hash"]
-    run.version = int(event.payload["version"])
-    # D-019：完整新计划是删步事实的唯一来源；投影只保留仍在新计划里的 StepState，
-    # 事件流水账不动——审计/时间线仍能看到被删步的历史。
-    run.steps = {step_id: state for step_id, state in run.steps.items() if step_id in plan.by_id()}
-    for step in plan.steps:
-        run.steps.setdefault(step.id, StepState(id=step.id))
-    for step_id in event.payload.get("invalidated") or []:
-        st = run.steps.get(step_id)
-        if st is not None:
-            # 状态转移由 Writer 展开的 STEP_STATE_CHANGED 事件驱动（RVW-10）；
-            # fold 只清掉作废步骤的旧证据与结果，避免它们漏进 Result/grounds（RVW-31）。
-            st.invalidated_by = event.payload.get("reason", "amended")
-            st.evidence_seqs = _EvidenceSeqs()
-            st.observations = {}
-            st.artifact_refs = []
-            st.checks = []
-            st.result_status = None
-            st.error_code = None
-            st.verified_result = ""
-            st.verified_reason = ""
-            st.verification = VerificationKind.NOT_APPLICABLE.value
-            st.postcondition = ""
-            st.end_fp = ""
-
-
 def _plan_rejected(world: World, event: Event) -> None:
     # 拒绝也是事实：计划没进 Executor，但它被拒过这件事必须可查。
     issues = event.payload.get("issues") or []
     # 兼容两种形状：结构化 issue dict（新）与纯文本（旧流/引用校验早期版本）。
     codes = [issue.get("code") or issue.get("kind") if isinstance(issue, dict) else str(issue) for issue in issues]
     world.diagnostics.append(f"plan rejected: {codes}")
-
-
-def _step_state_changed(world: World, event: Event) -> None:
-    run = _run(world, event)
-    if run is None:
-        return
-    if event.payload.get("illegal"):
-        # 非法转移只记诊断，不许改投影：否则"拒绝"反而把状态改成了它拒绝的那个。
-        world.diagnostics.append(
-            f"illegal transition {event.payload.get('from')}→{event.payload.get('to')}"
-            f" on {event.payload.get('step_id')}"
-        )
-        return
-    step = _plan_step(world, event, run, event.payload["step_id"])
-    if step is None:
-        return
-    _set_step_status(world, event, step, event.payload["to"])
 
 
 def _step_started(world: World, event: Event) -> None:
@@ -547,20 +374,6 @@ def _step_finished(world: World, event: Event) -> None:
     step.observations = dict(event.payload.get("observations") or {})
     step.finished_seq = event.seq
     step.evidence_seqs.append(event.seq)
-
-
-def _env_fingerprinted(world: World, event: Event) -> None:
-    """恢复时的环境指纹：只记录，不判定。
-
-    「变了要不要重跑」是 Runner 的策略（`reconcile.drift_victims`），
-    fold 只负责让重放能看到「第几次恢复、看到的是哪个指纹、变没变」。
-    """
-    run = _run(world, event)
-    if run is None:
-        return
-    run.env_fp = str(event.payload["fp_hash"])
-    run.env_changed = bool(event.payload["changed"])
-    run.epoch = int(event.payload.get("epoch", run.epoch + 1))
 
 
 def _artifact_written(world: World, event: Event) -> None:
@@ -659,23 +472,6 @@ def _run_resumed(world: World, event: Event) -> None:
         run.status = RunStatus.RUNNING
 
 
-def _step_invalidated(world: World, event: Event) -> None:
-    run = _run(world, event)
-    if run is None:
-        return
-    step = _plan_step(world, event, run, event.payload["step_id"])
-    if step is None:
-        return
-    step.invalidated_by = event.payload["reason"]
-    _set_step_status(
-        world,
-        event,
-        step,
-        StepStatus.STALE,
-        allowed_from=frozenset({StepStatus.RUNNING, StepStatus.PASSED}),
-    )
-
-
 def _run_completed(world: World, event: Event) -> None:
     run = _run(world, event)
     if run is not None:
@@ -704,16 +500,6 @@ def _run_cancelled(world: World, event: Event) -> None:
         run.approval = None
 
 
-def _report_rendered(world: World, event: Event) -> None:
-    run = _run(world, event)
-    if run is not None:
-        run.result = result_from_dict(event.payload["result"])
-    # D-030 L1：assistant 收尾进历史（run 侧的总结也是模型说出的话）。
-    summary = str(((event.payload.get("result") or {}).get("summary")) or "")
-    if summary:
-        _session(world, event).history.append({"role": "assistant", "text": summary})
-
-
 def _run_transition_rejected(world: World, event: Event) -> None:
     """拒绝也是事实，但**不是**状态：重放只认它存在，不改任何投影。
 
@@ -723,22 +509,14 @@ def _run_transition_rejected(world: World, event: Event) -> None:
 
 
 _HANDLERS = {
-    EventType.TURN_RECEIVED: _turn_received,
-    EventType.INTENT_ROUTED: _intent_routed,
-    EventType.INTENT_CONFIRMED: _intent_confirmed,
     EventType.CLARIFY_ASKED: _clarify_asked,
-    EventType.SLOT_UPDATED: _slot_updated,
-    EventType.TURN_ENDED: _turn_ended,
     EventType.PLAN_PROPOSED: lambda w, e: None,
     EventType.PLAN_REJECTED: _plan_rejected,
     EventType.PLAN_FROZEN: _plan_frozen,
-    EventType.PLAN_AMENDED: _plan_amended,
-    EventType.STEP_STATE_CHANGED: _step_state_changed,
     EventType.STEP_STARTED: _step_started,
     EventType.STEP_FINISHED: _step_finished,
     EventType.ARTIFACT_WRITTEN: _artifact_written,
     EventType.STEP_VERIFIED: _step_verified,
-    EventType.STEP_FINGERPRINTED: _step_fingerprinted,
     EventType.FAILURE_CLASSIFIED: _failure_classified,
     EventType.BUDGET_CONSUMED: _budget_consumed,
     EventType.APPROVAL_REQUESTED: _approval_requested,
@@ -746,16 +524,10 @@ _HANDLERS = {
     EventType.APPROVAL_RESOLVED: _approval_resolved,
     EventType.RUN_SUSPENDED: _run_suspended,
     EventType.RUN_RESUMED: _run_resumed,
-    EventType.STEP_INVALIDATED: _step_invalidated,
-    EventType.ENV_FINGERPRINTED: _env_fingerprinted,
     EventType.RUN_STARTED: _run_started,
     EventType.RUN_COMPLETED: _run_completed,
     EventType.RUN_FAILED: _run_failed,
     EventType.RUN_CANCELLED: _run_cancelled,
     EventType.RUN_TRANSITION_REJECTED: _run_transition_rejected,
-    EventType.REPORT_RENDERED: _report_rendered,
-    EventType.ADVICE_DELIVERED: _advice_delivered,
-    EventType.MEMORY_PROPOSED: _memory_proposed,
-    EventType.MEMORY_RESOLVED: _memory_resolved,
     EventType.MODEL_CALLED: _model_called,
 }

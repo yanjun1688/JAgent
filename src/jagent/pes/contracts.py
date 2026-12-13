@@ -68,27 +68,17 @@ def digest_of(value: Any) -> str:
 
 
 class EventType(StrEnum):
-    # turn 层
-    TURN_RECEIVED = "turn.received"
-    INTENT_ROUTED = "intent.routed"
-    INTENT_CONFIRMED = "intent.confirmed"
+    # 澄清
     CLARIFY_ASKED = "clarify.asked"
-    SLOT_UPDATED = "slot.updated"
-    TURN_ENDED = "turn.ended"
     # 计划
     PLAN_PROPOSED = "plan.proposed"
     PLAN_REJECTED = "plan.rejected"
     PLAN_FROZEN = "plan.frozen"
-    PLAN_AMENDED = "plan.amended"
     # 执行
-    STEP_STATE_CHANGED = "step.state_changed"
     STEP_STARTED = "step.started"
     STEP_FINISHED = "step.finished"
     ARTIFACT_WRITTEN = "artifact.written"
     STEP_VERIFIED = "step.verified"
-    #: 步骤通过时的整树指纹（缺口 3）：恢复对账用「结束之后世界变没变」
-    # 代替「冻结之后变没变」，写文件的步骤不再被自己的写多失效一次（D-029）。
-    STEP_FINGERPRINTED = "step.fingerprinted"
     FAILURE_CLASSIFIED = "failure.classified"
     BUDGET_CONSUMED = "budget.consumed"
     # 人工
@@ -97,10 +87,6 @@ class EventType(StrEnum):
     APPROVAL_RESOLVED = "approval.resolved"
     RUN_SUSPENDED = "run.suspended"
     RUN_RESUMED = "run.resumed"
-    STEP_INVALIDATED = "step.invalidated"
-    #: 恢复时的环境指纹快照（G-05）：只记录「恢复前采了一次指纹、和冻结时比变了没」，
-    #: 不在这里判定谁该重跑——判定属于 Runner，这条事件只是事实。
-    ENV_FINGERPRINTED = "env.fingerprinted"
     # 终态与投递
     RUN_STARTED = "run.started"
     RUN_COMPLETED = "run.completed"
@@ -113,11 +99,6 @@ class EventType(StrEnum):
     CANCEL_REQUESTED = "cancel.requested"
     # 拒绝留痕：run 级非法转移也是事实（§2「拒绝本身也落事件」），但**不改投影**。
     RUN_TRANSITION_REJECTED = "run.transition_rejected"
-    REPORT_RENDERED = "report.rendered"
-    ADVICE_DELIVERED = "advice.delivered"
-    #: L2 外部记忆（D-030）：模型起草的条目待用户确认；确认/取消落 `memory.resolved`。
-    MEMORY_PROPOSED = "memory.proposed"
-    MEMORY_RESOLVED = "memory.resolved"
     #: 可观测性（D-031 S1）：一次模型调用的观测事实。prompt/回复全文落产物库，
     #: 事件里只留 purpose、token、耗时、长度与 artifact_id——Run 原语的采集面。
     MODEL_CALLED = "model.called"
@@ -142,25 +123,15 @@ class EventType(StrEnum):
 
 #: 每个事件必须具备的 payload 字段（多可以，少不行）。
 REQUIRED_FIELDS: dict[EventType, tuple[str, ...]] = {
-    EventType.TURN_RECEIVED: ("text_hash",),
-    EventType.INTENT_ROUTED: ("type", "confidence", "missing_params"),
-    EventType.INTENT_CONFIRMED: ("type",),
     EventType.CLARIFY_ASKED: ("round", "kind", "questions"),
-    EventType.SLOT_UPDATED: ("name", "value", "source"),
-    EventType.TURN_ENDED: ("outcome",),
     EventType.PLAN_PROPOSED: ("plan", "plan_hash", "attempt"),
     #: 首次草案用 `attempt`，replan 被拒用 `plan_version`（二选一，见 validate_draft）。
     EventType.PLAN_REJECTED: ("issues", "plan_hash"),
     EventType.PLAN_FROZEN: ("plan", "plan_hash", "version"),
-    EventType.PLAN_AMENDED: ("plan", "plan_hash", "version", "reason", "invalidated"),
-    EventType.STEP_STATE_CHANGED: ("step_id", "from", "to", "reason"),
     EventType.STEP_STARTED: ("step_id", "attempt", "idempotency_key"),
     EventType.STEP_FINISHED: ("step_id", "status", "artifact_refs"),
     EventType.ARTIFACT_WRITTEN: ("artifact_id", "sha256", "bytes"),
     EventType.STEP_VERIFIED: ("step_id", "result", "checks", "verification"),
-    EventType.STEP_FINGERPRINTED: ("step_id", "fp_hash"),
-    EventType.MEMORY_PROPOSED: ("entries",),
-    EventType.MEMORY_RESOLVED: ("applied", "decision"),
     EventType.MODEL_CALLED: ("purpose", "tokens_in", "tokens_out", "duration_ms"),
     EventType.FAILURE_CLASSIFIED: ("step_id", "class", "error_code"),
     EventType.BUDGET_CONSUMED: ("kind", "delta", "total"),
@@ -169,16 +140,12 @@ REQUIRED_FIELDS: dict[EventType, tuple[str, ...]] = {
     EventType.APPROVAL_RESOLVED: ("token", "applied"),
     EventType.RUN_SUSPENDED: ("at_step",),
     EventType.RUN_RESUMED: ("from_seq",),
-    EventType.STEP_INVALIDATED: ("step_id", "reason"),
-    EventType.ENV_FINGERPRINTED: ("fp_hash", "changed"),
     EventType.RUN_STARTED: ("run_id", "kind", "env"),
     EventType.RUN_COMPLETED: ("result",),
     EventType.RUN_FAILED: ("reason",),
     EventType.RUN_CANCELLED: ("reason",),
     EventType.CANCEL_REQUESTED: ("reason",),
     EventType.RUN_TRANSITION_REJECTED: ("from", "to", "reason", "illegal"),
-    EventType.REPORT_RENDERED: ("result",),
-    EventType.ADVICE_DELIVERED: ("advice", "mode", "delivery"),
     # ── PES（D-PES-001..015）。
     EventType.CONTEXT_CREATED: ("request_id", "stage_versions"),
     EventType.STAGE_STARTED: ("stage", "stage_version"),
@@ -226,16 +193,6 @@ def payload_run_id(event: Event | EventDraft) -> str | None:
     return value if isinstance(value, str) and value else None
 
 
-def payload_run_ref(event: Event | EventDraft) -> str | None:
-    """交付事件的只读 run 引用（不是 run 身份，不参与守卫/折叠）。
-
-    交付发生在 run 终态之后，不能带 ``run_id``（I1 会把终态 run 上的任何事件拒绝）；
-    ``advice.delivered`` 用 ``run_ref`` 让审计/时间线能按 run 找到最终交付。
-    """
-    value = event.payload.get("run_ref")
-    return value if isinstance(value, str) and value else None
-
-
 def event_parts(event: "Event | EventDraft | dict[str, Any]") -> tuple[str, dict[str, Any]]:
     """投影的统一事件读取口（能修一处不修两处）：Event 对象 / EventDraft /
     等价 dict → ``(type 文本, payload)``。测试夹具常用 dict 流，投影层不应
@@ -244,18 +201,6 @@ def event_parts(event: "Event | EventDraft | dict[str, Any]") -> tuple[str, dict
         return str(event.get("type", "")), dict(event.get("payload") or {})
     event_type = getattr(event, "type", None)
     return str(getattr(event_type, "value", event_type) or ""), dict(getattr(event, "payload", None) or {})
-
-
-def is_turn_chain_boundary(event: Event) -> bool:
-    """追问（needs_input）不是对话链边界：之前的槽位仍属同一条澄清链。"""
-
-    return event.type is EventType.TURN_ENDED and event.payload.get("outcome") != "needs_input"
-
-
-def is_clarify_budget_cycle_end(event: Event) -> bool:
-    """只有真正交付的 turn 才结束 clarify 的计数周期（D-064）。"""
-
-    return event.type is EventType.TURN_ENDED and event.payload.get("outcome") in ("answered", "handed_off")
 
 
 def _is_positive_int(value: object) -> bool:
@@ -286,19 +231,6 @@ def validate_draft(draft: EventDraft) -> None:
         payload_id = draft.payload["run_id"]
         if not isinstance(payload_id, str) or not payload_id:
             raise ValueError(f"{draft.type.value}.run_id must be a non-empty string")
-
-
-# --------------------------------------------------------------------------- #
-# 槽位
-# --------------------------------------------------------------------------- #
-
-
-@dataclass(frozen=True)
-class Slot:
-    name: str
-    value: Any
-    source: str = "user"  # user | inferred
-    asked_round: int = 0
 
 
 # --------------------------------------------------------------------------- #
@@ -717,7 +649,6 @@ class StepStatus(StrEnum):
     RUNNING = "running"
     PASSED = "passed"
     FAILED = "failed"
-    STALE = "stale"
     SKIPPED = "skipped"
 
 
