@@ -172,6 +172,7 @@ def test_structure_rejection_implies_binding_failure(
 
 def test_closed_false_relaxes_object_and_array_item_missing(monkeypatch: pytest.MonkeyPatch) -> None:
     """`closed=False` 必须同时放宽对象缺失键与数组元素缺失键（否则不是单点）。"""
+    assert not _structure_ok(ARRAY_OF_OBJECTS, ("nope",)), "默认 closed=True 时数组元素缺失必须拒"
     monkeypatch.setattr(SchemaNode, "closed", lambda self: False)
     assert _structure_ok(CLOSED_SCHEMA, ("b",))
     assert _structure_ok(ARRAY_OF_OBJECTS, ("nope",))

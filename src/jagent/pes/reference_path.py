@@ -325,7 +325,8 @@ def _normalize_type(raw: str) -> str:
 def walk(node: Node, segments: Sequence[str], *, policy: Policy, path: str = "") -> Node | None:
     """沿路径走；返回叶子节点。
 
-    `None` = 「结构不确定，放行」（只会出现在 MONOTONE）；STRICT 下不会返回 None。
+    `None` = 「结构不确定，放行」。`ValueNode` + `STRICT` 不会返回 None；
+    `SchemaNode` 只建议配 `MONOTONE`（未知类型/多结构种类时会返回 None）。
     确定失败抛 `ReferencePathError`。
     """
     current = node

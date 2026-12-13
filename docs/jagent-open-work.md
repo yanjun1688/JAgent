@@ -278,17 +278,20 @@
 
 | 放宽项 | 改哪里 | 效果 |
 |---|---|---|
-| "缺失键即拒"（对象属性 + 数组元素名字） | `reference_path.SchemaNode.closed()` 返回 `False` | 两处缺失键都变为不透明放行；语法/遍历/绑定都不动。**注意：这是关闭 X1 合同模式**，不变量里"合同内值"的口径随之改变，不是调阈值 |
+| "缺失键即拒"（对象属性 + 数组元素**对象**上的名字） | `reference_path.SchemaNode.closed()` 返回 `False` | 两处缺失键都变为不透明放行；语法/遍历/绑定都不动。**注意：这是关闭 X1 合同模式**，不变量里"合同内值"的口径随之改变，不是调阈值 |
 | 容器 ↔ 标量的预测层 | 关闭 `reference_check._prediction_issues()` | 只剩结构层。这类错配在 `coerce_to_schema` 里是原样透传（不会失败），真正失败在工具契约层；所以它是预测，不是 `binder+coerce` 的定理 |
 | 容忍范围（大小写/单复数/唯一数组下钻） | `reference_path._match_keys` / `_step_object` | **不建议按模型改**：运行期绑定同样依赖这套容错 |
 
 触发条件（当前可用的统计口径）：`run.started.env` 已记录 `model` 与 `reference_policy`
 （当前 `x1-closed+y1`）。按模型统计"含 reference 类 `plan.rejected` 的 run 数 / 该模型总
 run 数"，以及"`plan.degraded{reason:"llm_exhausted"}` 的 run 数 / 总 run 数"；阈值 TBD。
-超阈值再引入"按模型 / 按工具"的配置，并把统计写进验收记录。
+超阈值再引入"按模型 / 按工具"的配置，并把统计写进验收记录。未从 env 配置的注入模型
+会记为 `unknown`，统计时单列、不混入具体模型。
 
 约束：
 
 - 放宽只允许动上表前两行；遍历与绑定共用一套，任何"模型语法差异"都不该进核心；
+- 放宽时**必须同步 `REFERENCE_POLICY`**（它写进 `run.started.env`）：只改实现不改常量，
+  按模型统计会拿到错误口径；
 - 若将来把 `closed` 改成实例状态（按模型/按工具构造 `SchemaNode(..., closed=...)`），
   必须同时传播到 `properties()`/`items()` 新建的子节点，否则"单点"会悄悄失效。

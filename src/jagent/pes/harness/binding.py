@@ -28,7 +28,9 @@ R4 之后，语法/容错/遍历都不在本模块，而在 `pes/reference_path.
 契约细节：
 - 引用必须至少一段路径（`t1` 这种整步引用不再支持，`split_reference("t1")` 会抛
   `ReferencePathError`）；
-- "数组"只认 `list` / `tuple`；`range` / `bytearray` 不再算数组（JSON 链路无影响）。
+- "数组"只认 `list` / `tuple`；`range` / `bytearray` 不再算数组（JSON 链路无影响）；
+- 对象键按 `str` 归一（与执行器 `_jsonable` 一致）；直接传非字符串键的 mapping 时，
+  只保证 JSON 归一后的键可解析（`1` 与 `"1"` 同时存在时后写覆盖）。
 """
 
 from __future__ import annotations

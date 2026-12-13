@@ -311,17 +311,25 @@ def test_container_into_scalar_is_rejected() -> None:
 
 
 def test_prediction_layer_is_separable(monkeypatch) -> None:
-    """Y1 可整层关闭：关掉后只剩结构层，容器→标量不再拒。"""
+    """Y1 可整层关闭：关掉后容器→标量不再拒，但结构层错误仍然拒。"""
     from jagent.pes import reference_check
 
+    structure_issues = _check(
+        [
+            Step(id="t1", tool=SEARCH_TOOL),
+            Step(id="t2", tool=PRICES_TOOL, args={"limit": "{{t1.data.nope}}"}, depends_on=("t1",)),
+        ]
+    )
+    assert structure_issues and "可用字段" in structure_issues[0], structure_issues
+
     monkeypatch.setattr(reference_check, "_prediction_issues", lambda *args, **kwargs: [])
-    issues = _check(
+    prediction_only = _check(
         [
             Step(id="t1", tool=SEARCH_TOOL),
             Step(id="t2", tool=PRICES_TOOL, args={"limit": "{{t1.data}}"}, depends_on=("t1",)),
         ]
     )
-    assert issues == [], issues
+    assert prediction_only == [], prediction_only
 
 
 def test_string_into_integer_is_deferred() -> None:
