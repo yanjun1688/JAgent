@@ -176,6 +176,85 @@ def test_pipeline_rejects_self_and_downstream_references(tmp_path: Path) -> None
             app.close()
 
 
+def test_case_variant_reference_names_the_real_step() -> None:
+    """R3：大小写写错时，报错要指出真正的 step id，而不是只说"不存在"。"""
+    issues = _check(
+        [
+            Step(id="t1", tool=PRICES_TOOL, args={"thscode": "{{T2.data.item[0].thscode}}"}),
+            Step(id="t2", tool=SEARCH_TOOL),
+        ]
+    )
+    assert issues and "大小写" in issues[0] and "t2" in issues[0], issues
+
+
+def test_ancestors_includes_self_only_on_cycle() -> None:
+    """R3 依赖的闭包语义：无环时不含自身，成环时包含自身。"""
+    from jagent.pes.reference_check import _ancestors
+
+    cyclic = _frozen(
+        Step(id="t1", tool=SEARCH_TOOL, depends_on=("t2",)),
+        Step(id="t2", tool=SEARCH_TOOL, depends_on=("t1",)),
+    )
+    assert "t1" in _ancestors(cyclic, "t1")
+    acyclic = _frozen(Step(id="t1", tool=SEARCH_TOOL), Step(id="t2", tool=SEARCH_TOOL, depends_on=("t1",)))
+    assert "t2" not in _ancestors(acyclic, "t2")
+
+
+def test_pipeline_rejects_mutual_reference_cycle(tmp_path: Path) -> None:
+    """R3：双方都只靠引用、不写 depends_on，自动补依赖后成环也要在计划期拒。"""
+    bad = {
+        "kind": "plan",
+        "rationale": "互相引用",
+        "tasks": [
+            {"key": "t1", "capability": "fs_write", "args": {"path": "{{t2.data}}", "content": "x"}, "depends_on": []},
+            {"key": "t2", "capability": "fs_read", "args": {"path": "{{t1.data}}"}, "depends_on": []},
+        ],
+    }
+    good_plan = {
+        "kind": "plan",
+        "rationale": "写一个文件",
+        "tasks": [{"key": "t1", "capability": "fs_write", "args": {"path": "b.txt", "content": "x"}, "depends_on": []}],
+    }
+    summary = {
+        "conclusion": "已写入 b.txt。",
+        "reasons": [{"text": "写入通过读回校验", "kind": "sourced", "ref": "step:t1"}],
+    }
+    app = build_pes(tmp_path, model=ScriptedModel([bad, good_plan, summary]), with_mcp=False)
+    try:
+        client = TestClient(create_app(app))
+        run_id = client.post("/chat", json={"text": "写文件", "session_id": "r3_mutual"}).json()["run_id"]
+        events = app.store.read(run_id=run_id)
+        rejected = [event for event in events if event.type.value == "plan.rejected"]
+        assert rejected, "互相引用必须落 plan.rejected"
+        issue = rejected[0].payload["issues"][0]
+        assert issue["kind"] == "reference" and "下游" in issue["detail"], issue
+        assert events[-1].type.value == "run.completed"
+    finally:
+        app.close()
+
+
+def test_freeze_adds_dependency_for_later_reference(tmp_path: Path) -> None:
+    """R3 配套：后定义步被引用时，freeze 补依赖后仍应通过校验（不误拒）。"""
+    from jagent.pes.planning import freeze
+    from jagent.pes.types import PlanDraft, TaskDraft
+
+    app = build_pes(tmp_path, with_mcp=False)
+    try:
+        draft = PlanDraft(
+            tasks=(
+                TaskDraft(key="t1", capability="fs_write", args={"path": "{{t2.data.path}}", "content": "x"}),
+                TaskDraft(key="t2", capability="fs_write", args={"path": "a.txt", "content": "y"}),
+            ),
+            rationale="先定义引用，再定义被引用",
+        )
+        frozen = freeze(draft, app.catalog, tool_snapshot=(), tool_snapshot_hash="")
+        steps = {step.id: step for step in frozen.steps}
+        assert "t2" in steps["t1"].depends_on, steps["t1"].depends_on
+        assert check_references(frozen, {}, {}) == []
+    finally:
+        app.close()
+
+
 def test_reference_issues_carry_kind_shape() -> None:
     """`plan.rejected` 的引用问题固定 `{kind: "reference", detail}`（F3 展开依赖它）。"""
     plan = _frozen(

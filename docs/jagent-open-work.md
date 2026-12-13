@@ -141,7 +141,7 @@
 | N-5 | 流式输出 | 请求一次性返回；无 SSE 增量（只有日志流） |
 | N-6 | 并发与限流 | 同步执行、无队列、无限流；同会话并发未定义 |
 | N-7 | 部署与运维 | 无容器/CI 部署、无指标导出、无告警、无备份 |
-| N-8 | 评测与回归集 | 只有 81 条 pytest（80 passed + 1 skipped，2026-12-13）；无 eval harness、无基线集、无回归对比 |
+| N-8 | 评测与回归集 | 只有 91 条 pytest（90 passed + 1 skipped，2026-12-13）；无 eval harness、无基线集、无回归对比 |
 | N-9 | 产物与事件库治理 | 无 GC、无压缩、无导出/迁移 |
 | N-10 | 模型路由 / 兜底 | `ab_bucket` 落了账但**没有路由**；无备用模型、无降级链 |
 | N-11 | 审批过期处理 | `expires_at` 只写不读；过期审批仍可被批准 |
@@ -183,14 +183,15 @@
 | ID | 严重度 | 问题 | 证据 / 位置 | 动作 |
 |---|---|---|---|---|
 | **R1** | **P1** ✅ 已解决（2026-12-12） | 提示词预算：能力块 clip 24k、单条 MCP outputSchema 上限 2 万 → 深结构会被截断 | `planning.py:_CAPABILITY_BUDGET_CHARS = 400_000`（≈100k tokens）；`adapters/mcp.py:_MAX_OUTPUT_SCHEMA_CHARS = 200_000`；回归 `test_capability_block_keeps_large_output_schema`（60k schema 不被截） | 纯预算调大，不做 shrink；`capability_snapshot` 仍带全量（按 1M 上下文取舍） |
-| **R2** | P1 ✅ 已解决（2026-12-13） | 提示词注入面：`retry_hint` 裸拼，schema 键名/plan 参数里的换行可伪造指令段 | `planning.retry_hint_block()` / `replan_hint_block()`：控制字符→空格、单条 200 字符、最多 5 条、`untrusted_block` 围栏 + `| ` 行前缀；`llm_plan` 入参从 `retry_hint: str` 改为结构化的 `retry_issues` + `replan_context`，pipeline 不再拼 prompt | 回归 `tests/v9/test_retry_hint.py` 9 条 |
-| **R3** | P1 ✅ 已解决（2026-12-13） | 自引用 / 下游引用能过计划期，执行期才报 `unknown step` 或成环 | `reference_check._check_one`：先拒 `head == step.id`，再用 `_ancestors` 依赖闭包拒"引用下游"；后定义但无环的引用仍放行（freeze 补依赖重排） | 回归 `tests/v9/test_reference_check.py` 新增 4 条 |
+| **R2** | P1 ✅ 已解决（2026-12-13，第四轮补全） | 提示词注入面：retry / replan / 学到的返回结构 / 会话记忆全是裸拼，换行与 Unicode 行分隔符可伪造指令段 | `planning._single_line`（控制字符、U+200B–200F/202A–202E/2066–2069、U+2028/2029 → 空格）+ `_hint_block`/`_fenced_text`；`retry_hint_block`、`replan_hint_block`、`output_schemas`、`memory_digest`、能力块全部走 `untrusted_block`（声明 + 确定性 nonce + `| ` 前缀）；`llm_plan` 只收结构化 `retry_issues`/`replan_context` | 回归 `tests/v9/test_retry_hint.py` 15 条 |
+| **R3** | P1 ✅ 已解决（2026-12-13，第四轮补强） | 自引用 / 下游引用能过计划期，执行期才报 `unknown step` 或成环 | `reference_check._check_one`：先拒 `head == step.id`，再用 `_ancestors` 依赖闭包拒"引用下游"；后定义但无环的引用仍放行（freeze 补依赖重排）；大小写写错时提示真实 id | 回归 `tests/v9/test_reference_check.py` 新增 7 条 |
 | **R4** | P1 | 校验器与绑定器仍两套：数组上写名字（`item.thscode`）binding 能唯一命中、校验器判"需要下标"；并集类型 `["array","null"]` 容器不下钻 | `reference_check.py:129-170` vs `binding.py:95-113` | 只做"结构上界"检查；歧义留给执行期 |
 | **R5** | P2 | `reload()` 忽略 `with_mcp=False`，永远 `discover_mcp_tools` → hermetic 实例会打真实 MCP | `wiring.py:100-118` | `with_mcp` 存进 `PesApp` 或传参给 `reload` |
-| **R6** | P2 | 死代码：`ObservedSchemaStore.apply_to`（无生产调用，仍有测试在测）、`_ancestors`（无调用）、`last_updated`（返回假时间戳） | `observed_schemas.py:168`、`reference_check.py:106`、`tests/v9/test_observed_schemas.py:68` | 删除或标注；测试同步 |
+| **R6** | P2 | 死代码：`ObservedSchemaStore.apply_to`（无生产调用，仍有测试在测）、`last_updated`（返回假时间戳）。（`_ancestors` 已由 R3 启用，不再是死代码） | `observed_schemas.py:163/168`、`tests/v9/test_observed_schemas.py:68` | 删除或标注；测试同步 |
 | **R7** | P2 | 测试缺口：`{{title}}`/`{{ 1 + 2 }}` 不校验、空 events 放行、`retry_hint`/`replan_reason`、`_save` mkdir 失败、能力块可读性、`_output_schema` 名称不一致/`required` 丢失 | — | 逐条补回归 |
 | **R8** | P2 | `_replan` 的 `attempt` 实为 plan version；`fold._plan_rejected` 仍有 `code`/`kind` 两套形状；`rules.toml` 非 fail-closed（`args="x"` 请求期 500）；产物端点未校验 request 归属/mime/大小；`_TYPE_COMPATIBLE` 注释重复 | `pipeline.py:500`、`fold.py:493`、`config.py:92`、`wiring.py:458`、`reference_check.py:26` | 逐条收口 |
 | **R9** | P2 | `_planning_phase` 92 行（craftsmanship WARN），可抽 `_validate_and_freeze()` | `pipeline.py:277` | 重构 |
+| **R10** | P2 | 规则计划（`rule_plan` / 降级兜底）绕过 `check_references`：自引用/下游引用对静态规则不判 | `pipeline._planning_phase` 规则分支直接 `freeze` | 记录不改：规则由作者保证；真跑错执行器已 `plan_not_executable` fail-closed |
 
 ### 需真实链路验收（模型额度恢复后）
 
@@ -223,3 +224,21 @@
 
 > 遗留：`npm test` 仍有 3 个**既有**失败文件（`sidebar-data` 的「技能（规划中）」断言、`search-provider`、`config-drawer`），
 > 与本轮改动的模块无导入关系，未在本次范围处理。
+
+## 十三、第四轮审查（R2/R3 后续，2026-12-13）
+
+> 子代理审查 `ce98193` 后的处置。P1 已修，P2 分诊结果如下（不修的写明理由）。
+
+| 级别 | 发现 | 处置 |
+|---|---|---|
+| **P1** | `output_schemas` / `memory_digest` 仍未围栏：工具名、字段名、上一轮结论可带换行，能伪造系统行 | ✅ 两者走 `_fenced_text` → `untrusted_block`；能力块也统一到同一围栏（标题 + 声明 + `| ` 前缀） |
+| P2 | `retry_hint_block` 先切片再过滤，前 5 条为空会丢掉后面的有效 issue | ✅ 先过滤再计数 |
+| P2 | replan 旧计划只回灌 8 行，`max_steps=10` 时尾步被静默丢掉 | ✅ 上限 12 行；截断时标注"仅列前 N 步，共 M 步" |
+| P2 | `_ancestors` 注释与"环上会含自身"的实际语义不符 | ✅ 注释写明；补闭包语义用例 |
+| P2 | `{{T1.x}}` 只报"不存在"，不提示大小写写错 | ✅ 检测到大小写近似时提示真实 step id |
+| P2 | `_single_line` 不处理零宽 / 双向控制字符 | ✅ U+200B–200F、U+202A–202E、U+2066–2069 与行分隔符一并压掉 |
+| P2 | 能力块只有标题、没有数据声明与规则 | ✅ 统一走 `_hint_block`（能力块、retry、replan、observed、memory 同一口径） |
+| P2 | 提示词渲染仍分三层（`describe()`/`_memory_digest()` 各自拼文本） | 部分：围栏已集中在 planning；生产者仍返回文本，暂不改签名（与 R8 的"契约收敛"一起做） |
+| P2 | 重试 detail 截断在字段列表中间 | **接受**：`clip` 已带"…（已截断）"标注；提高上限会挤掉别的上下文 |
+| P2 | 测试缺口（确定性、U+2028、非 dict issue、互引用环、后定义步经 freeze） | ✅ 补 13 条（R2 +9 / R3 +4） |
+| P2 | 规则计划（`rule_plan`/降级兜底）绕过 `check_references` | 记录为 **R10**，本轮不改（规则由作者保证；执行器已 fail-closed） |

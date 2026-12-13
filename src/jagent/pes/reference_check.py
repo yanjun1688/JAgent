@@ -111,7 +111,9 @@ def _check_one(
         return [f"{step.id}.{arg_key}: 引用 {reference} 指向自身（自引用永远拿不到值）"]
     upstream = next((item for item in plan.steps if item.id == head), None)
     if upstream is None:
-        return [f"{step.id}.{arg_key}: 引用了不存在的步骤 {head!r}"]
+        similar = next((item.id for item in plan.steps if item.id.lower() == head.lower()), "")
+        hint = f"（步骤 id 大小写敏感，是否想写 {similar!r}？）" if similar else ""
+        return [f"{step.id}.{arg_key}: 引用了不存在的步骤 {head!r}{hint}"]
     if step.id in _ancestors(plan, head):
         # 被引用的步（直接或间接）依赖当前步：补依赖会成环，执行期才报就晚了。
         return [f"{step.id}.{arg_key}: 引用 {reference} 指向下游步骤（{head} 依赖 {step.id}，会形成环）"]
@@ -129,7 +131,11 @@ def _check_one(
 
 
 def _ancestors(plan: FrozenPlan, step_id: str) -> set[str]:
-    """依赖闭包（不含自身）。"""
+    """依赖闭包（沿 depends_on 向上走）。
+
+    不含自身——**除非**图上存在经过自身的环：环上的 `step_id` 会被收进来。
+    R3 的方向判定正是依赖这个语义（闭包含当前步 ⇒ 引用会成环）。
+    """
     deps = {step.id: tuple(step.depends_on) for step in plan.steps}
     seen: set[str] = set()
     stack = list(deps.get(step_id, ()))
