@@ -141,7 +141,7 @@
 | N-5 | 流式输出 | 请求一次性返回；无 SSE 增量（只有日志流） |
 | N-6 | 并发与限流 | 同步执行、无队列、无限流；同会话并发未定义 |
 | N-7 | 部署与运维 | 无容器/CI 部署、无指标导出、无告警、无备份 |
-| N-8 | 评测与回归集 | 只有 124 条 pytest（123 passed + 1 skipped，2026-12-13）；无 eval harness、无基线集、无回归对比 |
+| N-8 | 评测与回归集 | 只有 131 条 pytest（130 passed + 1 skipped，2026-12-13）；无 eval harness、无基线集、无回归对比 |
 | N-9 | 产物与事件库治理 | 无 GC、无压缩、无导出/迁移 |
 | N-10 | 模型路由 / 兜底 | `ab_bucket` 落了账但**没有路由**；无备用模型、无降级链 |
 | N-11 | 审批过期处理 | `expires_at` 只写不读；过期审批仍可被批准 |
@@ -166,6 +166,7 @@
 | R4 | 引用引擎收敛（唯一语法 + STRICT/MONOTONE） | ✅ 2026-12-13 |
 | R5 | `reload()` 尊重 `with_mcp=False` | ✅ 2026-12-13 |
 | R6 | 删除 `apply_to` / `last_updated` 死代码 | ✅ 2026-12-13 |
+| R7 | 测试缺口补回归（非引用花括号/空计划/重规划原因/写盘失败/能力块/出参形状） | ✅ 2026-12-13 |
 | R8 | 五处小不一致（replan 版本 / issue 形状 / rules / 产物端点 / 注释） | ✅ 2026-12-13 |
 | R9 | `_planning_phase` 拆分（90→58 行） | ✅ 2026-12-13 |
 | H5 | `bounded` 范式 | ✅ 计划期拒绝（不静默当 flow） |
@@ -193,7 +194,7 @@
 | **R4** | P1 ✅ 已解决（2026-12-13） | 校验器与绑定器两套：数组名字误拒、并集容器不下钻、语法三份、歧义文案不一 | 新增 `pes/reference_path.py`：唯一语法（含 span）+ `ValueNode/SchemaNode` + `walk(STRICT/MONOTONE)`；binding / reference_check / executor 全部接入；X1 合同语义、Y1 预测层；矩阵测试验单调性 | 回归 `tests/v9/test_reference_matrix.py` 22 条 + 既有用例 |
 | **R5** | P2 ✅ 已解决（2026-12-13） | `reload()` 忽略 `with_mcp=False`，永远 `discover_mcp_tools` → hermetic 实例会打真实 MCP | `PesApp.with_mcp` 落装配信息；`reload()` 对 `with_mcp=False` 跳过 discover 与 MCP Provider 构建；回归 `test_reload_respects_with_mcp_false`（monkeypatch discover 为抛错） | 只改 reload；阶段二/三无影响 |
 | **R6** | P2 ✅ 已解决（2026-12-13） | 死代码：`ObservedSchemaStore.apply_to`（无生产调用，仍有测试在测）、`last_updated`（返回假时间戳）。（`_ancestors` 已由 R3 启用） | 两方法与只服务于它们的 imports/测试一起删除；`describe/record/get` 不变 | 无行为变化 |
-| **R7** | P2 | 测试缺口：`{{title}}`/`{{ 1 + 2 }}` 不校验、空 events 放行、`retry_hint`/`replan_reason`、`_save` mkdir 失败、能力块可读性、`_output_schema` 名称不一致/`required` 丢失 | — | 逐条补回归 |
+| **R7** | P2 ✅ 已解决（2026-12-13） | 测试缺口：`{{title}}`/`{{ 1 + 2 }}` 不校验、空计划/无结构放行、`retry_hint`/`replan_reason`、`_save` mkdir 失败、能力块可读性、`_output_schema` 名称不一致/`required` 丢失 | 逐条补回归：非引用花括号不校验不补依赖；空计划/无 schema 放行；replan 被拒时 `plan_version` + `run.failed.replan_reason`；`_save` 写失败不打断 record；能力块含标题/声明/行前缀；`_output_schema` 只暴露观测名且不复制 `required` | 全部为测试，无行为变化 |
 | **R8** | P2 ✅ 已解决（2026-12-13） | 五处小不一致：`_replan` 的 `attempt` 实为 plan version；`fold._plan_rejected` 有 `code`/`kind` 两套；`rules.toml` 坏规则请求期 500；产物端点不校验归属/mime/大小；`_TYPE_COMPATIBLE` 注释重复 | replan 改用 `plan_version`（contracts 允许 attempt/plan_version 二选一 + 正整数校验，投影与 UI 显示 vN 修订）；issues 统一 `{code, detail}`（引用类 `code="reference"`，fold 仍容忍旧 kind 形状）；rules.toml fail-closed（when 语法/args 表/未知字段/falsey 非数组，when 冒号后空白归一）；产物端点校验归属 + 落账 mime（白名单形状，防响应头注入）+ 先 stat 再读的 5MB 内联上限（413），完整性失败 409；`_TYPE_COMPATIBLE` 已随 R4 删除 | 回归：rules 坏配置/空白归一、产物越权/超大/完整性/污染 mime、投影 plan_version、旧 attempt 回放 |
 | **R9** | P2 ✅ 已解决（2026-12-13） | `_planning_phase` 92 行（craftsmanship WARN），可抽 `_validate_and_freeze()` | 抽 `_rule_draft` / `_accept_draft` / `_fallback_draft`；主函数 90→58 行，事件顺序不变 | 全量测试回归 |
 | **R10** | P2 | 规则计划（`rule_plan` / 降级兜底）绕过 `check_references`：自引用/下游引用对静态规则不判 | `pipeline._planning_phase` 规则分支直接 `freeze` | 记录不改：规则由作者保证；环/不可解走 `plan_not_executable`，自引用等运行期错误走该步 `invalid_args` |

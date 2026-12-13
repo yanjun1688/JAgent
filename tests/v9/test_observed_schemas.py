@@ -63,6 +63,25 @@ def test_store_round_trip(tmp_path: Path) -> None:
     assert "demo.tool" in reloaded.describe()
 
 
+def test_describe_empty_is_empty(tmp_path: Path) -> None:
+    """R7：没学到任何结构时不产生提示词小节。"""
+    assert ObservedSchemaStore(tmp_path / "s.json").describe() == ""
+
+
+def test_save_failure_does_not_break_record(tmp_path: Path, monkeypatch) -> None:
+    """R7：磁盘写失败（只读盘/文件锁）不能把请求打断，内存里的结构仍然生效。"""
+    from pathlib import Path as PathType
+
+    store = ObservedSchemaStore(tmp_path / "s.json")
+    monkeypatch.setattr(
+        PathType,
+        "replace",
+        lambda *args, **kwargs: (_ for _ in ()).throw(OSError("disk full")),
+    )
+    store.record("demo.tool", {"ok": True})
+    assert store.get("demo.tool") is not None
+
+
 def test_run_learns_observation_schema(tmp_path: Path) -> None:
     """真跑一次本地工具后，数据根里应当出现它的返回结构。"""
     app = build_pes(tmp_path, model=ScriptedModel([PLAN, SUMMARY]), with_mcp=False)

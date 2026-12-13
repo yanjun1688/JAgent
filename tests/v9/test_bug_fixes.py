@@ -460,6 +460,43 @@ def test_plan_rejected_requires_positive_integer_identity(tmp_path: Path) -> Non
             validate_draft(EventDraft(type=EventType.PLAN_REJECTED, payload=payload, session_id="s1"))
 
 
+def test_replan_rejection_carries_plan_version_and_reason(tmp_path: Path, monkeypatch) -> None:
+    """R7/R8：replan 被引用校验拒时，事件带 plan_version，失败原因用 replan_reason。"""
+    plan_read_missing = {
+        "kind": "plan",
+        "rationale": "读不存在的文件",
+        "tasks": [{"key": "t1", "capability": "fs_read", "args": {"path": "nope.txt"}, "depends_on": []}],
+    }
+    bad_replan = {
+        "kind": "plan",
+        "rationale": "引用一个不存在的字段",
+        "tasks": [
+            {"key": "t1", "capability": "fs_write", "args": {"path": "a.txt", "content": "x"}, "depends_on": []},
+            {
+                "key": "t2",
+                "capability": "fs_write",
+                "args": {"path": "{{t1.data.nope}}", "content": "y"},
+                "depends_on": ["t1"],
+            },
+        ],
+    }
+    app = build_pes(tmp_path, model=ScriptedModel([plan_read_missing, bad_replan]), with_mcp=False)
+    schema = {"type": "object", "properties": {"data": {"type": "object", "properties": {"path": {"type": "string"}}}}}
+    monkeypatch.setattr(app.pipeline, "_tool_schemas", lambda: {"fs.write": schema, "fs.read": schema})
+    try:
+        client = TestClient(create_app(app))
+        run_id = client.post("/chat", json={"text": "读再写", "session_id": "r7"}).json()["run_id"]
+        events = app.store.read(run_id=run_id)
+        rejected = [event for event in events if event.type.value == "plan.rejected"]
+        assert len(rejected) == 1, [event.type.value for event in events]
+        assert rejected[0].payload["plan_version"] == 2, rejected[0].payload
+        assert "attempt" not in rejected[0].payload, rejected[0].payload
+        failed = [event for event in events if event.type.value == "run.failed"]
+        assert failed and failed[-1].payload["reason"] == "replan_rejected:reference", failed[-1].payload
+    finally:
+        app.close()
+
+
 def test_writeback_endpoint_returns_payload(tmp_path: Path) -> None:
     """F4：控制面只有摘要，写回正文要能从 `/requests/{id}/writeback` 取到。"""
     app, client = _app(tmp_path, [PLAN_WRITE, SUMMARY_OK])

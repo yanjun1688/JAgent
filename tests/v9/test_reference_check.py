@@ -261,6 +261,32 @@ def test_freeze_adds_dependency_for_later_reference(tmp_path: Path) -> None:
         app.close()
 
 
+def test_non_reference_braces_are_ignored() -> None:
+    """R7：`{{title}}` / `{{ 1 + 2 }}` 不是跨步引用，不校验、不补依赖。"""
+    from jagent.pes.reference_path import find_references, referenced_keys
+
+    assert find_references("{{title}}") == []
+    assert find_references("{{ 1 + 2 }}") == []
+    assert referenced_keys({"a": "{{title}}", "b": "{{t1.x}}"}) == {"t1"}
+    issues = _check(
+        [
+            Step(id="t1", tool=SEARCH_TOOL),
+            Step(id="t2", tool=PRICES_TOOL, args={"thscode": "{{title}}"}, depends_on=("t1",)),
+        ]
+    )
+    assert issues == [], issues
+
+
+def test_empty_plan_and_missing_schemas_are_accepted() -> None:
+    """R7：空计划、没有结构可校验时都放行（校验是加速器，不是新事实源）。"""
+    assert check_references(_frozen(), {}, {}) == []
+    plan = _frozen(
+        Step(id="t1", tool=PRICES_TOOL, args={"thscode": "{{t2.data}}"}, depends_on=("t2",)),
+        Step(id="t2", tool=SEARCH_TOOL),
+    )
+    assert check_references(plan, {}, {}) == []
+
+
 def test_reference_issues_carry_code_shape() -> None:
     """`plan.rejected` 的 issues 统一 `{code, detail}`（引用类 code="reference"）。"""
     plan = _frozen(
