@@ -294,7 +294,8 @@ class PesPipeline:
 
         result: PlanningResult | None = None
         frozen: FrozenPlan | None = None
-        retry_hint = ""
+        #: 上一次被拒的原因（结构化 issues，由 planning 统一渲染成带围栏的数据块）。
+        retry_issues: list[dict[str, Any]] = []
         if draft is None:
             attempts = int(getattr(budget, "max_plan_attempts", 3))
             for attempt in range(1, attempts + 1):
@@ -306,7 +307,7 @@ class PesPipeline:
                     text,
                     max_steps=max_steps,
                     memory_digest=self._memory_digest(request_id),
-                    retry_hint=retry_hint,
+                    retry_issues=retry_issues,
                     output_schemas=self.deps.observed_schemas.describe(),
                     on_reply=captured.append,
                 )
@@ -348,9 +349,7 @@ class PesPipeline:
                     {"attempt": attempt, "issues": rejected, "plan_hash": _draft_hash(result.plan)},
                     request_id,
                 )
-                retry_hint = "\n".join(
-                    f"- {item.get('detail') or item.get('code')}" for item in rejected[:5] if isinstance(item, dict)
-                )
+                retry_issues = [item for item in rejected if isinstance(item, dict)]
 
         if draft is None:
             draft = rule_plan(text, catalog, self.deps.rules)
@@ -465,19 +464,21 @@ class PesPipeline:
         info = outcome.replan_for
         if info is None:
             return None
-        hint = (
-            f"\n\n## 上一版计划的失败（必须据此修正）\n"
-            f"步骤 {info.step_id} 失败：{info.failure_class} / {info.error_code or '断言不满足'}\n"
-            f"损伤深度 {info.damage:.2f} ≥ 阈值 {info.threshold:.2f}，整计划需要修订。\n"
-            f"旧计划：{_draft_lines(plan)}"
-        )
         began = time.perf_counter()
         captured: list[ModelReply] = []
         result = llm_plan(
             self.deps.model,
             self.deps.catalog,
-            (text or "") + hint,
+            text or "",
             max_steps=int(getattr(self.deps.config.budget, "max_steps", 8)),
+            replan_context={
+                "step_id": info.step_id,
+                "failure_class": str(info.failure_class),
+                "error_code": info.error_code or "",
+                "damage": info.damage,
+                "threshold": info.threshold,
+                "plan_lines": _draft_lines(plan),
+            },
             output_schemas=self.deps.observed_schemas.describe(),
             on_reply=captured.append,
         )
@@ -820,8 +821,9 @@ def _draft_to_payload(draft: PlanDraft) -> dict[str, Any]:
     }
 
 
-def _draft_lines(plan: FrozenPlan) -> str:
-    return "；".join(f"{s.id}:{s.tool}({s.args})" for s in plan.steps)
+def _draft_lines(plan: FrozenPlan) -> tuple[str, ...]:
+    """旧计划的逐行摘要（`args` 用 repr）；可能很长，由 planning 负责压行。"""
+    return tuple(f"{s.id}:{s.tool}({s.args})" for s in plan.steps)
 
 
 def _approval_payload_changed(events: list[Any], approval: dict[str, Any]) -> bool:

@@ -141,7 +141,7 @@
 | N-5 | 流式输出 | 请求一次性返回；无 SSE 增量（只有日志流） |
 | N-6 | 并发与限流 | 同步执行、无队列、无限流；同会话并发未定义 |
 | N-7 | 部署与运维 | 无容器/CI 部署、无指标导出、无告警、无备份 |
-| N-8 | 评测与回归集 | 只有 68 条 pytest（67 passed + 1 skipped，2026-12-12）；无 eval harness、无基线集、无回归对比 |
+| N-8 | 评测与回归集 | 只有 81 条 pytest（80 passed + 1 skipped，2026-12-13）；无 eval harness、无基线集、无回归对比 |
 | N-9 | 产物与事件库治理 | 无 GC、无压缩、无导出/迁移 |
 | N-10 | 模型路由 / 兜底 | `ab_bucket` 落了账但**没有路由**；无备用模型、无降级链 |
 | N-11 | 审批过期处理 | `expires_at` 只写不读；过期审批仍可被批准 |
@@ -161,6 +161,8 @@
 | F1–F6 | 前端接线（6 条） | ✅ 2026-12-12 |
 | F7 | 技能页 | 随 V4（概念未定） |
 | V6 | client 死声明清理 | ✅ 2026-12-12（4 个端点 + 7 个孤儿类型） |
+| R2 | 重试 / 重规划提示围栏化（不可信数据块） | ✅ 2026-12-13 |
+| R3 | 自引用 / 下游引用计划期拒绝 | ✅ 2026-12-13 |
 | H5 | `bounded` 范式 | ✅ 计划期拒绝（不静默当 flow） |
 
 每片的完成定义不变：**代码 + 测试 + 文档一行 + 提交**；真实链路验收等模型额度恢复后统一补。
@@ -181,8 +183,8 @@
 | ID | 严重度 | 问题 | 证据 / 位置 | 动作 |
 |---|---|---|---|---|
 | **R1** | **P1** ✅ 已解决（2026-12-12） | 提示词预算：能力块 clip 24k、单条 MCP outputSchema 上限 2 万 → 深结构会被截断 | `planning.py:_CAPABILITY_BUDGET_CHARS = 400_000`（≈100k tokens）；`adapters/mcp.py:_MAX_OUTPUT_SCHEMA_CHARS = 200_000`；回归 `test_capability_block_keeps_large_output_schema`（60k schema 不被截） | 纯预算调大，不做 shrink；`capability_snapshot` 仍带全量（按 1M 上下文取舍） |
-| **R2** | P1 | `retry_hint` 无 `clip`、无 fence、不过滤控制字符；schema 键名里的换行可伪造指令段 | `pipeline.py:354`、`planning.py:188` | `clip(200)` + 去控制字符 + 与能力块同款 fence |
-| **R3** | P1 | 自引用 / 下游引用能过计划期，执行期才报 `unknown step` | `reference_check.py:90` | 拒 `head == step.id`；下游引用用依赖闭包再判 |
+| **R2** | P1 ✅ 已解决（2026-12-13） | 提示词注入面：`retry_hint` 裸拼，schema 键名/plan 参数里的换行可伪造指令段 | `planning.retry_hint_block()` / `replan_hint_block()`：控制字符→空格、单条 200 字符、最多 5 条、`untrusted_block` 围栏 + `| ` 行前缀；`llm_plan` 入参从 `retry_hint: str` 改为结构化的 `retry_issues` + `replan_context`，pipeline 不再拼 prompt | 回归 `tests/v9/test_retry_hint.py` 9 条 |
+| **R3** | P1 ✅ 已解决（2026-12-13） | 自引用 / 下游引用能过计划期，执行期才报 `unknown step` 或成环 | `reference_check._check_one`：先拒 `head == step.id`，再用 `_ancestors` 依赖闭包拒"引用下游"；后定义但无环的引用仍放行（freeze 补依赖重排） | 回归 `tests/v9/test_reference_check.py` 新增 4 条 |
 | **R4** | P1 | 校验器与绑定器仍两套：数组上写名字（`item.thscode`）binding 能唯一命中、校验器判"需要下标"；并集类型 `["array","null"]` 容器不下钻 | `reference_check.py:129-170` vs `binding.py:95-113` | 只做"结构上界"检查；歧义留给执行期 |
 | **R5** | P2 | `reload()` 忽略 `with_mcp=False`，永远 `discover_mcp_tools` → hermetic 实例会打真实 MCP | `wiring.py:100-118` | `with_mcp` 存进 `PesApp` 或传参给 `reload` |
 | **R6** | P2 | 死代码：`ObservedSchemaStore.apply_to`（无生产调用，仍有测试在测）、`_ancestors`（无调用）、`last_updated`（返回假时间戳） | `observed_schemas.py:168`、`reference_check.py:106`、`tests/v9/test_observed_schemas.py:68` | 删除或标注；测试同步 |

@@ -4,7 +4,8 @@
 数据流**，不是运行期才发现的字符串。等执行到那一步才发现字段名错、类型错，
 代价是"一次执行 + 一次 replan + 一次模型调用"。
 
-检查三件事，都只读**结构**、不读数据：
+检查四件事，都只读**结构**、不读数据：
+0. 引用不能指向自己或下游（自引用永远拿不到值；下游引用会形成环）；
 1. 引用路径在上游的输出结构里存在（用与绑定相同的容错匹配：大小写/单复数/下标）；
 2. 上游该字段的类型能喂给下游声明的入参类型；
 3. 单位能对上（字段说明写"毫秒"而引用的是日期字符串 → 当场拦）。
@@ -106,11 +107,16 @@ def _check_one(
     if not segments:
         return [f"{step.id}.{arg_key}: 空引用 {reference!r}"]
     head, path = segments[0], segments[1:]
+    if head == step.id:
+        return [f"{step.id}.{arg_key}: 引用 {reference} 指向自身（自引用永远拿不到值）"]
     upstream = next((item for item in plan.steps if item.id == head), None)
     if upstream is None:
         return [f"{step.id}.{arg_key}: 引用了不存在的步骤 {head!r}"]
+    if step.id in _ancestors(plan, head):
+        # 被引用的步（直接或间接）依赖当前步：补依赖会成环，执行期才报就晚了。
+        return [f"{step.id}.{arg_key}: 引用 {reference} 指向下游步骤（{head} 依赖 {step.id}，会形成环）"]
     # 依赖不在这里卡：`freeze` 会把"被引用的步"自动补进 depends_on（见 planning.to_steps）。
-    # 校验器只负责"这个步存不存在"，不要求模型手填依赖（否则会误拒合法计划）。
+    # 校验器只负责"这个步存不存在、方向对不对"，不要求模型手填依赖（否则会误拒合法计划）。
 
     schema = schemas.get(upstream.tool)
     if not isinstance(schema, Mapping) or not schema:

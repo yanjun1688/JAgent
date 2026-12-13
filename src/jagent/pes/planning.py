@@ -12,13 +12,14 @@
 from __future__ import annotations
 
 import json
+import re
 import time
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from typing import Any
 
 from .capability import CapabilityCatalog
 from .contracts import Step, Verify
-from .llm_text import clip, deterministic_nonce, dump, make_fence, strip_fence
+from .llm_text import clip, deterministic_nonce, dump, make_fence, strip_fence, untrusted_block
 from .model import ModelCallFailed
 from .ports import ModelPort, ModelUnavailable
 from .reference_check import referenced_keys
@@ -92,6 +93,81 @@ def _capability_block(catalog: CapabilityCatalog) -> str:
     fence = make_fence("capabilities", nonce)
     body = fence.escape(clip(dump(catalog.expose()), _CAPABILITY_BUDGET_CHARS))
     return "\n".join([fence.open, fence.data_lines(body), fence.close])
+
+
+#: 单条重试诊断的字符上限：detail 会带厂商 schema 的字段名，不能无限长。
+_RETRY_HINT_ITEM_CHARS = 200
+#: 最多回灌几条：再多模型也改不过来，只会挤掉别的上下文。
+_RETRY_HINT_MAX_ITEMS = 5
+
+
+def _single_line(text: object, limit: int = _RETRY_HINT_ITEM_CHARS) -> str:
+    """压成一行：控制字符当分隔、连续空白折叠，再按上限截断。
+
+    诊断里会混入上游 schema 的字段名（换行 / 制表符 / Unicode 行分隔符都可能
+    出现）；拼进 prompt 之前必须让它失去"另起一行"的能力。
+    """
+    collapsed = re.sub(r"[\x00-\x1f\x7f\x85\u2028\u2029]+", " ", str(text or ""))
+    return clip(" ".join(collapsed.split()), limit)
+
+
+def _hint_block(title: str, lines: Sequence[str], *, tag: str) -> str:
+    """两条阶段性反馈共用：确定性 nonce 围栏 + 数据声明 + 每行前缀。"""
+    block = untrusted_block(title, lines, tag=tag, payload=f"{tag}:" + "\n".join(lines))
+    return "\n".join(block).lstrip("\n")
+
+
+def retry_hint_block(issues: Sequence[Any]) -> str:
+    """`plan.rejected` 的 issues → 带围栏的**不可信数据块**（含小节标题）。
+
+    为什么不直接拼文本：detail 来自确定性校验与引用校验，里面会带厂商
+    `outputSchema` 的字段名；字段名里的换行足以伪造指令段。这里复用
+    `llm_text.untrusted_block`：数据声明 + 确定性 nonce 围栏 + 每行 `| ` 前缀。
+    """
+    lines: list[str] = []
+    for issue in list(issues)[:_RETRY_HINT_MAX_ITEMS]:
+        if isinstance(issue, Mapping):
+            raw_code = issue.get("code") or issue.get("kind")
+            detail = _single_line(issue.get("detail") or "")
+            if not raw_code and not detail:
+                continue
+            code = _single_line(raw_code or "issue", 40)
+            lines.append(clip(f"{code}: {detail}" if detail else code, _RETRY_HINT_ITEM_CHARS))
+        else:
+            line = _single_line(issue)
+            if line:
+                lines.append(line)
+    if not lines:
+        return ""
+    return _hint_block("## 上一轮被拒的原因（必须修正）", lines, tag="rejection")
+
+
+#: 重新规划时回灌的旧计划最多几行 / 每行多长（args 的 repr 可能很长）。
+_REPLAN_PLAN_LINES = 8
+_REPLAN_LINE_CHARS = 200
+
+
+def replan_hint_block(context: Mapping[str, Any]) -> str:
+    """阶段二的失败上下文 → 带围栏的**不可信数据块**（含小节标题）。
+
+    `context` 由 pipeline 提供**结构化事实**（失败步、错误码、损伤、旧计划行）；
+    压行、限长、围栏都在这里做，pipeline 不再自己拼 prompt 文本。
+    """
+    step_id = _single_line(context.get("step_id") or "?", 40)
+    failure_class = _single_line(context.get("failure_class") or "", 40)
+    error_code = _single_line(context.get("error_code") or "", 40)
+    why = " / ".join(part for part in (failure_class, error_code or "断言不满足") if part)
+    lines = [f"失败步骤：{step_id}（{why}）"]
+    damage, threshold = context.get("damage"), context.get("threshold")
+    if isinstance(damage, (int, float)) and isinstance(threshold, (int, float)):
+        lines.append(f"损伤深度 {damage:.2f} ≥ 阈值 {threshold:.2f}，整份计划需要修订。")
+    plan_lines = [
+        _single_line(item, _REPLAN_LINE_CHARS) for item in list(context.get("plan_lines") or ())[:_REPLAN_PLAN_LINES]
+    ]
+    plan_lines = [line for line in plan_lines if line]
+    if plan_lines:
+        lines.extend(["旧计划：", *plan_lines])
+    return _hint_block("## 上一版计划的失败（必须据此修正）", lines, tag="replan")
 
 
 def parse_json_object(text: str, *, prefer_keys: tuple[str, ...] = ()) -> dict[str, Any] | None:
@@ -168,7 +244,8 @@ def llm_plan(
     *,
     max_steps: int,
     memory_digest: str = "",
-    retry_hint: str = "",
+    retry_issues: Sequence[Mapping[str, Any]] = (),
+    replan_context: Mapping[str, Any] | None = None,
     output_schemas: str = "",
     on_reply: Callable[[Any], None] | None = None,
 ) -> PlanningResult | None:
@@ -190,8 +267,12 @@ def llm_plan(
         )
     if memory_digest:
         head.extend(["", "## 会话记忆（可能有帮助）", memory_digest])
-    if retry_hint:
-        head.extend(["", "## 上一轮被拒的原因（必须修正）", retry_hint])
+    hint = retry_hint_block(retry_issues)
+    if hint:
+        head.extend(["", hint])
+    replan_hint = replan_hint_block(replan_context) if replan_context else ""
+    if replan_hint:
+        head.extend(["", replan_hint])
     head.extend(["", "## 用户目标", text])
     try:
         reply = model.complete(system=_SYSTEM, prompt="\n".join(head), temperature=0.0)

@@ -102,6 +102,80 @@ def test_single_array_container_drill_is_accepted() -> None:
     assert issues == []
 
 
+def test_self_reference_is_rejected() -> None:
+    """R3：引用自己永远拿不到值（执行期才会暴露），计划期直接拒。"""
+    issues = _check([Step(id="t1", tool=SEARCH_TOOL, args={"q": "{{t1.data.item[0].thscode}}"})])
+    assert issues and "自身" in issues[0], issues
+
+
+def test_downstream_reference_is_rejected() -> None:
+    """R3：引用一个（间接）依赖当前步的步骤，补依赖就会成环。"""
+    issues = _check(
+        [
+            Step(id="t1", tool=PRICES_TOOL, args={"thscode": "{{t2.data.item[0].thscode}}"}),
+            Step(id="t2", tool=SEARCH_TOOL, depends_on=("t1",)),
+        ]
+    )
+    assert issues and "下游" in issues[0], issues
+
+
+def test_reference_to_later_step_is_allowed_when_acyclic() -> None:
+    """R3：后定义的步只要不依赖当前步，就由 freeze 补依赖重排，不该误拒。"""
+    issues = _check(
+        [
+            Step(id="t1", tool=PRICES_TOOL, args={"thscode": "{{t2.data.item[0].thscode}}"}),
+            Step(id="t2", tool=SEARCH_TOOL),
+        ]
+    )
+    assert issues == [], issues
+
+
+def test_pipeline_rejects_self_and_downstream_references(tmp_path: Path) -> None:
+    """R3 端到端：自引用 / 下游引用都在计划期被拒，并在重试后继续。"""
+    plans = {
+        "self": {
+            "kind": "plan",
+            "rationale": "引用自己",
+            "tasks": [
+                {"key": "t1", "capability": "fs_write", "args": {"path": "{{t1.data.path}}", "content": "x"}, "depends_on": []}
+            ],
+        },
+        "downstream": {
+            "kind": "plan",
+            "rationale": "引用下游",
+            "tasks": [
+                {"key": "t1", "capability": "fs_write", "args": {"path": "{{t2.data}}", "content": "x"}, "depends_on": []},
+                {"key": "t2", "capability": "fs_read", "args": {"path": "a.txt"}, "depends_on": ["t1"]},
+            ],
+        },
+    }
+    good_plan = {
+        "kind": "plan",
+        "rationale": "写一个文件",
+        "tasks": [{"key": "t1", "capability": "fs_write", "args": {"path": "b.txt", "content": "x"}, "depends_on": []}],
+    }
+    summary = {
+        "conclusion": "已写入 b.txt。",
+        "reasons": [{"text": "写入通过读回校验", "kind": "sourced", "ref": "step:t1"}],
+    }
+
+    for name, bad in plans.items():
+        app = build_pes(tmp_path / name, model=ScriptedModel([bad, good_plan, summary]), with_mcp=False)
+        try:
+            client = TestClient(create_app(app))
+            run_id = client.post("/chat", json={"text": "写文件", "session_id": f"r3_{name}"}).json()["run_id"]
+            events = app.store.read(run_id=run_id)
+            rejected = [event for event in events if event.type.value == "plan.rejected"]
+            assert rejected, f"{name}: 坏引用必须落 plan.rejected"
+            issue = rejected[0].payload["issues"][0]
+            assert issue["kind"] == "reference", issue
+            expected = "自身" if name == "self" else "下游"
+            assert expected in issue["detail"], issue
+            assert app.store.read(run_id=run_id)[-1].type.value == "run.completed", name
+        finally:
+            app.close()
+
+
 def test_reference_issues_carry_kind_shape() -> None:
     """`plan.rejected` 的引用问题固定 `{kind: "reference", detail}`（F3 展开依赖它）。"""
     plan = _frozen(
