@@ -158,7 +158,8 @@ REQUIRED_FIELDS: dict[EventType, tuple[str, ...]] = {
     EventType.SLOT_UPDATED: ("name", "value", "source"),
     EventType.TURN_ENDED: ("outcome",),
     EventType.PLAN_PROPOSED: ("plan", "plan_hash", "attempt"),
-    EventType.PLAN_REJECTED: ("attempt", "issues", "plan_hash"),
+    #: 首次草案用 `attempt`，replan 被拒用 `plan_version`（二选一，见 validate_draft）。
+    EventType.PLAN_REJECTED: ("issues", "plan_hash"),
     EventType.PLAN_FROZEN: ("plan", "plan_hash", "version"),
     EventType.PLAN_AMENDED: ("plan", "plan_hash", "version", "reason", "invalidated"),
     EventType.STEP_STATE_CHANGED: ("step_id", "from", "to", "reason"),
@@ -274,6 +275,8 @@ def validate_draft(draft: EventDraft) -> None:
     missing = [key for key in REQUIRED_FIELDS.get(draft.type, ()) if key not in draft.payload]
     if missing:
         raise ValueError(f"{draft.type.value} is missing {', '.join(missing)}")
+    if draft.type is EventType.PLAN_REJECTED and "attempt" not in draft.payload and "plan_version" not in draft.payload:
+        raise ValueError("plan.rejected needs attempt (首次草案) or plan_version (replan)")
     if "run_id" in draft.payload:
         payload_id = draft.payload["run_id"]
         if not isinstance(payload_id, str) or not payload_id:

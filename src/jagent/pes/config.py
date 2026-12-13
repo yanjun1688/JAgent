@@ -94,6 +94,9 @@ def _load_rules(path: Path) -> tuple[dict[str, Any], ...]:
 
     每条规则形如 ``{when = "contains:列出", use = "fs.list", args = {...}}``；
     规则是**加速器**，命中才用，命不中照常走模型。
+
+    fail-closed（R8）：字段/类型/``when`` 语法不对启动即拒——坏规则若留到请求期
+    才炸（例如 ``args = "x"``），就是一次 500，而不是"这条规则不生效"。
     """
     if not path.is_file():
         return ()
@@ -101,10 +104,30 @@ def _load_rules(path: Path) -> tuple[dict[str, Any], ...]:
         data = tomllib.loads(path.read_text(encoding="utf-8"))
     except (OSError, tomllib.TOMLDecodeError) as exc:
         raise ConfigError(f"rules.toml 解析失败：{exc}") from exc
-    rules = data.get("rule") or []
-    if not isinstance(rules, list):
+    raw_rules = data.get("rule") or []
+    if not isinstance(raw_rules, list):
         raise ConfigError("rules.toml 的 [[rule]] 必须是数组")
-    return tuple(rule for rule in rules if isinstance(rule, dict))
+    rules: list[dict[str, Any]] = []
+    for index, item in enumerate(raw_rules):
+        if not isinstance(item, dict):
+            raise ConfigError(f"rules.toml 第 {index} 条规则必须是表")
+        unknown = sorted(set(item) - {"when", "use", "args"})
+        if unknown:
+            raise ConfigError(f"rules.toml 第 {index} 条规则有未知字段：{unknown}")
+        when = item.get("when")
+        use = item.get("use")
+        if not isinstance(when, str) or not when.strip():
+            raise ConfigError(f"rules.toml 第 {index} 条规则缺非空 when")
+        kind, separator, needle = when.partition(":")
+        if kind != "contains" or not separator or not needle.strip():
+            raise ConfigError(f'rules.toml 第 {index} 条规则的 when 必须是 "contains:<非空文本>"，实际 {when!r}')
+        if not isinstance(use, str) or not use.strip():
+            raise ConfigError(f"rules.toml 第 {index} 条规则缺非空 use")
+        raw_args = item.get("args", {})
+        if not isinstance(raw_args, dict):
+            raise ConfigError(f"rules.toml 第 {index} 条规则的 args 必须是表")
+        rules.append({"when": when.strip(), "use": use.strip(), "args": dict(raw_args)})
+    return tuple(rules)
 
 
 def _load_budget(path: Path) -> Budget:

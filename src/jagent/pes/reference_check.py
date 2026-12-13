@@ -70,10 +70,11 @@ def reference_issues(
 ) -> list[dict[str, Any]]:
     """`plan.rejected` 里引用类问题的**唯一**形状：`{kind: "reference", detail}`。
 
-    问题有两种来源：确定性校验是 `{code, detail}`，引用校验是这里；
-    两个调用点（首次冻结 / replan）共用本函数，避免各写一份形状。
+    问题有两种来源：确定性校验是 `{code, detail}`，引用校验也统一成同一形状
+    （`code="reference"`）；两个调用点（首次冻结 / replan）共用本函数，
+    避免各写一份形状。
     """
-    return [{"kind": "reference", "detail": text} for text in check_references(plan, schemas, specs)]
+    return [{"code": "reference", "detail": text} for text in check_references(plan, schemas, specs)]
 
 
 def _references_of(plan: FrozenPlan) -> Iterator[tuple[Step, str, Reference]]:

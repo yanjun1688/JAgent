@@ -400,6 +400,34 @@ def test_console_control_exposes_rejection_reasons(tmp_path: Path) -> None:
         app.close()
 
 
+def test_plan_rejection_projection_carries_plan_version(tmp_path: Path) -> None:
+    """R8：replan 被拒用 `plan_version`，投影不能把它当成草案 `attempt`。"""
+    from jagent.pes.contracts import EventDraft
+    from jagent.pes.projection import project
+
+    app = build_pes(tmp_path, with_mcp=False)
+    try:
+        app.store.append(
+            [
+                EventDraft(
+                    type=EventType.PLAN_REJECTED,
+                    payload={
+                        "run_id": "r1",
+                        "plan_version": 2,
+                        "plan_hash": "h",
+                        "issues": [{"code": "reference", "detail": "x"}],
+                    },
+                    session_id="s1",
+                )
+            ]
+        )
+        view = project(app.store.read(run_id="r1"))
+        assert view.plan_rejections[0]["plan_version"] == 2
+        assert view.plan_rejections[0]["attempt"] is None
+    finally:
+        app.close()
+
+
 def test_writeback_endpoint_returns_payload(tmp_path: Path) -> None:
     """F4：控制面只有摘要，写回正文要能从 `/requests/{id}/writeback` 取到。"""
     app, client = _app(tmp_path, [PLAN_WRITE, SUMMARY_OK])

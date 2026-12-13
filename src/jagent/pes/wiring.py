@@ -21,7 +21,7 @@ from pathlib import Path
 from typing import Any
 
 from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import FileResponse, PlainTextResponse, StreamingResponse
+from fastapi.responses import FileResponse, PlainTextResponse, Response, StreamingResponse
 from pydantic import BaseModel
 
 from .adapters.mcp import discover_mcp_tools
@@ -38,8 +38,9 @@ from .compat import (
     verify_view,
 )
 from .config import Config, load_config, load_mcp_servers
+from .contracts import EventType
 from .environments import EnvironmentStore
-from .harness.artifacts import ArtifactStore
+from .harness.artifacts import ArtifactIntegrityError, ArtifactStore
 from .harness.observed_schemas import ObservedSchemaStore
 from .harness.registry import build_tool_registry
 from .harness.store import EventStore
@@ -54,6 +55,9 @@ from .projection import project
 from .providers import DirectoryProvider, LocalToolProvider, McpToolProvider, SubAgentProvider
 from .state import PesState
 from .types import CommitmentPolicy
+
+#: 产物正文内联查看的上限；超过拒绝内联（413），避免一次 GET 把内存/浏览器拖死。
+_ARTIFACT_INLINE_MAX_BYTES = 5 * 1024 * 1024
 
 
 def load_dotenv() -> dict[str, str]:
@@ -480,14 +484,32 @@ def create_app(app: PesApp) -> FastAPI:  # noqa: C901 - 10 个端点集中注册
         return messages_page(_grouped(), session_id, limit=limit)
 
     @api.get("/requests/{request_id}/artifacts/{artifact_id}")
-    def artifact_content(request_id: str, artifact_id: str) -> PlainTextResponse:
-        """产物正文（V5）：工具原始输出比截断后的 observations 完整。"""
+    def artifact_content(request_id: str, artifact_id: str) -> Response:
+        """产物正文（V5）：只读该请求自己落账的产物；mime 取落账值；超大拒绝内联。"""
+        events = app.store.read(run_id=request_id)
+        if not events:
+            raise HTTPException(status_code=404, detail="unknown request")
+        record = next(
+            (
+                event.payload
+                for event in events
+                if event.type is EventType.ARTIFACT_WRITTEN
+                and str(event.payload.get("artifact_id") or "") == artifact_id
+            ),
+            None,
+        )
+        if record is None:
+            raise HTTPException(status_code=404, detail="unknown artifact")
         try:
-            if not app.artifacts.exists(artifact_id):
-                raise HTTPException(status_code=404, detail="unknown artifact")
-            return PlainTextResponse(app.artifacts.get_text(artifact_id))
-        except ValueError:  # 非内容寻址的 id：当作不存在，不把 500 抛给前端
+            data = app.artifacts.get_bytes(artifact_id)
+        except (ValueError, FileNotFoundError):  # 非内容寻址 id / 文件不在
             raise HTTPException(status_code=404, detail="unknown artifact") from None
+        except ArtifactIntegrityError:
+            # fail-closed：内容被替换时不把污染内容当证据。
+            raise HTTPException(status_code=409, detail="artifact integrity check failed") from None
+        if len(data) > _ARTIFACT_INLINE_MAX_BYTES:
+            raise HTTPException(status_code=413, detail="artifact too large for inline view")
+        return Response(content=data, media_type=str(record.get("mime") or "application/octet-stream"))
 
     @api.get("/api/logs")
     def logs(after: int = -1) -> dict[str, Any]:

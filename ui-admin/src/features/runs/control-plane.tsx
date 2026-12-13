@@ -158,8 +158,10 @@ export function ControlPlane({
                       className='rounded-md border bg-background p-2 text-xs'
                     >
                       <p className='font-mono text-muted-foreground'>
-                        第 {rejection.attempt ?? '?'} 次草案 · 计划{' '}
-                        {clip(String(rejection.plan_hash ?? ''))}
+                        {rejection.plan_version
+                          ? `v${rejection.plan_version} 修订`
+                          : `第 ${rejection.attempt ?? '?'} 次草案`}{' '}
+                        · 计划 {clip(String(rejection.plan_hash ?? ''))}
                       </p>
                       {issues.length ? (
                         <ul className='mt-1 space-y-1'>

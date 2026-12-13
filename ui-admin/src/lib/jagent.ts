@@ -218,7 +218,9 @@ export interface ConsolePlanAttempt {
 }
 
 export interface ConsolePlanRejection {
-  attempt: number
+  attempt: number | null
+  /** replan 被拒时的计划版本（与 attempt 互斥；首次规划的草案才有 attempt）。 */
+  plan_version?: number | null
   plan_hash: string
   issues: unknown[]
 }

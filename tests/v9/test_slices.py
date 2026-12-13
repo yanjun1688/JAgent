@@ -13,7 +13,7 @@ from fastapi.testclient import TestClient
 from jagent.pes import config as config_module
 from jagent.pes.planning import check_draft
 from jagent.pes.state import PesState, WritebackError, target_allowed
-from jagent.pes.contracts import ToolSpec
+from jagent.pes.contracts import EventDraft, EventType, ToolSpec
 from jagent.pes.types import Capability, PlanDraft, TaskDraft
 from jagent.pes.wiring import build_pes, create_app
 
@@ -30,6 +30,21 @@ def test_rules_are_optional_and_loaded(tmp_path: Path) -> None:
     )
     config = config_module.load_config(root)
     assert config.pes_rules and config.pes_rules[0]["use"] == "fs.list"
+
+
+def test_rules_fail_closed_on_malformed_rule(tmp_path: Path) -> None:
+    """R8：坏规则启动即拒（args 不是表 / when 语法错 / 未知字段）。"""
+    root = tmp_path / "config"
+    shutil.copytree(Path(config_module.__file__).parent / "config", root)
+    malformed = (
+        '[[rule]]\nwhen = "contains:列出"\nuse = "fs.list"\nargs = "x"\n',
+        '[[rule]]\nwhen = "列出"\nuse = "fs.list"\n',
+        '[[rule]]\nwhen = "contains:列出"\nuse = "fs.list"\nbogus = 1\n',
+    )
+    for text in malformed:
+        (root / "rules.toml").write_text(text, encoding="utf-8")
+        with pytest.raises(config_module.ConfigError):
+            config_module.load_config(root)
 
 
 def test_unsupported_paradigm_is_rejected_at_plan_time() -> None:
@@ -64,13 +79,61 @@ def test_writeback_whitelist_is_content_status_only(tmp_path: Path) -> None:
 
 
 def test_artifact_endpoint_serves_and_404s(tmp_path: Path) -> None:
-    """V5：产物正文可读；非法 id 是 404 不是 500。"""
+    """V5 + R8：只读该请求自己的产物；mime 用落账值；非法/越权 id 是 404。"""
     app = build_pes(tmp_path, with_mcp=False)
     try:
         client = TestClient(create_app(app))
-        ref = app.artifacts.put_text("hello artifact")
-        assert client.get(f"/requests/r1/artifacts/{ref.artifact_id}").text == "hello artifact"
+        ref = app.artifacts.put_text("hello artifact", mime="text/plain; charset=utf-8")
+        app.store.append(
+            [
+                EventDraft(
+                    type=EventType.ARTIFACT_WRITTEN,
+                    payload={
+                        "run_id": "r1",
+                        "artifact_id": ref.artifact_id,
+                        "sha256": ref.sha256,
+                        "bytes": ref.nbytes,
+                        "mime": ref.mime,
+                    },
+                    session_id="s1",
+                )
+            ]
+        )
+        response = client.get(f"/requests/r1/artifacts/{ref.artifact_id}")
+        assert response.text == "hello artifact"
+        assert response.headers["content-type"].startswith("text/plain")
+        # 归属：别的请求不能读（r2 没有事件 → 未知请求）。
+        assert client.get(f"/requests/r2/artifacts/{ref.artifact_id}").status_code == 404
         assert client.get("/requests/r1/artifacts/not-a-sha").status_code == 404
+    finally:
+        app.close()
+
+
+def test_artifact_endpoint_rejects_oversize(tmp_path: Path, monkeypatch) -> None:
+    """R8：超大产物不做内联返回（413），避免把内存/浏览器拖死。"""
+    import jagent.pes.wiring as wiring
+
+    app = build_pes(tmp_path, with_mcp=False)
+    try:
+        client = TestClient(create_app(app))
+        ref = app.artifacts.put_text("hello")
+        app.store.append(
+            [
+                EventDraft(
+                    type=EventType.ARTIFACT_WRITTEN,
+                    payload={
+                        "run_id": "r1",
+                        "artifact_id": ref.artifact_id,
+                        "sha256": ref.sha256,
+                        "bytes": ref.nbytes,
+                        "mime": ref.mime,
+                    },
+                    session_id="s1",
+                )
+            ]
+        )
+        monkeypatch.setattr(wiring, "_ARTIFACT_INLINE_MAX_BYTES", 4)
+        assert client.get(f"/requests/r1/artifacts/{ref.artifact_id}").status_code == 413
     finally:
         app.close()
 

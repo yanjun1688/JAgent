@@ -168,7 +168,7 @@ def test_pipeline_rejects_self_and_downstream_references(tmp_path: Path) -> None
             rejected = [event for event in events if event.type.value == "plan.rejected"]
             assert rejected, f"{name}: 坏引用必须落 plan.rejected"
             issue = rejected[0].payload["issues"][0]
-            assert issue["kind"] == "reference", issue
+            assert issue["code"] == "reference", issue
             expected = "自身" if name == "self" else "下游"
             assert expected in issue["detail"], issue
             assert app.store.read(run_id=run_id)[-1].type.value == "run.completed", name
@@ -233,7 +233,7 @@ def test_pipeline_rejects_mutual_reference_cycle(tmp_path: Path) -> None:
         rejected = [event for event in events if event.type.value == "plan.rejected"]
         assert rejected, "互相引用必须落 plan.rejected"
         issue = rejected[0].payload["issues"][0]
-        assert issue["kind"] == "reference" and "下游" in issue["detail"], issue
+        assert issue["code"] == "reference" and "下游" in issue["detail"], issue
         assert events[-1].type.value == "run.completed"
     finally:
         app.close()
@@ -261,15 +261,15 @@ def test_freeze_adds_dependency_for_later_reference(tmp_path: Path) -> None:
         app.close()
 
 
-def test_reference_issues_carry_kind_shape() -> None:
-    """`plan.rejected` 的引用问题固定 `{kind: "reference", detail}`（F3 展开依赖它）。"""
+def test_reference_issues_carry_code_shape() -> None:
+    """`plan.rejected` 的 issues 统一 `{code, detail}`（引用类 code="reference"）。"""
     plan = _frozen(
         Step(id="t1", tool=SEARCH_TOOL),
         Step(id="t2", tool=PRICES_TOOL, args={"thscode": "{{t1.data.nope}}"}, depends_on=("t1",)),
     )
     issues = reference_issues(plan, {SEARCH_TOOL: SEARCH_SCHEMA}, {PRICES_TOOL: PRICES_SPEC})
     assert issues, "缺字段必须被拒"
-    assert issues[0]["kind"] == "reference", issues[0]
+    assert issues[0]["code"] == "reference", issues[0]
     assert "nope" in issues[0]["detail"], issues[0]
 
 

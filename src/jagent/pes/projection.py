@@ -130,7 +130,9 @@ def project(events: list[Event]) -> RequestView:  # noqa: C901 - 事件投影就
         elif kind is EventType.PLAN_REJECTED:
             view.plan_rejections.append(
                 {
+                    # 首次规划的草案用 attempt；replan 被拒用 plan_version（语义不同）。
                     "attempt": payload.get("attempt"),
+                    "plan_version": payload.get("plan_version"),
                     "plan_hash": str(payload.get("plan_hash") or ""),
                     "issues": list(payload.get("issues") or ()),
                 }

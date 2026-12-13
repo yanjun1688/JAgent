@@ -276,36 +276,24 @@ class PesPipeline:
         return PesOutcome(request_id=request_id, status="cancelled", view=self._view(request_id))
 
     # ========================================================== stage 1 plan ==
-    def _planning_phase(self, request_id: str, writer: Writer, text: str) -> FrozenPlan | None:  # noqa: C901 - 三段式的第一段：快路径/模型/重拒/降级都在这里，线性可读
+    def _planning_phase(self, request_id: str, writer: Writer, text: str) -> FrozenPlan | None:
+        """第一段：规则快路径 → 模型（含重试）→ 降级 → 冻结。"""
         self._open_stage(writer, request_id, "planning")
         if self._cancel_requested(request_id):
             self._close_stage(writer, request_id, "planning", ok=False)
             return None
-        catalog = self.deps.catalog
-        budget = self.deps.config.budget
-        max_steps = int(getattr(budget, "max_steps", 8))
-
-        draft = rule_plan(text, catalog, self.deps.rules)
-        if draft is not None:
-            self._emit(writer, EventType.PLAN_DEGRADED, {"reason": "rule_fast_path"}, request_id)
-
-        planning_version = self.deps.stage_versions.get("planning", "llm")
-        if draft is None and planning_version == "rules":
-            draft = rule_plan(text, catalog, self.deps.rules)
-            self._emit(writer, EventType.PLAN_DEGRADED, {"reason": "planning_stage_is_rules"}, request_id)
-
-        result: PlanningResult | None = None
+        max_steps = int(getattr(self.deps.config.budget, "max_steps", 8))
+        draft = self._rule_draft(writer, request_id, text)
         frozen: FrozenPlan | None = None
-        #: 上一次被拒的原因（结构化 issues，由 planning 统一渲染成带围栏的数据块）。
         retry_issues: list[dict[str, Any]] = []
         if draft is None:
-            attempts = int(getattr(budget, "max_plan_attempts", 3))
+            attempts = int(getattr(self.deps.config.budget, "max_plan_attempts", 3))
             for attempt in range(1, attempts + 1):
                 began = time.perf_counter()
                 captured: list[ModelReply] = []
                 result = llm_plan(
                     self.deps.model,
-                    catalog,
+                    self.deps.catalog,
                     text,
                     max_steps=max_steps,
                     memory_digest=self._memory_digest(request_id),
@@ -326,45 +314,70 @@ class PesPipeline:
                     return None
                 if result.plan is None:
                     continue
-                issues = check_draft(result.plan, catalog, max_steps=max_steps)
-                self._emit(
-                    writer,
-                    EventType.PLAN_PROPOSED,
-                    {
-                        "plan": _draft_to_payload(result.plan),
-                        "plan_hash": _draft_hash(result.plan),
-                        "attempt": attempt,
-                    },
-                    request_id,
+                candidate, rejected = self._accept_draft(
+                    writer, request_id, result.plan, attempt=attempt, max_steps=max_steps
                 )
-                rejected = list(issues)
-                if not rejected:
-                    candidate = self._freeze(result.plan, version=1)
-                    rejected = reference_issues(candidate, self._tool_schemas(), self._tool_specs())
-                    if not rejected:
-                        frozen = candidate
-                        draft = result.plan
-                        break
-                self._emit(
-                    writer,
-                    EventType.PLAN_REJECTED,
-                    {"attempt": attempt, "issues": rejected, "plan_hash": _draft_hash(result.plan)},
-                    request_id,
-                )
-                retry_issues = [item for item in rejected if isinstance(item, dict)]
+                if candidate is not None:
+                    draft = result.plan
+                    frozen = candidate
+                    break
+                retry_issues = rejected
 
         if draft is None:
-            draft = rule_plan(text, catalog, self.deps.rules)
+            draft = self._fallback_draft(writer, request_id, text)
             if draft is None:
                 self._close_stage(writer, request_id, "planning", ok=False)
                 return None
-            self._emit(writer, EventType.PLAN_DEGRADED, {"reason": "llm_exhausted"}, request_id)
 
         if frozen is None:
             frozen = self._freeze(draft, version=1)
         self._emit_frozen(writer, request_id, frozen, EventType.PLAN_FROZEN, kind="")
         self._close_stage(writer, request_id, "planning", ok=True)
         return frozen
+
+    def _rule_draft(self, writer: Writer, request_id: str, text: str) -> PlanDraft | None:
+        """规则快路径（H3）：命中即用，不进入模型循环。"""
+        draft = rule_plan(text, self.deps.catalog, self.deps.rules)
+        if draft is not None:
+            self._emit(writer, EventType.PLAN_DEGRADED, {"reason": "rule_fast_path"}, request_id)
+            return draft
+        if self.deps.stage_versions.get("planning", "llm") == "rules":
+            draft = rule_plan(text, self.deps.catalog, self.deps.rules)
+            self._emit(writer, EventType.PLAN_DEGRADED, {"reason": "planning_stage_is_rules"}, request_id)
+            return draft
+        return None
+
+    def _accept_draft(
+        self, writer: Writer, request_id: str, plan: PlanDraft, *, attempt: int, max_steps: int
+    ) -> tuple[FrozenPlan | None, list[dict[str, Any]]]:
+        """一次草案的判定：落 `plan.proposed`；通过则冻结，否则落 `plan.rejected`。"""
+        issues = check_draft(plan, self.deps.catalog, max_steps=max_steps)
+        self._emit(
+            writer,
+            EventType.PLAN_PROPOSED,
+            {"plan": _draft_to_payload(plan), "plan_hash": _draft_hash(plan), "attempt": attempt},
+            request_id,
+        )
+        if not issues:
+            candidate = self._freeze(plan, version=1)
+            issues = reference_issues(candidate, self._tool_schemas(), self._tool_specs())
+            if not issues:
+                return candidate, []
+        self._emit(
+            writer,
+            EventType.PLAN_REJECTED,
+            {"attempt": attempt, "issues": issues, "plan_hash": _draft_hash(plan)},
+            request_id,
+        )
+        return None, [item for item in issues if isinstance(item, dict)]
+
+    def _fallback_draft(self, writer: Writer, request_id: str, text: str) -> PlanDraft | None:
+        """模型用尽（或一直拿不到计划）后的最后一条规则路径。"""
+        draft = rule_plan(text, self.deps.catalog, self.deps.rules)
+        if draft is None:
+            return None
+        self._emit(writer, EventType.PLAN_DEGRADED, {"reason": "llm_exhausted"}, request_id)
+        return draft
 
     # ======================================================= stage 2 execute ==
     def _run_plan(
@@ -496,7 +509,8 @@ class PesPipeline:
                 writer,
                 EventType.PLAN_REJECTED,
                 {
-                    "attempt": version,
+                    # replan 的"第几次"是计划版本，不是草案 attempt；字段名必须区分。
+                    "plan_version": version,
                     "issues": reference_problems,
                     "plan_hash": _draft_hash(draft),
                 },
