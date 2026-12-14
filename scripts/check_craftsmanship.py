@@ -1,9 +1,9 @@
-"""JAgent 项目专属 AST 守卫（整洁度审计 §3.5）。
+"""JAgent 项目专属 AST 守卫。
 
-三条机械规则，沿用归档在 legacy/v8/scripts/check_invariants.py 的先例：
+三条机械规则：
   1. 禁止跨模块 ``getattr(x, "_private")``（所有权白名单除外）；
   2. ``DECLARATION`` / ``_DECLARATION`` 在 ``src/jagent/`` 下只能定义一次；
-  3. ``def`` 参数数 > 8 或函数体 > 60 行时告警（审计 §3 原文为「告警」）。
+  3. ``def`` 参数数 > 8 或函数体 > 60 行时告警。
 
 1/2 为硬失败；3 为告警（不阻断门禁）。
 """

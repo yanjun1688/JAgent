@@ -32,7 +32,7 @@ dev = [
 requires = ["hatchling"]
 build-backend = "hatchling.build"
 
-# src 布局：包在 src/jagent，legacy/v8 是停止维护的 V8 快照，不进构建。
+# src 布局：包在 src/jagent，只构建 src/jagent。
 [tool.hatch.build.targets.wheel]
 packages = ["src/jagent"]
 
@@ -57,7 +57,6 @@ reload_excludes = [
     "*.pyc",
     ".git/**",
     "data/**",
-    "legacy/**",
     ".venv/**",
 ]
 
@@ -65,8 +64,6 @@ reload_excludes = [
 target-version = "py311"
 line-length = 120
 src = ["src", "tests"]
-# legacy/v8 是归档快照：不 lint、不格式化、不当作源码根。
-extend-exclude = ["legacy"]
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "N", "W", "B", "SIM", "C90", "PGH", "S"]
@@ -85,8 +82,6 @@ check_untyped_defs = true
 disallow_any_generics = true
 warn_redundant_casts = true
 mypy_path = "src"
-# 归档快照不参与类型检查。
-exclude = ["^legacy/"]
 
 [[tool.mypy.overrides]]
 module = ["jagent.pes.contracts", "jagent.pes.ports", "jagent.pes.config"]

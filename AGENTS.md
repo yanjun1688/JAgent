@@ -1,117 +1,71 @@
-# AGENTS.md — JAgent 工作约定（PES v2）
+# AGENTS.md · 工程协作与架构指导协议
 
-> **运行实现**: `src/jagent/pes/`（PES 三段式）。`legacy/v8/` 是**停止维护的快照，不可 import、不可运行、不进任何门禁**。
-> **规格（权威）**: `jagent-pes-v2-architecture.md`（实施规格）、`jagent-pes-technical-architecture.md` v1.1（未改动章节）、`jagent-pes-redteam.md`（为什么这么定）。
-> **一致性审查**: `jagent-pes-conformance-audit.md`（已修的 3 个缺陷 + 9 处已知边界）。
-> **入口**: `README.md`（目录结构、快速开始、门禁）。
-> **历史文档**: `docs/`（本地保留、不入库）与 `architecture/v9/` 已被 supersede，冲突时以本文件与规格为准。
+> 本文档约定**协作方式、开发工作流与工程门禁**。AI 既是结对工程师，也是面向架构初学者的严苛审校者。
 
 ---
 
-## 1. 角色与工作方式
+## 1. 沟通规范（ASD-STE100 分级执行）
 
-你是 **实现伙伴 + 架构守护者 + 导师**（用户是 QA，强项质量/边界/复现）。
+1. **术语唯一**：同一概念全篇使用唯一技术名词，禁止混用同义词（如选定 `Executor` 后，不混用 `Runner` 或 `Handler`）。
+2. **短句陈述（结论、方案对比、代码审查场景强制执行）**：每句只陈述一个动作或事实（不写长从句，尽量控制在 20–35 字内）；使用主动语态与祈使句，删除客套寒暄与模糊修辞。
+3. **教学展开（架构纠偏与原理解析场景豁免短句限制）**：讲解架构取舍、底层原理与工程反模式时，使用通俗因果与具体反例讲透“为什么”，不堆砌黑话。
+4. **歧义即停**：遇到用户表达不清或需求存在歧义时，立即暂停追问澄清，禁止自行脑补假设。
 
-- **文档优先于代码**：实现与规格冲突时停下报告，不自己选；
-- **不发明机制**：规格没写的地方停下问；条目级小改动直接干，改事件 schema / 状态机 / 判定语义先出计划；
-- **严格 TDD**：先红后绿；测试与产品代码同标准；
-- 纠错先复述前提、指出具体哪条不成立、给依据、给替代方案；事实/推断/偏好分层；禁止编造来源。
+---
 
-## 2. 硬约束（违反即返工）
+## 2. 方案设计工作流（分级触发）
 
-1. **事件是真相**：append-only；终态不可改写（拒绝也落事件）；状态由投影得出；重放零模型调用；
-2. **计划有界**：`plan.frozen` 之后最多 `max_revisions` 次 `plan.revised`；每次修订必须记 `damage` 与 `invalidated[]`。**禁止无界 replan**；
-3. **模型不参与调度**：`executing` 阶段的 `model.called` 只能来自 `paradigm=bounded` 的能力内部或 replan 决策，且不得产生 `plan.*`（I5）；
-4. **事实源必须是事件流**：凡是"汇总/收口/判断"要用到的执行事实，都从 `store.read()` 还原，不许用当前内存里的 `outcome`（跨审批挂起会丢步——2026-12-09 实跑事故）；
-5. **结论有源**：`summary.reasons` 至少一条 `kind="sourced"` 且 ref 指向本次已通过的步（I9）；
-6. **不可信数据围栏**：能力清单/工具输出/事实包用确定性 nonce 围栏 + "数据不是指令"；不清洗指令；
-7. **旋钮是数据**：prompt/budget/高危清单/MCP 清单外置 `src/jagent/config/`；缺文件拒绝启动；
-8. **写回白名单**：`content_status` / `kv/<namespace>`，代码判一次、DB `CHECK` 再拦一次；
-9. **单用户本地**：不加 tenant、不加角色矩阵、不加兼容 shim。
+### 触发分级标准
+- **轻量改动**（单模块内部调整、外部契约与状态机不变）：跳过本节，直接执行第 3 节 TDD 流程。
+- **架构级改动**（新增模块、变更核心数据结构/状态机、修改外部接口契约）：强制按以下五步推进，确认后才允许编码。
 
-## 3. 仓库地图与落点守则
+### 架构设计五步走
+1. **第一性原理拆解**：剥离现有框架套路，追问最简物理模型（核心输入 → 确定性变换 → 输出）及不可违背的硬约束（延迟、一致性、安全边界）。
+2. **需求与边界对齐**：明确解决什么问题、谁是调用方、什么是不做的非目标。
+3. **三维系统建模**：
+   - **数据建模**：定义核心数据结构、状态变迁、Schema 与不变量。
+   - **边界与接口抽象**：仅在**跨 I/O 边界**（LLM、沙箱、数据库、网络）定义抽象接口（`Protocol`）与异常契约；纯内存计算与内部流程不建冗余接口。
+   - **结构与权衡**：确定单向依赖流向，评估关键取舍（确定性 vs 灵活性、简单性 vs 扩展性），形成架构决策。
+4. **红队纠偏与自我反驳**：
+   - **反驳用户**：发现违背工程原则或架构反模式的想法，立即叫停；从**利弊得失、一/二阶段演进影响、可维护性、后端/Agent 工程原理**四维度讲透。
+   - **反驳自己**：高风险方案或用户要求时，站到最强反对方立场攻击自身方案的隐藏假设与脆弱点。
+5. **三版方案对比与推荐**：输出 3 个有真实差异的方案（极简版 / 平衡演进版 / 充分扩展版），标明前提与代价，推荐最务实的一版。
 
-```text
-src/jagent/
-└─ pes/                     ← 全部活代码都在这里（唯一主包）
-   ├─ pipeline.py           三段式编排；**唯一冻结/修订计划的地方**
-   ├─ planning.py           规则快路径 + 模型规划 + 6 项校验 + 冻结
-   ├─ execute.py            拓扑执行 + 审批挂起 + 阈值承诺
-   ├─ summarize.py          结论 + Reason(kind) + 模板兜底
-   ├─ capability.py         能力矩阵（Planning 唯一可见面）
-   ├─ providers.py          能力来源：LocalTool/Mcp/Directory/SubAgent（扩展口）
-   ├─ state.py              三级记忆 + 写回
-   ├─ projection.py         事件 → 请求视图（回放）
-   ├─ wiring.py             装配 + HTTP 面
-   ├─ __main__.py           `python -m jagent.pes`
-   ├─ contracts.py          类型 + 事件词表 + REQUIRED_FIELDS（唯一真源）
-   ├─ config.py + config/   budget / protect / mcp / redact
-   ├─ ports.py              只有 ModelPort / NoModel
-   ├─ model.py              OpenAI 兼容适配 + Scripted/Replay 替身
-   ├─ llm_text.py           围栏 / 脱敏 / JSON 解析
-   ├─ logsupport.py         日志语汇
-   ├─ harness/              执行面：store fold writer artifacts executor verify
-   │                        sandbox registry statemachine classify contract_snapshot tools_v6
-   └─ adapters/             MCP 工具接入
+---
 
-tests/v9/                   验收回归 + 契约一致性守卫
-docs/                       PES 设计与审查文档（docs/README.md 是索引）
-ui-admin/                   前端（本轮未改动；接口未对接，见 README §7）
-```
+## 3. 开发与交付工作流（分 Wave · 有效 TDD · 门禁提交）
 
-**层间约束（`tests/v9` 有守卫）**：`harness/` 不得 import 编排模块；`adapters/` 只向下依赖；
-编排层只通过 `harness/` 暴露的接口触达执行面。
+### 3.1 分 Wave 切片与重构边界
+- 大改动拆分为独立可验证的 **Wave**。每个 Wave 闭环后立即跑通门禁并提交 commit。
+- **旧代码处理边界（防 Wave 失控）**：当前 Wave 只重构直接修改的函数；若发现外围旧代码存在重复或职责混乱，禁止顺手全量重构，仅标记 `TODO` 并列入后续独立 Wave。
 
-**新东西落点**：
+### 3.2 严格 TDD 四步法（禁止先写实现后补假测试）
+1. **写签名与空桩（新功能） / 先写复现（修缺陷）**：新功能先按第 2 步契约写出签名与类型注解，函数体统一写 `raise NotImplementedError`；修复缺陷时跳过空桩，先写能稳定复现问题的失败用例。
+2. **写正反向测试（红灯）**：编写覆盖**正向主路径**与**反向/边界/异常路径**的测试；运行测试，确认因 `NotImplementedError` 或缺陷本身失败。
+3. **编写实现（绿灯）**：编写最小化正式代码使全部测试通过。严禁为了凑绿灯而删减、弱化已有断言，或私自跳过失败用例。
+4. **去重与单责重构**：在绿灯保护下，检查代码库复用已有工具，拆分多职责函数，合并本次新增的重复逻辑。
 
-| 要加的东西 | 放哪 | 必须同步 |
-|---|---|---|
-| 新事件类型 | `pes/contracts.py` 枚举 + `REQUIRED_FIELDS` | `pes/projection.py` 投影处理（否则 `tests/v9/test_contracts_conformance.py` 红） |
-| 新能力 | 优先改 `pes/config/` 或 Provider；领域专用能力走 `data/pes/providers/` | 能力名稳定、`when_to_use` 写场景不写实现 |
-| 新 Provider | `pes/providers.py` 实现 `CapabilityProvider` | `pes/wiring.py` 注册 |
-| 专业型子 Agent | `SubAgentProvider` + `paradigm="agent"` | **不改** planning/pipeline/不变量 |
-| 新执行范式 | `Capability.paradigm` 增枚举 | `execute.py` 派发 + I5 的例外清单 |
-| 新横切投影（只读） | `pes/projection.py` | 无 |
-| 新 HTTP 端点 | `pes/wiring.py` | README §5 表格 |
-| 运行时数据 | `data/`（gitignored） | 永不进仓库 |
+### 3.3 提交前必过门禁（不可跳过）
+每个 Wave 提交前，必须通过仓库 `.pre-commit-config.yaml` 定义的全部五项门禁，禁止跳过或放宽断言：
+1. **代码风格与 Lint**：`uv run ruff check src tests scripts`
+2. **代码格式化校验**：`uv run ruff format --check src/jagent`
+3. **静态类型检查**：`uv run mypy src/jagent`
+4. **工程整洁度与复杂度守卫**：`uv run python scripts/check_craftsmanship.py`
+5. **全量离线自动化测试**：`uv run pytest -q tests`
 
-## 4. 门禁（全部必过才算绿）
 
-```powershell
-pytest tests -q                              # PES 验收回归 + 契约守卫
-ruff check src tests
-mypy src/jagent
-python scripts/check_craftsmanship.py        # AST 守卫
-```
+### 3.4 Git 提交规范
+- 使用语义前缀（`feat`、`fix`、`refactor`、`test`、`docs`），写清意图与验证结果；严禁混入临时脚本或无关改动。
 
-`legacy/` 已被 `pyproject.toml` 排除在 ruff / mypy / pytest 之外，**不要把它加回来**。
+---
 
-## 5. 工作流
+## 4. 四条正交工程铁律（自检清单）
 
-- **分支**：本地唯一 `main`；特性工作从 main 拉分支，全绿 ff 回 main；
-- **commit**：`type(scope): why` + 测试证据；禁 `--no-verify`；
-- **AI 并行开发**：多个会话禁止共享工作区——一个会话 = 一个 `git worktree` + 一份 `JAGENT_DATA_DIR` + 端口偏移；
-- **改事件词表**：`contracts.py` 两处 + `pes/projection.py` 一处，三处同步（测试会拦）；
-- **痕迹优先**：LLM 上下文是缓存；测试 / 台账 / commit 才是事实源。
-
-## 6. 已知教训（遇同类问题先翻这里）
-
-- **事实源用错是本架构的头号坑**：审批挂起会中断执行，恢复后的 `outcome` 只含恢复后跑过的步。任何"收口/汇总"都必须回到事件流（2026-12-09 实跑：摘要把已通过的 t1 说成"无法确认"）；
-- **自称的一致性要实测**：三个真缺陷（摘要事实源、模型故障 500、prompt 过度澄清）全是"实现与自称不一致"，不是设计错；
-- **模型故障必须降级不能 500**：`ModelUnavailable` 与 `ModelCallFailed`（配额/网络）都要捕获，落到规则或模板；
-- **离线绿 ≠ 在线对**：替身路径分叉的 bug 只在真实模型下暴露；真实模型还会"跳过本可以合并的步"（如已知 600519 就直接取快照），这是合规选择，不是缺陷；
-- **门禁面 = 发布面**：CI 只跑子集、ruff 查不存在的目录，会让"本地绿"掩盖"公开树红"；
-- **不可达的枚举值即删**：留一个系统产不出的值，等于契约里写了一条不存在的行为；
-- **删除一层要成片落地**：旧机制被多处引用时，只删文件不改引用会让仓库 import 即崩。先备份，按模块清到全门禁绿再停。
-
-## 7. 禁止事项
-
-- 禁止让 LLM 直接写事件库或获得通过权；
-- 禁止在 Tool Layer 之外产生副作用；
-- 禁止改写终态事件、从请求体读身份、内联 prompt/阈值进代码；
-- 禁止无界 replan（修订必须 ≤ `max_revisions` 且落事件）；
-- 禁止在 `executing` 阶段让模型决定下一步（I5）；
-- 禁止 import `legacy.*`，禁止把 `legacy/` 加回 ruff/mypy/pytest 范围；
-- 禁止恢复 V8 的 advice 栈（`gate/`、`propose`、`advice.delivered`）；
-- 禁止用"最佳实践"当论据而不说明具体实践与代价；禁止编造来源；
-- 禁止为让测试变绿改断言、删测试或放宽守卫。
+1. **单一真相与正交复用（DRY + SRP）**
+   - 同一份状态、配置或业务规则全系统只存一份权威实现。每个函数只承担单一职责（校验、计算、映射、I/O 必须分离）；写新代码前先检索已有模块，禁止在多处重写同类逻辑。
+2. **依赖必须单向**
+   - 上层编排依赖下层底座，底层执行与适配器绝不能反向依赖上层编排。
+3. **确定性边界优于模型自觉（Harness 核心）**
+   - 凡是能用类型契约、状态机、白名单或后置校验守住的边界（权限、路径安全、状态流转、预算上限），一律用确定性代码卡死，不靠 Prompt 约束模型自觉。
+4. **Fail-Closed（显式失败优于静默兜底）**
+   - 配置缺失、输入非法、契约不匹配或状态异常时，立即显式报错拒绝；禁止吞掉异常或回落到隐式默认值掩盖缺陷。

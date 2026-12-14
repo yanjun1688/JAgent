@@ -58,36 +58,27 @@ class CapabilityProvider(Protocol):
 ## 2. 组件与文件
 
 ```text
-jagent/
-  pes/                      # 新增（编排层）
-    __init__.py
-    context.py              # AgentContext（请求级，含 world 句柄）
-    pipeline.py             # 三段式编排；唯一冻结计划处
-    capability.py           # Capability + CapabilityCatalog
-    providers/
-      __init__.py
-      base.py               # CapabilityProvider Protocol
-      local.py              # LocalToolProvider（fs/shell/http）
-      mcp.py                # McpProvider（fuyao 等）
-      directory.py          # DirectoryProvider（外置 TOML）
-      subagent.py           # SubAgentProvider —— 只留桩 + 文档
-    planning.py             # PlanDraft / ClarifyRequest / 校验 / 重拒
-    commitment.py           # CommitmentPolicy（阈值）
-    execute.py              # 拓扑执行 + 审批 + 取消
-    summarize.py            # 结论 + Reason(kind) + 模板兜底
-    writeback.py            # 条件写回
-    memory.py               # 三级记忆
-    invariants.py           # I1–I11 的检查器（测试与运行时共用）
-  agent/
-    planner.py              # LLM 拆任务（新写，收窄）
-    planner_rules.py        # 关键词 → 单能力 快路径
-    summarizer.py           # 结论生成（新写）
-  harness/                  # 复用 V8，仅按需小改
-  api/
-    pes_app.py              # 新增：PES 端点（不动 app.py，V8 保持可跑）
+src/jagent/pes/
+  __init__.py / __main__.py   # 包入口与 HTTP 服务启动（python -m jagent.pes）
+  contracts.py / types.py     # 事件、ToolSpec、Budget、Capability、FrozenPlan 等核心契约
+  ports.py / model.py         # ModelPort 协议与 OpenAI 兼容模型适配
+  config.py / config/*.toml   # 外部化配置与指纹
+  capability.py / providers.py# 能力矩阵与 Provider（Local / MCP / Directory / SubAgent）
+  planning.py                 # 规则快路径 + LLM 规划 + 校验与冻结
+  reference_path.py / reference_check.py  # 跨步引用解析与计划期校验
+  commitment.py / execute.py  # 阈值承诺裁决与拓扑执行
+  summarize.py                # 结论收口与模板兜底
+  pipeline.py                 # 三段式编排根（唯一冻结/修订计划处）
+  projection.py               # 只读事件投影（RequestView + AgentRunView）
+  state.py / environments.py  # SQLite 三级记忆与写回 / MCP 环境存储
+  knowledge.py                # 能力清单文档视图
+  compat.py / wiring.py       # FastAPI 装配与前端 ui-admin 兼容映射
+  adapters/mcp.py             # MCP 外部工具适配
+  harness/                    # 执行底座（store/writer/executor/verify/binding/sandbox/registry/artifacts/classify/contract_snapshot/observed_schemas/statemachine）
+  subagents/coding/           # Coding SubAgent（B'）：contracts / events / journal / policy / patch
 ```
 
-**边界**：`pes/` 通过 import 复用 `harness/`、`adapters/`、`contracts.py`；**不改 V8 的 `api/app.py`**，新端点放 `api/pes_app.py`，用 `python -m jagent.pes.api` 启动。这样 V8 与 PES 并存，V8 的 1,156 个测试继续绿。
+**边界**：`pes/` 编排层调用 `harness/` 与 `adapters/`；`harness/` 与 `adapters/` 禁止反向依赖编排模块（由 `tests/v9/test_contracts_conformance.py` 机械守卫）。
 
 ---
 
@@ -263,12 +254,10 @@ damage > thr → REPLAN（version+1，≤max_revisions，plan.revised{kind:repla
 
 ---
 
-## 9. 与 V8 的关系
+## 9. 清理演进记录
 
-- **并存**：V8 的 `api/app.py` 与 1,156 个测试不动；PES 走 `api/pes_app.py`。
-- **复用**：`harness/{executor,verify,store,writer,fold,artifacts,registry,sandbox,human,classify,contract_snapshot,plancheck}`、`adapters/{http_tools,mcp,knowledge_tools}`、`contracts.py`（扩展）、`agent/model.py`、`config.py`、`llm_text.py`、`logsupport.py`。
-- **不搬**：`app/session.py`、`app/runner.py`（PES 用 `pipeline.py` + `execute.py` 取代）。
-- **事件**：沿用 `run.*`/`step.*`/`approval.*`（D-PES-002），新增 PES 专属 6 个。
+- V8 编排代码、历史归档与旧 `harness/fold.py` 双套投影均已移除；当前运行状态全部由 `projection.py`（只读投影）与 `harness/writer.py`（轻量 `run_id -> status` 终态守卫）承载。
+- `tests/v9/` 为现行 PES 后端与 Coding SubAgent 测试集。
 
 ---
 

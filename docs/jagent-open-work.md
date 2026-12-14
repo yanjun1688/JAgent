@@ -141,7 +141,7 @@
 | N-1 | 多租户 / 账号 / 权限 | 只有 `tenant_id` 字段随事件落账，无隔离、无鉴权 |
 | N-2 | 长期记忆 / 知识库 Kernel | 只有会话级 `last_conclusion`；无向量库、无检索 |
 | N-3 | 技能包机制 | 页面是"规划中"；无安装/版本/注入 |
-| N-4 | 多 Agent 协作 | `SubAgentProvider` 恒空；无 spawn / 编排 / 消息 |
+| N-4 | Coding SubAgent（`B'`） | 🚧 `feat/coding-subagent` 进行中：已完成 W0a（契约/事件/投影）、W0b（子代理日志）、W1a（路径与命令策略、原子补丁）；待接运行时与 `SubAgentProvider` |
 | N-5 | 流式输出 | 请求一次性返回；无 SSE 增量（只有日志流） |
 | N-6 | 并发与限流 | 同步执行、无队列、无限流；同会话并发未定义 |
 | N-7 | 部署与运维 | 无容器/CI 部署、无指标导出、无告警、无备份 |
@@ -177,6 +177,11 @@
 | §五 B 级 | 删 14 个无生产者事件 + fold/writer/statemachine 同批（净删 381 行） | ✅ 2026-12-13 |
 | H5 | `bounded` 范式 | ✅ 计划期拒绝（不静默当 flow） |
 | S5 | 成本展示（compat 补 budget/tokens + 运行详情） | ✅ 2026-12-13 |
+| **C 级清理** | 删死代码与 `harness/fold.py` 双套投影（`Writer` 收敛为轻量状态守卫）+ 清理过时文档与配置 | ✅ 2026-12-14 |
+| **Coding B' W0a** | `agent.*` 5 类事件 + `subagents/coding/{contracts,events}.py` + `RequestView.agent_runs` 投影 | ✅ 2026-12-13 |
+| **Coding B' W0b** | `subagents/coding/journal.py`（子代理 append-only 哈希链 JSONL） | ✅ 2026-12-13 |
+| **Coding B' W1a** | `subagents/coding/{policy,patch}.py`（PathPolicy / CommandPolicy / Search-Replace PatchHunk） | ✅ 2026-12-13 |
+| **Coding B' 后续** | 子代理 workspace / 执行循环 / 审批接通 + `SubAgentProvider` 接入 PES | ⏳ 进行中 |
 | V4/F7 | 技能页（"技能 = 能力预设组合"定义未定） | ⏳ 待定 |
 | V1/V2 | 真实链路 / HTTP 取消验收 | ⏳ 等模型额度 |
 

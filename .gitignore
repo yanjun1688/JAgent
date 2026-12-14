@@ -28,7 +28,6 @@ secrets/
 
 # Runtime / Temp
 .jagent/
-.pytest_tmp/
 .workbuddy-ai/
 .playwright-mcp/
 .ui-backup/
