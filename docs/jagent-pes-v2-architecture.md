@@ -69,13 +69,13 @@ src/jagent/pes/
   commitment.py / execute.py  # 阈值承诺裁决与拓扑执行
   summarize.py                # 结论收口与模板兜底
   pipeline.py                 # 三段式编排根（唯一冻结/修订计划处）
-  projection.py               # 只读事件投影（RequestView + AgentRunView）
+  projection.py               # 只读事件投影（RequestView）
   state.py / environments.py  # SQLite 三级记忆与写回 / MCP 环境存储
   knowledge.py                # 能力清单文档视图
   compat.py / wiring.py       # FastAPI 装配与前端 ui-admin 兼容映射
   adapters/mcp.py             # MCP 外部工具适配
   harness/                    # 执行底座（store/writer/executor/verify/binding/sandbox/registry/artifacts/classify/contract_snapshot/observed_schemas/statemachine）
-  subagents/coding/           # Coding SubAgent（B'）：contracts / events / journal / policy / patch
+  subagents/coderunner/       # 临时沙箱长任务代码执行 SubAgent（feat/code-runner；形态 2 存档于 feat/coding-subagent）
 ```
 
 **边界**：`pes/` 编排层调用 `harness/` 与 `adapters/`；`harness/` 与 `adapters/` 禁止反向依赖编排模块（由 `tests/v9/test_contracts_conformance.py` 机械守卫）。
