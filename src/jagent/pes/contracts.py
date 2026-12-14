@@ -427,6 +427,15 @@ class ToolSpec:
     opaque: bool = False
 
 
+@dataclass(frozen=True)
+class ArtifactRef:
+    artifact_id: str
+    sha256: str
+    nbytes: int
+    mime: str
+    path: str
+
+
 @dataclass
 class ToolResult:
     ok: bool
@@ -436,6 +445,7 @@ class ToolResult:
     exit_code: int | None = None
     stdout: str = ""
     stderr: str = ""
+    artifacts: tuple[ArtifactRef, ...] = ()
 
 
 @dataclass

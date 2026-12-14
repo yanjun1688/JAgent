@@ -74,6 +74,19 @@ def _validate_json_dict(value: object, name: str) -> dict[str, Any]:
     return cast(dict[str, Any], json.loads(encoded))
 
 
+def _validate_str_map(value: object, name: str) -> dict[str, str]:
+    if not isinstance(value, dict):
+        raise ValueError(f"{name} must be a dict")
+    out: dict[str, str] = {}
+    for key, item in value.items():
+        if not isinstance(key, str) or not key.strip():
+            raise ValueError(f"{name} keys must be non-empty strings")
+        if not isinstance(item, str) or not item.strip():
+            raise ValueError(f"{name} values must be non-empty strings")
+        out[key] = item
+    return out
+
+
 def _require_mapping(value: object, name: str) -> dict[str, Any]:
     if not isinstance(value, dict):
         raise ValueError(f"{name} must be a dict")
@@ -227,6 +240,7 @@ class CodeRunResult:
     answer: str = ""
     output_data: dict[str, Any] = field(default_factory=dict)
     output_artifacts: tuple[str, ...] = ()
+    output_files: dict[str, str] = field(default_factory=dict)
     turns: int = 0
     execs: int = 0
     tokens_in: int = 0
@@ -241,6 +255,7 @@ class CodeRunResult:
             raise ValueError("answer must be a string")
         _validate_json_dict(self.output_data, "output_data")
         _string_tuple(self.output_artifacts, "output_artifacts")
+        _validate_str_map(self.output_files, "output_files")
         _require_int(self.turns, "turns", minimum=0)
         _require_int(self.execs, "execs", minimum=0)
         _require_int(self.tokens_in, "tokens_in", minimum=0)
@@ -258,6 +273,7 @@ class CodeRunResult:
             "answer": self.answer,
             "output_data": _validate_json_dict(self.output_data, "output_data"),
             "output_artifacts": list(self.output_artifacts),
+            "output_files": _validate_str_map(self.output_files, "output_files"),
             "turns": self.turns,
             "execs": self.execs,
             "tokens_in": self.tokens_in,
@@ -280,6 +296,7 @@ class CodeRunResult:
             answer=_require_str_field(raw.get("answer", ""), "answer"),
             output_data=_validate_json_dict(raw.get("output_data", {}), "output_data"),
             output_artifacts=_string_tuple(raw.get("output_artifacts", ()), "output_artifacts"),
+            output_files=_validate_str_map(raw.get("output_files", {}), "output_files"),
             turns=_require_int(raw.get("turns", 0), "turns", minimum=0),
             execs=_require_int(raw.get("execs", 0), "execs", minimum=0),
             tokens_in=_require_int(raw.get("tokens_in", 0), "tokens_in", minimum=0),

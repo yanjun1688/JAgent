@@ -190,7 +190,9 @@ class CodeRunner:
         return None
 
     def _finalize_completed(self, env: ExecutionEnv, session: _RunSession, answer: str) -> CodeRunResult:
-        output_data, artifact_ids, issue = self._collect_outputs(env, session.task.budget.max_output_bytes)
+        output_data, artifact_ids, output_files, issue = self._collect_outputs(
+            env, session.task.budget.max_output_bytes
+        )
         if issue is not None:
             session.record("finalize_downgraded", reason=issue)
             return self._build_result(session, CodeRunStatus.UNRESOLVED, unresolved=(issue,))
@@ -200,35 +202,38 @@ class CodeRunner:
             answer=answer,
             output_data=output_data,
             output_artifacts=artifact_ids,
+            output_files=output_files,
         )
 
     def _collect_outputs(
         self,
         env: ExecutionEnv,
         max_output_bytes: int,
-    ) -> tuple[dict[str, Any], tuple[str, ...], str | None]:
+    ) -> tuple[dict[str, Any], tuple[str, ...], dict[str, str], str | None]:
         output_files = [path for path in env.list_files() if path.startswith("outputs/")]
         total_bytes = 0
         artifact_ids: list[str] = []
+        output_map: dict[str, str] = {}
         output_data: dict[str, Any] = {}
         for path in output_files:
             remaining = max_output_bytes - total_bytes
             if remaining < 1:
-                return {}, (), "budget_exhausted:max_output_bytes"
+                return {}, (), {}, "budget_exhausted:max_output_bytes"
             try:
                 raw = env.read_output(path, max_bytes=remaining)
             except EnvError:
-                return {}, (), "budget_exhausted:max_output_bytes"
+                return {}, (), {}, "budget_exhausted:max_output_bytes"
             total_bytes += len(raw)
-            ref = self._artifacts.put_bytes(raw, mime=_guess_mime(path))
+            ref = self._artifacts.put_bytes(raw, mime=guess_mime(path))
+            output_map[path] = ref.artifact_id
             if ref.artifact_id not in artifact_ids:
                 artifact_ids.append(ref.artifact_id)
             if path == "outputs/result.json":
                 parsed = _parse_result_json(raw)
                 if parsed is None:
-                    return {}, (), "invalid_result_json"
+                    return {}, (), {}, "invalid_result_json"
                 output_data = parsed
-        return output_data, tuple(artifact_ids), None
+        return output_data, tuple(artifact_ids), output_map, None
 
     def _build_result(
         self,
@@ -238,6 +243,7 @@ class CodeRunner:
         answer: str = "",
         output_data: dict[str, Any] | None = None,
         output_artifacts: tuple[str, ...] = (),
+        output_files: dict[str, str] | None = None,
         unresolved: tuple[str, ...] = (),
     ) -> CodeRunResult:
         journal_text = "\n".join(canonical_json(item) for item in session.journal)
@@ -247,6 +253,7 @@ class CodeRunner:
             answer=answer,
             output_data=output_data or {},
             output_artifacts=output_artifacts,
+            output_files=output_files or {},
             turns=session.turns,
             execs=session.execs,
             tokens_in=session.tokens_in,
@@ -332,7 +339,7 @@ def _parse_result_json(raw: bytes) -> dict[str, Any] | None:
     return parsed
 
 
-def _guess_mime(path: str) -> str:
+def guess_mime(path: str) -> str:
     lower = path.lower()
     for suffix, mime in _MIME_MAP.items():
         if lower.endswith(suffix):

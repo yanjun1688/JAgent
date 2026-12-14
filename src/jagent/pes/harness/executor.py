@@ -412,18 +412,21 @@ class Executor:
             )
 
     def _write_artifacts(self, run_id: str, step_id: str, result: ToolResult, data: dict[str, Any]) -> tuple[str, ...]:
-        payloads: list[tuple[str, str]] = []
+        generated: list[tuple[str, str]] = []
         if result.stdout:
-            payloads.append((result.stdout, "text/plain; charset=utf-8"))
+            generated.append((result.stdout, "text/plain; charset=utf-8"))
         if result.stderr:
-            payloads.append((result.stderr, "text/plain; charset=utf-8"))
+            generated.append((result.stderr, "text/plain; charset=utf-8"))
         if data:
-            payloads.append((_json_text(data), "application/json"))
+            generated.append((_json_text(data), "application/json"))
+
+        all_refs = list(result.artifacts)
+        for text, mime in generated:
+            all_refs.append(self.artifacts.put_text(text, mime=mime))
 
         refs: list[str] = []
-        for text, mime in payloads:
-            ref = self.artifacts.put_text(text, mime=mime)
-            if ref.artifact_id in refs:  # stdout == stderr 时别写两条一样的事件
+        for ref in all_refs:
+            if ref.artifact_id in refs:  # 去重（如 stdout == stderr 或预存产物重复）
                 continue
             refs.append(ref.artifact_id)
             self.writer.emit(

@@ -132,6 +132,9 @@ def _prediction_issues(
     这一层是**策略**，不是不变量的一部分：将来按模型放宽时，让本函数直接返回 []
     即可退化为纯结构校验；`walk` 与绑定都不依赖它，别在结构层里加类型特判。
     """
+    raw_arg = step.args.get(arg_key) if isinstance(step.args, Mapping) else None
+    if not isinstance(raw_arg, str):
+        return []
     spec = specs.get(step.tool)
     if spec is None:
         return []

@@ -257,7 +257,7 @@ damage > thr → REPLAN（version+1，≤max_revisions，plan.revised{kind:repla
 ## 9. 清理演进记录
 
 - V8 编排代码、历史归档与旧 `harness/fold.py` 双套投影均已移除；当前运行状态全部由 `projection.py`（只读投影）与 `harness/writer.py`（轻量 `run_id -> status` 终态守卫）承载。
-- `tests/v9/` 为现行 PES 后端与 Coding SubAgent 测试集。
+- `tests/v9/` 为现行 PES 后端与 `CodeRunner` 子代理测试集（Wave 1–3 已全量接入）。
 
 ---
 

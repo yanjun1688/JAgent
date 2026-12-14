@@ -2,6 +2,14 @@
 
 from __future__ import annotations
 
+from .adapter import (
+    CODE_RUNNER_CAPABILITY,
+    CODE_RUNNER_ENTRYPOINT,
+    CODE_RUNNER_TOOL,
+    build_coderunner_bundle,
+    coderunner_capability_entry,
+    coderunner_tool_spec,
+)
 from .contracts import (
     CodeRunResult,
     CodeRunStatus,
@@ -19,6 +27,9 @@ from .env import (
 from .runtime import CodeRunner, EnvFactory
 
 __all__ = [
+    "CODE_RUNNER_CAPABILITY",
+    "CODE_RUNNER_ENTRYPOINT",
+    "CODE_RUNNER_TOOL",
     "CodeRunResult",
     "CodeRunStatus",
     "CodeRunTask",
@@ -31,4 +42,7 @@ __all__ = [
     "LocalEphemeralEnv",
     "PathEscapedError",
     "TaskBudget",
+    "build_coderunner_bundle",
+    "coderunner_capability_entry",
+    "coderunner_tool_spec",
 ]

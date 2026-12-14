@@ -9,20 +9,10 @@ from __future__ import annotations
 import hashlib
 import time
 import uuid
-from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from ..contracts import canonical_json
-
-
-@dataclass(frozen=True)
-class ArtifactRef:
-    artifact_id: str
-    sha256: str
-    nbytes: int
-    mime: str
-    path: str
+from ..contracts import ArtifactRef, canonical_json
 
 
 class ArtifactIntegrityError(RuntimeError):
@@ -111,3 +101,16 @@ class ArtifactStore:
         if not path.exists():
             raise FileNotFoundError(f"artifact {artifact_id} not found under {self.root}")
         return path.stat().st_size
+
+    def ref_for(self, artifact_id: str, *, mime: str = "application/octet-stream") -> ArtifactRef:
+        """为已落盘的产物构造只读引用。"""
+        path = self._path_for(artifact_id)
+        if not path.exists():
+            raise FileNotFoundError(f"artifact {artifact_id} not found under {self.root}")
+        return ArtifactRef(
+            artifact_id=artifact_id,
+            sha256=artifact_id,
+            nbytes=path.stat().st_size,
+            mime=mime,
+            path=str(path),
+        )

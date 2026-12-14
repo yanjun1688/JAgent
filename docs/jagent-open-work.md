@@ -14,7 +14,7 @@
 | **H2** | 预算不生效 ✅ 已修（B10） | `BUDGET_CONSUMED` 从不 emit；`budget.exhausted` 全仓 0 处；`max_wall_s` 只校验类型 | 每步 emit + 超限 `failed{budget_exhausted}` | ~20 行 |
 | **H3** | 规则快路径 ✅ 已接（默认不启用） | `config/rules.toml` + `Config.pes_rules` 已接；坏配置启动即 `ConfigError` | 完成 | ~30 行 + 1 TOML |
 | **H4** | 审批指纹不对账 ✅ 已修（B12） | `payload_hash` 已记录、`fold` 存了 `approved_hash`，`decide` **从不比对** | 恢复前比对，不一致拒恢复 | ~10 行 |
-| **H5** | 范式分派 ✅ 计划期拒绝（bounded 实现待概念） | `execute` 只跑 flow；`bounded`/`agent` 计划期直接拒 | 若要 `bounded` 再定"有界内循环"概念，不在当前范围 | 中 |
+| **H5** | 范式分派 ✅ `agent` 已接 `CodeRunner`（`bounded` 待概念） | `flow` 与 `agent`（`code_runner`）可执行；`bounded` 计划期直接拒 | 若要 `bounded` 再定"有界内循环"概念，不在当前范围 | 中 |
 
 ## 二、实现了但没验收
 
@@ -114,7 +114,7 @@
 | **W1** | **输出 schema** ✅ 已完成 | 已实现两条路：① 厂商声明的 `observations_schema` **直接进能力描述**（`providers._output_schema`）；② 没声明的由 `harness/observed_schemas.py` 从真实调用学习、持久化，并作为提示词的结构小节。数组取首/中/尾并集，缺任一元素的键不进 `required`；原 `samples.py` 已合并进来。 |
 | **W2** | **引用结构校验（R4 收敛）** ✅ | 计划期与执行期共用 `reference_path.walk`；schema 按**合同**解释（X1：非空 properties 即全集） | 结构层（sound）：路径/索引/容器/封闭对象缺失键；预测层（Y1）：只拒容器 ↔ 标量错配，`string→integer` 放行；单位交给派发时 `_guard_unit` |
 | H3 | ✅ 规则快路径 | `config/rules.toml` + `Config.pes_rules` 已接；坏配置启动即 `ConfigError` | 完成（默认不启用） |
-| H5 | ✅ 计划期拒绝 | `execute` 只跑 flow；`bounded`/`agent` 计划期直接拒，不静默当 flow | `bounded` 有界内循环仍待概念，见 §六 |
+| H5 | ✅ `agent` 已接，`bounded` 拒 | `flow` + `agent`（`code_runner`）可执行；`bounded` 计划期直接拒 | `bounded` 有界内循环仍待概念，见 §六 |
 | V3 | ✅ 白名单收窄 | 只允许 `content_status`；`kv/*` 仅旧库行兼容 | 完成 |
 | V5 | ✅ 产物读取端点 | `GET /requests/{id}/artifacts/{aid}` 已加（归属/mime/大小/完整性校验） | 完成 |
 | V6 | ✅ 前端 4 个死声明 | 后端没有、前端也没调用 | 已从 client 删除 |
@@ -328,3 +328,11 @@ run 数"，以及"`plan.degraded{reason:"llm_exhausted"}` 的 run 数 / 总 run 
 | P2 | 保留字段仍"只写不读"（`env_fp`/`probe_fps`/`model_calls`/`tokens_*`/`runs`/`clarify_round`）；`StepState.status` 只到 RUNNING，`PASSED/FAILED/SKIPPED` 无生产者 | ✅ 2026-12-13：删 `env_fp`/`probe_fps`/`runs`/`clarify_round`；`model_calls/tokens` 由 S5 读取；`step.verified` 现在写 PASSED/FAILED（`StepStatus` 去掉无效的 SKIPPED） |
 | P2 | 残留注释/文档/UI：`writer` 示例 `step.state_changed`、`fold` 注释 `plan.amended`、技术架构文档事件清单、UI 仍渲染 `step.invalidated`（后端恒 false） | ✅ 2026-12-13：注释/技术架构/历史文档同步；`VerifyStep.invalidated`、`VerifyView.invalidations` 与 UI 渲染删除 |
 | P2 | 契约测试只证明 projection 提到枚举，不证明 fold 处理或有生产者 | ✅ 2026-12-13：新增 fold handler 覆盖 + emit 点 AST 扫描；旧事件解析回归 |
+
+## 十七、CodeRunner 临时沙箱执行子代理（Wave 1–3，2026-12-14）
+
+| Wave | 交付内容 | 状态 |
+|---|---|---|
+| Wave 1 | `CodeRunner` 纯数据契约与跨平台（Windows/Linux）`LocalEphemeralEnv` | ✅ 完成 |
+| Wave 2 | 有界“写-跑-修”引擎、`inputs/inputs.json` & `outputs/` 约定与 `ArtifactStore` 落盘 | ✅ 完成 |
+| Wave 3 | `adapter.py` + `SubAgentProvider` 暴露 `code_runner (paradigm="agent")`，打通 `ArtifactRef`、`{{t1...}}` 跨步绑定、人工审批与 `Summarize` 收口 | ✅ 完成 |

@@ -49,6 +49,7 @@ from .ports import ModelPort, NoModel
 from .projection import project
 from .providers import DirectoryProvider, LocalToolProvider, McpToolProvider, SubAgentProvider
 from .state import PesState
+from .subagents.coderunner import build_coderunner_bundle, coderunner_capability_entry
 from .types import CommitmentPolicy
 
 #: 产物正文内联查看的上限；超过拒绝内联（413），避免一次 GET 把内存/浏览器拖死。
@@ -79,6 +80,38 @@ def load_dotenv() -> dict[str, str]:
             continue
         return env
     return {}
+
+
+def _build_registry_and_catalog(
+    root: Path,
+    *,
+    protect: Any,
+    model: ModelPort,
+    artifacts: ArtifactStore,
+    servers: list[Any],
+    use_mcp: bool,
+) -> tuple[Any, CapabilityCatalog]:
+    workspace = root / "ws"
+    mcp_bundles = []
+    if use_mcp:
+        try:
+            mcp_bundles = discover_mcp_tools(servers)
+        except Exception:  # 外部工具源不可用不该阻止服务起来
+            mcp_bundles = []
+    registry = build_tool_registry(
+        workspace,
+        protect=protect,
+        external_bundles=mcp_bundles,
+        extra_bundles=(build_coderunner_bundle(model, artifacts),),
+    )
+    providers: list[Any] = [LocalToolProvider(registry)]
+    for server in servers if use_mcp else ():
+        provider = McpToolProvider(registry, namespace=server.name)
+        if provider._tools():  # noqa: SLF001 - 该 Provider 自检有无该命名空间的工具
+            providers.append(provider)
+    providers.append(DirectoryProvider(root / "providers"))
+    providers.append(SubAgentProvider(entries=(coderunner_capability_entry(),)))
+    return registry, CapabilityCatalog.from_providers(providers)
 
 
 @dataclass
@@ -112,19 +145,16 @@ class PesApp:
         环境 CRUD 就访问真实 MCP 服务。
         """
         with self._lock:
-            workspace = self.root / "ws"
             use_mcp = self.with_mcp and self.environments is not None
-            bundles = discover_mcp_tools(self.environments.servers()) if use_mcp else []
-            registry = build_tool_registry(workspace, protect=self.config.protect, external_bundles=bundles)
-            providers: list[Any] = [LocalToolProvider(registry)]
-            namespaces = [entry.name for entry in self.environments.enabled()] if use_mcp else []
-            for namespace in namespaces:
-                provider = McpToolProvider(registry, namespace=namespace)
-                if provider._tools():  # noqa: SLF001 - 该 Provider 自检有无该命名空间的工具
-                    providers.append(provider)
-            providers.append(DirectoryProvider(self.root / "providers"))
-            providers.append(SubAgentProvider())
-            catalog = CapabilityCatalog.from_providers(providers)
+            servers = self.environments.servers() if use_mcp else []
+            registry, catalog = _build_registry_and_catalog(
+                self.root,
+                protect=self.config.protect,
+                model=self.model,
+                artifacts=self.artifacts,
+                servers=servers,
+                use_mcp=use_mcp,
+            )
             self.registry = registry
             self.catalog = catalog
             self.pipeline = PesPipeline(deps=replace(self.pipeline.deps, registry=registry, catalog=catalog))
@@ -162,26 +192,18 @@ def build_pes(
     # 凭据回落逻辑只在 EnvironmentStore.servers() 一处实现，热重载与本处共用。
     servers = environments.servers()
 
-    mcp_bundles = []
-    if with_mcp:
-        try:
-            mcp_bundles = discover_mcp_tools(servers)
-        except Exception:  # 外部工具源不可用不该阻止服务起来
-            mcp_bundles = []
-    registry = build_tool_registry(workspace, protect=config.protect, external_bundles=mcp_bundles)
-
-    providers: list[Any] = [LocalToolProvider(registry)]
-    for server in servers if with_mcp else ():
-        provider = McpToolProvider(registry, namespace=server.name)
-        if provider._tools():  # noqa: SLF001 - 该 Provider 自检有无该命名空间的工具
-            providers.append(provider)
-    providers.append(DirectoryProvider(root / "providers"))
-    providers.append(SubAgentProvider())  # F1 扩展口：默认空
-    catalog = CapabilityCatalog.from_providers(providers)
-
     if model is None:
         model = from_env(env_map) or NoModel()
     model_name = env_map.get("LLM_MODEL_NAME") or env_map.get("JAGENT_LLM_MODEL") or ""
+
+    registry, catalog = _build_registry_and_catalog(
+        root,
+        protect=config.protect,
+        model=model,
+        artifacts=artifacts,
+        servers=servers,
+        use_mcp=with_mcp,
+    )
 
     deps = PipelineDeps(
         config=config,

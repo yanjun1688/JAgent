@@ -273,8 +273,8 @@ def llm_plan(
     return _build_result(data, catalog)
 
 
-#: 执行器真正支持的范式；其余在类型里保留但不可执行（H5）。
-_EXECUTABLE_PARADIGMS = ("flow",)
+#: 执行器真正支持的范式；`bounded` 仅保留类型位（H5）。
+_EXECUTABLE_PARADIGMS = ("flow", "agent")
 
 
 # --------------------------------------------------------------------------- #
