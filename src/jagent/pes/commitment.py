@@ -38,19 +38,23 @@ class FailureInfo:
     decision: str
 
 
-def graph_damage(graph: dict[str, set[str]], step_id: str) -> float:
-    """损伤深度 = 受影响的**下游**步数 / 总步数（不含自身）。"""
-    total = max(1, len(graph))
-    downstream = {step_id}
+def downstream_steps(graph: dict[str, set[str]], step_id: str) -> set[str]:
+    """包含自身及所有受影响的下游步骤 id。"""
+    affected = {step_id}
     changed = True
     while changed:
         changed = False
         for key, deps in graph.items():
-            if key in downstream:
-                continue
-            if deps & downstream:
-                downstream.add(key)
+            if key not in affected and deps & affected:
+                affected.add(key)
                 changed = True
+    return affected
+
+
+def graph_damage(graph: dict[str, set[str]], step_id: str) -> float:
+    """损伤深度 = 受影响的**下游**步数 / 总步数（不含自身）。"""
+    total = max(1, len(graph))
+    downstream = downstream_steps(graph, step_id)
     return min(1.0, len(downstream - {step_id}) / total)
 
 

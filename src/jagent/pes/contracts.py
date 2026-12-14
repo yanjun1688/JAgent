@@ -194,16 +194,6 @@ def payload_run_id(event: Event | EventDraft) -> str | None:
     return value if isinstance(value, str) and value else None
 
 
-def event_parts(event: "Event | EventDraft | dict[str, Any]") -> tuple[str, dict[str, Any]]:
-    """投影的统一事件读取口（能修一处不修两处）：Event 对象 / EventDraft /
-    等价 dict → ``(type 文本, payload)``。测试夹具常用 dict 流，投影层不应
-    各写一套判型。"""
-    if isinstance(event, dict):
-        return str(event.get("type", "")), dict(event.get("payload") or {})
-    event_type = getattr(event, "type", None)
-    return str(getattr(event_type, "value", event_type) or ""), dict(getattr(event, "payload", None) or {})
-
-
 def _is_positive_int(value: object) -> bool:
     """正整数的严格判定（bool 是 int 子类，不能混进来）。"""
     return isinstance(value, int) and not isinstance(value, bool) and value >= 1
@@ -239,12 +229,6 @@ def validate_draft(draft: EventDraft) -> None:
 # --------------------------------------------------------------------------- #
 
 
-class OnFail(StrEnum):
-    RETRY = "retry"  # 瞬时：执行器内重试
-    REPAIR = "repair"  # 断言：改参数/改计划
-    ASK_USER = "ask_user"  # 确定性：升级人工
-
-
 class VerificationKind(StrEnum):
     """一步的验证等级（D-062）——只描述代码核对到了什么，不描述语义对错。"""
 
@@ -270,20 +254,6 @@ def is_trusted_observation(spec: ToolSpec, name: str) -> bool:
     """观测已声明且来源可采信；规划期与运行期共用同一判断（D-062 R3）。"""
 
     return name in spec.observations and spec.observation_provenance.get(name) in TRUSTED_PROVENANCE
-
-
-def postcondition_observations(spec: ToolSpec) -> set[str]:
-    """后置条件实际会读的观测名；机械守卫与两处检查共用同一映射。"""
-
-    names: set[str] = set()
-    for item in spec.postconditions:
-        if item.id == "observation_present":
-            name = item.params.get("name")
-            if isinstance(name, str):
-                names.add(name)
-        elif item.id == "exit_code_zero":
-            names.add("exit_code")
-    return names
 
 
 #: v1 后置条件库（D-062）：id → 允许的参数名。新增谓词必须同时改这里、文档与台账。
@@ -343,86 +313,14 @@ class Step:
     args: dict[str, Any] = field(default_factory=dict)
     depends_on: tuple[str, ...] = ()
     verify: Verify | None = None
-    on_fail: OnFail = OnFail.REPAIR
     gated: bool = False
     required: bool = True
-    env_probes: tuple[str, ...] = ()
-
-
-@dataclass(frozen=True)
-class EvidenceReq:
-    """取数前声明的证据要求：某一步的某个观测名必须齐。"""
-
-    step_id: str
-    field: str
 
 
 @dataclass(frozen=True)
 class Plan:
     steps: tuple[Step, ...]
     version: int = 1
-    #: 取数完成后要不要基于证据给建议（planner 显式声明，不靠路由猜）。
-    #: 目前只允许 "advice" 或 None。
-    then: str | None = None
-    #: 取数前声明的证据清单；是否满足只由 jagent/evidence.py 的 missing() 计算。
-    evidence_requires: tuple[EvidenceReq, ...] = ()
-
-    def hash(self) -> str:
-        # 注意：必须走 step_to_dict，不能用 s.__dict__——Verify 是 dataclass，
-        # digest_of 只接受 JSON 可编码的值。
-        return digest_of(
-            {
-                "steps": [step_to_dict(s) for s in self.steps],
-                "version": self.version,
-                "then": self.then,
-                "evidence_requires": [evidence_req_to_dict(r) for r in self.evidence_requires],
-            }
-        )
-
-    def by_id(self) -> dict[str, Step]:
-        return {s.id: s for s in self.steps}
-
-    def order(self) -> list[Step]:
-        """拓扑序；有环直接抛。"""
-        by_id = self.by_id()
-        seen: set[str] = set()
-        out: list[Step] = []
-
-        def visit(step: Step, stack: tuple[str, ...]) -> None:
-            if step.id in seen:
-                return
-            if step.id in stack:
-                raise ValueError(f"cycle in plan: {' -> '.join((*stack, step.id))}")
-            for dep in step.depends_on:
-                if dep not in by_id:
-                    raise ValueError(f"step {step.id} depends on unknown step {dep}")
-                visit(by_id[dep], (*stack, step.id))
-            seen.add(step.id)
-            out.append(step)
-
-        for step in self.steps:
-            visit(step, ())
-        return out
-
-    def downstream(self, step_id: str) -> list[str]:
-        """包含自己 + 所有（传递）下游。增量重跑的失效范围。"""
-        children: dict[str, list[str]] = {}
-        for step in self.steps:
-            for dep in step.depends_on:
-                children.setdefault(dep, []).append(step.id)
-        out: list[str] = []
-        stack = [step_id]
-        while stack:
-            cur = stack.pop()
-            if cur in out:
-                continue
-            out.append(cur)
-            stack.extend(children.get(cur, []))
-        return out
-
-
-def evidence_req_to_dict(req: EvidenceReq) -> dict[str, Any]:
-    return {"step_id": req.step_id, "field": req.field}
 
 
 def step_to_dict(step: Step) -> dict[str, Any]:
@@ -440,10 +338,8 @@ def step_to_dict(step: Step) -> dict[str, Any]:
                 "needs": list(step.verify.needs),
             }
         ),
-        "on_fail": step.on_fail.value,
         "gated": step.gated,
         "required": step.required,
-        "env_probes": list(step.env_probes),
     }
 
 
@@ -463,10 +359,8 @@ def step_from_dict(data: dict[str, Any]) -> Step:
         args=dict(data.get("args") or {}),
         depends_on=tuple(data.get("depends_on") or ()),
         verify=verify,
-        on_fail=OnFail(data.get("on_fail", "repair")),
         gated=bool(data.get("gated", False)),
         required=bool(data.get("required", True)),
-        env_probes=tuple(data.get("env_probes") or ()),
     )
 
 
@@ -474,8 +368,6 @@ def plan_to_dict(plan: Plan) -> dict[str, Any]:
     return {
         "steps": [step_to_dict(s) for s in plan.steps],
         "version": plan.version,
-        "then": plan.then,
-        "evidence_requires": [evidence_req_to_dict(r) for r in plan.evidence_requires],
     }
 
 
@@ -483,10 +375,6 @@ def plan_from_dict(data: dict[str, Any]) -> Plan:
     return Plan(
         steps=tuple(step_from_dict(s) for s in data["steps"]),
         version=int(data.get("version", 1)),
-        then=data.get("then"),
-        evidence_requires=tuple(
-            EvidenceReq(step_id=r["step_id"], field=r["field"]) for r in data.get("evidence_requires") or ()
-        ),
     )
 
 
@@ -537,30 +425,6 @@ class ToolSpec:
     read_back: ReadBackSpec | None = None
     #: MCP 等不透明工具：显式标记。不透明工具默认没有合同后置条件。
     opaque: bool = False
-
-    def descriptor(self) -> dict[str, Any]:
-        """喂给 Planner 的最小描述（合同是数据，新工具只加数据）。"""
-        return {
-            "name": self.name,
-            "args": self.args_schema,
-            "side_effect": self.side_effect.value,
-            "readonly": self.readonly,
-            "error_codes": list(self.error_codes),
-            "observations": list(self.observations),
-            "observation_provenance": {name: kind.value for name, kind in self.observation_provenance.items()},
-            "postconditions": [{"id": item.id, "params": dict(item.params)} for item in self.postconditions],
-            "read_back": (
-                None
-                if self.read_back is None
-                else {
-                    "kind": self.read_back.kind.value,
-                    "path_arg": self.read_back.path_arg,
-                    "expected_arg": self.read_back.expected_arg,
-                }
-            ),
-            "opaque": self.opaque,
-            "description": self.description,
-        }
 
 
 @dataclass
@@ -641,82 +505,6 @@ class RunStatus(StrEnum):
     COMPLETED = "completed"
     FAILED = "failed"
     CANCELLED = "cancelled"
-
-
-class StepStatus(StrEnum):
-    """step 的状态机取值（值与事件 payload 中的字符串逐字相同）。"""
-
-    PENDING = "pending"
-    RUNNING = "running"
-    PASSED = "passed"
-    FAILED = "failed"
-
-
-class RunVerdict(StrEnum):
-    COMPLETED = "completed"
-    FAILED = "failed"
-    CANCELLED = "cancelled"
-
-
-@dataclass(frozen=True)
-class StepReport:
-    id: str
-    status: str
-    #: D-062：contract / execution_only / not_applicable。只描述验证等级，不描述语义正确。
-    verification: str = VerificationKind.NOT_APPLICABLE.value
-    postcondition: str = ""
-    artifact_refs: tuple[str, ...] = ()
-    checks: tuple[dict[str, Any], ...] = ()
-    evidence_seqs: tuple[int, ...] = ()
-
-
-@dataclass(frozen=True)
-class Result:
-    run_id: str
-    verdict: RunVerdict
-    steps: tuple[StepReport, ...] = ()
-    summary: str = ""
-    remaining_plan: tuple[str, ...] = ()
-    budget_used: dict[str, float] = field(default_factory=dict)
-    generated_by: str = "template"
-    #: 有合同证据的步骤数（D-062；不是"语义已验证"）。
-    verified_steps: int = 0
-    #: 仅确认执行成功的步骤数（D-062）。
-    execution_only_steps: int = 0
-
-
-def is_legal_transition(payload: dict[str, Any]) -> bool:
-    """`illegal=True` 的状态转移是「被拒的事实」，不得被投影当成真实终态（RVW-33/34）。"""
-
-    return not bool(payload.get("illegal"))
-
-
-def result_from_dict(data: dict[str, Any]) -> Result:
-    """事件 payload（JSON dict）→ 内存强类型 ``Result``；未知字段忽略。"""
-
-    steps = tuple(
-        StepReport(
-            id=str(step.get("id") or ""),
-            status=str(step.get("status") or ""),
-            verification=str(step.get("verification") or VerificationKind.NOT_APPLICABLE.value),
-            postcondition=str(step.get("postcondition") or ""),
-            artifact_refs=tuple(step.get("artifact_refs") or ()),
-            checks=tuple(step.get("checks") or ()),
-            evidence_seqs=tuple(step.get("evidence_seqs") or ()),
-        )
-        for step in (data.get("steps") or ())
-    )
-    return Result(
-        run_id=str(data.get("run_id") or ""),
-        verdict=RunVerdict(data.get("verdict") or RunVerdict.COMPLETED.value),
-        steps=steps,
-        summary=str(data.get("summary") or ""),
-        remaining_plan=tuple(data.get("remaining_plan") or ()),
-        budget_used=dict(data.get("budget_used") or {}),
-        generated_by=str(data.get("generated_by") or ""),
-        verified_steps=int(data.get("verified_steps") or 0),
-        execution_only_steps=int(data.get("execution_only_steps") or 0),
-    )
 
 
 # --------------------------------------------------------------------------- #
@@ -809,15 +597,6 @@ class Budget:
             raise ValueError("max_wall_s 必须是数字")
         values["max_wall_s"] = float(wall)
         return cls(**values)
-
-    def as_dict(self) -> dict[str, float]:
-        return {
-            "max_steps": float(self.max_steps),
-            "max_wall_s": self.max_wall_s,
-            "transient_per_step": float(self.transient_per_step),
-            "max_repairs": float(self.max_repairs),
-            "max_plan_attempts": float(self.max_plan_attempts),
-        }
 
 
 # --------------------------------------------------------------------------- #

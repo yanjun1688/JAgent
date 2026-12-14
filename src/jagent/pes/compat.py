@@ -453,7 +453,3 @@ def export_view(events: list[Event]) -> dict[str, Any]:
         "one_pager": one_pager,
         "evidence_package": one_pager,
     }
-
-
-#: 前端仍有页面、但 PES 没有对应领域概念的接口：返回空形状而不是 404，
-#: 让页面显示空态而不是报错（README §7 里写明"未接入"）。

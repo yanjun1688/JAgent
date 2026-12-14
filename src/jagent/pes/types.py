@@ -154,11 +154,6 @@ class FrozenPlan:
         return any(cap.side_effect != "none" for cap in self.capability_snapshot.values())
 
 
-def digest_of(*parts: str) -> str:
-    body = "\x1f".join(parts)
-    return hashlib.sha256(body.encode("utf-8")).hexdigest()
-
-
 def plan_digest(draft: PlanDraft) -> str:
     """计划指纹：同一 draft 必得同一 digest（回放与 AB 的键）。"""
     canonical = json.dumps(
@@ -229,9 +224,3 @@ class Summary:
     def counts(self) -> tuple[int, int]:
         sourced = sum(1 for r in self.reasons if r.kind == "sourced" and r.ref)
         return sourced, len(self.reasons) - sourced
-
-
-@dataclass(frozen=True)
-class Writeback:
-    target: str
-    payload: dict[str, Any]

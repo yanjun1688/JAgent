@@ -53,16 +53,6 @@ def check_references(
     return issues
 
 
-def structure_problems(plan: FrozenPlan, schemas: Mapping[str, Mapping[str, Any]]) -> list[str]:
-    """只做结构层（sound）的问题；矩阵测试用它验单调性。"""
-    issues: list[str] = []
-    for step, arg_key, reference in _references_of(plan):
-        problem, _ = _walk_one(step, arg_key, reference, plan, schemas)
-        if problem is not None:
-            issues.append(problem)
-    return issues
-
-
 def reference_issues(
     plan: FrozenPlan,
     schemas: Mapping[str, Mapping[str, Any]],

@@ -1,12 +1,7 @@
 """PES 装配根 + HTTP 面。
 
-装配顺序与 V8 的 `wiring.build_app` 一致（配置/事件库/产物/注册表/模型），
-差别只有两处：
-
-* **每请求一个 Writer + World**（I4：请求间零共享可变状态）；
-* 编排走 `PesPipeline`，不经过 V8 的 `session/runner`。
-
-V8 的 `api/app.py` 保持不动，两套服务可以同时跑。
+* **每请求一个隔离上下文**（I4：请求间零共享可变状态）；
+* 编排走 `PesPipeline`。
 """
 
 from __future__ import annotations

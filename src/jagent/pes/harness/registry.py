@@ -148,11 +148,8 @@ class ToolRegistry:
         return list(self._specs)
 
     def specs(self) -> list[ToolSpec]:
-        """全部契约声明（缺口 4）：契约快照的冻结与复核都用它。"""
+        """全部契约声明：契约快照的冻结与复核都用它。"""
         return list(self._specs.values())
-
-    def descriptors(self) -> list[dict[str, Any]]:
-        return [spec.descriptor() for spec in self._specs.values()]
 
     def call(
         self,
@@ -661,8 +658,3 @@ def build_tool_registry(
         bundles.append(bundle)
         names.add(bundle.spec.name)
     return ToolRegistry(bundles)
-
-
-def build_default_registry(workspace: Path, protect: tuple[ProtectRule, ...] | None = None) -> ToolRegistry:
-    """只有内置工具的注册表；保留既有调用形状。"""
-    return build_tool_registry(workspace, protect)

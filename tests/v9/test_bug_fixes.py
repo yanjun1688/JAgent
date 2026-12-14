@@ -447,10 +447,9 @@ def test_plan_rejection_projection_carries_plan_version(tmp_path: Path) -> None:
         app.close()
 
 
-def test_replan_updates_fold_plan_and_step_status(tmp_path: Path) -> None:
-    """R8/第六轮：PLAN_REVISED 必须进 fold；修订后的步骤事件按新计划折叠。"""
-    from jagent.pes.contracts import StepStatus
-    from jagent.pes.harness.fold import fold
+def test_replan_updates_projection_plan_and_step_status(tmp_path: Path) -> None:
+    """R8/第六轮：PLAN_REVISED 更新计划版本与步骤投影，修订后步骤均完成。"""
+    from jagent.pes.projection import project
 
     plan_v1 = {
         "kind": "plan",
@@ -477,14 +476,15 @@ def test_replan_updates_fold_plan_and_step_status(tmp_path: Path) -> None:
         client = TestClient(create_app(app))
         run_id = client.post("/chat", json={"text": "写再读", "session_id": "fold-v2"}).json()["run_id"]
         events = app.store.read(run_id=run_id)
-        assert any(event.type.value == "plan.revised" for event in events)
-        world = fold(events)
-        state = world.runs[run_id]
-        assert state.version == 2, state.version
-        assert state.plan is not None and {step.id for step in state.plan.steps} == {"t1", "t2"}
-        assert state.tool_snapshot, "plan.revised 必须刷新工具契约快照"
-        assert state.steps["t1"].status == StepStatus.PASSED, state.steps["t1"].status
-        assert state.steps["t2"].status == StepStatus.PASSED, state.steps["t2"].status
+        revised_events = [event for event in events if event.type.value == "plan.revised"]
+        assert revised_events
+        assert revised_events[0].payload.get("tool_snapshot"), "plan.revised 必须刷新工具契约快照"
+        view = project(events)
+        assert view.plan_version == 2, view.plan_version
+        assert view.step_order == ["t1", "t2"]
+        assert view.steps["t1"].status == "passed", view.steps["t1"].status
+        assert view.steps["t2"].status == "passed", view.steps["t2"].status
+        assert view.status == "completed", view.status
     finally:
         app.close()
 

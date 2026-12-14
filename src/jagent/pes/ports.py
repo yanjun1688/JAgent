@@ -1,11 +1,7 @@
 """端口（Protocol）：`pes/` 与模型适配之间唯一的接触面。
 
-PES 只需要模型端口：测试用 `ScriptedModel`/`ReplayModel` 实现它，生产用
+PES 只需要模型端口：测试用 `ScriptedModel` 实现它，生产用
 OpenAI 兼容适配器实现它，双方互不知道对方存在。
-
-V8 的 `RouterPort` / `PlannerPort` / `RepairerPort` / `ProposePort` 已随 V8
-编排层归档到 `legacy/v8/`：PES 的 Planning 直接产出 `PlanDraft`，不需要
-"意图路由 / 计划器 / 修复器 / 建议合成" 这四层。
 """
 
 from __future__ import annotations

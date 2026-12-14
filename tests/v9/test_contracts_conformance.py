@@ -18,23 +18,7 @@ import ast
 from pathlib import Path
 
 from jagent.pes.contracts import REQUIRED_FIELDS, EventType
-from jagent.pes.harness.fold import _HANDLERS
 import jagent.pes.projection as projection_module
-
-#: 只进投影、没有 fold handler 的事件（PES 阶段事件 / 澄清展示）。
-PROJECTION_ONLY_EVENTS: frozenset[EventType] = frozenset(
-    {
-        EventType.CLARIFY_ASKED,
-        EventType.CANCEL_REQUESTED,
-        EventType.CONTEXT_CREATED,
-        EventType.STAGE_STARTED,
-        EventType.STAGE_FINISHED,
-        EventType.PLAN_DEGRADED,
-        EventType.COMMITMENT_DECIDED,
-        EventType.SUMMARY_RENDERED,
-        EventType.WRITEBACK_COMMITTED,
-    }
-)
 
 #: PES 自己新增的事件（用于自检：它们必须都在投影里被处理）。
 PES_EVENTS: frozenset[EventType] = frozenset(
@@ -73,13 +57,6 @@ def test_every_event_is_projected() -> None:
     projected = _projected_event_names()
     unhandled = [event.name for event in EventType if event.name not in projected]
     assert not unhandled, f"事件未投影：{sorted(unhandled)}"
-
-
-def test_every_event_has_fold_handler_or_is_projection_only() -> None:
-    missing = [
-        event.name for event in EventType if event not in _HANDLERS and event not in PROJECTION_ONLY_EVENTS
-    ]
-    assert not missing, f"事件既无 fold handler、也未登记为投影专用：{sorted(missing)}"
 
 
 def test_every_event_has_a_producer_reference() -> None:

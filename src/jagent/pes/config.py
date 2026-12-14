@@ -1,32 +1,25 @@
-"""JAgent v8 · 配置加载（宪法 I6 / brief §5.5）。
+"""PES 配置加载（I6）。
 
-prompt / budget 是数据，不是代码：启动时从**包内** ``jagent/config/`` 读入，
-并对 ``config/**`` 算一个 sha256。缺文件、缺字段一律拒绝启动，
-不回落代码里的内联默认值——"配置漏写却照样跑"会让 A/B 结果无法归因。
+budget / protect / mcp / redact 是数据，不是代码：启动时从包内 `pes/config/` 读入，
+并对 `config/**` 算一个 sha256。缺文件、缺字段一律拒绝启动，不回落内联默认值。
 
-没有全局单例：``wiring.build_app`` 调一次 :func:`load_config`，把 ``Config`` 注入各组件。
-路径按 ``__file__`` 解析，与进程 CWD 无关。
+没有全局单例：`wiring.build_pes` 调一次 `load_config`，把 `Config` 注入各组件。
+路径按 `__file__` 解析，与进程 CWD 无关。
 """
 
 from __future__ import annotations
 
 import hashlib
 import re
-import subprocess
 import tomllib
 from dataclasses import dataclass
-from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
 from .contracts import Budget, McpServerConfig, PiiPattern, ProtectRule, RedactRules
 
-#: 包内配置目录（``jagent/config``）。按 ``__file__`` 解析，**不按 CWD**。
+#: 包内配置目录（`pes/config`）。按 `__file__` 解析，**不按 CWD**。
 CONFIG_ROOT = Path(__file__).resolve().parent / "config"
-
-#: PES 的提示词内联在 `planning.py` / `summarize.py` 里（与代码同处、可被类型检查覆盖），
-#: 因此不再要求磁盘上的 prompt 文件。留这个元组是给"将来要外置"留一个入口。
-REQUIRED_PROMPTS: tuple[str, ...] = ()
 
 
 class ConfigError(RuntimeError):
@@ -45,7 +38,6 @@ class Config:
     """
 
     root: Path
-    prompts: dict[str, str]
     budget: Budget
     #: fs.delete 的高危目标保护清单（D-054）：命中即 protected_target，审批不能覆盖。
     protect: tuple[ProtectRule, ...]
@@ -67,11 +59,6 @@ def load_config(root: Path | None = None) -> Config:
     if not budget_path.is_file():
         raise ConfigError(f"缺少预算配置：{budget_path}")
     budget = _load_budget(budget_path)
-    prompts = _load_prompts(root)
-    missing = [name for name in REQUIRED_PROMPTS if name not in prompts]
-    if missing:
-        names = ", ".join(f"{name}.md" for name in missing)
-        raise ConfigError(f"缺少 prompt 文件：{names}（目录 {root / 'prompts'}）")
     missing_files = [name for name in REQUIRED_FILES if not (root / name).is_file()]
     if missing_files:
         raise ConfigError(f"缺少必需配置：{', '.join(missing_files)}（目录 {root}）")
@@ -80,7 +67,6 @@ def load_config(root: Path | None = None) -> Config:
     rules = _load_rules(root / "rules.toml")
     return Config(
         root=root,
-        prompts=prompts,
         budget=budget,
         protect=protect,
         redact=redact,
@@ -282,26 +268,12 @@ def _load_redact_patterns(path: Path, raw_patterns: object) -> tuple[PiiPattern,
     return tuple(patterns)
 
 
-def _load_prompts(root: Path) -> dict[str, str]:
-    """``prompts/*.md`` → ``{文件名去后缀: 内容}``；内容原样读入，不做模板解释。"""
-    directory = root / "prompts"
-    if not directory.is_dir():
-        return {}
-    try:
-        return {path.stem: path.read_text(encoding="utf-8") for path in sorted(directory.glob("*.md"))}
-    except OSError as exc:
-        raise ConfigError(f"无法读取 prompt 目录 {directory}：{exc}") from exc
-
-
 _JUNK_PARTS = (".DS_Store", "Thumbs.db", "__pycache__")
 _JUNK_SUFFIXES = (".swp", ".tmp")
 
 
 def _config_files(root: Path) -> list[tuple[str, Path]]:
-    """``config/**`` 的确定性文件枚举，过滤 OS/编辑器垃圾（RVW-42）。
-
-    `_hash` 与 `config_manifest` 必须共用它，否则「指纹覆盖面」与「清单」会分叉。
-    """
+    """`config/**` 的确定性文件枚举，过滤 OS/编辑器垃圾。"""
 
     package = root.parent
 
@@ -319,9 +291,9 @@ def _config_files(root: Path) -> list[tuple[str, Path]]:
 
 
 def _hash(root: Path) -> str:
-    """sha256 over 排序后的 ``(相对路径, 字节)``：``config/**``。
+    """sha256 over 排序后的 `(相对路径, 字节)`：`config/**`。
 
-    相对路径一律相对包目录（``config/`` 的父目录），所以同一份配置换机器/换工作区
+    相对路径一律相对包目录（`config/` 的父目录），所以同一份配置换机器/换工作区
     仍得到同一个 hash；绝对路径不参与。
     """
     entries = _config_files(root)
@@ -332,61 +304,3 @@ def _hash(root: Path) -> str:
         digest.update(path.read_bytes())
         digest.update(b"\0")
     return digest.hexdigest()
-
-
-def config_manifest(root: Path | None = None) -> dict[str, str]:
-    """``config/**`` 的逐文件 sha256 清单（D-035）。
-
-    与 :func:`_hash` 同一套文件枚举（相对包目录的 posix 路径为键），所以
-    manifest 的键集合与 ``config_hash`` 的覆盖面一致——评估对照（compare）
-    用两份 manifest 的差异把 config_hash 变化归因到具体文件。
-    """
-    root = CONFIG_ROOT if root is None else Path(root).resolve()
-    entries = _config_files(root)
-    return {relative: hashlib.sha256(path.read_bytes()).hexdigest() for relative, path in entries}
-
-
-@lru_cache(maxsize=1)
-def git_commit() -> str:
-    """本次启动的代码指纹：``git rev-parse --short HEAD``（脏工作区加 ``+dirty``）。
-
-    探一次就缓存：一次进程里所有 run 记的是同一个值，不会因为跑到一半提交而变化。
-    拿不到 git（非仓库 / 没装 git / 命令失败）一律返回 ``"unknown"``，绝不抛错。
-    """
-    return _probe_git_commit()
-
-
-def _probe_git_commit() -> str:
-    repo = Path(__file__).resolve().parents[1]
-    head = _git(repo, "rev-parse", "--short", "HEAD")
-    if head is None or not head.strip():
-        return "unknown"
-    commit = head.strip()
-    # 状态探不到时只报 commit，不假装干净也不假装脏。
-    status = _git(repo, "status", "--porcelain")
-    if status is not None and status.strip():
-        return f"{commit}+dirty"
-    return commit
-
-
-def _git(repo: Path, *args: str) -> str | None:
-    """在包目录跑一条只读 git 命令；失败返回 ``None``（调用方决定怎么降级）。"""
-    try:
-        completed = subprocess.run(  # noqa: S603 - 固定 git 可执行文件，args 由本模块构造
-            ["git", *args],  # noqa: S607 - git 是约定的硬依赖，非用户输入
-            cwd=repo,
-            capture_output=True,
-            text=True,
-            timeout=10,
-            check=False,
-        )
-    except (OSError, subprocess.SubprocessError):
-        return None
-    if completed.returncode != 0:
-        return None
-    return completed.stdout
-
-
-def runtime_env(config: Config) -> dict[str, str]:
-    """一次 run 的环境指纹：代码版本 + 配置 hash。只读已加载的 ``Config``，不重读文件。"""
-    return {"git_commit": git_commit(), "config_hash": config.hash}

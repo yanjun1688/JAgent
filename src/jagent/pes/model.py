@@ -1,11 +1,10 @@
-"""JAgent v8 · 模型适配层。
+"""PES 模型适配层。
 
-`agent/` 只认 `ModelPort`（见 `jagent/ports.py`）；这个文件是整条链路里**唯一**
-知道 HTTP、密钥和模型名的地方。四种实现住在一起，方便对照：
+`pes/` 只认 `ModelPort`（见 `ports.py`）；这个文件是整条链路里**唯一**
+知道 HTTP、密钥和模型名的地方。
 
 - `OpenAICompatibleModel`：真实网络调用，OpenAI `chat/completions` 协议，只用 httpx。
-- `ScriptedModel` / `CountingModel`：测试替身，可脚本化、可计数、可断言。
-- `ReplayModel`：重放模式的"零模型"证明——任何调用都抛 `ModelUnavailable`。
+- `ScriptedModel`：测试替身，可脚本化、可断言。
 
 失败语义只有两类，不要混：
 
@@ -14,8 +13,7 @@
 
 配置（`from_env`）优先读 `JAGENT_LLM_*`；没有就回退仓库 `.env` 实际使用的
 `LLM_BASE_URL / LLM_API_KEY / LLM_MODEL_NAME`。三者缺一返回 `None`，让装配根
-继续用模板/规则驱动，而不是假装模型可用（旧适配器只读 `JAGENT_*`，在仓库
-自己的 `.env` 上会静默返回 `None`）。
+继续用模板/规则驱动。
 """
 
 from __future__ import annotations
@@ -28,8 +26,7 @@ from typing import Any
 import httpx
 
 from .contracts import digest_of
-from .llm_text import parse_model_json_object
-from .ports import ModelPort, ModelReply, ModelUnavailable
+from .ports import ModelReply
 
 #: 一次 HTTP 调用的默认超时。planner 的提示词带着全部工具描述，长请求在慢模型上
 #: 60s 会直接 ReadTimeout；默认放宽到 120s，并允许用 `LLM_TIMEOUT_S` 覆盖。
@@ -38,8 +35,6 @@ DEFAULT_TIMEOUT_S = 120.0
 DEFAULT_MAX_TOKENS = 2048
 #: 异常/日志里回显响应体的上限。
 MAX_BODY_CHARS = 500
-#: 解析失败时回显原始输出的上限。
-MAX_ECHO_CHARS = 300
 
 #: 配置来源，按优先级排列。`LLM_*` 是仓库 `.env` 的命名。
 BASE_URL_ENVS: tuple[str, ...] = ("JAGENT_LLM_BASE_URL", "LLM_BASE_URL")
@@ -299,46 +294,3 @@ class ScriptedModel:
         if isinstance(reply, dict):
             return ModelReply(text=json.dumps(reply, ensure_ascii=False), raw=reply)
         raise ModelCallFailed(f"scripted reply #{index + 1} has unsupported type {type(reply).__name__}")
-
-
-class ReplayModel:
-    """重放模式：证明零模型调用。任何 complete 都抛 `ModelUnavailable`。"""
-
-    def complete(self, *, system: str = "", prompt: str = "", temperature: float = 0.0) -> ModelReply:
-        raise ModelUnavailable("replay mode: model calls are disabled")
-
-
-class CountingModel:
-    """包装另一个 `ModelPort`，数调用次数；超过 `fail_after` 就失败。"""
-
-    def __init__(self, inner: ModelPort, *, fail_after: int | None = None) -> None:
-        self.inner = inner
-        self.fail_after = fail_after
-        #: 已经发生的 complete 次数（含失败的那次）。
-        self.calls = 0
-
-    def complete(self, *, system: str, prompt: str, temperature: float = 0.0) -> ModelReply:
-        self.calls += 1
-        if self.fail_after is not None and self.calls > self.fail_after:
-            raise ModelCallFailed(f"counting model: call {self.calls} exceeds fail_after={self.fail_after}")
-        return self.inner.complete(system=system, prompt=prompt, temperature=temperature)
-
-
-# --------------------------------------------------------------------------- #
-# 输出解析
-# --------------------------------------------------------------------------- #
-
-
-def parse_json_object(text: str) -> dict[str, Any]:
-    """把模型输出解析成一个 JSON object。
-
-    容忍 ```json 围栏与前后散文；取第一个平衡的 `{...}`。任何失败都抛
-    `ModelCallFailed`，message 里带原始输出前 300 字，便于定位坏输出。
-    解析本身复用 `llm_text.parse_model_json_object` 这一份权威实现。
-    """
-    original = text if isinstance(text, str) else str(text)
-    echo = original[:MAX_ECHO_CHARS]
-    try:
-        return parse_model_json_object(original)
-    except ValueError as exc:
-        raise ModelCallFailed(f"{exc}: {echo!r}") from exc

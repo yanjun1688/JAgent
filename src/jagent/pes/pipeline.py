@@ -19,6 +19,7 @@ from pathlib import Path
 from typing import Any
 
 from .capability import CapabilityCatalog
+from .commitment import downstream_steps
 from .contracts import (
     EventType,
     StepOutcome,
@@ -28,7 +29,6 @@ from .execute import Execution, ExecutionOutcome
 from .harness.artifacts import ArtifactStore
 from .harness.contract_snapshot import snapshot as snapshot_tools
 from .harness.executor import Executor
-from .harness.fold import World, fold
 from .harness.observed_schemas import ObservedSchemaStore
 from .harness.registry import ToolRegistry
 from .harness.store import EventStore
@@ -93,8 +93,7 @@ class PesPipeline:
     # ================================================================ handle ==
     def handle(self, spec: RequestSpec) -> PesOutcome:
         request_id = "req_" + uuid.uuid4().hex[:12]
-        world = World()
-        writer = Writer(self.deps.store, world, spec.session_id)
+        writer = Writer(self.deps.store, spec.session_id)
         workspace = self.deps.root / "ws" / request_id
         workspace.mkdir(parents=True, exist_ok=True)
         self.deps.cancel_events[request_id] = threading.Event()
@@ -147,10 +146,7 @@ class PesPipeline:
         events = self.deps.store.read(run_id=request_id)
         if not events:
             raise KeyError(request_id)
-        # 恢复：先把既有事件折叠成 World，Writer 才知道这个 run 现在是什么状态
-        # （终态吸收与转移合法性都读它）。零模型调用。
-        world = fold(events)
-        writer = Writer(self.deps.store, world, events[0].session_id)
+        writer = Writer.from_events(self.deps.store, events)
 
         approval = _pending_approval(events, approval_id)
         if approval is None:
@@ -212,8 +208,7 @@ class PesPipeline:
         events = self.deps.store.read(run_id=request_id)
         if not events:
             raise KeyError(request_id)
-        world = fold(events)
-        writer = Writer(self.deps.store, world, events[0].session_id)
+        writer = Writer.from_events(self.deps.store, events)
         self._enter_running(request_id)
         try:
             plan = self._planning_phase(request_id, writer, text)
@@ -246,7 +241,7 @@ class PesPipeline:
         view = self._view(request_id)
         if view.terminal:
             return
-        writer = Writer(self.deps.store, fold(events), events[0].session_id)
+        writer = Writer.from_events(self.deps.store, events)
         if not view.cancel_requested:
             self._emit(writer, EventType.CANCEL_REQUESTED, {"reason": reason}, request_id)
         event = self.deps.cancel_events.get(request_id)
@@ -801,24 +796,12 @@ class PesPipeline:
 
     def _downstream(self, plan: FrozenPlan, step_id: str) -> set[str]:
         graph = {s.id: set(s.depends_on) for s in plan.steps}
-        affected = {step_id}
-        changed = True
-        while changed:
-            changed = False
-            for key, deps in graph.items():
-                if key not in affected and deps & affected:
-                    affected.add(key)
-                    changed = True
-        return affected
+        return downstream_steps(graph, step_id)
 
 
 # --------------------------------------------------------------------------- #
 # 小工具
 # --------------------------------------------------------------------------- #
-def request_id_owner(request_id: str) -> str:
-    return request_id
-
-
 def _bucket(request_id: str) -> int:
     return int(digest_of({"request_id": request_id})[:8], 16) % 100
 

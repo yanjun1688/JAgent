@@ -1,26 +1,19 @@
-"""JAgent v8 · 状态机。
+"""PES Run 状态机。
 
-两张表，不合并：
-- run:   planning → running → (waiting_human ↔ running) → completed / failed / cancelled
-- step:  pending → running → passed / failed → pending / skipped
+- run: planning → running → (waiting_human ↔ running) → completed / failed / cancelled
 
-`waiting_human` 只属于 run。非法转移在**写入侧**拒绝，
-拒绝本身也写成事件（`illegal: true`），因为「拒过」也是事实。
+非法转移在写入侧拒绝，拒绝本身也写成 `run.transition_rejected` 事件。
 """
 
 from __future__ import annotations
 
 from typing import cast
 
-from ..contracts import RunStateError, RunStatus, StepStatus
+from ..contracts import RunStateError, RunStatus
 
-#: 两张转移表用现成的 StrEnum 做键；枚举值与事件 payload 里的字符串逐字相同。
+#: 转移表用现成的 StrEnum 做键；枚举值与事件 payload 里的字符串逐字相同。
 RUN_TRANSITIONS: dict[RunStatus, frozenset[RunStatus]] = {
     RunStatus.PLANNING: frozenset({RunStatus.RUNNING, RunStatus.FAILED, RunStatus.CANCELLED}),
-    # running / waiting_human 允许自环：审批链（APPROVAL_RECEIVED 把投影置为
-    # running，随后的 RUN_RESUMED 是对当前状态的再声明）与挂起中的重复请求
-    # （supersede 旧 token，HumanCenter 既有设计）都不是"转移"，是确认。
-    # planning 没有自环：重复 run.started 是 bug，要拒（BUG2-02 守卫）。
     RunStatus.RUNNING: frozenset(
         {
             RunStatus.WAITING_HUMAN,
@@ -43,13 +36,6 @@ RUN_TRANSITIONS: dict[RunStatus, frozenset[RunStatus]] = {
     RunStatus.CANCELLED: frozenset(),
 }
 
-STEP_TRANSITIONS: dict[StepStatus, frozenset[StepStatus]] = {
-    StepStatus.PENDING: frozenset({StepStatus.RUNNING}),
-    StepStatus.RUNNING: frozenset({StepStatus.PASSED, StepStatus.FAILED}),
-    StepStatus.FAILED: frozenset({StepStatus.PENDING}),
-    StepStatus.PASSED: frozenset({StepStatus.PENDING}),
-}
-
 RUN_TERMINAL = frozenset({RunStatus.COMPLETED, RunStatus.FAILED, RunStatus.CANCELLED})
 
 
@@ -65,15 +51,6 @@ def run_can(from_: str, to: str) -> bool:
     return cast(RunStatus, to) in RUN_TRANSITIONS.get(cast(RunStatus, from_), frozenset())
 
 
-def step_can(from_: str, to: str) -> bool:
-    return cast(StepStatus, to) in STEP_TRANSITIONS.get(cast(StepStatus, from_), frozenset())
-
-
 def ensure_run(from_: str, to: str) -> None:
     if not run_can(from_, to):
         raise IllegalTransitionError("run", from_, to)
-
-
-def ensure_step(from_: str, to: str) -> None:
-    if not step_can(from_, to):
-        raise IllegalTransitionError("step", from_, to)
