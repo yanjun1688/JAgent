@@ -16,13 +16,16 @@ from .env import (
     LocalEphemeralEnv,
     PathEscapedError,
 )
+from .runtime import CodeRunner, EnvFactory
 
 __all__ = [
     "CodeRunResult",
     "CodeRunStatus",
     "CodeRunTask",
+    "CodeRunner",
     "EnvDestroyedError",
     "EnvError",
+    "EnvFactory",
     "ExecObservation",
     "ExecutionEnv",
     "LocalEphemeralEnv",

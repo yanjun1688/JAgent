@@ -11,7 +11,6 @@
 
 from __future__ import annotations
 
-import json
 import re
 import time
 from collections.abc import Callable, Mapping, Sequence
@@ -19,7 +18,7 @@ from typing import Any
 
 from .capability import CapabilityCatalog
 from .contracts import Step, Verify
-from .llm_text import clip, dump, strip_fence, untrusted_block
+from .llm_text import clip, dump, parse_json_object, untrusted_block
 from .model import ModelCallFailed
 from .ports import ModelPort, ModelUnavailable
 from .reference_path import referenced_keys
@@ -187,34 +186,6 @@ def replan_hint_block(context: Mapping[str, Any]) -> str:
         if len(raw_plan_lines) > _REPLAN_PLAN_LINES:
             lines.append(f"（仅列前 {shown} 步，共 {len(raw_plan_lines)} 步）")
     return _hint_block("## 上一版计划的失败（必须据此修正）", lines, tag="replan")
-
-
-def parse_json_object(text: str, *, prefer_keys: tuple[str, ...] = ()) -> dict[str, Any] | None:
-    """从模型输出里取出一个 JSON 对象。
-
-    比"截取首个 `{` 到末个 `}`"更稳：推理型模型（如 glm 系列）会先输出思考文本，
-    思考里也可能出现花括号。这里逐个 `{` 起点试 `raw_decode`，优先返回带
-    `prefer_keys` 的那个对象。
-    """
-    body = strip_fence(text or "").strip()
-    if not body:
-        return None
-    decoder = json.JSONDecoder()
-    fallback: dict[str, Any] | None = None
-    for index, char in enumerate(body):
-        if char != "{":
-            continue
-        try:
-            candidate, _ = decoder.raw_decode(body[index:])
-        except (json.JSONDecodeError, ValueError):
-            continue
-        if not isinstance(candidate, dict):
-            continue
-        if not prefer_keys or any(key in candidate for key in prefer_keys):
-            return candidate
-        if fallback is None:
-            fallback = candidate
-    return fallback
 
 
 def _parse(text: str) -> dict[str, Any] | None:

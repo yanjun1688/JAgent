@@ -148,3 +148,31 @@ def strip_fence(text: str) -> str:
     if lines and lines[-1].strip().startswith(MARKDOWN_FENCE):
         lines = lines[:-1]
     return "\n".join(lines).strip()
+
+
+def parse_json_object(text: str, *, prefer_keys: tuple[str, ...] = ()) -> dict[str, Any] | None:
+    """从模型输出里取出一个 JSON 对象。
+
+    比"截取首个 `{` 到末个 `}`"更稳：推理型模型会先输出思考文本，
+    思考里也可能出现花括号。这里逐个 `{` 起点试 `raw_decode`，优先返回带
+    `prefer_keys` 的那个对象。
+    """
+    body = strip_fence(text or "").strip()
+    if not body:
+        return None
+    decoder = json.JSONDecoder()
+    fallback: dict[str, Any] | None = None
+    for index, char in enumerate(body):
+        if char != "{":
+            continue
+        try:
+            candidate, _ = decoder.raw_decode(body[index:])
+        except (json.JSONDecodeError, ValueError):
+            continue
+        if not isinstance(candidate, dict):
+            continue
+        if not prefer_keys or any(key in candidate for key in prefer_keys):
+            return candidate
+        if fallback is None:
+            fallback = candidate
+    return fallback

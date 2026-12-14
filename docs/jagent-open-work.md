@@ -180,7 +180,8 @@
 | **C 级清理** | 删死代码与 `harness/fold.py` 双套投影（`Writer` 收敛为轻量状态守卫）+ 清理过时文档与配置 | ✅ 2026-12-14 |
 | **Coding B'（形态 2 存档）** | `feat/coding-subagent` 分支保留 W0a / W0b / W1a（修改现有仓库的 SWE-agent 底座） | ⏸️ 存档于 `feat/coding-subagent` |
 | **CodeRunner W1（形态 1）** | `subagents/coderunner/{contracts,env}.py`（契约与跨平台临时沙箱 `LocalEphemeralEnv`） | ✅ 2026-12-14（`feat/code-runner`） |
-| **CodeRunner W2–W3** | 有界写-跑-修执行循环 + `SubAgentProvider` 接入 PES | ⏳ 待开发 |
+| **CodeRunner W2（形态 1）** | `subagents/coderunner/runtime.py`（有界写-跑-修执行循环 + `ArtifactStore` 落盘 + `parse_json_object` 下沉） | ✅ 2026-12-14（`feat/code-runner`） |
+| **CodeRunner W3（形态 1）** | `SubAgentProvider` + `planning.py` / `execute.py` 接入 PES 主链路 | ⏳ 待开发 |
 | V4/F7 | 技能页（"技能 = 能力预设组合"定义未定） | ⏳ 待定 |
 | V1/V2 | 真实链路 / HTTP 取消验收 | ⏳ 等模型额度 |
 

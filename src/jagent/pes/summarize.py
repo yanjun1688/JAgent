@@ -12,9 +12,8 @@ from collections.abc import Callable, Mapping
 from typing import Any
 
 from .contracts import StepOutcome
-from .llm_text import clip, deterministic_nonce, dump, make_fence
+from .llm_text import clip, deterministic_nonce, dump, make_fence, parse_json_object
 from .model import ModelCallFailed
-from .planning import parse_json_object
 from .ports import ModelPort, ModelUnavailable
 from .types import FrozenPlan, Reason, Summary
 
