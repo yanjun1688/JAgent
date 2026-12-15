@@ -174,6 +174,9 @@ def replan_hint_block(context: Mapping[str, Any]) -> str:
     error_code = _single_line(context.get("error_code") or "", 40)
     why = " / ".join(part for part in (failure_class, error_code or "断言不满足") if part)
     lines = [f"失败步骤：{step_id}（{why}）"]
+    detail = _single_line(context.get("error_message") or "", 400)
+    if detail:
+        lines.append(f"具体报错：{detail}")
     damage, threshold = context.get("damage"), context.get("threshold")
     if isinstance(damage, (int, float)) and isinstance(threshold, (int, float)):
         lines.append(f"损伤深度 {damage:.2f} ≥ 阈值 {threshold:.2f}，整份计划需要修订。")

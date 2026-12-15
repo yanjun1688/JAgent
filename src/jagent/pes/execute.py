@@ -93,7 +93,6 @@ class Execution:
         self._cancel = cancel
         self.plan_version = plan_version
         self.max_wall_s = max_wall_s
-        self._steps_run = 0
 
     # ------------------------------------------------------------------ api --
     def run(
@@ -103,6 +102,7 @@ class Execution:
         *,
         already_passed: frozenset[str] = frozenset(),
         approved: frozenset[str] = frozenset(),
+        initial_steps: int = 0,
     ) -> ExecutionOutcome:
         outcome = ExecutionOutcome()
         order = self._order(plan)
@@ -113,6 +113,7 @@ class Execution:
             return outcome
         retries: dict[str, int] = {}
         repairs: dict[str, int] = {}
+        steps_run = [max(0, int(initial_steps))]
         deadline = time.perf_counter() + self.max_wall_s if self.max_wall_s is not None else None
 
         for step in order:
@@ -133,7 +134,7 @@ class Execution:
                 outcome.suspended = self._request_approval(run_id, step)
                 return outcome
 
-            result = self._run_one(run_id, plan, step, retries, repairs, outcome)
+            result = self._run_one(run_id, plan, step, retries, repairs, outcome, steps_run)
             if result is None:  # 触发了 replan / abandon
                 return outcome
             outcome.results[step.id] = result
@@ -154,16 +155,17 @@ class Execution:
         retries: dict[str, int],
         repairs: dict[str, int],
         outcome: ExecutionOutcome,
+        steps_run: list[int],
     ) -> StepResult | None:
         spec = self._spec(step)
         while True:
             attempt = retries.get(step.id, 0) + 1
             retries[step.id] = attempt
             step_outcome = self.executor.run_step(run_id, step, attempt=attempt)
-            self._steps_run += 1
+            steps_run[0] += 1
             self.writer.emit(
                 EventType.BUDGET_CONSUMED,
-                {"kind": "step", "delta": 1, "total": self._steps_run},
+                {"kind": "step", "delta": 1, "total": steps_run[0]},
                 run_id=run_id,
                 step_id=step.id,
             )
@@ -195,7 +197,7 @@ class Execution:
                 run_id=run_id,
                 step_id=step.id,
             )
-            info = self._decide(plan, step, failure, step_outcome, attempt, repairs)
+            info = self._decide(plan, step, failure, step_outcome, verify_outcome.reason, attempt, repairs)
             self.writer.emit(
                 EventType.COMMITMENT_DECIDED,
                 {
@@ -255,6 +257,7 @@ class Execution:
         step: Step,
         failure: FailureClass,
         step_outcome: StepOutcome,
+        verify_reason: str,
         attempt: int,
         repairs: dict[str, int],
     ) -> FailureInfo:
@@ -267,6 +270,7 @@ class Execution:
             attempt=attempt,
             repairs=repairs.get(step.id, 0),
             error_code=step_outcome.error_code,
+            error_message=step_outcome.error_message or verify_reason,
         )
 
     # --------------------------------------------------------------- approval --

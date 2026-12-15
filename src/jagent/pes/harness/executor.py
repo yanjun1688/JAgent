@@ -19,6 +19,7 @@ Executor 不判 pass/fail，也不读 `step.verify`。判定属于 verifier。
 from __future__ import annotations
 
 import hashlib
+import json
 import math
 import time
 from pathlib import Path
@@ -26,6 +27,7 @@ from typing import Any, cast
 
 from .. import logsupport
 from ..contracts import (
+    ArtifactRef,
     Budget,
     EventType,
     ReadBackKind,
@@ -37,7 +39,7 @@ from ..contracts import (
     digest_of,
 )
 from ..reference_path import Reference, find_references
-from .artifacts import ArtifactStore
+from .artifacts import ArtifactIntegrityError, ArtifactStore
 from .binding import BindingError, coerce_to_schema, resolve_reference
 from .contract_snapshot import verify as verify_contract
 from .registry import ToolRegistry
@@ -45,6 +47,8 @@ from .writer import Writer
 
 #: 观测里 stdout/stderr 保留的字符数。全文在 artifact 里。
 _OBS_LIMIT = 4000
+#: 跨步绑定从 ArtifactStore 读全量 data 时的单产物上限（防 OOM）。
+_BIND_ARTIFACT_MAX_BYTES = 10 * 1024 * 1024
 
 
 def _idempotency_key(run_id: str, step_id: str, args_hash: str) -> str:
@@ -305,7 +309,7 @@ class Executor:
             except BindingError as exc:
                 result = ToolResult(ok=False, error_code="invalid_args", error_message=f"binding failed: {exc}")
         data = _jsonable(result.data or {})
-        artifact_refs = self._write_artifacts(run_id, step.id, result, data)
+        artifact_refs, data_artifact_id = self._write_artifacts(run_id, step.id, result, data)
         observations = _observations(result, data, budget=self.budget, step_id=step.id)
         # 读回对账：在 _observations 之后写，覆盖工具自报的同名字段——不可伪造。
         observations.update(_read_back_observation(spec, bound_args, result, self.workspace))
@@ -318,6 +322,7 @@ class Executor:
                 "status": "ok" if result.ok else "failed",
                 "error_code": result.error_code,
                 "artifact_refs": list(artifact_refs),
+                "data_artifact_id": data_artifact_id,
                 "observations": observations,
                 "attempt": attempt,
                 "error_message": result.error_message,
@@ -373,14 +378,42 @@ class Executor:
         observations = self._observations_by_step(run_id)
         return cast(dict[str, Any], _bind_value(args, observations))
 
+    def _load_step_data(self, data_aid: str) -> dict[str, Any] | None:
+        try:
+            size = self.artifacts.size(data_aid)
+        except (FileNotFoundError, ValueError):
+            return None
+        if size > _BIND_ARTIFACT_MAX_BYTES:
+            return None
+        try:
+            raw = self.artifacts.get_text(data_aid)
+        except ArtifactIntegrityError as exc:
+            raise BindingError(f"artifact integrity failed for {data_aid}: {exc}") from None
+        except (FileNotFoundError, ValueError):
+            return None
+        try:
+            parsed = json.loads(raw)
+        except json.JSONDecodeError:
+            return None
+        return parsed if isinstance(parsed, dict) else None
+
     def _observations_by_step(self, run_id: str) -> dict[str, dict[str, Any]]:
         by_step: dict[str, dict[str, Any]] = {}
         for event in self.writer.store.read(run_id=run_id):
             if event.type is not EventType.STEP_FINISHED:
                 continue
             step_id = event.payload.get("step_id")
-            if isinstance(step_id, str):
-                by_step[step_id] = dict(event.payload.get("observations") or {})
+            if not isinstance(step_id, str):
+                continue
+            obs = dict(event.payload.get("observations") or {})
+            data_aid = event.payload.get("data_artifact_id")
+            if isinstance(data_aid, str) and data_aid:
+                full_data = self._load_step_data(data_aid)
+                if full_data is not None:
+                    for key, value in full_data.items():
+                        if key not in _RESERVED_OBSERVATIONS:
+                            obs[key] = value
+            by_step[step_id] = obs
         return by_step
 
     def _spec(self, step: Step) -> ToolSpec | None:
@@ -411,18 +444,23 @@ class Executor:
                 error_message=f"{type(exc).__name__}: {exc}",
             )
 
-    def _write_artifacts(self, run_id: str, step_id: str, result: ToolResult, data: dict[str, Any]) -> tuple[str, ...]:
-        generated: list[tuple[str, str]] = []
+    def _write_artifacts(
+        self,
+        run_id: str,
+        step_id: str,
+        result: ToolResult,
+        data: dict[str, Any],
+    ) -> tuple[tuple[str, ...], str | None]:
+        all_refs: list[ArtifactRef] = list(result.artifacts)
         if result.stdout:
-            generated.append((result.stdout, "text/plain; charset=utf-8"))
+            all_refs.append(self.artifacts.put_text(result.stdout, mime="text/plain; charset=utf-8"))
         if result.stderr:
-            generated.append((result.stderr, "text/plain; charset=utf-8"))
+            all_refs.append(self.artifacts.put_text(result.stderr, mime="text/plain; charset=utf-8"))
+        data_artifact_id: str | None = None
         if data:
-            generated.append((_json_text(data), "application/json"))
-
-        all_refs = list(result.artifacts)
-        for text, mime in generated:
-            all_refs.append(self.artifacts.put_text(text, mime=mime))
+            data_ref = self.artifacts.put_text(_json_text(data), mime="application/json")
+            data_artifact_id = data_ref.artifact_id
+            all_refs.append(data_ref)
 
         refs: list[str] = []
         for ref in all_refs:
@@ -440,4 +478,4 @@ class Executor:
                 run_id=run_id,
                 step_id=step_id,
             )
-        return tuple(refs)
+        return tuple(refs), data_artifact_id

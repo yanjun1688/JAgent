@@ -458,7 +458,8 @@ class PesPipeline:
             plan_version=plan.version,
             max_wall_s=float(getattr(self.deps.config.budget, "max_wall_s", 120.0)),
         )
-        return execution.run(request_id, plan, already_passed=already, approved=approved)
+        initial_steps = int(self._view(request_id).budget.get("step", 0))
+        return execution.run(request_id, plan, already_passed=already, approved=approved, initial_steps=initial_steps)
 
     def _replan(
         self,
@@ -485,6 +486,7 @@ class PesPipeline:
                 "step_id": info.step_id,
                 "failure_class": str(info.failure_class),
                 "error_code": info.error_code or "",
+                "error_message": info.error_message,
                 "damage": info.damage,
                 "threshold": info.threshold,
                 "plan_lines": _draft_lines(plan),
@@ -669,13 +671,15 @@ class PesPipeline:
         if "duration_ms" in state:
             return
         started = float(state.get("started_at") or time.time())
+        suspended = _suspended_seconds(self.deps.store.read(run_id=request_id), since=started)
+        duration_ms = max(0, int((time.time() - started - suspended) * 1000))
         self._emit(
             writer,
             EventType.STAGE_FINISHED,
             {
                 "stage": stage,
                 "stage_version": self.deps.stage_versions.get(stage, "llm"),
-                "duration_ms": int((time.time() - started) * 1000),
+                "duration_ms": duration_ms,
                 "ok": ok,
             },
             request_id,
@@ -865,3 +869,20 @@ def _current_plan(events: list[Any]) -> FrozenPlan | None:
 
 def _revisions(events: list[Any]) -> list[Any]:
     return [e for e in events if e.type is EventType.PLAN_REVISED]
+
+
+def _suspended_seconds(events: Sequence[Any], *, since: float) -> float:
+    """统计某阶段开始后（`event.at >= since`）所有挂起→恢复区间的累计秒数。"""
+    total = 0.0
+    suspended_at: float | None = None
+    for event in events:
+        at = float(getattr(event, "at", 0.0) or 0.0)
+        if at < since:
+            continue
+        if event.type is EventType.RUN_SUSPENDED:
+            if suspended_at is None:
+                suspended_at = at
+        elif event.type is EventType.RUN_RESUMED and suspended_at is not None:
+            total += max(0.0, at - suspended_at)
+            suspended_at = None
+    return total

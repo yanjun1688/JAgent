@@ -36,6 +36,7 @@ class FailureInfo:
     damage: float
     threshold: float
     decision: str
+    error_message: str = ""
 
 
 def downstream_steps(graph: dict[str, set[str]], step_id: str) -> set[str]:
@@ -89,6 +90,7 @@ def decide(
     attempt: int = 1,
     repairs: int = 0,
     error_code: str | None = None,
+    error_message: str = "",
 ) -> FailureInfo:
     """按失败类别与损伤深度给出裁决。纯函数，便于单测与回放。"""
     damage = graph_damage(graph, step_id)
@@ -114,4 +116,5 @@ def decide(
         damage=damage,
         threshold=threshold,
         decision=decision.value,
+        error_message=error_message,
     )
