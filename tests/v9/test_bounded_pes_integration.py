@@ -150,7 +150,7 @@ def test_pes_e2e_explore_budget_exhaustion_fails_cleanly_with_journal(tmp_path: 
         "rationale": "执行必将超轮次上限的 explore",
         "tasks": [{"key": "t1", "capability": "explore", "args": {"goal": "无限探索"}, "depends_on": []}],
     }
-    bad_turns = ["not json" for _ in range(8)]
+    bad_turns = ["not json" for _ in range(10)]
     app = build_pes(
         tmp_path,
         model=ScriptedModel([plan, *bad_turns]),

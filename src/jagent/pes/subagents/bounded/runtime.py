@@ -201,12 +201,14 @@ class BoundedExplorer:
     ) -> BoundedResult | None:
         calls = _extract_calls(data)
         limit = session.task.budget.max_calls_per_turn
-        if not calls or len(calls) > limit:
-            session.feedback = f"calls 必须是非空数组且单轮不超过 {limit} 个调用。"
+        if not calls:
+            session.feedback = "calls 必须是非空数组。"
             return None
+        truncated_count = max(0, len(calls) - limit)
+        batch = calls[:limit]
 
         feedback_lines: list[str] = []
-        for entry in calls:
+        for entry in batch:
             if session.tool_calls >= session.task.budget.max_tool_calls:
                 reason = "budget_exhausted:max_tool_calls"
                 session.record("budget_exhausted", reason=reason)
@@ -214,6 +216,11 @@ class BoundedExplorer:
             issue = self._run_one_call(session, by_name, entry, feedback_lines)
             if issue is not None:
                 return self._build_result(session, BoundedStatus.UNRESOLVED, unresolved=(issue,))
+        if truncated_count > 0:
+            feedback_lines.append(
+                f"单轮最多执行 {limit} 个调用，已执行前 {limit} 个（省略 {truncated_count} 个），"
+                "如需继续请在下一轮补充。"
+            )
         session.feedback = "\n\n".join(feedback_lines)
         return None
 
@@ -357,6 +364,19 @@ def _build_prompt(session: _ExploreSession, specs: tuple[ToolSpec, ...]) -> str:
     if session.task.context:
         ctx = dump(session.task.context)
         lines.extend(untrusted_block("## 已知上下文", ctx.splitlines(), tag="context", payload=ctx))
+    if session.evidence:
+        ev_text = clip(
+            "\n".join(f"- {ev.tool}({dump(ev.args)}) ok={ev.ok}: {ev.summary}" for ev in session.evidence),
+            3000,
+        )
+        lines.extend(
+            untrusted_block(
+                "## 已完成只读查询（勿重复相同参数）",
+                ev_text.splitlines(),
+                tag="prior-evidence",
+                payload=ev_text,
+            )
+        )
     if session.feedback:
         lines.extend(
             untrusted_block("## 上一轮只读观测", session.feedback.splitlines(), tag="obs", payload=session.feedback)

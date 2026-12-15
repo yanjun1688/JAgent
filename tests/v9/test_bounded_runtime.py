@@ -225,3 +225,48 @@ def test_bounded_explorer_fences_untrusted_observations_and_handles_model_error(
     assert err.status is BoundedStatus.ERROR
     assert err.unresolved == ("model_error:upstream down",)
     assert artifacts.exists(err.journal_artifact)
+
+
+def test_bounded_explorer_slices_oversized_turn_and_exposes_prior_evidence(tmp_path: Path) -> None:
+    ws = tmp_path / "ws"
+    ws.mkdir(parents=True)
+    (ws / "a.txt").write_text("alpha", encoding="utf-8")
+    (ws / "b.txt").write_text("beta", encoding="utf-8")
+    artifacts = ArtifactStore(tmp_path / "artifacts")
+    registry = _registry_with_extras(ws)
+
+    prompts: list[str] = []
+
+    class _SpyModel:
+        def __init__(self) -> None:
+            self._inner = ScriptedModel(
+                [
+                    {
+                        "action": "call",
+                        "calls": [
+                            {"tool": "fs.list", "args": {"path": "."}},
+                            {"tool": "fs.read", "args": {"path": "a.txt"}},
+                            {"tool": "fs.read", "args": {"path": "b.txt"}},
+                        ],
+                    },
+                    {"action": "conclude", "answer": "已查完", "findings": {"a": "alpha"}},
+                ]
+            )
+
+        def complete(self, *, system: str = "", prompt: str = "", temperature: float = 0.0) -> ModelReply:
+            prompts.append(prompt)
+            return self._inner.complete(system=system, prompt=prompt, temperature=temperature)
+
+    res = BoundedExplorer(_SpyModel(), registry, artifacts, workspace=ws).run(
+        BoundedTask(
+            goal="排查工作区",
+            allowed_tools=("fs.list", "fs.read"),
+            budget=BoundedBudget(max_calls_per_turn=2),
+        )
+    )
+    assert res.status is BoundedStatus.COMPLETED
+    assert res.tool_calls == 2
+    assert len(prompts) == 2
+    assert "单轮最多执行 2 个调用，已执行前 2 个（省略 1 个）" in prompts[1]
+    assert "## 已完成只读查询（勿重复相同参数）" in prompts[1]
+    assert "fs.list" in prompts[1] and "fs.read" in prompts[1]
