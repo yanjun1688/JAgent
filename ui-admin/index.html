@@ -4,15 +4,14 @@
     <meta charset="UTF-8" />
     <link rel="icon" type="image/svg+xml" href="/images/favicon.svg" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>JAgent · AI 验收工作台</title>
+    <title>JAgent · 智能体工作台</title>
     <meta
       name="description"
-      content="JAgent：一句话驱动接口验收，结论带证据，标准可复用。"
+      content="JAgent：面向任务规划、只读探索与沙箱执行的智能体工作台。"
     />
     <meta name="theme-color" content="#ffffff" />
     <script>
-      // 前端用 hash 路由；把 /standards 这类深链转成 /#/standards。
-      // 否则刷新或从书签打开会落在首页（用户看到"页面没反应"）。
+      // 前端使用 hash 路由时，将直接访问的路径重定向到 hash 路由。
       ;(function () {
         if (location.pathname !== '/' && !location.hash) {
           location.replace('/#' + location.pathname + location.search)

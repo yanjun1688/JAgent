@@ -47,8 +47,8 @@ export function Runs() {
       <AppHeader />
       <Main fluid className='flex flex-1 flex-col gap-6'>
         <PageHeader
-          title='运行'
-          description='每一次执行的记录。点开看结论、证据与过程；运行中可取消，等待确认时可批准。'
+          title='执行记录'
+          description='查看所有历史执行的规划、步骤证据与终态；支持按状态筛选。'
           actions={
             <Button variant='outline' onClick={() => void query.refetch()}>
               <RefreshCw className='size-4' />

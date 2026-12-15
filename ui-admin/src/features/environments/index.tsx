@@ -1,11 +1,23 @@
 import { useMemo, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
-import { Pencil, Plus, Power, Server, Trash2 } from 'lucide-react'
+import { Pencil, Plus, Power, Search, Server, Trash2, Wrench } from 'lucide-react'
 import { toast } from 'sonner'
-import { api, type EnvironmentRow, type EnvironmentUpsert } from '@/lib/jagent'
+import {
+  api,
+  type EnvironmentRow,
+  type EnvironmentUpsert,
+  type PlannerCapability,
+} from '@/lib/jagent'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
+import {
+  Card,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+} from '@/components/ui/card'
 import {
   Dialog,
   DialogContent,
@@ -32,6 +44,7 @@ import {
   TableRow,
 } from '@/components/ui/table'
 import { Textarea } from '@/components/ui/textarea'
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { EmptyState } from '@/components/empty-state'
 import { ErrorState } from '@/components/error-state'
 import { AppHeader } from '@/components/layout/app-header'
@@ -154,15 +167,29 @@ export function Environments() {
       <AppHeader />
       <Main fluid className='flex flex-1 flex-col gap-6'>
         <PageHeader
-          title='MCP 服务'
-          description='每个外部工具源一条：填 MCP 端点与凭据。启用/停用会立即重建能力矩阵；凭据只显示掩码。'
+          title='工具与 MCP'
+          description='管理外部 MCP 工具源连接，并查看 Agent 当前可用的全部内置工具与子代理能力。'
           actions={
             <Button onClick={openCreate}>
               <Plus className='size-4' />
-              新建服务
+              新建 MCP 服务
             </Button>
           }
         />
+
+        <Tabs defaultValue='mcp' className='space-y-4'>
+          <TabsList>
+            <TabsTrigger value='mcp'>
+              <Server className='size-4' />
+              MCP 连接
+            </TabsTrigger>
+            <TabsTrigger value='tools'>
+              <Wrench className='size-4' />
+              可用工具
+            </TabsTrigger>
+          </TabsList>
+
+          <TabsContent value='mcp' className='space-y-4'>
 
         {query.error ? (
           <ErrorState
@@ -287,16 +314,22 @@ export function Environments() {
 
         {active ? (
           <p className='text-xs text-muted-foreground'>
-            当前环境：
+            当前启用 MCP 服务：
             <span className='font-medium text-foreground'>
               {active.name || active.env_id}
             </span>
             {' · '}
-            <Link to='/tasks/create' className='underline underline-offset-4'>
-              去新建任务
+            <Link to='/' className='underline underline-offset-4'>
+              去工作台使用
             </Link>
           </p>
         ) : null}
+          </TabsContent>
+
+          <TabsContent value='tools'>
+            <AvailableToolsPanel />
+          </TabsContent>
+        </Tabs>
       </Main>
 
       <Dialog open={open} onOpenChange={setOpen}>
@@ -450,4 +483,138 @@ function toPayload(form: FormState): EnvironmentUpsert {
 function errorText(error: unknown): string {
   if (error instanceof Error) return error.message
   return '操作失败，请重试。'
+}
+
+type ToolGroupKey = 'local' | 'subagent' | 'mcp'
+
+const GROUP_LABELS: Record<ToolGroupKey, { title: string; desc: string }> = {
+  subagent: {
+    title: '子代理能力',
+    desc: '支持自主多步探索或沙箱写-跑-修的高阶能力',
+  },
+  local: {
+    title: '内置本地工具',
+    desc: '工作区文件读写、目录列表与命令执行',
+  },
+  mcp: {
+    title: 'MCP 外部工具',
+    desc: '通过已启用 MCP 服务发现的外部能力',
+  },
+}
+
+function classifyTool(name: string): ToolGroupKey {
+  if (name === 'code_runner' || name === 'explore') return 'subagent'
+  if (name.startsWith('fs_') || name.startsWith('shell_')) return 'local'
+  return 'mcp'
+}
+
+function paramCount(cap: PlannerCapability): number {
+  const props = cap.input_schema?.properties
+  if (!props || typeof props !== 'object') return 0
+  return Object.keys(props as Record<string, unknown>).length
+}
+
+function AvailableToolsPanel() {
+  const [keyword, setKeyword] = useState('')
+  const query = useQuery({
+    queryKey: ['planner-capabilities'],
+    queryFn: () => api.plannerCapabilities(),
+    retry: false,
+  })
+
+  const grouped = useMemo(() => {
+    const q = keyword.trim().toLowerCase()
+    const items = (query.data?.capabilities ?? []).filter(
+      (cap) =>
+        !q ||
+        cap.name.toLowerCase().includes(q) ||
+        cap.when_to_use.toLowerCase().includes(q)
+    )
+    const groups: Record<ToolGroupKey, PlannerCapability[]> = {
+      subagent: [],
+      local: [],
+      mcp: [],
+    }
+    for (const cap of items) {
+      groups[classifyTool(cap.name)].push(cap)
+    }
+    return groups
+  }, [query.data, keyword])
+
+  if (query.error) {
+    return (
+      <ErrorState
+        message={errorText(query.error)}
+        onRetry={() => {
+          void query.refetch()
+        }}
+      />
+    )
+  }
+
+  if (query.isPending) {
+    return <p className='text-sm text-muted-foreground'>读取可用工具中…</p>
+  }
+
+  const total = query.data?.count ?? 0
+
+  return (
+    <div className='space-y-4'>
+      <div className='flex flex-wrap items-center justify-between gap-3'>
+        <div className='relative w-full max-w-sm'>
+          <Search className='absolute top-2.5 left-2.5 size-4 text-muted-foreground' />
+          <Input
+            value={keyword}
+            onChange={(event) => setKeyword(event.target.value)}
+            placeholder='搜索工具名称或用途…'
+            className='pl-8'
+          />
+        </div>
+        <span className='text-xs text-muted-foreground'>
+          共 {total} 个已注册能力
+        </span>
+      </div>
+
+      {(['subagent', 'local', 'mcp'] as const).map((groupKey) => {
+        const list = grouped[groupKey]
+        if (list.length === 0) return null
+        const meta = GROUP_LABELS[groupKey]
+        return (
+          <Card key={groupKey}>
+            <CardHeader className='pb-3'>
+              <div className='flex items-center justify-between'>
+                <div>
+                  <CardTitle className='text-base'>{meta.title}</CardTitle>
+                  <CardDescription>{meta.desc}</CardDescription>
+                </div>
+                <Badge variant='secondary'>{list.length}</Badge>
+              </div>
+            </CardHeader>
+            <CardContent className='grid gap-3 md:grid-cols-2 lg:grid-cols-3'>
+              {list.map((cap) => (
+                <div
+                  key={cap.name}
+                  className='flex flex-col justify-between gap-2 rounded-lg border p-3'
+                >
+                  <div className='space-y-1'>
+                    <div className='flex items-center justify-between gap-2'>
+                      <span className='truncate font-mono text-xs font-semibold'>
+                        {cap.name}
+                      </span>
+                      <Badge variant='outline' className='shrink-0 text-[10px]'>
+                        {paramCount(cap)} 参数
+                      </Badge>
+                    </div>
+                    <p className='line-clamp-3 text-xs text-muted-foreground'>
+                      {cap.when_to_use || '无说明'}
+                    </p>
+                  </div>
+                </div>
+              ))}
+            </CardContent>
+          </Card>
+        )
+      })}
+    </div>
+  )
 }
