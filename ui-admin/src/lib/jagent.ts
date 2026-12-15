@@ -587,6 +587,12 @@ export const api = {
       `/requests/${encodeURIComponent(requestId)}/events`
     ),
 
+  /** 读取单条执行产物正文（例如子代理 journal.ndjson 或输出文件）。 */
+  requestArtifactText: (requestId: string, artifactId: string) =>
+    requestText(
+      `/requests/${encodeURIComponent(requestId)}/artifacts/${encodeURIComponent(artifactId)}`
+    ),
+
   /** 写回正文：target → 落账时的 JSON 字符串（后端 `read_back` 原样给）。 */
   requestWriteback: async (requestId: string) => {
     const text = await requestText(

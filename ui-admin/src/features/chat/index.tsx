@@ -1,30 +1,27 @@
-import { useEffect, useRef, useState } from 'react'
-import { Link } from '@tanstack/react-router'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import {
-  ArrowUpRight,
   MessageSquare,
   Plus,
+  Search,
   Send,
+  ShieldAlert,
   Sparkles,
   Square,
 } from 'lucide-react'
 import { toast } from 'sonner'
 import { api, type ChatReply, type SessionSummary } from '@/lib/jagent'
-import { formatTime, statusLabel } from '@/lib/format'
+import { formatTime } from '@/lib/format'
 import { cn } from '@/lib/utils'
 import { AppHeader } from '@/components/layout/app-header'
 import { Main } from '@/components/layout/main'
-import { StatusBadge } from '@/components/status-badge'
+import { MarkdownContent } from '@/components/markdown-content'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
+import { Input } from '@/components/ui/input'
 import { Textarea } from '@/components/ui/textarea'
-
-/**
- * 首页 = 三栏智能体工作台：
- * 左栏（会话列表）+ 中栏（对话流 / 审批 / 停止）+ 右栏（实时阶段与步骤追踪）。
- */
+import { RunTracker } from './run-tracker'
 
 type UiMessage = {
   id: string
@@ -40,9 +37,41 @@ const EXAMPLES = [
   '用 code_runner 写 Python 脚本计算 [12, 25, 38, 45] 的均值与标准差',
 ]
 
+function readSessionFromUrl(): string {
+  const fromSearch = new URLSearchParams(window.location.search).get('session')
+  if (fromSearch) return fromSearch
+  const hashQuery = window.location.hash.split('?')[1] ?? ''
+  return new URLSearchParams(hashQuery).get('session') ?? ''
+}
+
+function writeSessionToUrl(sid: string) {
+  const url = new URL(window.location.href)
+  if (sid) {
+    url.searchParams.set('session', sid)
+  } else {
+    url.searchParams.delete('session')
+  }
+  window.history.replaceState(null, '', url.toString())
+}
+
+function describeApproval(what: string): { title: string; risk: string } {
+  const lower = what.toLowerCase()
+  if (lower.includes('code_runner')) {
+    return { title: '沙箱代码执行', risk: '将在隔离沙箱中生成并运行 Python 脚本' }
+  }
+  if (lower.includes('fs.delete')) {
+    return { title: '删除文件（不可逆）', risk: '将从工作区删除目标文件，无法撤销' }
+  }
+  if (lower.includes('shell.exec')) {
+    return { title: '执行系统命令（不可逆）', risk: '将在沙箱中执行 Shell 命令' }
+  }
+  return { title: '高风险操作确认', risk: '该步骤需要人工确认后才会继续执行' }
+}
+
 export function ChatHome() {
   const queryClient = useQueryClient()
-  const [sessionId, setSessionId] = useState('')
+  const [sessionId, setSessionId] = useState(() => readSessionFromUrl())
+  const [sessionFilter, setSessionFilter] = useState('')
   const [messages, setMessages] = useState<UiMessage[]>([])
   const [input, setInput] = useState('')
   const [busy, setBusy] = useState(false)
@@ -52,6 +81,7 @@ export function ChatHome() {
   const [gate, setGate] = useState<{ runId: string; what: string } | null>(null)
   const [lastRunId, setLastRunId] = useState('')
   const bottomRef = useRef<HTMLDivElement>(null)
+  const hydratedRef = useRef(false)
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ block: 'end' })
@@ -63,10 +93,20 @@ export function ChatHome() {
     refetchInterval: 15000,
   })
 
+  const sessionLastRun = useMemo(() => {
+    if (!sessionId || !sessionsQuery.data) return ''
+    return (
+      sessionsQuery.data.sessions.find((s) => s.session_id === sessionId)
+        ?.last_run_id ?? ''
+    )
+  }, [sessionId, sessionsQuery.data])
+
+  const activeRunId = lastRunId || sessionLastRun
+
   const runQuery = useQuery({
-    queryKey: ['chat-run', lastRunId],
-    queryFn: () => api.getRun(lastRunId),
-    enabled: Boolean(lastRunId),
+    queryKey: ['chat-run', activeRunId],
+    queryFn: () => api.getRun(activeRunId),
+    enabled: Boolean(activeRunId),
     refetchInterval: (query) => {
       const st = query.state.data?.status
       return st === 'running' || st === 'waiting_human' || !st ? 2000 : false
@@ -74,15 +114,38 @@ export function ChatHome() {
   })
 
   const consoleQuery = useQuery({
-    queryKey: ['chat-console', lastRunId],
-    queryFn: () => api.consoleView(lastRunId),
-    enabled: Boolean(lastRunId),
+    queryKey: ['chat-console', activeRunId],
+    queryFn: () => api.consoleView(activeRunId),
+    enabled: Boolean(activeRunId),
     retry: false,
     refetchInterval: (query) => {
       const st = query.state.data?.loop.status
       return st === 'running' || st === 'waiting_human' || !st ? 2000 : false
     },
   })
+
+  async function loadSessionMessages(sid: string) {
+    try {
+      const page = await api.sessionMessages(sid)
+      setMessages(
+        page.messages.map((m, idx) => ({
+          id: `hist-${sid}-${m.seq}-${idx}`,
+          role: m.role === 'user' ? 'you' : 'agent',
+          text: m.text || (m.facts ? '本次只有事实块，模型没有给出解读。' : ''),
+          facts: m.facts || undefined,
+          at: m.at,
+        }))
+      )
+    } catch (error) {
+      toast.error(String(error))
+    }
+  }
+
+  useEffect(() => {
+    if (hydratedRef.current || !sessionId) return
+    hydratedRef.current = true
+    void loadSessionMessages(sessionId)
+  }, [sessionId])
 
   function applyReply(reply: ChatReply) {
     const facts = reply.delivery?.facts?.trim()
@@ -111,24 +174,13 @@ export function ChatHome() {
 
   async function selectSession(session: SessionSummary) {
     if (busy) return
+    hydratedRef.current = true
     setSessionId(session.session_id)
+    writeSessionToUrl(session.session_id)
     setPending(null)
     setGate(null)
     setLastRunId(session.last_run_id ?? '')
-    try {
-      const page = await api.sessionMessages(session.session_id)
-      setMessages(
-        page.messages.map((m, idx) => ({
-          id: `hist-${session.session_id}-${m.seq}-${idx}`,
-          role: m.role === 'user' ? 'you' : 'agent',
-          text: m.text || (m.facts ? '本次只有事实块，模型没有给出解读。' : ''),
-          facts: m.facts || undefined,
-          at: m.at,
-        }))
-      )
-    } catch (error) {
-      toast.error(String(error))
-    }
+    await loadSessionMessages(session.session_id)
   }
 
   async function send(
@@ -156,7 +208,9 @@ export function ChatHome() {
       if (!sid) {
         const created = await api.createSession()
         sid = created.session_id
+        hydratedRef.current = true
         setSessionId(sid)
+        writeSessionToUrl(sid)
       }
       applyReply(await api.chat(text, answers, sid))
       void queryClient.invalidateQueries({ queryKey: ['sessions'] })
@@ -174,14 +228,14 @@ export function ChatHome() {
       let targetId =
         runQuery.data?.status === 'running' ||
         runQuery.data?.status === 'waiting_human'
-          ? lastRunId
+          ? activeRunId
           : ''
       if (!targetId) {
         const page = await api.listRuns(10)
         const running = page.runs.find(
           (r) => r.status === 'running' || r.status === 'waiting_human'
         )
-        targetId = running?.run_id ?? lastRunId
+        targetId = running?.run_id ?? activeRunId
       }
       if (!targetId) {
         toast.info('当前没有可停止的运行')
@@ -211,7 +265,9 @@ export function ChatHome() {
   }
 
   function reset() {
+    hydratedRef.current = false
     setSessionId('')
+    writeSessionToUrl('')
     setMessages([])
     setPending(null)
     setGate(null)
@@ -219,11 +275,19 @@ export function ChatHome() {
     setInput('')
   }
 
-  const sessions = sessionsQuery.data?.sessions ?? []
-  const phases = consoleQuery.data?.loop.phases ?? []
-  const consoleSteps = consoleQuery.data?.steps ?? []
-  const steps = runQuery.data?.steps ?? []
+  const filteredSessions = useMemo(() => {
+    const all = sessionsQuery.data?.sessions ?? []
+    const q = sessionFilter.trim().toLowerCase()
+    if (!q) return all
+    return all.filter(
+      (s) =>
+        s.title.toLowerCase().includes(q) ||
+        s.session_id.toLowerCase().includes(q)
+    )
+  }, [sessionsQuery.data, sessionFilter])
+
   const isRunning = busy || runQuery.data?.status === 'running'
+  const approvalMeta = gate ? describeApproval(gate.what) : null
 
   return (
     <>
@@ -245,13 +309,24 @@ export function ChatHome() {
                 新对话
               </Button>
             </CardHeader>
+            <div className='shrink-0 border-b p-2'>
+              <div className='relative'>
+                <Search className='absolute top-2 left-2 size-3.5 text-muted-foreground' />
+                <Input
+                  value={sessionFilter}
+                  onChange={(e) => setSessionFilter(e.target.value)}
+                  placeholder='搜索会话…'
+                  className='h-7 pl-7 text-xs'
+                />
+              </div>
+            </div>
             <CardContent className='min-h-0 flex-1 space-y-1 overflow-y-auto p-2'>
-              {sessions.length === 0 ? (
+              {filteredSessions.length === 0 ? (
                 <p className='px-2 py-6 text-center text-xs text-muted-foreground'>
-                  暂无历史会话
+                  {sessionFilter ? '没有匹配的会话' : '暂无历史会话'}
                 </p>
               ) : (
-                sessions.map((s) => {
+                filteredSessions.map((s) => {
                   const active = s.session_id === sessionId
                   return (
                     <button
@@ -333,17 +408,28 @@ export function ChatHome() {
                       className={
                         message.role === 'you'
                           ? 'ms-auto max-w-[85%] rounded-lg border bg-muted px-3 py-2'
-                          : 'me-auto max-w-[90%] space-y-2'
+                          : 'me-auto max-w-[92%] space-y-2'
                       }
                     >
-                      {message.facts ? (
-                        <pre className='max-h-64 overflow-auto rounded-md border bg-muted/40 p-2 text-xs whitespace-pre-wrap'>
-                          {message.facts}
-                        </pre>
-                      ) : null}
-                      <p className='text-sm leading-6 whitespace-pre-wrap'>
-                        {message.text}
-                      </p>
+                      {message.role === 'you' ? (
+                        <p className='text-sm leading-6 whitespace-pre-wrap'>
+                          {message.text}
+                        </p>
+                      ) : (
+                        <>
+                          <MarkdownContent content={message.text} />
+                          {message.facts ? (
+                            <details className='rounded-md border bg-muted/30 px-2.5 py-1.5 text-xs'>
+                              <summary className='cursor-pointer font-medium text-muted-foreground select-none hover:text-foreground'>
+                                查看执行依据
+                              </summary>
+                              <pre className='mt-2 max-h-60 overflow-auto border-t pt-2 font-mono text-[11px] whitespace-pre-wrap'>
+                                {message.facts}
+                              </pre>
+                            </details>
+                          ) : null}
+                        </>
+                      )}
                     </div>
                   ))
                 )}
@@ -377,10 +463,21 @@ export function ChatHome() {
                 </div>
               ) : null}
 
-              {gate ? (
+              {gate && approvalMeta ? (
                 <div className='shrink-0 space-y-2 rounded-lg border border-amber-300 bg-amber-50/60 p-3 dark:border-amber-900 dark:bg-amber-950/30'>
-                  <p className='text-sm font-medium'>这一步需要你确认</p>
-                  <pre className='max-h-40 overflow-auto rounded-md bg-background/70 p-2 font-mono text-xs whitespace-pre-wrap'>
+                  <div className='flex items-center justify-between gap-2'>
+                    <div className='flex items-center gap-1.5 text-sm font-semibold'>
+                      <ShieldAlert className='size-4 text-amber-600 dark:text-amber-400' />
+                      <span>{approvalMeta.title}</span>
+                    </div>
+                    <Badge variant='outline' className='text-[10px]'>
+                      需确认
+                    </Badge>
+                  </div>
+                  <p className='text-xs text-muted-foreground'>
+                    {approvalMeta.risk}
+                  </p>
+                  <pre className='max-h-36 overflow-auto rounded-md border bg-background/80 p-2 font-mono text-xs whitespace-pre-wrap'>
                     {gate.what}
                   </pre>
                   <div className='flex gap-2'>
@@ -407,12 +504,13 @@ export function ChatHome() {
                 <Textarea
                   rows={2}
                   value={input}
-                  placeholder='输入指令：探索线索、调用 MCP、运行沙箱计算…（Ctrl+Enter 发送）'
+                  placeholder='输入指令：探索线索、调用 MCP、运行沙箱计算…（Enter 发送，Shift+Enter 换行）'
                   onChange={(event) => setInput(event.target.value)}
                   onKeyDown={(event) => {
                     if (
                       event.key === 'Enter' &&
-                      (event.metaKey || event.ctrlKey)
+                      !event.shiftKey &&
+                      !event.nativeEvent.isComposing
                     ) {
                       event.preventDefault()
                       void send(input)
@@ -440,120 +538,11 @@ export function ChatHome() {
             </CardContent>
           </Card>
 
-          {/* 右栏：实时执行追踪 */}
-          <aside className='hidden min-h-0 overflow-y-auto lg:block'>
-            <Card>
-              <CardHeader className='border-b py-3'>
-                <CardTitle className='text-sm font-semibold'>
-                  执行追踪
-                </CardTitle>
-              </CardHeader>
-              <CardContent className='space-y-4 pt-4 text-sm'>
-                {!lastRunId ? (
-                  <p className='text-xs text-muted-foreground'>
-                    发送指令后，这里会实时展示 P → E → S 阶段状态与步骤清单。
-                  </p>
-                ) : (
-                  <>
-                    <div className='flex items-center justify-between gap-2'>
-                      <span className='truncate font-mono text-xs text-muted-foreground'>
-                        {lastRunId}
-                      </span>
-                      {runQuery.data ? (
-                        <StatusBadge status={runQuery.data.status} />
-                      ) : (
-                        <Badge variant='outline'>
-                          {statusLabel('running')}
-                        </Badge>
-                      )}
-                    </div>
-
-                    {phases.length > 0 ? (
-                      <div className='space-y-1.5'>
-                        <p className='text-xs font-medium text-muted-foreground'>
-                          阶段进展
-                        </p>
-                        <div className='flex flex-wrap gap-1.5'>
-                          {phases.map((p) => (
-                            <Badge
-                              key={p.id}
-                              variant={
-                                p.active
-                                  ? 'default'
-                                  : p.count > 0
-                                    ? 'secondary'
-                                    : 'outline'
-                              }
-                              className='text-[11px]'
-                            >
-                              {p.label}
-                            </Badge>
-                          ))}
-                        </div>
-                      </div>
-                    ) : null}
-
-                    {consoleSteps.length > 0 ? (
-                      <div className='space-y-1.5'>
-                        <p className='text-xs font-medium text-muted-foreground'>
-                          执行步骤（{consoleSteps.length}）
-                        </p>
-                        <div className='space-y-1.5'>
-                          {consoleSteps.map((step) => (
-                            <div
-                              key={step.id}
-                              className='flex items-center justify-between gap-2 rounded-md border px-2.5 py-1.5 text-xs'
-                            >
-                              <div className='min-w-0'>
-                                <p className='truncate font-mono font-medium'>
-                                  {step.tool || step.id}
-                                </p>
-                                <p className='truncate font-mono text-[10px] text-muted-foreground'>
-                                  {step.id}
-                                </p>
-                              </div>
-                              <StatusBadge status={step.status} />
-                            </div>
-                          ))}
-                        </div>
-                      </div>
-                    ) : steps.length > 0 ? (
-                      <div className='space-y-1.5'>
-                        <p className='text-xs font-medium text-muted-foreground'>
-                          执行步骤（{steps.length}）
-                        </p>
-                        <div className='space-y-1.5'>
-                          {steps.map((step) => (
-                            <div
-                              key={step.id}
-                              className='flex items-center justify-between gap-2 rounded-md border px-2.5 py-1.5 text-xs'
-                            >
-                              <span className='truncate font-mono'>
-                                {step.id}
-                              </span>
-                              <StatusBadge status={step.status} />
-                            </div>
-                          ))}
-                        </div>
-                      </div>
-                    ) : null}
-
-                    <div className='flex flex-wrap gap-2 pt-1'>
-                      <Button size='sm' variant='outline' asChild>
-                        <Link to='/runs/$runId' params={{ runId: lastRunId }}>
-                          查看完整详情
-                          <ArrowUpRight className='size-4' />
-                        </Link>
-                      </Button>
-                      <Button size='sm' variant='ghost' asChild>
-                        <Link to='/logs'>运行日志</Link>
-                      </Button>
-                    </div>
-                  </>
-                )}
-              </CardContent>
-            </Card>
-          </aside>
+          <RunTracker
+            runId={activeRunId}
+            runData={runQuery.data}
+            consoleData={consoleQuery.data}
+          />
         </div>
       </Main>
     </>
