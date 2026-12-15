@@ -2,6 +2,13 @@
 
 from __future__ import annotations
 
+from .adapter import (
+    EXPLORE_CAPABILITY,
+    EXPLORE_TOOL,
+    build_explore_bundle,
+    explore_capability_entry,
+    explore_tool_spec,
+)
 from .contracts import (
     BoundedBudget,
     BoundedResult,
@@ -17,7 +24,12 @@ __all__ = [
     "BoundedResult",
     "BoundedStatus",
     "BoundedTask",
+    "EXPLORE_CAPABILITY",
+    "EXPLORE_TOOL",
     "ToolEvidence",
+    "build_explore_bundle",
+    "explore_capability_entry",
+    "explore_tool_spec",
     "filter_readonly_tools",
     "is_readonly_tool",
 ]

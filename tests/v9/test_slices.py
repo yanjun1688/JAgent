@@ -72,14 +72,14 @@ def test_rules_whitespace_is_canonicalized_and_matches(tmp_path: Path) -> None:
 
 
 def test_unsupported_paradigm_is_rejected_at_plan_time() -> None:
-    """H5：`bounded`/`agent` 不可执行，计划期直接拒绝，不静默当 flow 跑。"""
+    """H5：未知范式在计划期直接拒绝，不静默当 flow 跑。"""
 
     class _Catalog:
         def canonical_name(self, name: str) -> str:
             return name
 
         def maybe(self, name: str) -> object:
-            return SimpleNamespace(name=name, paradigm="bounded")
+            return SimpleNamespace(name=name, paradigm="unknown_paradigm")
 
     draft = PlanDraft(
         tasks=(TaskDraft(key="t1", capability="x", args={}),),

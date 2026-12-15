@@ -102,7 +102,7 @@ class LocalToolProvider:
                 spec = self._registry.get(tool)
             except KeyError:
                 continue
-            if tool.startswith(("meta.", "a_share.", "devtools.", "subagent.")):
+            if tool.startswith(("meta.", "a_share.", "devtools.", "subagent.", "bounded.")):
                 # 外部服务的工具有自己的 Provider（见 McpToolProvider）。
                 continue
             when = _LOCAL_META.get(tool) or (spec.description or f"调用 {tool}")
@@ -258,6 +258,38 @@ class SubAgentProvider:
                     paradigm=Paradigm.AGENT.value,
                     side_effect=str(raw.get("side_effect") or "none"),
                     entrypoint=entrypoint,
+                )
+            )
+        return out
+
+
+class BoundedCapabilityProvider:
+    """把通用只读探索器注册成 `paradigm=bounded` 能力。"""
+
+    namespace = "bounded"
+
+    def __init__(self, *, entries: Sequence[dict[str, Any]] = ()) -> None:
+        self._entries = tuple(entries)
+
+    def capabilities(self) -> Sequence[Capability]:
+        out: list[Capability] = []
+        for raw in self._entries:
+            name = str(raw.get("name") or "").strip()
+            tools = tuple(str(t) for t in (raw.get("tools") or ()))
+            if not name or not tools:
+                continue
+            out.append(
+                Capability(
+                    name=name,
+                    provider=self.namespace,
+                    description=str(raw.get("description") or name),
+                    when_to_use=str(raw.get("when_to_use") or name),
+                    tools=tools,
+                    input_schema=dict(raw.get("input_schema") or {"type": "object", "properties": {}}),
+                    output_schema=dict(raw.get("output_schema") or {"type": "object", "properties": {}}),
+                    paradigm=Paradigm.BOUNDED.value,
+                    side_effect=str(raw.get("side_effect") or "none"),
+                    max_iterations=int(raw.get("max_iterations") or 1),
                 )
             )
         return out

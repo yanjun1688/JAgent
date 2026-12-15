@@ -47,8 +47,15 @@ from .model import from_env
 from .pipeline import PesOutcome, PesPipeline, PipelineDeps, RequestSpec
 from .ports import ModelPort, NoModel
 from .projection import project
-from .providers import DirectoryProvider, LocalToolProvider, McpToolProvider, SubAgentProvider
+from .providers import (
+    BoundedCapabilityProvider,
+    DirectoryProvider,
+    LocalToolProvider,
+    McpToolProvider,
+    SubAgentProvider,
+)
 from .state import PesState
+from .subagents.bounded import build_explore_bundle, explore_capability_entry
 from .subagents.coderunner import build_coderunner_bundle, coderunner_capability_entry
 from .types import CommitmentPolicy
 
@@ -98,12 +105,17 @@ def _build_registry_and_catalog(
             mcp_bundles = discover_mcp_tools(servers)
         except Exception:  # 外部工具源不可用不该阻止服务起来
             mcp_bundles = []
+    registry_holder: list[Any] = []
     registry = build_tool_registry(
         workspace,
         protect=protect,
         external_bundles=mcp_bundles,
-        extra_bundles=(build_coderunner_bundle(model, artifacts),),
+        extra_bundles=(
+            build_coderunner_bundle(model, artifacts),
+            build_explore_bundle(model, artifacts, registry_getter=lambda: registry_holder[0]),
+        ),
     )
+    registry_holder.append(registry)
     providers: list[Any] = [LocalToolProvider(registry)]
     for server in servers if use_mcp else ():
         provider = McpToolProvider(registry, namespace=server.name)
@@ -111,6 +123,7 @@ def _build_registry_and_catalog(
             providers.append(provider)
     providers.append(DirectoryProvider(root / "providers"))
     providers.append(SubAgentProvider(entries=(coderunner_capability_entry(),)))
+    providers.append(BoundedCapabilityProvider(entries=(explore_capability_entry(),)))
     return registry, CapabilityCatalog.from_providers(providers)
 
 

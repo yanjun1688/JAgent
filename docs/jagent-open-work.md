@@ -14,7 +14,7 @@
 | **H2** | 预算不生效 ✅ 已修（B10） | `BUDGET_CONSUMED` 从不 emit；`budget.exhausted` 全仓 0 处；`max_wall_s` 只校验类型 | 每步 emit + 超限 `failed{budget_exhausted}` | ~20 行 |
 | **H3** | 规则快路径 ✅ 已接（默认不启用） | `config/rules.toml` + `Config.pes_rules` 已接；坏配置启动即 `ConfigError` | 完成 | ~30 行 + 1 TOML |
 | **H4** | 审批指纹不对账 ✅ 已修（B12） | `payload_hash` 已记录、`fold` 存了 `approved_hash`，`decide` **从不比对** | 恢复前比对，不一致拒恢复 | ~10 行 |
-| **H5** | 范式分派 ✅ `agent` 已接 `CodeRunner`（`bounded` 待概念） | `flow` 与 `agent`（`code_runner`）可执行；`bounded` 计划期直接拒 | 若要 `bounded` 再定"有界内循环"概念，不在当前范围 | 中 |
+| **H5** | 范式分派 ✅ `flow` / `agent` / `bounded` 全打通 | `flow`、`agent`（`code_runner`）、`bounded`（`explore`）均可执行；未知范式计划期直接拒 | 完成 | 中 |
 
 ## 二、实现了但没验收
 
@@ -114,7 +114,7 @@
 | **W1** | **输出 schema** ✅ 已完成 | 已实现两条路：① 厂商声明的 `observations_schema` **直接进能力描述**（`providers._output_schema`）；② 没声明的由 `harness/observed_schemas.py` 从真实调用学习、持久化，并作为提示词的结构小节。数组取首/中/尾并集，缺任一元素的键不进 `required`；原 `samples.py` 已合并进来。 |
 | **W2** | **引用结构校验（R4 收敛）** ✅ | 计划期与执行期共用 `reference_path.walk`；schema 按**合同**解释（X1：非空 properties 即全集） | 结构层（sound）：路径/索引/容器/封闭对象缺失键；预测层（Y1）：只拒容器 ↔ 标量错配，`string→integer` 放行；单位交给派发时 `_guard_unit` |
 | H3 | ✅ 规则快路径 | `config/rules.toml` + `Config.pes_rules` 已接；坏配置启动即 `ConfigError` | 完成（默认不启用） |
-| H5 | ✅ `agent` 已接，`bounded` 拒 | `flow` + `agent`（`code_runner`）可执行；`bounded` 计划期直接拒 | `bounded` 有界内循环仍待概念，见 §六 |
+| H5 | ✅ `flow`/`agent`/`bounded` 已接，未知范式拒 | `flow`、`agent`（`code_runner`）、`bounded`（`explore`）均可执行 | 完成 |
 | V3 | ✅ 白名单收窄 | 只允许 `content_status`；`kv/*` 仅旧库行兼容 | 完成 |
 | V5 | ✅ 产物读取端点 | `GET /requests/{id}/artifacts/{aid}` 已加（归属/mime/大小/完整性校验） | 完成 |
 | V6 | ✅ 前端 4 个死声明 | 后端没有、前端也没调用 | 已从 client 删除 |
@@ -343,7 +343,7 @@ run 数"，以及"`plan.degraded{reason:"llm_exhausted"}` 的 run 数 / 总 run 
 
 ### 里程碑清单
 
-- [ ] **E1 · 通用只读探索器 `explore`（`paradigm="bounded"`）**
+- [x] **E1 · 通用只读探索器 `explore`（`paradigm="bounded"`）** ✅ 2026-12-15 完成（Wave 1 + Wave 2）
   - **目标**：解决开放调研/故障排查等“必须看上一步线索才知道下一步查什么”的动态分支问题，与 `flow` / `code_runner` 组成正交三原语。
   - **Wave 1**：`BoundedTask`/`BoundedResult` 契约 + `BoundedExplorer` 有界微循环引擎（四维硬预算熔断 + `untrusted_block` 围栏 + `journal.ndjson` 溯源）。
   - **Wave 2**：按 `namespaces` 运行期动态过滤 `readonly=True && side_effect="none"` 工具集（严禁副作用与嵌套子代理），通过 `ToolBundle` 接入 PES 并在 `planning.py` 放行 `bounded`。
