@@ -336,3 +336,40 @@ run 数"，以及"`plan.degraded{reason:"llm_exhausted"}` 的 run 数 / 总 run 
 | Wave 1 | `CodeRunner` 纯数据契约与跨平台（Windows/Linux）`LocalEphemeralEnv` | ✅ 完成 |
 | Wave 2 | 有界“写-跑-修”引擎、`inputs/inputs.json` & `outputs/` 约定与 `ArtifactStore` 落盘 | ✅ 完成 |
 | Wave 3 | `adapter.py` + `SubAgentProvider` 暴露 `code_runner (paradigm="agent")`，打通 `ArtifactRef`、`{{t1...}}` 跨步绑定、人工审批与 `Summarize` 收口 | ✅ 完成 |
+
+## 十八、未来演进路线与待办清单（Roadmap ToDo）
+
+> 按「一格一格爬、先单轮后宏观、先只读后隔离」的原则排序，每项均按 `AGENTS.md` 五步设计与四步 TDD 推进。
+
+### 里程碑清单
+
+- [ ] **E1 · 通用只读探索器 `explore`（`paradigm="bounded"`）**
+  - **目标**：解决开放调研/故障排查等“必须看上一步线索才知道下一步查什么”的动态分支问题，与 `flow` / `code_runner` 组成正交三原语。
+  - **Wave 1**：`BoundedTask`/`BoundedResult` 契约 + `BoundedExplorer` 有界微循环引擎（四维硬预算熔断 + `untrusted_block` 围栏 + `journal.ndjson` 溯源）。
+  - **Wave 2**：按 `namespaces` 运行期动态过滤 `readonly=True && side_effect="none"` 工具集（严禁副作用与嵌套子代理），通过 `ToolBundle` 接入 PES 并在 `planning.py` 放行 `bounded`。
+  - **完成判据**：单轮可跑通 `explore(动态只读多跳) → code_runner(沙箱计算) → Summarize`，严格满足不变量 I5/I11 与 5 项门禁。
+
+- [ ] **E2 · 长任务工程加固（取消穿透 + 预算外置）**
+  - **目标**：让长任务在运行中可控、参数可配置不改代码。
+  - **交付内容**：
+    1. 将请求级 `cancel_event` 穿透至 `CodeRunner` 与 `BoundedExplorer` 内部循环，用户取消时立即强杀 `LocalEphemeralEnv` 子进程树并销毁临时沙箱。
+    2. 将 `TaskBudget` 与 `BoundedBudget` 外置到 `src/jagent/pes/config/` TOML 配置并纳入 `Config.hash` 指纹。
+  - **完成判据**：运行中调用 `/requests/{id}/cancel` 能在秒级终止长任务并清理沙箱，配置修改经 `Config` 单测钉死。
+
+- [ ] **E3 · 自动化 Eval 基准集**
+  - **目标**：告别肉眼盲测，为换模型、调提示词、接新 MCP 提供量化回归基线（也是未来自优化演进的前提）。
+  - **交付内容**：沉淀 20~30 条覆盖 `flow` / `explore` / `code_runner` / MCP 的真实任务基准集与离线/在线评测脚本，统计规划通过率、任务成功率、Token 消耗与耗时。
+  - **完成判据**：一条命令跑完基准集并产出可对比报告。
+
+- [ ] **E4 · 生产部署强隔离（Tier-2 `DockerEphemeralEnv`）**
+  - **目标**：支撑开源发布与 Linux 服务器多任务隔离运行。
+  - **交付内容**：在既有 `ExecutionEnv` 协议下新增 `DockerEphemeralEnv`（`--network=none --rm` + CPU/内存限额 + 科学计算预装镜像）。
+  - **完成判据**：不改 `CodeRunner` 与 PES 主链路代码，配置切换后即可在容器内完成写-跑-修并自动销毁容器。
+
+- [ ] **E5 · 宏观多轮长任务与大规模工具扩展（按需触发）**
+  - **触发条件**：单轮已无法容纳分钟级跨阶段探索+开发任务，或接入 MCP 工具总数超过 50+ 导致 Planning 退化。
+  - **交付内容**：
+    1. 有界 `P→E→S` 宏观迭代环（`max_epochs` 硬上限 + `done/continue/blocked` 出口）与带溯源的 `Task Checkpoint`（防记忆投毒）。
+    2. 后台异步任务执行 + SSE 进度推送（突破同步 HTTP 超时限制）。
+    3. 渐进式工具披露（Tool Search / 按命名空间或技能子集按需加载能力）。
+  - **完成判据**：分钟级开放长任务可跨多轮断点续跑、可取消、无上下文爆炸。
