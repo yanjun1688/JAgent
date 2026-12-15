@@ -280,3 +280,19 @@ def test_compare_reports_detects_regressions_and_improvements() -> None:
     md = format_report_markdown(current, diff=diff)
     assert "c1" in md
     assert "Regressions" in md or "退化" in md
+
+
+def test_core_eval_dataset_loads_and_passes_offline() -> None:
+    dataset_dir = Path(__file__).resolve().parents[2] / "evals" / "cases"
+    core_cases = load_cases(dataset_dir, include_mcp=False)
+    all_cases = load_cases(dataset_dir, include_mcp=True)
+    assert len(core_cases) == 24
+    assert len(all_cases) == 28
+
+    report = run_suite(core_cases, mode="offline", model_name="offline-ci")
+    assert report.summary.total == 24
+    assert report.summary.passed == 24, [
+        (r.case_id, r.reasons) for r in report.cases if not r.passed
+    ]
+    assert report.summary.task_pass_rate == 1.0
+    assert report.summary.first_try_plan_rate == 1.0

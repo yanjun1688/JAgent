@@ -356,7 +356,7 @@ run 数"，以及"`plan.degraded{reason:"llm_exhausted"}` 的 run 数 / 总 run 
     2. 将 `TaskBudget` 与 `BoundedBudget` 外置到 `src/jagent/pes/config/` TOML 配置并纳入 `Config.hash` 指纹。
   - **完成判据**：运行中调用 `/requests/{id}/cancel` 能在秒级终止长任务并清理沙箱，配置修改经 `Config` 单测钉死。
 
-- [ ] **E3 · 自动化 Eval 基准集**
+- [x] **E3 · 自动化 Eval 基准集** ✅ 2026-12-15 完成（Wave 1 + Wave 2）
   - **目标**：告别肉眼盲测，为换模型、调提示词、接新 MCP 提供量化回归基线（也是未来自优化演进的前提）。
   - **交付内容**：沉淀 20~30 条覆盖 `flow` / `explore` / `code_runner` / MCP 的真实任务基准集与离线/在线评测脚本，统计规划通过率、任务成功率、Token 消耗与耗时。
   - **完成判据**：一条命令跑完基准集并产出可对比报告。

@@ -1,0 +1,152 @@
+[
+  {
+    "id": "hybrid_01_explore_then_coderunner",
+    "category": "hybrid",
+    "tags": ["core"],
+    "prompt": "先用 explore 找到工作区中的数字文件，再用 code_runner 计算总和。",
+    "setup_files": {"data/nums.csv": "10,20,30"},
+    "approval_mode": "auto_approve",
+    "expected": {
+      "status": "completed",
+      "must_use_tools": ["bounded.explore", "subagent.code_runner"],
+      "output_contains": ["60"],
+      "require_sourced_reasons": true
+    },
+    "scripted_replies": [
+      {
+        "kind": "plan",
+        "rationale": "先 explore 找文件再 code_runner 求和",
+        "tasks": [
+          {"key": "t1", "capability": "explore", "args": {"goal": "找到数字 csv 文件", "namespaces": ["local"]}, "depends_on": []},
+          {"key": "t2", "capability": "code_runner", "args": {"goal": "计算 csv 总和", "inputs": {"csv": "{{t1.data.csv}}"}}, "depends_on": ["t1"]}
+        ]
+      },
+      {"action": "call", "calls": [{"tool": "fs.list", "args": {"path": "data"}}]},
+      {"action": "call", "calls": [{"tool": "fs.read", "args": {"path": "data/nums.csv"}}]},
+      {"action": "conclude", "answer": "找到 data/nums.csv 内容 10,20,30", "findings": {"csv": "10,20,30"}, "gaps": []},
+      {
+        "action": "run",
+        "script_path": "sum.py",
+        "code": "import json\nfrom pathlib import Path\nraw = json.loads(Path('inputs/inputs.json').read_text(encoding='utf-8'))['csv']\nPath('outputs').mkdir(exist_ok=True)\nPath('outputs/result.json').write_text(json.dumps({'sum': sum(int(x) for x in raw.split(','))}), encoding='utf-8')\n",
+        "final": true,
+        "answer": "总和为 60"
+      },
+      {
+        "conclusion": "explore 找到 10,20,30 后由 code_runner 计算总和为 60。",
+        "reasons": [
+          {"text": "explore 读取 data/nums.csv", "kind": "sourced", "ref": "step:t1"},
+          {"text": "code_runner 计算 sum=60", "kind": "sourced", "ref": "step:t2"}
+        ]
+      }
+    ]
+  },
+  {
+    "id": "hybrid_02_flow_read_then_coderunner",
+    "category": "hybrid",
+    "tags": ["core"],
+    "prompt": "先读取 metrics.json 的内容，再交给 code_runner 计算平均值。",
+    "setup_files": {"metrics.json": "{\"scores\":[40, 60]}"},
+    "approval_mode": "auto_approve",
+    "expected": {
+      "status": "completed",
+      "must_use_tools": ["fs.read", "subagent.code_runner"],
+      "output_contains": ["50"],
+      "require_sourced_reasons": true
+    },
+    "scripted_replies": [
+      {
+        "kind": "plan",
+        "rationale": "读取 metrics.json 再由 code_runner 计算",
+        "tasks": [
+          {"key": "t1", "capability": "fs_read", "args": {"path": "metrics.json"}, "depends_on": []},
+          {"key": "t2", "capability": "code_runner", "args": {"goal": "计算均值", "inputs": {"raw": "{{t1.content}}"}}, "depends_on": ["t1"]}
+        ]
+      },
+      {
+        "action": "run",
+        "script_path": "avg.py",
+        "code": "import json\nfrom pathlib import Path\nraw = json.loads(Path('inputs/inputs.json').read_text(encoding='utf-8'))['raw']\nscores = json.loads(raw)['scores']\nPath('outputs').mkdir(exist_ok=True)\nPath('outputs/result.json').write_text(json.dumps({'avg': sum(scores)/len(scores)}), encoding='utf-8')\n",
+        "final": true,
+        "answer": "平均分为 50.0"
+      },
+      {
+        "conclusion": "metrics.json 中 scores 的平均值为 50.0。",
+        "reasons": [
+          {"text": "fs.read 读取 metrics.json", "kind": "sourced", "ref": "step:t1"},
+          {"text": "code_runner 计算 avg=50.0", "kind": "sourced", "ref": "step:t2"}
+        ]
+      }
+    ]
+  },
+  {
+    "id": "hybrid_03_explore_find_and_aggregate",
+    "category": "hybrid",
+    "tags": ["core"],
+    "prompt": "先用 explore 读取 sales/q1.txt 和 sales/q2.txt 的销售额，再用 code_runner 计算合计。",
+    "setup_files": {"sales/q1.txt": "100", "sales/q2.txt": "150"},
+    "approval_mode": "auto_approve",
+    "expected": {
+      "status": "completed",
+      "must_use_tools": ["bounded.explore", "subagent.code_runner"],
+      "output_contains": ["250"],
+      "require_sourced_reasons": true
+    },
+    "scripted_replies": [
+      {
+        "kind": "plan",
+        "rationale": "explore 收集季度数据后交给 code_runner 汇总",
+        "tasks": [
+          {"key": "t1", "capability": "explore", "args": {"goal": "收集 sales 目录下 q1 和 q2 数据", "namespaces": ["local"]}, "depends_on": []},
+          {"key": "t2", "capability": "code_runner", "args": {"goal": "计算总销售额", "inputs": {"q1": "{{t1.data.q1}}", "q2": "{{t1.data.q2}}"}}, "depends_on": ["t1"]}
+        ]
+      },
+      {"action": "call", "calls": [{"tool": "fs.read", "args": {"path": "sales/q1.txt"}}, {"tool": "fs.read", "args": {"path": "sales/q2.txt"}}]},
+      {"action": "conclude", "answer": "q1=100, q2=150", "findings": {"q1": 100, "q2": 150}, "gaps": []},
+      {
+        "action": "run",
+        "script_path": "total.py",
+        "code": "import json\nfrom pathlib import Path\nd = json.loads(Path('inputs/inputs.json').read_text(encoding='utf-8'))\nPath('outputs').mkdir(exist_ok=True)\nPath('outputs/result.json').write_text(json.dumps({'total': int(d['q1']) + int(d['q2'])}), encoding='utf-8')\n",
+        "final": true,
+        "answer": "合计 250"
+      },
+      {
+        "conclusion": "Q1 与 Q2 销售额合计为 250。",
+        "reasons": [
+          {"text": "explore 读取两季数据", "kind": "sourced", "ref": "step:t1"},
+          {"text": "code_runner 计算总和 250", "kind": "sourced", "ref": "step:t2"}
+        ]
+      }
+    ]
+  },
+  {
+    "id": "hybrid_04_write_then_explore_verify",
+    "category": "hybrid",
+    "tags": ["core"],
+    "prompt": "先写入 seed.txt（内容 SEED_777），再用 explore 只读查验并汇报结果。",
+    "setup_files": {},
+    "approval_mode": "auto_approve",
+    "expected": {
+      "status": "completed",
+      "must_use_tools": ["fs.write", "bounded.explore"],
+      "output_contains": ["SEED_777"],
+      "file_checks": {"seed.txt": "SEED_777"},
+      "require_sourced_reasons": true
+    },
+    "scripted_replies": [
+      {
+        "kind": "plan",
+        "rationale": "写入 seed.txt 后用 explore 查验",
+        "tasks": [
+          {"key": "t1", "capability": "fs_write", "args": {"path": "seed.txt", "content": "SEED_777"}, "depends_on": []},
+          {"key": "t2", "capability": "explore", "args": {"goal": "查验 seed.txt 内容", "namespaces": ["local"]}, "depends_on": ["t1"]}
+        ]
+      },
+      {"action": "call", "calls": [{"tool": "fs.read", "args": {"path": "seed.txt"}}]},
+      {"action": "conclude", "answer": "查验到 seed.txt 内容为 SEED_777。", "findings": {"seed": "SEED_777"}, "gaps": []},
+      {
+        "conclusion": "已写入并经 explore 查验 seed.txt 内容为 SEED_777。",
+        "reasons": [{"text": "explore 查验结果", "kind": "sourced", "ref": "step:t2"}]
+      }
+    ]
+  }
+]

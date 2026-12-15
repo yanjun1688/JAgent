@@ -1,0 +1,53 @@
+[
+  {
+    "id": "mcp_01_search_ticker",
+    "category": "mcp",
+    "tags": ["mcp", "online"],
+    "prompt": "查询贵州茅台的 A 股代码（thscode）并汇报。",
+    "setup_files": {},
+    "approval_mode": "auto_approve",
+    "expected": {
+      "status": "completed",
+      "output_contains": ["600519"],
+      "require_sourced_reasons": true
+    }
+  },
+  {
+    "id": "mcp_02_trading_days",
+    "category": "mcp",
+    "tags": ["mcp", "online"],
+    "prompt": "查询近一年 A 股交易日序列并说明最近一个交易日。",
+    "setup_files": {},
+    "approval_mode": "auto_approve",
+    "expected": {
+      "status": "completed",
+      "require_sourced_reasons": true
+    }
+  },
+  {
+    "id": "mcp_03_snapshot_and_calc",
+    "category": "mcp",
+    "tags": ["mcp", "online"],
+    "prompt": "查询贵州茅台（600519.SH）的日线或行情快照，并用 code_runner 计算最新收盘价。",
+    "setup_files": {},
+    "approval_mode": "auto_approve",
+    "expected": {
+      "status": "completed",
+      "must_use_tools": ["subagent.code_runner"],
+      "require_sourced_reasons": true
+    }
+  },
+  {
+    "id": "mcp_04_explore_financials",
+    "category": "mcp",
+    "tags": ["mcp", "online"],
+    "prompt": "用 explore 只读调研 600519.SH 的资产负债表或基本信息并给出结论。",
+    "setup_files": {},
+    "approval_mode": "auto_approve",
+    "expected": {
+      "status": "completed",
+      "must_use_tools": ["bounded.explore"],
+      "require_sourced_reasons": true
+    }
+  }
+]

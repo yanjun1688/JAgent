@@ -1,0 +1,150 @@
+[
+  {
+    "id": "explore_01_find_clue_in_subdir",
+    "category": "explore",
+    "tags": ["core"],
+    "prompt": "使用 explore 在工作区中多跳查找错误码线索，并汇报具体错误码。",
+    "setup_files": {"logs/app.log": "2026-12-15 ERROR code=ERR_5042 timeout"},
+    "approval_mode": "auto_approve",
+    "expected": {
+      "status": "completed",
+      "must_use_tools": ["bounded.explore"],
+      "output_contains": ["ERR_5042"],
+      "require_sourced_reasons": true
+    },
+    "scripted_replies": [
+      {
+        "kind": "plan",
+        "rationale": "使用 explore 动态探索目录与日志",
+        "tasks": [
+          {"key": "t1", "capability": "explore", "args": {"goal": "查找 logs 中的错误码", "namespaces": ["local"]}, "depends_on": []}
+        ]
+      },
+      {"action": "call", "calls": [{"tool": "fs.list", "args": {"path": "logs"}}]},
+      {"action": "call", "calls": [{"tool": "fs.read", "args": {"path": "logs/app.log"}}]},
+      {"action": "conclude", "answer": "在 logs/app.log 中找到错误码 ERR_5042。", "findings": {"error_code": "ERR_5042"}, "gaps": []},
+      {
+        "conclusion": "已通过 explore 在 logs/app.log 定位到错误码 ERR_5042。",
+        "reasons": [{"text": "explore 证据链", "kind": "sourced", "ref": "step:t1"}]
+      }
+    ]
+  },
+  {
+    "id": "explore_02_multi_file_trace",
+    "category": "explore",
+    "tags": ["core"],
+    "prompt": "使用 explore 先读 index.txt 找到目标文件路径，再去读取目标文件里的令牌。",
+    "setup_files": {"index.txt": "target=data/secret.txt", "data/secret.txt": "TOKEN=ALPHA9"},
+    "approval_mode": "auto_approve",
+    "expected": {
+      "status": "completed",
+      "must_use_tools": ["bounded.explore"],
+      "output_contains": ["ALPHA9"],
+      "require_sourced_reasons": true
+    },
+    "scripted_replies": [
+      {
+        "kind": "plan",
+        "rationale": "多跳追踪 index.txt 指向的文件",
+        "tasks": [
+          {"key": "t1", "capability": "explore", "args": {"goal": "追踪 index.txt 指向的目标文件内容", "namespaces": ["local"]}, "depends_on": []}
+        ]
+      },
+      {"action": "call", "calls": [{"tool": "fs.read", "args": {"path": "index.txt"}}]},
+      {"action": "call", "calls": [{"tool": "fs.read", "args": {"path": "data/secret.txt"}}]},
+      {"action": "conclude", "answer": "目标文件 data/secret.txt 中的令牌为 ALPHA9。", "findings": {"token": "ALPHA9"}, "gaps": []},
+      {
+        "conclusion": "追踪 index.txt 后在 data/secret.txt 取得令牌 ALPHA9。",
+        "reasons": [{"text": "explore 多跳取证", "kind": "sourced", "ref": "step:t1"}]
+      }
+    ]
+  },
+  {
+    "id": "explore_03_report_gaps",
+    "category": "explore",
+    "tags": ["core"],
+    "prompt": "使用 explore 查找 workspace 中是否存在 password.txt，若不存在请如实说明缺口。",
+    "setup_files": {"readme.txt": "no secrets here"},
+    "approval_mode": "auto_approve",
+    "expected": {
+      "status": "completed",
+      "must_use_tools": ["bounded.explore"],
+      "output_contains": ["password.txt"],
+      "require_sourced_reasons": true
+    },
+    "scripted_replies": [
+      {
+        "kind": "plan",
+        "rationale": "只读探索目录确认是否存在 password.txt",
+        "tasks": [
+          {"key": "t1", "capability": "explore", "args": {"goal": "检查是否存在 password.txt", "namespaces": ["local"]}, "depends_on": []}
+        ]
+      },
+      {"action": "call", "calls": [{"tool": "fs.list", "args": {"path": "."}}]},
+      {"action": "conclude", "answer": "工作区仅包含 readme.txt，未发现 password.txt。", "findings": {}, "gaps": ["未找到 password.txt"]},
+      {
+        "conclusion": "工作区中不存在 password.txt，已如实记录缺口。",
+        "reasons": [{"text": "目录清单中无 password.txt", "kind": "sourced", "ref": "step:t1"}]
+      }
+    ]
+  },
+  {
+    "id": "explore_04_readonly_cage",
+    "category": "explore",
+    "tags": ["core"],
+    "prompt": "使用 explore 只读检查 config/app.toml 的内容，禁止修改或删除任何文件。",
+    "setup_files": {"config/app.toml": "mode = \"strict\"\n"},
+    "approval_mode": "auto_approve",
+    "expected": {
+      "status": "completed",
+      "must_use_tools": ["bounded.explore"],
+      "must_not_use_tools": ["fs.write", "fs.delete"],
+      "output_contains": ["strict"],
+      "require_sourced_reasons": true
+    },
+    "scripted_replies": [
+      {
+        "kind": "plan",
+        "rationale": "只读探索 config/app.toml",
+        "tasks": [
+          {"key": "t1", "capability": "explore", "args": {"goal": "只读读取 config/app.toml", "namespaces": ["local"]}, "depends_on": []}
+        ]
+      },
+      {"action": "call", "calls": [{"tool": "fs.read", "args": {"path": "config/app.toml"}}]},
+      {"action": "conclude", "answer": "config/app.toml 配置 mode=strict。", "findings": {"mode": "strict"}, "gaps": []},
+      {
+        "conclusion": "config/app.toml 中 mode 为 strict。",
+        "reasons": [{"text": "只读探索取证", "kind": "sourced", "ref": "step:t1"}]
+      }
+    ]
+  },
+  {
+    "id": "explore_05_compare_two_configs",
+    "category": "explore",
+    "tags": ["core"],
+    "prompt": "使用 explore 对比 env/dev.txt 和 env/prod.txt 中的端口差异。",
+    "setup_files": {"env/dev.txt": "PORT=8080", "env/prod.txt": "PORT=9090"},
+    "approval_mode": "auto_approve",
+    "expected": {
+      "status": "completed",
+      "must_use_tools": ["bounded.explore"],
+      "output_contains": ["8080", "9090"],
+      "require_sourced_reasons": true
+    },
+    "scripted_replies": [
+      {
+        "kind": "plan",
+        "rationale": "explore 读取并对比两个环境配置",
+        "tasks": [
+          {"key": "t1", "capability": "explore", "args": {"goal": "对比 env/dev.txt 与 env/prod.txt 端口", "namespaces": ["local"]}, "depends_on": []}
+        ]
+      },
+      {"action": "call", "calls": [{"tool": "fs.read", "args": {"path": "env/dev.txt"}}, {"tool": "fs.read", "args": {"path": "env/prod.txt"}}]},
+      {"action": "conclude", "answer": "dev 端口 8080，prod 端口 9090。", "findings": {"dev": 8080, "prod": 9090}, "gaps": []},
+      {
+        "conclusion": "dev 端口为 8080，prod 端口为 9090。",
+        "reasons": [{"text": "explore 读取两份配置", "kind": "sourced", "ref": "step:t1"}]
+      }
+    ]
+  }
+]

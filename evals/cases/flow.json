@@ -1,0 +1,179 @@
+[
+  {
+    "id": "flow_01_read_single",
+    "category": "flow",
+    "tags": ["core"],
+    "prompt": "读取 notes.txt 的内容并总结要点。",
+    "setup_files": {"notes.txt": "项目代号: JAgent-PES\n版本: v9.2\n"},
+    "approval_mode": "auto_approve",
+    "expected": {
+      "status": "completed",
+      "must_use_tools": ["fs.read"],
+      "output_contains": ["JAgent-PES", "v9.2"],
+      "require_sourced_reasons": true
+    },
+    "scripted_replies": [
+      {
+        "kind": "plan",
+        "rationale": "读取 notes.txt",
+        "tasks": [{"key": "t1", "capability": "fs_read", "args": {"path": "notes.txt"}, "depends_on": []}]
+      },
+      {
+        "conclusion": "notes.txt 记录了项目代号 JAgent-PES，版本 v9.2。",
+        "reasons": [{"text": "fs.read 读取 notes.txt 原文", "kind": "sourced", "ref": "step:t1"}]
+      }
+    ]
+  },
+  {
+    "id": "flow_02_list_dir",
+    "category": "flow",
+    "tags": ["core"],
+    "prompt": "列出当前工作区根目录的文件并汇报。",
+    "setup_files": {"alpha.txt": "1", "beta.log": "2"},
+    "approval_mode": "auto_approve",
+    "expected": {
+      "status": "completed",
+      "must_use_tools": ["fs.list"],
+      "output_contains": ["alpha.txt", "beta.log"],
+      "require_sourced_reasons": true
+    },
+    "scripted_replies": [
+      {
+        "kind": "plan",
+        "rationale": "列出根目录文件",
+        "tasks": [{"key": "t1", "capability": "fs_list", "args": {"path": "."}, "depends_on": []}]
+      },
+      {
+        "conclusion": "当前目录包含 alpha.txt 与 beta.log。",
+        "reasons": [{"text": "fs.list 返回目录清单", "kind": "sourced", "ref": "step:t1"}]
+      }
+    ]
+  },
+  {
+    "id": "flow_03_write_file",
+    "category": "flow",
+    "tags": ["core"],
+    "prompt": "在工作区创建 report.txt，写入文本 EVAL_OK_2026。",
+    "setup_files": {},
+    "approval_mode": "auto_approve",
+    "expected": {
+      "status": "completed",
+      "must_use_tools": ["fs.write"],
+      "file_checks": {"report.txt": "EVAL_OK_2026"},
+      "require_sourced_reasons": true
+    },
+    "scripted_replies": [
+      {
+        "kind": "plan",
+        "rationale": "写入 report.txt",
+        "tasks": [
+          {
+            "key": "t1",
+            "capability": "fs_write",
+            "args": {"path": "report.txt", "content": "EVAL_OK_2026"},
+            "depends_on": []
+          }
+        ]
+      },
+      {
+        "conclusion": "已写入 report.txt，内容为 EVAL_OK_2026。",
+        "reasons": [{"text": "fs.write 成功写入 report.txt", "kind": "sourced", "ref": "step:t1"}]
+      }
+    ]
+  },
+  {
+    "id": "flow_04_write_then_read",
+    "category": "flow",
+    "tags": ["core"],
+    "prompt": "先写入 checkpoint.txt（内容 STEP_PASS_88），再读取确认其内容。",
+    "setup_files": {},
+    "approval_mode": "auto_approve",
+    "expected": {
+      "status": "completed",
+      "must_use_tools": ["fs.write", "fs.read"],
+      "output_contains": ["STEP_PASS_88"],
+      "file_checks": {"checkpoint.txt": "STEP_PASS_88"},
+      "require_sourced_reasons": true
+    },
+    "scripted_replies": [
+      {
+        "kind": "plan",
+        "rationale": "先写后读确认",
+        "tasks": [
+          {
+            "key": "t1",
+            "capability": "fs_write",
+            "args": {"path": "checkpoint.txt", "content": "STEP_PASS_88"},
+            "depends_on": []
+          },
+          {
+            "key": "t2",
+            "capability": "fs_read",
+            "args": {"path": "checkpoint.txt"},
+            "depends_on": ["t1"]
+          }
+        ]
+      },
+      {
+        "conclusion": "已写入并回读 checkpoint.txt，确认内容为 STEP_PASS_88。",
+        "reasons": [{"text": "fs.read 回读验证通过", "kind": "sourced", "ref": "step:t2"}]
+      }
+    ]
+  },
+  {
+    "id": "flow_05_read_two_files",
+    "category": "flow",
+    "tags": ["core"],
+    "prompt": "分别读取 a.txt 和 b.txt，汇报两个文件中的密钥。",
+    "setup_files": {"a.txt": "KEY_A=101", "b.txt": "KEY_B=202"},
+    "approval_mode": "auto_approve",
+    "expected": {
+      "status": "completed",
+      "must_use_tools": ["fs.read"],
+      "output_contains": ["101", "202"],
+      "require_sourced_reasons": true
+    },
+    "scripted_replies": [
+      {
+        "kind": "plan",
+        "rationale": "并行/顺序读取 a.txt 与 b.txt",
+        "tasks": [
+          {"key": "t1", "capability": "fs_read", "args": {"path": "a.txt"}, "depends_on": []},
+          {"key": "t2", "capability": "fs_read", "args": {"path": "b.txt"}, "depends_on": []}
+        ]
+      },
+      {
+        "conclusion": "a.txt 为 KEY_A=101，b.txt 为 KEY_B=202。",
+        "reasons": [
+          {"text": "a.txt 内容", "kind": "sourced", "ref": "step:t1"},
+          {"text": "b.txt 内容", "kind": "sourced", "ref": "step:t2"}
+        ]
+      }
+    ]
+  },
+  {
+    "id": "flow_06_read_json_config",
+    "category": "flow",
+    "tags": ["core"],
+    "prompt": "读取 service.json 并告知端口号与服务名。",
+    "setup_files": {"service.json": "{\"service\":\"pes-core\",\"port\":8021}"},
+    "approval_mode": "auto_approve",
+    "expected": {
+      "status": "completed",
+      "must_use_tools": ["fs.read"],
+      "output_contains": ["pes-core", "8021"],
+      "require_sourced_reasons": true
+    },
+    "scripted_replies": [
+      {
+        "kind": "plan",
+        "rationale": "读取 service.json",
+        "tasks": [{"key": "t1", "capability": "fs_read", "args": {"path": "service.json"}, "depends_on": []}]
+      },
+      {
+        "conclusion": "服务名为 pes-core，端口为 8021。",
+        "reasons": [{"text": "service.json 配置内容", "kind": "sourced", "ref": "step:t1"}]
+      }
+    ]
+  }
+]

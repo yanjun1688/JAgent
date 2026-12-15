@@ -1,0 +1,169 @@
+[
+  {
+    "id": "coderunner_01_mean_calc",
+    "category": "code_runner",
+    "tags": ["core"],
+    "prompt": "使用 code_runner 计算数组 [10, 20, 30, 40] 的平均值并输出。",
+    "setup_files": {},
+    "approval_mode": "auto_approve",
+    "expected": {
+      "status": "completed",
+      "must_use_tools": ["subagent.code_runner"],
+      "output_contains": ["25"],
+      "require_sourced_reasons": true
+    },
+    "scripted_replies": [
+      {
+        "kind": "plan",
+        "rationale": "用 code_runner 精确计算平均值",
+        "tasks": [{"key": "t1", "capability": "code_runner", "args": {"goal": "计算均值", "inputs": {"nums": [10, 20, 30, 40]}}, "depends_on": []}]
+      },
+      {
+        "action": "run",
+        "script_path": "calc.py",
+        "code": "import json\nfrom pathlib import Path\nnums = json.loads(Path('inputs/inputs.json').read_text(encoding='utf-8'))['nums']\nPath('outputs').mkdir(exist_ok=True)\nPath('outputs/result.json').write_text(json.dumps({'mean': sum(nums)/len(nums)}), encoding='utf-8')\n",
+        "final": true,
+        "answer": "平均值为 25.0"
+      },
+      {
+        "conclusion": "数组 [10, 20, 30, 40] 的平均值为 25.0。",
+        "reasons": [{"text": "code_runner 沙箱计算结果", "kind": "sourced", "ref": "step:t1"}]
+      }
+    ]
+  },
+  {
+    "id": "coderunner_02_csv_sum",
+    "category": "code_runner",
+    "tags": ["core"],
+    "prompt": "使用 code_runner 对字符串 '12,18,30' 按逗号分割并求和。",
+    "setup_files": {},
+    "approval_mode": "auto_approve",
+    "expected": {
+      "status": "completed",
+      "must_use_tools": ["subagent.code_runner"],
+      "output_contains": ["60"],
+      "require_sourced_reasons": true
+    },
+    "scripted_replies": [
+      {
+        "kind": "plan",
+        "rationale": "用 code_runner 对 csv 求和",
+        "tasks": [{"key": "t1", "capability": "code_runner", "args": {"goal": "计算 csv 总和", "inputs": {"csv": "12,18,30"}}, "depends_on": []}]
+      },
+      {
+        "action": "run",
+        "script_path": "sum_csv.py",
+        "code": "import json\nfrom pathlib import Path\nraw = json.loads(Path('inputs/inputs.json').read_text(encoding='utf-8'))['csv']\ntotal = sum(int(x) for x in raw.split(','))\nPath('outputs').mkdir(exist_ok=True)\nPath('outputs/result.json').write_text(json.dumps({'sum': total}), encoding='utf-8')\n",
+        "final": true,
+        "answer": "总和为 60"
+      },
+      {
+        "conclusion": "求和结果为 60。",
+        "reasons": [{"text": "code_runner 计算 sum=60", "kind": "sourced", "ref": "step:t1"}]
+      }
+    ]
+  },
+  {
+    "id": "coderunner_03_json_stats",
+    "category": "code_runner",
+    "tags": ["core"],
+    "prompt": "使用 code_runner 统计 [105, 98, 120, 110] 的最大值和最小值。",
+    "setup_files": {},
+    "approval_mode": "auto_approve",
+    "expected": {
+      "status": "completed",
+      "must_use_tools": ["subagent.code_runner"],
+      "output_contains": ["120", "98"],
+      "require_sourced_reasons": true
+    },
+    "scripted_replies": [
+      {
+        "kind": "plan",
+        "rationale": "用 code_runner 求极值",
+        "tasks": [{"key": "t1", "capability": "code_runner", "args": {"goal": "求最大最小值", "inputs": {"vals": [105, 98, 120, 110]}}, "depends_on": []}]
+      },
+      {
+        "action": "run",
+        "script_path": "stats.py",
+        "code": "import json\nfrom pathlib import Path\nvals = json.loads(Path('inputs/inputs.json').read_text(encoding='utf-8'))['vals']\nPath('outputs').mkdir(exist_ok=True)\nPath('outputs/result.json').write_text(json.dumps({'max': max(vals), 'min': min(vals)}), encoding='utf-8')\n",
+        "final": true,
+        "answer": "最大值 120，最小值 98"
+      },
+      {
+        "conclusion": "最大值为 120，最小值为 98。",
+        "reasons": [{"text": "code_runner 统计输出", "kind": "sourced", "ref": "step:t1"}]
+      }
+    ]
+  },
+  {
+    "id": "coderunner_04_self_repair",
+    "category": "code_runner",
+    "tags": ["core"],
+    "prompt": "使用 code_runner 计算 84 除以 2（如脚本出错请自动修复并输出 42）。",
+    "setup_files": {},
+    "approval_mode": "auto_approve",
+    "expected": {
+      "status": "completed",
+      "must_use_tools": ["subagent.code_runner"],
+      "output_contains": ["42"],
+      "require_sourced_reasons": true
+    },
+    "scripted_replies": [
+      {
+        "kind": "plan",
+        "rationale": "用 code_runner 计算并验证自修复",
+        "tasks": [{"key": "t1", "capability": "code_runner", "args": {"goal": "计算 84 / 2"}, "depends_on": []}]
+      },
+      {
+        "action": "run",
+        "script_path": "calc.py",
+        "code": "x = 84 / 0\n",
+        "final": true,
+        "answer": "42"
+      },
+      {
+        "action": "run",
+        "script_path": "calc.py",
+        "code": "import json\nfrom pathlib import Path\nPath('outputs').mkdir(exist_ok=True)\nPath('outputs/result.json').write_text(json.dumps({'ans': 84 // 2}), encoding='utf-8')\n",
+        "final": true,
+        "answer": "修复后结果为 42"
+      },
+      {
+        "conclusion": "自修复后计算结果为 42。",
+        "reasons": [{"text": "code_runner 写-跑-修通过", "kind": "sourced", "ref": "step:t1"}]
+      }
+    ]
+  },
+  {
+    "id": "coderunner_05_dedup_sort",
+    "category": "code_runner",
+    "tags": ["core"],
+    "prompt": "使用 code_runner 对 [5, 2, 5, 1, 2, 9] 去重并升序排列。",
+    "setup_files": {},
+    "approval_mode": "auto_approve",
+    "expected": {
+      "status": "completed",
+      "must_use_tools": ["subagent.code_runner"],
+      "output_contains": ["1", "2", "5", "9"],
+      "require_sourced_reasons": true
+    },
+    "scripted_replies": [
+      {
+        "kind": "plan",
+        "rationale": "用 code_runner 去重排序",
+        "tasks": [{"key": "t1", "capability": "code_runner", "args": {"goal": "去重并升序排序", "inputs": {"arr": [5, 2, 5, 1, 2, 9]}}, "depends_on": []}]
+      },
+      {
+        "action": "run",
+        "script_path": "sort.py",
+        "code": "import json\nfrom pathlib import Path\narr = json.loads(Path('inputs/inputs.json').read_text(encoding='utf-8'))['arr']\nPath('outputs').mkdir(exist_ok=True)\nPath('outputs/result.json').write_text(json.dumps({'sorted': sorted(set(arr))}), encoding='utf-8')\n",
+        "final": true,
+        "answer": "去重升序结果: [1, 2, 5, 9]"
+      },
+      {
+        "conclusion": "去重升序排列结果为 [1, 2, 5, 9]。",
+        "reasons": [{"text": "code_runner 排序结果", "kind": "sourced", "ref": "step:t1"}]
+      }
+    ]
+  }
+]
