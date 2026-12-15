@@ -170,6 +170,8 @@ class Execution:
                 step_id=step.id,
             )
             if self._cancelled():
+                outcome.cancelled = True
+                outcome.reason = "cancelled"
                 return None
             verify_outcome = self.verifier.verify(step, step_outcome, spec)
             self.writer.emit(

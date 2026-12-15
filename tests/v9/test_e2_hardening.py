@@ -215,6 +215,11 @@ def test_pes_pipeline_cancel_propagates_into_coderunner_without_replan(tmp_path:
         assert types[-1] is EventType.RUN_CANCELLED, types
         assert EventType.FAILURE_CLASSIFIED not in types, f"取消不应触发 FAILURE_CLASSIFIED: {types}"
         assert not any("replan" in t.value for t in types), f"取消不应触发 replan: {types}"
+        exec_finished = [
+            e for e in events if e.type is EventType.STAGE_FINISHED and e.payload.get("stage") == "executing"
+        ]
+        assert len(exec_finished) == 1 and exec_finished[0].payload.get("ok") is False, exec_finished
+        assert not any(e.payload.get("stage") == "summarizing" for e in events), events
     finally:
         app.close()
 
