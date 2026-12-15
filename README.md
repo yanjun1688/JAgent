@@ -47,7 +47,8 @@ PES 把「想」和「做」在时序上分开：
 | 层 | 位置 | 职责 |
 |---|---|---|
 | **编排层** | `src/jagent/pes/*.py` | 三段式、能力矩阵、承诺策略、记忆、写回、HTTP |
-| **执行面** | `src/jagent/pes/harness/` | 事件库、fold、Writer、执行器、验证、沙箱、工具注册 |
+| **执行面** | `src/jagent/pes/harness/` | 事件库、Writer、执行器、验证、产物库、沙箱、工具注册 |
+| **子代理层** | `src/jagent/pes/subagents/coderunner/` | 临时沙箱长任务代码执行子 Agent（`CodeRunner` / `ExecutionEnv` / `LocalEphemeralEnv`） |
 | **外部适配** | `src/jagent/pes/adapters/` | MCP 工具接入（同花顺 fuyao 等） |
 
 依赖方向单向：`编排 → 执行面 → 适配`。`harness/` 不认识编排模块（`tests/v9` 有守卫）。
@@ -64,7 +65,7 @@ Planning **只**看得见能力的四个字段：`name` / `when_to_use` / `input
 | `LocalToolProvider` | 内置工具 | `fs.read/list/write/delete`、`shell.exec` |
 | `McpToolProvider` | 一个 MCP 服务 | 目前接入同花顺 `meta`(2) + `a_share`(21) |
 | `DirectoryProvider` | `data/pes/providers/<n>/capabilities.toml` | 外置能力包，运维/业务侧自助 |
-| `SubAgentProvider` | 专业型子 Agent | **扩展口**：`paradigm="agent"`，接入时编排层无需改动 |
+| `SubAgentProvider` | 专业型子 Agent | 已接入 `code_runner`（`paradigm="agent"`，独立临时沙箱写-跑-修，默认不可逆需审批） |
 
 ### 2.3 计划有界（阈值承诺）
 
@@ -84,20 +85,20 @@ damage >  threshold → REPLAN（整计划重写，≤max_revisions 次）
 
 ### 2.4 事件与不变量
 
-一次请求的全部事实都在 append-only 事件账本里；状态由投影得出；重放零模型调用。
+一次请求的全部事实都在 append-only 事件账本里；状态由投影得出；重放零模型调用。`STEP_FINISHED.observations` 保持 8KB / 256 节点有界，跨步绑定通过 `data_artifact_id` 从 `ArtifactStore` 读取全量无损 `data`。
 
 | ID | 不变量 |
 |---|---|
 | I1 | 计划修订有界：`plan.frozen` + `plan.revised` ≤ `max_revisions+1` |
 | I2 | 每个失败步都有 `commitment.decided` |
 | I3 | 三段严格有序、各一次且成对 |
-| I4 | 请求级状态隔离：每个请求自己的 fold 视图 |
+| I4 | 请求级状态隔离：每个请求自己的投影视图 |
 | I5 | **执行阶段零模型调用** |
 | I6 | 计划含副作用能力 ⇒ 必须有 `writeback.committed` |
 | I7 | 能力白名单以**冻结快照**为准，不查实时注册表 |
 | I8 | 同一事件流重放两次逐字节相同 |
 | I9 | 结论至少一条理由为 `sourced` 且指向已通过的步 |
-| I10 | 写回 target ∈ `content_status` / `kv/<ns>` |
+| I10 | 写回 target ∈ `content_status` |
 | I11 | `bounded` 能力内的模型调用 ≤ `max_iterations` |
 
 ### 2.5 记忆与写回
@@ -161,6 +162,7 @@ curl -s -X POST localhost:8021/requests \
 | GET | `/capabilities?view=planner\|human` | 能力矩阵两种视图 |
 | GET | `/sessions/{id}/memory` | 会话级记忆 |
 | GET | `/requests/{id}/writeback` | 写回内容 |
+| GET | `/requests/{id}/artifacts/{aid}` | 读取该请求落账的产物正文与 MIME（含 `CodeRunner` 报表与轮次账本） |
 | GET | `/healthz` | 健康检查 |
 
 ### 5.1 兼容层（前端在用）
@@ -169,7 +171,7 @@ curl -s -X POST localhost:8021/requests \
 `POST /chat`、`POST /runs/{id}/decision`、`POST /runs/{id}/cancel`、`GET /runs/{id}`、
 `GET /api/runs`、`GET /api/runs/{id}/{console,verify,export}`、`GET /api/sessions`、
 `POST /api/sessions`、`GET /api/sessions/{id}/messages`、`GET /api/logs`、`GET /api/logs/stream`。
-明细见 §7.2；`/api/environments`、`/api/knowledge`、`/api/skills` 返回空形状（PES 无对应概念）。
+明细见 §7.2；`/api/environments` 映射 MCP 服务，`/api/knowledge` 映射能力清单，`/api/skills` 返回空形状（PES 无对应概念）。
 ## 六、配置
 
 - `.env`：`LLM_BASE_URL / LLM_API_KEY / LLM_MODEL_NAME`（或 `JAGENT_LLM_*`）、`JAGENT_MCP_API_KEY`；
@@ -246,10 +248,11 @@ src/jagent/
    ├─ contracts.py        类型 + 事件词表 + REQUIRED_FIELDS（唯一真源）
    ├─ config.py + config/ budget / protect / mcp / redact
    ├─ ports.py, llm_text.py, logsupport.py, model.py
-   ├─ harness/            执行面（事件库、fold、Writer、执行器、验证、沙箱、注册表）
+   ├─ harness/            执行面（事件库、Writer、执行器、验证、产物库、沙箱、注册表）
+   ├─ subagents/coderunner/ 临时沙箱代码执行子 Agent（contracts / env / runtime / adapter）
    └─ adapters/           MCP 接入
 
-tests/v9/                 验收回归 + 契约一致性守卫
+tests/v9/                 PES 验收回归 + 契约守卫 + CodeRunner 测试
 docs/                     PES 设计与审查文档（见 docs/README.md）
 ui-admin/                 前端（未改动）
 data/                     运行时数据（gitignored）
@@ -258,15 +261,16 @@ data/                     运行时数据（gitignored）
 ## 九、门禁
 
 ```bash
-uv run pytest tests -q
 uv run ruff check src tests scripts
+uv run ruff format --check src/jagent
 uv run mypy src/jagent
 uv run python scripts/check_craftsmanship.py
+uv run pytest tests -q
 ```
 
 ## 十、安全边界
 
-- 不可逆操作（`fs.delete`、`shell.exec`）挂起等人工确认；拒绝与取消都落事件、真的停；
+- 不可逆操作（`fs.delete`、`shell.exec`、`subagent.code_runner`）挂起等人工确认；拒绝与取消都落事件、真的停；`LocalEphemeralEnv` 在独立临时目录内运行并在完结后自动销毁；
 - 沙箱防误操作、不防恶意：解释器参数之类绕过挡不住；
 - 凭据只在服务端 `.env` / 数据目录，页面永远显示掩码；日志与事件按规则脱敏；
 - 事实字段由框架填，模型只产文本；模型措辞仍可能出错，请对照事实；
