@@ -265,6 +265,24 @@ def _tool_capability(tool: Mapping[str, Any]) -> tuple[SideEffect, Idempotency, 
 _MAX_OUTPUT_SCHEMA_CHARS = 200_000
 
 
+_ENVELOPE_META_KEYS = frozenset({"request_id", "code", "message"})
+
+
+def _unwrap_envelope_schema(raw: dict[str, Any]) -> dict[str, Any]:
+    """与运行期 `_extract` 对齐：若外层是 `{code, request_id, message, data}` 信封，拆出内层 `data` schema。"""
+    props = raw.get("properties")
+    if not isinstance(props, dict) or "data" not in props or not (set(props) & _ENVELOPE_META_KEYS):
+        return raw
+    inner = props["data"]
+    if not isinstance(inner, dict):
+        return raw
+    unwrapped = dict(inner)
+    for defs_key in ("$defs", "definitions"):
+        if defs_key in raw and defs_key not in unwrapped:
+            unwrapped[defs_key] = raw[defs_key]
+    return unwrapped
+
+
 def _observations_schema(tool: Mapping[str, Any]) -> dict[str, Any] | None:
     """把 MCP outputSchema 映射成 observations 的 schema（``data`` 键下）。
 
@@ -278,12 +296,14 @@ def _observations_schema(tool: Mapping[str, Any]) -> dict[str, Any] | None:
         if len(json.dumps(raw, ensure_ascii=False)) > _MAX_OUTPUT_SCHEMA_CHARS:
             return None
         jsonschema.Draft202012Validator.check_schema(raw)
+        payload_schema = _unwrap_envelope_schema(raw)
+        jsonschema.Draft202012Validator.check_schema(payload_schema)
     except (TypeError, ValueError, jsonschema.exceptions.SchemaError):
         return None
     return {
         "type": "object",
         "required": ["data"],
-        "properties": {"data": raw},
+        "properties": {"data": payload_schema},
     }
 
 

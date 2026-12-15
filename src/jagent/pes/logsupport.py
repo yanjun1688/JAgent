@@ -65,28 +65,24 @@ def redact_personal(value: Any, rules: RedactRules) -> Any:
 #: 执行链路统一 logger：面板与控制台同源，格式收敛在这一处。
 log = logging.getLogger("jagent.chain")
 
-#: 单字段摘要上限：一行之内能读到的长度。
-_LIMIT = 220
-
-#: 单个详情块上限：看清输入输出足够；全文在事件/产物里。
-_BLOCK_LIMIT = 4000
-
 _LEVELS = {"info": logging.INFO, "warning": logging.WARNING, "error": logging.ERROR}
 
 
-def short(value: Any, limit: int = _LIMIT) -> str:
-    """日志摘要：单行化 + 截断；容器值先转 canonical JSON。"""
+def short(value: Any, limit: int | None = None) -> str:
+    """日志摘要：单行化；默认不截断，显式传入 `limit` 时才截断。"""
     if isinstance(value, (dict, list, tuple)):
         try:
             value = canonical_json(value)
         except Exception:  # noqa: BLE001 - 摘要辅助永不抛出
             value = repr(value)
     text = " ".join(str(value).split())
-    return text if len(text) <= limit else f"{text[:limit]}…({len(text)} chars)"
+    if limit is None or len(text) <= limit:
+        return text
+    return f"{text[:limit]}…({len(text)} chars)"
 
 
-def blocks(*sections: tuple[str, Any], limit: int = _BLOCK_LIMIT) -> str:
-    """多行详情块：``("标题", 内容)`` 逐段格式化，空内容跳过。
+def blocks(*sections: tuple[str, Any], limit: int | None = None) -> str:
+    """多行详情块：``("标题", 内容)`` 逐段格式化，空内容跳过；默认不截断。
 
     输出形如::
 
@@ -105,7 +101,7 @@ def blocks(*sections: tuple[str, Any], limit: int = _BLOCK_LIMIT) -> str:
             except Exception:  # noqa: BLE001 - 摘要辅助永不抛出
                 content = repr(content)
         text = str(content).rstrip()
-        if len(text) > limit:
+        if limit is not None and len(text) > limit:
             text = f"{text[:limit]}\n…（截断 {len(text) - limit} 字符，全文见事件/产物）"
         out.append(f"    ── {title} ──\n{text}")
     return "\n".join(out)
