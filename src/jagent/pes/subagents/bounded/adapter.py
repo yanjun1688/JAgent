@@ -15,6 +15,7 @@ from ...contracts import (
     ToolSpec,
 )
 from ...harness.artifacts import ArtifactStore
+from ...harness.cancellation import current_cancel_event
 from ...harness.registry import ToolBundle, ToolRegistry
 from ...ports import ModelPort
 from .contracts import (
@@ -168,6 +169,14 @@ def _to_tool_result(artifacts: ArtifactStore, result: BoundedResult) -> ToolResu
     }
     if result.status is BoundedStatus.COMPLETED:
         return ToolResult(ok=True, data=payload_data, exit_code=0, artifacts=refs)
+    if "cancelled" in result.unresolved:
+        return ToolResult(
+            ok=False,
+            data=payload_data,
+            error_code="cancelled",
+            error_message="explore cancelled",
+            artifacts=refs,
+        )
     reason = "; ".join(result.unresolved) or result.status.value
     return ToolResult(
         ok=False,
@@ -218,6 +227,9 @@ def build_explore_bundle(
         except ValueError as exc:
             return ToolResult(ok=False, error_code="invalid_args", error_message=str(exc))
         explorer = BoundedExplorer(model, registry_getter(), artifacts, workspace=workspace)
-        return _to_tool_result(artifacts, explorer.run(task, namespaces=namespaces))
+        return _to_tool_result(
+            artifacts,
+            explorer.run(task, namespaces=namespaces, cancel=current_cancel_event()),
+        )
 
     return ToolBundle(spec, _run_tool)

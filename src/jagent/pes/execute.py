@@ -169,6 +169,8 @@ class Execution:
                 run_id=run_id,
                 step_id=step.id,
             )
+            if self._cancelled():
+                return None
             verify_outcome = self.verifier.verify(step, step_outcome, spec)
             self.writer.emit(
                 EventType.STEP_VERIFIED,

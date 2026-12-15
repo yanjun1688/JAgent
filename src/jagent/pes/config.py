@@ -12,11 +12,13 @@ from __future__ import annotations
 import hashlib
 import re
 import tomllib
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
 from .contracts import Budget, McpServerConfig, PiiPattern, ProtectRule, RedactRules
+from .subagents.bounded.contracts import BoundedBudget
+from .subagents.coderunner.contracts import TaskBudget
 
 #: 包内配置目录（`pes/config`）。按 `__file__` 解析，**不按 CWD**。
 CONFIG_ROOT = Path(__file__).resolve().parent / "config"
@@ -27,7 +29,7 @@ class ConfigError(RuntimeError):
 
 
 #: 非 prompt 的必需配置文件；缺失即拒绝启动。
-REQUIRED_FILES: tuple[str, ...] = ("protect.toml", "mcp.toml", "redact.toml")
+REQUIRED_FILES: tuple[str, ...] = ("protect.toml", "mcp.toml", "redact.toml", "subagents.toml")
 
 
 @dataclass(frozen=True)
@@ -47,6 +49,8 @@ class Config:
     #: 规则快路径（H3）：命中原样直达一个能力，**不做依赖闭包**。
     #: 默认空 = 不启用；写在 `config/rules.toml` 里才生效。
     pes_rules: tuple[dict[str, Any], ...] = ()
+    coderunner_budget: TaskBudget = field(default_factory=TaskBudget)
+    bounded_budget: BoundedBudget = field(default_factory=BoundedBudget)
 
 
 def load_config(root: Path | None = None) -> Config:
@@ -65,14 +69,35 @@ def load_config(root: Path | None = None) -> Config:
     protect = _load_protect(root / "protect.toml")
     redact = _load_redact(root / "redact.toml")
     rules = _load_rules(root / "rules.toml")
+    coderunner_budget, bounded_budget = _load_subagents(root / "subagents.toml")
     return Config(
         root=root,
         budget=budget,
         protect=protect,
         redact=redact,
         pes_rules=rules,
+        coderunner_budget=coderunner_budget,
+        bounded_budget=bounded_budget,
         hash=_hash(root),
     )
+
+
+def _load_subagents(path: Path) -> tuple[TaskBudget, BoundedBudget]:
+    """``subagents.toml`` → CodeRunner 与 BoundedExplorer 的外部化预算（Fail-Closed）。"""
+    try:
+        data = tomllib.loads(path.read_text(encoding="utf-8"))
+    except (OSError, tomllib.TOMLDecodeError) as exc:
+        raise ConfigError(f"subagents.toml 解析失败：{exc}") from exc
+    if data.get("schema") != "subagents.budget.v1":
+        raise ConfigError(f"subagents.toml schema 非法：{data.get('schema')!r}")
+    cr_raw = data.get("coderunner")
+    bd_raw = data.get("bounded")
+    if not isinstance(cr_raw, dict) or not isinstance(bd_raw, dict):
+        raise ConfigError("subagents.toml 必须包含 [coderunner] 与 [bounded] 表")
+    try:
+        return TaskBudget.from_dict(cr_raw), BoundedBudget.from_dict(bd_raw)
+    except (ValueError, TypeError) as exc:
+        raise ConfigError(f"subagents.toml 预算字段非法：{exc}") from exc
 
 
 def _load_rules(path: Path) -> tuple[dict[str, Any], ...]:

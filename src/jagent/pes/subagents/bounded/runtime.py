@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import threading
 import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
@@ -11,6 +12,7 @@ from typing import Any
 from ...contracts import SideEffect, ToolResult, ToolSpec, canonical_json
 from ...harness.artifacts import ArtifactStore
 from ...harness.binding import describe_shape
+from ...harness.cancellation import current_cancel_event, is_cancelled
 from ...harness.registry import ToolRegistry
 from ...llm_text import clip, dump, parse_json_object, untrusted_block
 from ...model import ModelCallFailed
@@ -86,6 +88,7 @@ class _ExploreSession:
     tokens_out: int = 0
     evidence: list[ToolEvidence] = field(default_factory=list)
     feedback: str = ""
+    cancel: threading.Event | None = None
     journal: list[dict[str, Any]] = field(default_factory=list)
 
     def record(self, kind: str, **fields: Any) -> None:
@@ -110,11 +113,22 @@ class BoundedExplorer:
         self._workspace = Path(workspace)
         self._clock = clock
 
-    def run(self, task: BoundedTask, *, namespaces: Sequence[str] = ()) -> BoundedResult:
+    def run(
+        self,
+        task: BoundedTask,
+        *,
+        namespaces: Sequence[str] = (),
+        cancel: threading.Event | None = None,
+    ) -> BoundedResult:
         """在只读工具白名单与硬预算内执行多跳探索并落盘账本。"""
         task.validate()
         specs = filter_readonly_tools(self._registry, allowed_tools=task.allowed_tools, namespaces=namespaces)
-        session = _ExploreSession(task=task, deadline=self._clock() + float(task.budget.max_wall_s))
+        effective_cancel = cancel if cancel is not None else current_cancel_event()
+        session = _ExploreSession(
+            task=task,
+            deadline=self._clock() + float(task.budget.max_wall_s),
+            cancel=effective_cancel,
+        )
         session.record(
             "task_started",
             goal=task.goal,
@@ -133,6 +147,8 @@ class BoundedExplorer:
     def _loop(self, session: _ExploreSession, specs: tuple[ToolSpec, ...]) -> BoundedResult:
         by_name = {spec.name: spec for spec in specs}
         while True:
+            if is_cancelled(session.cancel):
+                return self._cancelled_result(session)
             pre_issue = _pre_turn_issue(session, self._clock())
             if pre_issue is not None:
                 session.record("budget_exhausted", reason=pre_issue)
@@ -148,6 +164,8 @@ class BoundedExplorer:
                 tokens_in=session.tokens_in,
                 tokens_out=session.tokens_out,
             )
+            if is_cancelled(session.cancel):
+                return self._cancelled_result(session)
 
             post_issue = _post_llm_issue(session, self._clock())
             if post_issue is not None:
@@ -177,6 +195,10 @@ class BoundedExplorer:
         session.record("unknown_action", action=action)
         session.feedback = f"未知 action {action!r}，只支持 'call' 或 'conclude'。"
         return None
+
+    def _cancelled_result(self, session: _ExploreSession) -> BoundedResult:
+        session.record("cancelled")
+        return self._build_result(session, BoundedStatus.UNRESOLVED, unresolved=("cancelled",))
 
     def _handle_conclude(self, session: _ExploreSession, data: dict[str, Any]) -> BoundedResult | None:
         if not any(ev.ok for ev in session.evidence):
@@ -209,6 +231,8 @@ class BoundedExplorer:
 
         feedback_lines: list[str] = []
         for entry in batch:
+            if is_cancelled(session.cancel):
+                return self._cancelled_result(session)
             if session.tool_calls >= session.task.budget.max_tool_calls:
                 reason = "budget_exhausted:max_tool_calls"
                 session.record("budget_exhausted", reason=reason)

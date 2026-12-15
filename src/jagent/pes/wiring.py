@@ -97,6 +97,8 @@ def _build_registry_and_catalog(
     artifacts: ArtifactStore,
     servers: list[Any],
     use_mcp: bool,
+    coderunner_budget: Any = None,
+    bounded_budget: Any = None,
 ) -> tuple[Any, CapabilityCatalog]:
     workspace = root / "ws"
     mcp_bundles = []
@@ -111,8 +113,8 @@ def _build_registry_and_catalog(
         protect=protect,
         external_bundles=mcp_bundles,
         extra_bundles=(
-            build_coderunner_bundle(model, artifacts),
-            build_explore_bundle(model, artifacts, registry_getter=lambda: registry_holder[0]),
+            build_coderunner_bundle(model, artifacts, budget=coderunner_budget),
+            build_explore_bundle(model, artifacts, registry_getter=lambda: registry_holder[0], budget=bounded_budget),
         ),
     )
     registry_holder.append(registry)
@@ -123,7 +125,8 @@ def _build_registry_and_catalog(
             providers.append(provider)
     providers.append(DirectoryProvider(root / "providers"))
     providers.append(SubAgentProvider(entries=(coderunner_capability_entry(),)))
-    providers.append(BoundedCapabilityProvider(entries=(explore_capability_entry(),)))
+    max_iters = bounded_budget.max_iterations if bounded_budget is not None else 8
+    providers.append(BoundedCapabilityProvider(entries=(explore_capability_entry(max_iterations=max_iters),)))
     return registry, CapabilityCatalog.from_providers(providers)
 
 
@@ -167,6 +170,8 @@ class PesApp:
                 artifacts=self.artifacts,
                 servers=servers,
                 use_mcp=use_mcp,
+                coderunner_budget=self.config.coderunner_budget,
+                bounded_budget=self.config.bounded_budget,
             )
             self.registry = registry
             self.catalog = catalog
@@ -216,6 +221,8 @@ def build_pes(
         artifacts=artifacts,
         servers=servers,
         use_mcp=with_mcp,
+        coderunner_budget=config.coderunner_budget,
+        bounded_budget=config.bounded_budget,
     )
 
     deps = PipelineDeps(

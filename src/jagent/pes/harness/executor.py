@@ -21,6 +21,7 @@ from __future__ import annotations
 import hashlib
 import json
 import math
+import threading
 import time
 from pathlib import Path
 from typing import Any, cast
@@ -41,6 +42,7 @@ from ..contracts import (
 from ..reference_path import Reference, find_references
 from .artifacts import ArtifactIntegrityError, ArtifactStore
 from .binding import BindingError, coerce_to_schema, resolve_reference
+from .cancellation import bind_cancel_event
 from .contract_snapshot import verify as verify_contract
 from .registry import ToolRegistry
 from .writer import Writer
@@ -263,12 +265,14 @@ class Executor:
         *,
         workspace: Path,
         budget: Budget | None = None,
+        cancel: threading.Event | None = None,
     ) -> None:
         self.registry = registry
         self.artifacts = artifacts
         self.writer = writer
         self.workspace = Path(workspace)
         self.budget = budget or Budget()
+        self.cancel = cancel
 
     # ------------------------------------------------------------------ api --
     def run_step(self, run_id: str, step: Step, attempt: int = 1) -> StepOutcome:
@@ -426,7 +430,8 @@ class Executor:
     def _invoke(self, run_id: str, step: Step, args: dict[str, Any]) -> ToolResult:
         try:
             spec = self.registry.get(step.tool)
-            return self.registry.call(step.tool, args, workspace=self.workspace, timeout=spec.timeout_s)
+            with bind_cancel_event(self.cancel):
+                return self.registry.call(step.tool, args, workspace=self.workspace, timeout=spec.timeout_s)
         except Exception as exc:  # 工具抛异常 = 一次可记录的工具失败，不是进程失败
             # 日志带完整堆栈：异常文本往往不进 observations（如 MCP 工具把
             # stderr 吞掉），这里是"为什么失败"的第一现场（D-039）。

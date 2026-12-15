@@ -19,6 +19,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from collections.abc import Callable, Sequence
 from pathlib import Path, PurePosixPath, PureWindowsPath
@@ -74,6 +75,7 @@ class ExecutionEnv(Protocol):
         *,
         args: Sequence[str] = (),
         timeout_s: float = DEFAULT_EXEC_TIMEOUT_S,
+        cancel: threading.Event | None = None,
     ) -> ExecObservation: ...
 
     def read_output(self, rel_path: str, *, max_bytes: int = DEFAULT_MAX_OUTPUT_BYTES) -> bytes: ...
@@ -135,6 +137,7 @@ class LocalEphemeralEnv:
         *,
         args: Sequence[str] = (),
         timeout_s: float = DEFAULT_EXEC_TIMEOUT_S,
+        cancel: threading.Event | None = None,
     ) -> ExecObservation:
         self._ensure_alive()
         timeout = _validate_timeout(timeout_s)
@@ -144,7 +147,7 @@ class LocalEphemeralEnv:
         rel_posix = script.relative_to(self._work_dir).as_posix()
         argv = [self._python, rel_posix, *_validate_args(args)]
         started = time.monotonic()
-        stdout_bytes, stderr_bytes, exit_code, timed_out = self._exec_process(argv, timeout)
+        stdout_bytes, stderr_bytes, exit_code, timed_out = self._exec_process(argv, timeout, cancel=cancel)
         duration_ms = max(0, int((time.monotonic() - started) * 1000))
         return ExecObservation(
             script_path=rel_posix,
@@ -254,7 +257,13 @@ class LocalEphemeralEnv:
         env["TMPDIR"] = tmp_str
         return env
 
-    def _exec_process(self, argv: list[str], timeout_s: float) -> tuple[bytes, bytes, int, bool]:
+    def _exec_process(
+        self,
+        argv: list[str],
+        timeout_s: float,
+        *,
+        cancel: threading.Event | None = None,
+    ) -> tuple[bytes, bytes, int, bool]:
         popen_kwargs: dict[str, Any] = {
             "cwd": str(self._work_dir),
             "env": self._build_env(),
@@ -267,17 +276,47 @@ class LocalEphemeralEnv:
         else:
             popen_kwargs["start_new_session"] = True
         proc = subprocess.Popen(argv, **popen_kwargs)  # noqa: S603
-        timed_out = False
-        try:
-            stdout_bytes, stderr_bytes = proc.communicate(timeout=timeout_s)
-        except subprocess.TimeoutExpired:
-            timed_out = True
-            _kill_process_tree(proc)
-            stdout_bytes, stderr_bytes = proc.communicate()
+        stdout_bytes, stderr_bytes, timed_out, cancelled = _communicate_with_cancel(proc, timeout_s, cancel)
         exit_code = proc.returncode if proc.returncode is not None else -1
-        if timed_out and exit_code == 0:
+        if (timed_out or cancelled) and exit_code == 0:
             exit_code = -1
-        return stdout_bytes or b"", stderr_bytes or b"", int(exit_code), timed_out
+        return stdout_bytes, stderr_bytes, int(exit_code), timed_out
+
+
+def _drain_after_kill(proc: subprocess.Popen[bytes]) -> tuple[bytes, bytes]:
+    _kill_process_tree(proc)
+    try:
+        out, err = proc.communicate(timeout=5)
+    except subprocess.TimeoutExpired:
+        return b"", b""
+    return out or b"", err or b""
+
+
+def _communicate_with_cancel(
+    proc: subprocess.Popen[bytes],
+    timeout_s: float,
+    cancel: threading.Event | None,
+) -> tuple[bytes, bytes, bool, bool]:
+    if cancel is None:
+        try:
+            out, err = proc.communicate(timeout=timeout_s)
+            return out or b"", err or b"", False, False
+        except subprocess.TimeoutExpired:
+            out, err = _drain_after_kill(proc)
+            return out, err, True, False
+    deadline = time.monotonic() + timeout_s
+    while True:
+        if cancel.is_set():
+            out, err = _drain_after_kill(proc)
+            return out, err, False, True
+        step = min(0.1, max(0.0, deadline - time.monotonic()))
+        try:
+            out, err = proc.communicate(timeout=step)
+            return out or b"", err or b"", False, False
+        except subprocess.TimeoutExpired:
+            if time.monotonic() >= deadline:
+                out, err = _drain_after_kill(proc)
+                return out, err, True, False
 
 
 def _validate_relative(rel_path: str) -> str:

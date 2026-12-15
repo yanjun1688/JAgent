@@ -14,6 +14,7 @@ from ...contracts import (
     ToolSpec,
 )
 from ...harness.artifacts import ArtifactStore
+from ...harness.cancellation import current_cancel_event
 from ...harness.registry import ToolBundle
 from ...ports import ModelPort
 from .contracts import CodeRunResult, CodeRunStatus, CodeRunTask, TaskBudget
@@ -157,6 +158,14 @@ def _to_tool_result(artifacts: ArtifactStore, run_result: CodeRunResult) -> Tool
     }
     if run_result.status is CodeRunStatus.COMPLETED:
         return ToolResult(ok=True, data=payload_data, exit_code=0, artifacts=refs)
+    if "cancelled" in run_result.unresolved:
+        return ToolResult(
+            ok=False,
+            data=payload_data,
+            error_code="cancelled",
+            error_message="code_runner cancelled",
+            artifacts=refs,
+        )
     reason = "; ".join(run_result.unresolved) or run_result.status.value
     return ToolResult(
         ok=False,
@@ -193,6 +202,6 @@ def build_coderunner_bundle(
             task.validate()
         except ValueError as exc:
             return ToolResult(ok=False, error_code="invalid_args", error_message=str(exc))
-        return _to_tool_result(artifacts, runner.run(task))
+        return _to_tool_result(artifacts, runner.run(task, cancel=current_cancel_event()))
 
     return ToolBundle(spec, _run_tool)

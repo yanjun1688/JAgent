@@ -1,0 +1,18 @@
+# 子代理预算外置配置（Fail-Closed：缺失或非法字段将在启动/reload 阶段直接拒绝）
+schema = "subagents.budget.v1"
+
+[coderunner]
+max_turns = 10
+max_tokens = 100000
+max_wall_s = 120.0
+max_execs = 10
+exec_timeout_s = 30.0
+max_output_bytes = 2097152
+
+[bounded]
+max_iterations = 8
+max_tool_calls = 16
+max_calls_per_turn = 5
+max_tokens = 80000
+max_wall_s = 90.0
+max_obs_chars = 4000

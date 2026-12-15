@@ -440,12 +440,14 @@ class PesPipeline:
         approved: frozenset[str],
     ) -> ExecutionOutcome:
         workspace = self.deps.root / "ws" / request_id
+        cancel = self.deps.cancel_events.get(request_id)
         executor = Executor(
             self.deps.registry,
             self.deps.artifacts,
             writer,
             workspace=workspace,
             budget=self.deps.config.budget,
+            cancel=cancel,
         )
         execution = Execution(
             executor=executor,
@@ -454,7 +456,7 @@ class PesPipeline:
             writer=writer,
             policy=self.deps.policy,
             auto_approve=frozenset(getattr(self.deps.config.budget, "auto_approve_tools", ()) or ()),
-            cancel=self.deps.cancel_events.get(request_id),
+            cancel=cancel,
             plan_version=plan.version,
             max_wall_s=float(getattr(self.deps.config.budget, "max_wall_s", 120.0)),
         )

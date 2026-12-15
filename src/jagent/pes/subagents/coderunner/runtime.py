@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import threading
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -10,6 +11,7 @@ from typing import Any
 
 from ...contracts import canonical_json
 from ...harness.artifacts import ArtifactStore
+from ...harness.cancellation import current_cancel_event, is_cancelled
 from ...llm_text import clip, dump, parse_json_object, untrusted_block
 from ...model import ModelCallFailed
 from ...ports import ModelPort, ModelUnavailable
@@ -52,6 +54,7 @@ class _RunSession:
     tokens_out: int = 0
     last_obs: ExecObservation | None = None
     feedback: str = ""
+    cancel: threading.Event | None = None
     journal: list[dict[str, Any]] = field(default_factory=list)
 
     def record(self, kind: str, **fields: Any) -> None:
@@ -74,9 +77,14 @@ class CodeRunner:
         self._env_factory = env_factory
         self._clock = clock
 
-    def run(self, task: CodeRunTask) -> CodeRunResult:
+    def run(self, task: CodeRunTask, *, cancel: threading.Event | None = None) -> CodeRunResult:
         task.validate()
-        session = _RunSession(task=task, deadline=self._clock() + float(task.budget.max_wall_s))
+        effective_cancel = cancel if cancel is not None else current_cancel_event()
+        session = _RunSession(
+            task=task,
+            deadline=self._clock() + float(task.budget.max_wall_s),
+            cancel=effective_cancel,
+        )
         session.record("task_started", goal=task.goal, budget=task.budget.to_dict())
         try:
             env = self._env_factory()
@@ -98,6 +106,8 @@ class CodeRunner:
 
     def _loop(self, env: ExecutionEnv, session: _RunSession) -> CodeRunResult:
         while True:
+            if is_cancelled(session.cancel):
+                return self._cancelled_result(session)
             budget_issue = _pre_turn_budget_issue(session, self._clock())
             if budget_issue is not None:
                 session.record("budget_exhausted", reason=budget_issue)
@@ -108,6 +118,8 @@ class CodeRunner:
             session.tokens_in += max(0, int(getattr(reply, "tokens_in", 0) or 0))
             session.tokens_out += max(0, int(getattr(reply, "tokens_out", 0) or 0))
             session.record("turn", turn=session.turns, tokens_in=session.tokens_in, tokens_out=session.tokens_out)
+            if is_cancelled(session.cancel):
+                return self._cancelled_result(session)
 
             post_issue = _post_llm_budget_issue(session, self._clock())
             if post_issue is not None:
@@ -173,11 +185,15 @@ class CodeRunner:
             session.record("budget_exhausted", reason="budget_exhausted:max_wall_s")
             return self._build_result(session, CodeRunStatus.UNRESOLVED, unresolved=("budget_exhausted:max_wall_s",))
 
+        if is_cancelled(session.cancel):
+            return self._cancelled_result(session)
         timeout_s = min(float(budget.exec_timeout_s), remaining_s)
-        obs = env.run_python(rel_path, timeout_s=timeout_s)
+        obs = env.run_python(rel_path, timeout_s=timeout_s, cancel=session.cancel)
         session.execs += 1
         session.last_obs = obs
         session.record("exec", **obs.to_dict())
+        if is_cancelled(session.cancel):
+            return self._cancelled_result(session)
 
         if obs.timed_out and self._clock() >= session.deadline:
             session.record("budget_exhausted", reason="budget_exhausted:max_wall_s")
@@ -188,6 +204,10 @@ class CodeRunner:
 
         session.feedback = _format_obs_feedback(obs)
         return None
+
+    def _cancelled_result(self, session: _RunSession) -> CodeRunResult:
+        session.record("cancelled")
+        return self._build_result(session, CodeRunStatus.UNRESOLVED, unresolved=("cancelled",))
 
     def _finalize_completed(self, env: ExecutionEnv, session: _RunSession, answer: str) -> CodeRunResult:
         output_data, artifact_ids, output_files, issue = self._collect_outputs(

@@ -349,7 +349,7 @@ run 数"，以及"`plan.degraded{reason:"llm_exhausted"}` 的 run 数 / 总 run 
   - **Wave 2**：按 `namespaces` 运行期动态过滤 `readonly=True && side_effect="none"` 工具集（严禁副作用与嵌套子代理），通过 `ToolBundle` 接入 PES 并在 `planning.py` 放行 `bounded`。
   - **完成判据**：单轮可跑通 `explore(动态只读多跳) → code_runner(沙箱计算) → Summarize`，严格满足不变量 I5/I11 与 5 项门禁。
 
-- [ ] **E2 · 长任务工程加固（取消穿透 + 预算外置）**
+- [x] **E2 · 长任务工程加固（取消穿透 + 预算外置）** ✅ 2026-12-15 完成
   - **目标**：让长任务在运行中可控、参数可配置不改代码。
   - **交付内容**：
     1. 将请求级 `cancel_event` 穿透至 `CodeRunner` 与 `BoundedExplorer` 内部循环，用户取消时立即强杀 `LocalEphemeralEnv` 子进程树并销毁临时沙箱。
