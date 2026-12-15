@@ -49,6 +49,7 @@ class RequestSpec:
     session_id: str
     pipeline: str = "system"
     tenant_id: str = "default"
+    request_id: str = ""
 
 
 @dataclass
@@ -92,7 +93,7 @@ class PesPipeline:
 
     # ================================================================ handle ==
     def handle(self, spec: RequestSpec) -> PesOutcome:
-        request_id = "req_" + uuid.uuid4().hex[:12]
+        request_id = spec.request_id.strip() or ("req_" + uuid.uuid4().hex[:12])
         writer = Writer(self.deps.store, spec.session_id)
         workspace = self.deps.root / "ws" / request_id
         workspace.mkdir(parents=True, exist_ok=True)
