@@ -548,7 +548,14 @@ class PesPipeline:
         else:
             began = time.perf_counter()
             captured: list[ModelReply] = []
-            summary = llm_summary(self.deps.model, plan, results, on_reply=captured.append)
+            user_goal = _request_text(self.deps.store.read(run_id=request_id))
+            summary = llm_summary(
+                self.deps.model,
+                plan,
+                results,
+                user_goal=user_goal,
+                on_reply=captured.append,
+            )
             self._model_called(writer, request_id, "summarizing", began, captured[0] if captured else None)
 
         sourced, inferred = summary.counts()
@@ -869,6 +876,14 @@ def _current_plan(events: list[Any]) -> FrozenPlan | None:
 
 def _revisions(events: list[Any]) -> list[Any]:
     return [e for e in events if e.type is EventType.PLAN_REVISED]
+
+
+def _request_text(events: Sequence[Any]) -> str:
+    """从 `context.created` 取回请求原始目标（跨挂起不丢）。"""
+    for event in events:
+        if event.type is EventType.CONTEXT_CREATED:
+            return str(event.payload.get("text") or "")
+    return ""
 
 
 def _suspended_seconds(events: Sequence[Any], *, since: float) -> float:

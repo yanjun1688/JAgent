@@ -12,12 +12,12 @@ from collections.abc import Callable, Mapping
 from typing import Any
 
 from .contracts import StepOutcome
-from .llm_text import clip, deterministic_nonce, dump, make_fence, parse_json_object
+from .llm_text import clip, deterministic_nonce, dump, make_fence, parse_json_object, untrusted_block
 from .model import ModelCallFailed
 from .ports import ModelPort, ModelUnavailable
 from .types import FrozenPlan, Reason, Summary
 
-_SYSTEM = """你是一个执行结果的收口器。把已经发生的事实写成一段结论。
+_SYSTEM = """你是一个执行结果的收口器。结合用户目标与围栏里给出的执行事实，直接回应用户关心的结果。
 
 规则：
 1. 只能陈述围栏里给出的事实，不得新增数字、命令、结论。
@@ -92,6 +92,7 @@ def llm_summary(
     plan: FrozenPlan,
     results: Mapping[str, StepOutcome],
     *,
+    user_goal: str = "",
     failure: str = "",
     max_chars: int = 16000,
     on_reply: Callable[[Any], None] | None = None,
@@ -102,7 +103,20 @@ def llm_summary(
     nonce = deterministic_nonce("summary:" + plan.digest[:16])
     fence = make_fence("run-facts", nonce)
     body = fence.escape(clip(dump(facts), max_chars))
-    prompt = "\n".join([fence.open, *fence.data_lines(body), fence.close])
+    parts: list[str] = []
+    cleaned_goal = user_goal.strip()
+    if cleaned_goal:
+        parts.extend(
+            untrusted_block(
+                "## 用户目标",
+                clip(cleaned_goal, 2000).splitlines(),
+                tag="user-goal",
+                payload=cleaned_goal,
+            )
+        )
+        parts.append("")
+    parts.extend([fence.open, *fence.data_lines(body), fence.close])
+    prompt = "\n".join(parts)
     try:
         reply = model.complete(system=_SYSTEM, prompt=prompt, temperature=0.0)
         if on_reply is not None:
