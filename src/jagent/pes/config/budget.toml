@@ -11,6 +11,8 @@ max_plan_attempts = 3
 tool_disclosure_threshold = 50
 tool_disclosure_max = 12
 tool_disclosure_summary_chars = 160
+# E5 宏观多轮：一个 Job 最多启动的 Epoch 数（硬上限）。
+max_epochs = 3
 max_clarify_rounds = 3
 # 用户写进事件日志的文本上限（text / answers / comment / cancel reason）。
 user_input_chars = 2000

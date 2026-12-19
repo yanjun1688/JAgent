@@ -18,6 +18,7 @@ import ast
 from pathlib import Path
 
 from jagent.pes.contracts import REQUIRED_FIELDS, EventType
+import jagent.pes.jobs as jobs_module
 import jagent.pes.projection as projection_module
 
 #: PES 自己新增的事件（用于自检：它们必须都在投影里被处理）。
@@ -36,13 +37,14 @@ PES_EVENTS: frozenset[EventType] = frozenset(
 
 
 def _projected_event_names() -> set[str]:
-    """静态扫 `pes/projection.py` 里出现的 `EventType.X`。"""
-    path = Path(projection_module.__file__)
-    tree = ast.parse(path.read_text(encoding="utf-8-sig"))
+    """静态扫 Run 投影与 Job 投影里出现的 `EventType.X`。"""
     names: set[str] = set()
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name) and node.value.id == "EventType":
-            names.add(node.attr)
+    for module in (projection_module, jobs_module):
+        path = Path(module.__file__)
+        tree = ast.parse(path.read_text(encoding="utf-8-sig"))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name) and node.value.id == "EventType":
+                names.add(node.attr)
     return names
 
 
@@ -62,7 +64,13 @@ def test_every_event_is_projected() -> None:
 def test_every_event_has_a_producer_reference() -> None:
     """AST 扫生产文件：每个事件至少在一个 emit 侧文件里出现。"""
     pes_dir = Path(projection_module.__file__).parent
-    producers = [pes_dir / "pipeline.py", pes_dir / "execute.py", pes_dir / "harness" / "executor.py", pes_dir / "harness" / "writer.py"]
+    producers = [
+        pes_dir / "pipeline.py",
+        pes_dir / "execute.py",
+        pes_dir / "harness" / "executor.py",
+        pes_dir / "harness" / "writer.py",
+    ]
+    producers.extend(path for path in (pes_dir / "jobs.py", pes_dir / "job_runner.py") if path.is_file())
     names: set[str] = set()
     for path in producers:
         tree = ast.parse(path.read_text(encoding="utf-8-sig"))
@@ -90,6 +98,8 @@ ORCHESTRATION_MODULES: frozenset[str] = frozenset(
         "providers",
         "state",
         "projection",
+        "jobs",
+        "job_runner",
         "wiring",
     }
 )

@@ -23,6 +23,7 @@ from ..contracts import (
     EventDraft,
     EventType,
     RunStateError,
+    payload_job_id,
     payload_run_id,
     validate_draft,
 )
@@ -140,6 +141,7 @@ class EventStore:
         *,
         session_id: str | None = None,
         run_id: str | None = None,
+        job_id: str | None = None,
         since_seq: int = 0,
     ) -> list[Event]:
         # BUG2-07：哈希链从第一条锚定，任何过滤读都可能"跳过"被篡改的行。
@@ -174,6 +176,8 @@ class EventStore:
             events = [e for e in events if e.session_id == session_id]
         if run_id is not None:
             events = [e for e in events if payload_run_id(e) == run_id]
+        if job_id is not None:
+            events = [e for e in events if payload_job_id(e) == job_id]
         if since_seq:
             events = [e for e in events if e.seq > since_seq]
         return events

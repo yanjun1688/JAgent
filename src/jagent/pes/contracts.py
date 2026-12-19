@@ -121,6 +121,25 @@ class EventType(StrEnum):
     #: 写回系统的凭证（条件必达：计划含副作用能力时）。
     WRITEBACK_COMMITTED = "writeback.committed"
 
+    # ── E5 宏观多轮 Job 层：只描述跨 Epoch 的宏观生命周期，不带 run_id。
+    JOB_STARTED = "job.started"
+    JOB_EPOCH_STARTED = "job.epoch_started"
+    JOB_CHECKPOINT = "job.checkpoint"
+    JOB_DECIDED = "job.decided"
+    JOB_FINISHED = "job.finished"
+
+
+#: Job 层事件：payload 只带 job_id（不带 run_id），由 jobs 层解释。
+JOB_EVENT_TYPES: frozenset[EventType] = frozenset(
+    {
+        EventType.JOB_STARTED,
+        EventType.JOB_EPOCH_STARTED,
+        EventType.JOB_CHECKPOINT,
+        EventType.JOB_DECIDED,
+        EventType.JOB_FINISHED,
+    }
+)
+
 
 #: 每个事件必须具备的 payload 字段（多可以，少不行）。
 REQUIRED_FIELDS: dict[EventType, tuple[str, ...]] = {
@@ -156,6 +175,12 @@ REQUIRED_FIELDS: dict[EventType, tuple[str, ...]] = {
     EventType.COMMITMENT_DECIDED: ("step_id", "decision", "damage", "threshold", "plan_version"),
     EventType.SUMMARY_RENDERED: ("generated_by", "sourced_count", "inferred_count"),
     EventType.WRITEBACK_COMMITTED: ("target", "payload_digest"),
+    # ── E5 Job 层。
+    EventType.JOB_STARTED: ("job_id", "goal", "max_epochs"),
+    EventType.JOB_EPOCH_STARTED: ("job_id", "epoch", "epoch_run_id"),
+    EventType.JOB_CHECKPOINT: ("job_id", "epoch", "checkpoint", "checkpoint_digest"),
+    EventType.JOB_DECIDED: ("job_id", "epoch", "decision", "reason"),
+    EventType.JOB_FINISHED: ("job_id", "outcome", "reason", "epochs_used"),
 }
 
 
@@ -194,9 +219,24 @@ def payload_run_id(event: Event | EventDraft) -> str | None:
     return value if isinstance(value, str) and value else None
 
 
+def payload_job_id(event: Event | EventDraft) -> str | None:
+    """Job 身份的唯一读法；与 run_id 分开，避免 Job 事件进入 Run 状态机。"""
+    value = event.payload.get("job_id")
+    return value if isinstance(value, str) and value else None
+
+
 def _is_positive_int(value: object) -> bool:
     """正整数的严格判定（bool 是 int 子类，不能混进来）。"""
     return isinstance(value, int) and not isinstance(value, bool) and value >= 1
+
+
+def _validate_job_draft(draft: EventDraft) -> None:
+    """Job 事件不得复用 run 身份；job_id 必填。"""
+    if "run_id" in draft.payload:
+        raise ValueError(f"{draft.type.value} is job-scoped and must not carry run_id")
+    job_id = draft.payload.get("job_id")
+    if not isinstance(job_id, str) or not job_id:
+        raise ValueError(f"{draft.type.value}.job_id must be a non-empty string")
 
 
 def validate_draft(draft: EventDraft) -> None:
@@ -222,6 +262,8 @@ def validate_draft(draft: EventDraft) -> None:
         payload_id = draft.payload["run_id"]
         if not isinstance(payload_id, str) or not payload_id:
             raise ValueError(f"{draft.type.value}.run_id must be a non-empty string")
+    if draft.type in JOB_EVENT_TYPES:
+        _validate_job_draft(draft)
 
 
 # --------------------------------------------------------------------------- #
@@ -535,6 +577,8 @@ class Budget:
     tool_disclosure_max: int = 12
     #: 给选择器的每条 when_to_use 摘要字符上限。
     tool_disclosure_summary_chars: int = 160
+    #: E5 宏观多轮：一个 Job 最多启动多少个 Epoch（一期默认 3，代码硬上限）。
+    max_epochs: int = 3
     max_clarify_rounds: int = 3
     #: 用户写进事件日志的文本上限（text / answers / comment / cancel reason）。
     user_input_chars: int = 2000
@@ -596,6 +640,7 @@ class Budget:
             "tool_disclosure_threshold",
             "tool_disclosure_max",
             "tool_disclosure_summary_chars",
+            "max_epochs",
             "max_clarify_rounds",
             "evidence_max_steps",
             "evidence_clip_chars",
@@ -617,6 +662,8 @@ class Budget:
             raise ValueError("tool_disclosure_max 必须 >= 1")
         if values["tool_disclosure_summary_chars"] < 1:
             raise ValueError("tool_disclosure_summary_chars 必须 >= 1")
+        if values["max_epochs"] < 1:
+            raise ValueError("max_epochs 必须 >= 1")
         wall = values["max_wall_s"]
         if isinstance(wall, bool) or not isinstance(wall, (int, float)):
             raise ValueError("max_wall_s 必须是数字")
