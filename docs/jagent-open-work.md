@@ -371,5 +371,21 @@ run 数"，以及"`plan.degraded{reason:"llm_exhausted"}` 的 run 数 / 总 run 
   - **交付内容**：
     1. 有界 `P→E→S` 宏观迭代环（`max_epochs` 硬上限 + `done/continue/blocked` 出口）与带溯源的 `Task Checkpoint`（防记忆投毒）。
     2. 后台异步任务执行 + SSE 进度推送（突破同步 HTTP 超时限制）。
-    3. 渐进式工具披露（Tool Search / 按命名空间或技能子集按需加载能力）。
+    3. ✅ 渐进式工具披露（2026-12-19 完成；见 §十九。E5 其余两项未做，故 E5 总项仍为未完成）。
   - **完成判据**：分钟级开放长任务可跨多轮断点续跑、可取消、无上下文爆炸。
+
+## 十九、E5 渐进式工具披露（方案 B，2026-12-19）
+
+**状态**：✅ 完成（Wave 1–3）。触发条件 `len(catalog) > tool_disclosure_threshold`，默认 50；小目录行为零变化。
+
+**实现**：
+
+- `config/budget.toml` 新增 `tool_disclosure_threshold = 50`、`tool_disclosure_max = 12`、`tool_disclosure_summary_chars = 160`；`Budget.from_mapping` 严格校验（阈值 ≥0，其余 ≥1）。
+- `CapabilityCatalog.index_entries()` 只投影 `name` + `when_to_use`；`planning._capability_index_block()` 逐条净化/截断并套 `capability_index` 不可信数据围栏，不含任何 schema。
+- `planning.select_capabilities()` 用 `ModelPort.complete()` 做一次选择：只认目录中精确存在的名字（去重、保序、截断）；`None`=模型/契约失败，`()`=合法空选择。
+- `PesPipeline._disclose()`：可见集 = 核心（`local`/`subagent`/`bounded`）∪ 选择结果 ∪ 种子。首次 Planning、被拒重试、重规划统一走它；`check_draft`/`freeze`/引用校验仍用完整目录，故“未披露但目录中合法”的能力仍可执行——披露不是权限边界。
+- 失败路径：首次选择失败按既有 `max_plan_attempts` 重试，耗尽走 rule 降级并 `plan_unavailable`，不回落全量 prompt；重规划选择失败退回“核心 ∪ 旧计划能力”。选择器返回的未知名字静默丢弃（检索提示），返回结构非法则按失败处理。
+- 审计：选择调用复用 `model.called`，`purpose="tool_select"`，真实 token 计入现有成本；大目录的 `model.called` 附加 `disclosed` 名单。无新事件类型、无状态机、无计划 digest 变化。
+- 重试时会并入被拒草案点名的合法能力；重规划并入当前计划用过的能力，避免上一次可见的能力突然消失。
+
+**验收（2026-12-19 本机）**：新增 `tests/v9/test_tool_disclosure.py` 21 条正反用例，覆盖索引字段最小化/排序、围栏与注入字符、未知/非法选择、空选择、阈值下零变化、51 能力实测（选择器无 schema/Planner 只展开候选）、隐藏但合法能力仍可执行、选择器失败不回落全量、被拒重试提升、重规划成功/退路。全量 `pytest -q tests`：**273 passed, 1 skipped**；ruff/format/mypy/craftsmanship 五项门禁通过（15 条既有 WARN）。离线 eval：24/24（默认不含 4 条 MCP）。提交：Wave 1 `33a1115`、Wave 2 `bf07880`。

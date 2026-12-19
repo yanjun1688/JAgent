@@ -147,9 +147,10 @@ class FrozenPlan:
 
 ```text
 1. rule_planner 快路径：命中 config 规则 → 直接 PlanDraft（0 次模型）     ← 修 A11
-2. LLM planning：1 次 → PlanningResult（plan | clarify）
-3. 校验不过 → plan.rejected + 重问（≤3 次）→ rule_planner → failed
-4. ModelUnavailable → rule_planner + plan.degraded
+2. 大目录（> tool_disclosure_threshold）先做一次轻量索引选择；Planner 只看核心 ∪ 候选的完整 schema
+3. LLM planning：1 次 → PlanningResult（plan | clarify）
+4. 校验不过 → plan.rejected + 重问（≤3 次）→ rule_planner → failed
+5. ModelUnavailable → rule_planner + plan.degraded
 ```
 
 **校验（6 项，确定性）**：能力存在且 enabled｜args 键 ⊆ input_schema.properties｜required 齐｜depends_on 存在且无环｜tasks ≤ max_steps｜key 唯一。
@@ -279,3 +280,32 @@ damage > thr → REPLAN（version+1，≤max_revisions，plan.revised{kind:repla
 > **实现修订（2026-12-12）**：`Capability.timeout_s` 从未被任何代码消费（执行期用的是
 > `ToolSpec.timeout_s`），已从代码删除。本文中提及 `capability.timeout_s` / 单能力超时
 > 的段落仅作历史设计参考；当前实现是 **`Budget.max_wall_s` 全局墙钟 + 工具级 `ToolSpec.timeout_s`**。
+
+## 附录 · E5 渐进式工具披露（2026-12-19 实现）
+
+**触发与配置**：`len(catalog) > Budget.tool_disclosure_threshold`（默认 50）才启用。默认
+`tool_disclosure_max = 12`、`tool_disclosure_summary_chars = 160`；三者均在
+`config/budget.toml` 落盘，缺失/非整数/越界在启动时 Fail-Closed。
+
+**数据与投影**：
+
+- `CapabilityCatalog.index_entries()` 只给 `name` + 原始 `when_to_use`，按 name 排序；渲染时逐条
+  净化/截断后放 `capability_index` 不可信数据围栏。
+- `planning.select_capabilities()` 用现有 `ModelPort.complete()` 调一次选择器，要求返回
+  `{"kind":"select","names":[...]}`。服务端只收完整目录中精确存在的名字：去重、保序、截断。
+  非 `select` / 非字符串数组 = 契约失败；合法但全是未知名字 = 合法空选择。
+- 可见文集 = 核心能力（provider 为 `local` / `subagent` / `bounded`）∪ 合法选择 ∪ 调用方种子。
+  Planner 只拿到 `CapabilityCatalog.subset()` 的完整 `planner_view()`；完整视图仍只有四字段。
+- 选择是检索提示，不是权限：`check_draft`、引用校验、`freeze` 与 `plan.revised` 全用完整目录；
+  `capability_snapshot` 仍只含实际使用的能力，不新增计划字段、不改 digest、不改事件词表。
+
+**失败与状态**：
+
+- 首次规划选择器失败/非法响应：该次尝试不调用 Planner；≤`max_plan_attempts` 次后走既有
+  `rule_plan` 降级并显式失败。绝不回落全量 prompt。
+- 合法空选择只暴露核心能力。被拒草案里点名的目录内合法能力并入下一次尝试；重规划并入当前计划
+  用过的能力。重规划时选择器失败退回「核心 ∪ 旧计划能力」，仍不暴露全量。
+- 选择调用在现有 `model.called` 上记 `purpose="tool_select"` 与真实 token；大目录的
+  `model.called` 额外带 `disclosed` 名单供审计。无新事件类型、无新状态机。
+- 小目录（≤阈值）路径零变化：单次 Planning 调用，不产生 `tool_select`，`model.called` 不带
+  `disclosed`。披露不改变 I1–I11：选择只发生于 Planning（replan 属既有例外）。

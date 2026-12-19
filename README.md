@@ -15,11 +15,13 @@ PES 把「想」和「做」在时序上分开：
 
 | 阶段 | 谁在干活 | 模型调用 |
 |---|---|---|
-| **Planning** | LLM 从能力矩阵里选能力、填槽位、声明依赖 | **1 次** |
+| **Planning** | LLM 从能力矩阵里选能力、填槽位、声明依赖 | **1–2 次**（大目录先做一次轻量选择） |
 | **Execute** | 框架按拓扑顺序执行工具；审批挂起；失败按阈值承诺处置 | **0 次** |
 | **Summarize** | LLM 收口结论与理由（至少一条必须引用已通过的步） | **1 次** |
 
-一次请求固定 **2 次模型调用**，与任务数无关。执行阶段零模型调用，由不变量 I5 卡住。
+小目录一次请求固定 **2 次模型调用**，与任务数无关。能力数超过
+`tool_disclosure_threshold`（默认 50）时，Planning 先多调用一次轻量选择器，再只展开候选能力的
+完整 schema。执行阶段零模型调用，由不变量 I5 卡住。
 
 ## 二、架构
 
@@ -57,6 +59,15 @@ PES 把「想」和「做」在时序上分开：
 
 Planning **只**看得见能力的四个字段：`name` / `when_to_use` / `input_schema` / `output_schema`。
 工具名、命令模板、鉴权方式一律不下发 —— 这是防"模型照着工具 Schema 编数据"的核心手段。
+
+超过 `tool_disclosure_threshold`（默认 50）时启用**渐进式工具披露**：Planning 先看轻量索引
+（只有 `name` 与截断的 `when_to_use` 摘要，不含 schema）。选择器最多选
+`tool_disclosure_max`（默认 12）个名字，服务端只接受完整目录中精确存在的名字。Planner 最终看到
+核心能力（`local` / `subagent` / `bounded`）加上被选中能力的完整四字段。索引摘要经过净化与
+不可信数据围栏，单条截断长度由 `tool_disclosure_summary_chars` 控制。**披露只是提示词裁剪，不是
+权限边界**：`check_draft`、引用校验、冻结快照与执行仍以完整目录为准。小目录保持原行为，不增加调用。
+选择调用记入 `model.called`（`purpose="tool_select"`），使用真实 token 记账；被拒重试会并入草案
+点名的合法能力，重规划会并入旧计划能力且在选择器失败时退回核心能力集，不回落全量 prompt。
 
 能力由 Provider 生成，加能力不改内核：
 
@@ -178,7 +189,8 @@ curl -s -X POST localhost:8021/requests \
 - `JAGENT_HOST / JAGENT_PORT`：绑定地址与端口（默认 `127.0.0.1:8021`）；
 - `JAGENT_DATA_DIR`：事件库、产物、工作区、记忆的位置（默认 `data/pes`）；
 - `src/jagent/pes/config/`：`budget.toml`、`protect.toml`（高危目标）、`mcp.toml`（MCP 服务清单）、`redact.toml`（脱敏）。
-  缺任一必需文件即拒绝启动。
+  缺任一必需文件即拒绝启动。`budget.toml` 的 `tool_disclosure_threshold` / `tool_disclosure_max` /
+  `tool_disclosure_summary_chars` 控制渐进式工具披露；缺失或非法值拒绝启动。
 
 ## 七、页面产品行为（`ui-admin/`）
 
