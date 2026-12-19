@@ -32,6 +32,7 @@ from ..contracts import (
     Budget,
     EventType,
     ReadBackKind,
+    RedactRules,
     Step,
     StepOutcome,
     ToolResult,
@@ -39,6 +40,7 @@ from ..contracts import (
     canonical_json,
     digest_of,
 )
+from ..evidence import evidence_from_args
 from ..reference_path import Reference, find_references
 from .artifacts import ArtifactIntegrityError, ArtifactStore
 from .binding import BindingError, coerce_to_schema, resolve_reference
@@ -266,6 +268,7 @@ class Executor:
         workspace: Path,
         budget: Budget | None = None,
         cancel: threading.Event | None = None,
+        redact_rules: RedactRules | None = None,
     ) -> None:
         self.registry = registry
         self.artifacts = artifacts
@@ -273,6 +276,7 @@ class Executor:
         self.workspace = Path(workspace)
         self.budget = budget or Budget()
         self.cancel = cancel
+        self.redact_rules = redact_rules
 
     # ------------------------------------------------------------------ api --
     def run_step(self, run_id: str, step: Step, attempt: int = 1) -> StepOutcome:
@@ -300,6 +304,8 @@ class Executor:
         # 缺口 4：契约快照复核——冻结后工具被换，或快照缺失/异前缀 → 派发即拒，工具不跑。
         spec = self._spec(step)
         bound_args = raw_args
+        bound_args_excerpt = ""
+        bound_args_digest = ""
         frozen = self.writer.tool_snapshot(run_id)
         if not verify_contract(frozen, self.registry.specs()):
             result = ToolResult(ok=False, error_code="tool_contract_changed")
@@ -309,6 +315,7 @@ class Executor:
                 # 绑定后按工具声明的类型对齐：模型写 `{{t2.stdout}}` 得到的是带换行的字符串，
                 # 而工具要 integer（B14）。
                 bound_args = coerce_to_schema(bound_args, getattr(spec, "args_schema", None))
+                bound_args_excerpt, bound_args_digest = evidence_from_args(bound_args, redact_rules=self.redact_rules)
                 result = self._invoke(run_id, step, bound_args)
             except BindingError as exc:
                 result = ToolResult(ok=False, error_code="invalid_args", error_message=f"binding failed: {exc}")
@@ -326,6 +333,8 @@ class Executor:
                 "status": "ok" if result.ok else "failed",
                 "error_code": result.error_code,
                 "artifact_refs": list(artifact_refs),
+                "bound_args_excerpt": bound_args_excerpt,
+                "bound_args_digest": bound_args_digest,
                 "data_artifact_id": data_artifact_id,
                 "observations": observations,
                 "attempt": attempt,

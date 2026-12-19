@@ -85,6 +85,22 @@ def source_leaves(view: JobView, sources: Sequence[dict[str, Any]]) -> list[dict
     return sorted(selected, key=lambda cp: int(cp.get("epoch") or 0))
 
 
+def _material_action(epoch: int, raw_step: dict[str, Any]) -> tuple[str, str]:
+    step_id = str(raw_step["id"])
+    ref = evidence_ref(epoch, step_id)
+    parts = [ref, f"tool={raw_step.get('tool', '')}"]
+    args_excerpt = str(raw_step.get("args_excerpt") or "").strip()
+    if args_excerpt:
+        parts.append(f"args_excerpt={clip(args_excerpt, CHECKPOINT_ARGS_CHARS)}")
+    args_source = str(raw_step.get("args_source") or "").strip()
+    if args_source:
+        parts.append(f"args_source={args_source}")
+    artifact_ids = raw_step.get("artifact_ids")
+    if isinstance(artifact_ids, list) and artifact_ids:
+        parts.append("artifacts=" + ",".join(str(item) for item in artifact_ids))
+    return "    " + " | ".join(parts), ref
+
+
 def _material(view: JobView, sources: Sequence[dict[str, Any]]) -> tuple[str, list[str], list[int]]:
     leaves = source_leaves(view, sources)
     decision_by_epoch = {e.epoch: e for e in view.epochs}
@@ -101,16 +117,9 @@ def _material(view: JobView, sources: Sequence[dict[str, Any]]) -> tuple[str, li
             if passed_steps:
                 lines.append("  已验证动作：")
             for raw_step in passed_steps:
-                step_id = str(raw_step["id"])
-                parts = [evidence_ref(epoch, step_id), f"tool={raw_step.get('tool', '')}"]
-                args_excerpt = str(raw_step.get("args_excerpt") or "").strip()
-                if args_excerpt:
-                    parts.append(f"args_excerpt={clip(args_excerpt, CHECKPOINT_ARGS_CHARS)}")
-                artifact_ids = raw_step.get("artifact_ids")
-                if isinstance(artifact_ids, list) and artifact_ids:
-                    parts.append("artifacts=" + ",".join(str(item) for item in artifact_ids))
-                lines.append("    " + " | ".join(parts))
-                citations.append(evidence_ref(epoch, step_id))
+                action_line, ref = _material_action(epoch, raw_step)
+                lines.append(action_line)
+                citations.append(ref)
         if conclusion:
             lines.append(f"  本轮局部解读（仅本 Epoch，不是累计进度）：{clip(conclusion, 500)}")
         raw_artifacts = cp.get("artifacts")

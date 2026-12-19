@@ -25,9 +25,12 @@ def _job_ledger_block(task_state: TaskState) -> str:
             artifacts = ",".join(item.artifact_ids) if item.artifact_ids else "-"
             args = item.args_excerpt or "-"
             digest = item.args_digest[:12] if item.args_digest else "-"
+            source = item.args_source or "-"
+            effect_digest = item.effect_key[:12] if item.effect_key else "-"
             lines.append(
                 f"{item.ref} | tool={item.tool} | verification={item.verification} "
-                f"| args_excerpt={args} | args_digest={digest} | artifacts={artifacts}"
+                f"| args_excerpt={args} | args_src={source} | args_digest={digest} "
+                f"| effect={effect_digest} | artifacts={artifacts}"
             )
     if task_state.attempts:
         lines.append("[FAILED ATTEMPTS]")

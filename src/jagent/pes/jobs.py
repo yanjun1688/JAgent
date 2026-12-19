@@ -10,8 +10,8 @@ from dataclasses import asdict, dataclass, field
 from typing import Any, Mapping, Sequence
 
 from .contracts import Event, EventType, RedactRules, digest_of, payload_job_id
+from .evidence import EVIDENCE_ARGS_CHARS, effect_key, evidence_from_args
 from .llm_text import clip, dump, parse_json_object
-from .logsupport import redact, redact_personal
 from .projection import frozen_from_payload, project
 
 JOB_OUTCOMES: frozenset[str] = frozenset({"completed", "blocked", "failed", "cancelled"})
@@ -19,8 +19,8 @@ JOB_DECISIONS: frozenset[str] = frozenset({"done", "continue", "blocked"})
 
 #: 单个步骤的观测摘录上限（Checkpoint 只留证据摘要，全文留在事件/产物库）。
 CHECKPOINT_OBSERVATION_CHARS = 600
-#: passed step 的参数摘要上限；摘要已脱敏，仅用于让累计进度可辨识。
-CHECKPOINT_ARGS_CHARS = 300
+#: 兼容旧导入名；实现集中在 evidence.py。
+CHECKPOINT_ARGS_CHARS = EVIDENCE_ARGS_CHARS
 #: 注入下一轮 Planning 的 Checkpoint 文本预算（防止上下文跨轮膨胀）。
 CHECKPOINT_CONTEXT_CHARS = 12_000
 
@@ -234,6 +234,7 @@ def build_checkpoint(
     steps: list[dict[str, Any]] = []
     capability_by_tool = _capability_by_tool(run_events)
     args_by_step = _step_args_by_id(run_events)
+    bound_evidence = _bound_evidence_by_id(run_events)
     for step_id in view.step_order:
         step = view.steps[step_id]
         if step.status != "passed":
@@ -244,6 +245,7 @@ def build_checkpoint(
                 step,
                 capability_by_tool.get(step.tool),
                 args_by_step.get(step_id, {}),
+                bound_evidence.get(step_id),
                 redact_rules,
             )
         )
@@ -285,10 +287,18 @@ def _passed_step_record(
     step: Any,
     capability: Any,
     raw_args: Mapping[str, Any],
+    bound_evidence: Mapping[str, Any] | None,
     redact_rules: RedactRules | None,
 ) -> dict[str, Any]:
-    """一个 passed step 的 Checkpoint 证据（含脱敏有界动参数与 digest）。"""
-    safe_args = redact_personal(raw_args, redact_rules) if redact_rules is not None else raw_args
+    """一个 passed step 的 Checkpoint 证据；优先 Executor 绑定后的实际参数。"""
+    declared_excerpt, declared_digest = evidence_from_args(raw_args, redact_rules=redact_rules)
+    bound_digest = str((bound_evidence or {}).get("bound_args_digest") or "")
+    if bound_evidence is not None and bound_digest:
+        args_excerpt = str(bound_evidence.get("bound_args_excerpt") or "")
+        args_digest = bound_digest
+        args_source = "bound"
+    else:
+        args_excerpt, args_digest, args_source = declared_excerpt, declared_digest, "declared"
     return {
         "id": step_id,
         "tool": step.tool,
@@ -298,9 +308,11 @@ def _passed_step_record(
         "observations_excerpt": clip(dump(step.observations), CHECKPOINT_OBSERVATION_CHARS),
         "capability": capability.name if capability is not None else "",
         "side_effect": capability.side_effect if capability is not None else "unknown",
-        # 动作由脱敏后的参数摘要 + digest 表达；旧 Checkpoint 可缺省这两个字段。
-        "args_excerpt": _bounded_args_excerpt(safe_args),
-        "args_digest": digest_of(redact(dump(safe_args, sort_keys=True))),
+        # 旧 Checkpoint 可缺省 args/来源/effect 字段；新数据标明声明或实际绑定来源。
+        "args_excerpt": args_excerpt,
+        "args_digest": args_digest,
+        "args_source": args_source,
+        "effect_key": effect_key(str(step.tool), args_digest, list(step.artifacts)),
     }
 
 
@@ -330,21 +342,19 @@ def _step_args_by_id(run_events: Sequence[Event]) -> dict[str, dict[str, Any]]:
     return out
 
 
-def _bounded_args_excerpt(args: Mapping[str, Any]) -> str:
-    """逐值截断并优先展示短标识字段，避免长 content 把 path 等动作身份挤掉。"""
-
-    def shrink(value: Any) -> Any:
-        if isinstance(value, str):
-            return clip(value, 120)
-        if isinstance(value, Mapping):
-            return {str(key): shrink(item) for key, item in list(value.items())[:12]}
-        if isinstance(value, (list, tuple)):
-            return [shrink(item) for item in list(value)[:6]]
-        return value
-
-    shrunk = {str(key): shrink(value) for key, value in args.items()}
-    ordered = {key: shrunk[key] for key in sorted(shrunk, key=lambda key: (len(dump(shrunk[key])), key))}
-    return clip(redact(dump(ordered)), CHECKPOINT_ARGS_CHARS)
+def _bound_evidence_by_id(run_events: Sequence[Event]) -> dict[str, dict[str, str]]:
+    """Executor 实际调用后写入的绑定参数证据；旧事件没有该字段。"""
+    out: dict[str, dict[str, str]] = {}
+    for event in run_events:
+        if event.type is not EventType.STEP_FINISHED:
+            continue
+        digest = str(event.payload.get("bound_args_digest") or "")
+        if digest:
+            out[str(event.payload.get("step_id") or "")] = {
+                "bound_args_excerpt": str(event.payload.get("bound_args_excerpt") or ""),
+                "bound_args_digest": digest,
+            }
+    return out
 
 
 def format_checkpoint_context(checkpoint: Mapping[str, Any], *, next_focus: str = "") -> str:

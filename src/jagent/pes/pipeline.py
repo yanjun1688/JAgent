@@ -537,6 +537,7 @@ class PesPipeline:
             workspace=workspace,
             budget=self.deps.config.budget,
             cancel=cancel,
+            redact_rules=self.deps.config.redact,
         )
         execution = Execution(
             executor=executor,

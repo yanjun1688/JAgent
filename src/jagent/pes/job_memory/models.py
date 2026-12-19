@@ -17,6 +17,8 @@ class EvidenceRecord:
     side_effect: str = "unknown"
     args_digest: str = ""
     args_excerpt: str = ""
+    args_source: str = ""
+    effect_key: str = ""
 
 
 @dataclass(frozen=True)
