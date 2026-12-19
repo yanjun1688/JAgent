@@ -1,0 +1,236 @@
+{
+  "cases": [
+    {
+      "id": "old_epoch_refs_accepted",
+      "tags": ["evidence_scope", "offline"],
+      "prompt": "两轮目录巡检，旧 Epoch 的证据可以支撑后续决策。",
+      "max_epochs": 2,
+      "max_steps": 1,
+      "expected": {
+        "status": "completed",
+        "epochs": 2,
+        "decisions": ["continue", "done"],
+        "max_decision_errors": 0
+      },
+      "scripted_replies": [
+        {
+          "kind": "plan",
+          "rationale": "第一轮列目录",
+          "tasks": [{"key": "t1", "capability": "fs_list", "args": {"path": "."}, "depends_on": []}]
+        },
+        {
+          "conclusion": "本轮列目录完成。",
+          "reasons": [{"text": "fs.list 返回目录", "kind": "sourced", "ref": "step:t1"}]
+        },
+        {
+          "decision": "continue",
+          "reason": "还差第二轮",
+          "evidence_refs": ["epoch:1/step:t1"],
+          "next_focus": "再列一次目录"
+        },
+        {
+          "kind": "plan",
+          "rationale": "第二轮列目录",
+          "tasks": [{"key": "t1", "capability": "fs_list", "args": {"path": "."}, "depends_on": []}]
+        },
+        {
+          "conclusion": "本轮列目录完成。",
+          "reasons": [{"text": "fs.list 返回目录", "kind": "sourced", "ref": "step:t1"}]
+        },
+        {
+          "decision": "done",
+          "reason": "两轮都完成，旧证据与当前证据一致",
+          "evidence_refs": ["epoch:1/step:t1", "step:t1"],
+          "next_focus": ""
+        }
+      ]
+    },
+    {
+      "id": "false_done_rejected",
+      "tags": ["evidence_scope", "negative", "offline"],
+      "prompt": "决策器伪造证据时必须在确定性校验处失败。",
+      "max_epochs": 1,
+      "max_steps": 1,
+      "expected": {
+        "status": "failed",
+        "epochs": 1,
+        "max_decision_errors": 1,
+        "decision_error_codes": ["unknown_evidence_refs"]
+      },
+      "scripted_replies": [
+        {
+          "kind": "plan",
+          "rationale": "列目录",
+          "tasks": [{"key": "t1", "capability": "fs_list", "args": {"path": "."}, "depends_on": []}]
+        },
+        {
+          "conclusion": "本轮列目录完成。",
+          "reasons": [{"text": "fs.list 返回目录", "kind": "sourced", "ref": "step:t1"}]
+        },
+        {
+          "decision": "done",
+          "reason": "伪造产物",
+          "evidence_refs": ["artifact:hallucinated"],
+          "next_focus": ""
+        }
+      ]
+    },
+    {
+      "id": "bound_args_unique_effects",
+      "tags": ["bound_args", "effect_key", "offline"],
+      "prompt": "写入种子文件，读取后把真实内容绑定到目标文件写入。",
+      "max_epochs": 1,
+      "max_steps": 8,
+      "expected": {
+        "status": "completed",
+        "epochs": 1,
+        "decisions": ["done"],
+        "max_decision_errors": 0,
+        "require_bound_args": true,
+        "max_duplicate_effects": 0,
+        "file_checks": {"bound.txt": "hello-bound"}
+      },
+      "scripted_replies": [
+        {
+          "kind": "plan",
+          "rationale": "写入种子，读回，再绑定实际值写入目标文件",
+          "tasks": [
+            {
+              "key": "t1",
+              "capability": "fs_write",
+              "args": {"path": "seed.txt", "content": "hello-bound"},
+              "depends_on": []
+            },
+            {"key": "t2", "capability": "fs_read", "args": {"path": "seed.txt"}, "depends_on": ["t1"]},
+            {
+              "key": "t3",
+              "capability": "fs_write",
+              "args": {"path": "bound.txt", "content": "{{t2.content}}"},
+              "depends_on": ["t2"]
+            }
+          ]
+        },
+        {
+          "conclusion": "已写入并复制。",
+          "reasons": [{"text": "三步骤通过", "kind": "sourced", "ref": "step:t3"}]
+        },
+        {
+          "decision": "done",
+          "reason": "复制完成",
+          "evidence_refs": ["step:t3"],
+          "next_focus": ""
+        }
+      ]
+    },
+    {
+      "id": "rollup_llm_citations",
+      "tags": ["rollup", "llm_citations", "offline"],
+      "prompt": "固定三轮目录巡检，第二轮后启动 Rollup。",
+      "max_epochs": 3,
+      "max_steps": 1,
+      "job_rollup_after_epochs": 1,
+      "expected": {
+        "status": "completed",
+        "epochs": 3,
+        "decisions": ["continue", "continue", "done"],
+        "max_decision_errors": 0,
+        "min_rollups": 1,
+        "rollup_generators": ["llm"]
+      },
+      "scripted_replies": [
+        {
+          "kind": "plan",
+          "rationale": "第一轮",
+          "tasks": [{"key": "t1", "capability": "fs_list", "args": {"path": "."}, "depends_on": []}]
+        },
+        {
+          "conclusion": "第一轮完成。",
+          "reasons": [{"text": "fs.list 成功", "kind": "sourced", "ref": "step:t1"}]
+        },
+        {
+          "decision": "continue",
+          "reason": "继续",
+          "evidence_refs": ["epoch:1/step:t1"],
+          "next_focus": "下一轮"
+        },
+        {
+          "kind": "plan",
+          "rationale": "第二轮",
+          "tasks": [{"key": "t1", "capability": "fs_list", "args": {"path": "."}, "depends_on": []}]
+        },
+        {
+          "conclusion": "第二轮完成。",
+          "reasons": [{"text": "fs.list 成功", "kind": "sourced", "ref": "step:t1"}]
+        },
+        {
+          "decision": "continue",
+          "reason": "继续",
+          "evidence_refs": ["epoch:2/step:t1"],
+          "next_focus": "下一轮"
+        },
+        {
+          "summary": "评测 Rollup：Epoch1 已列目录，Epoch2 继续列目录。",
+          "citations": ["epoch:1/step:t1"]
+        },
+        {
+          "kind": "plan",
+          "rationale": "第三轮",
+          "tasks": [{"key": "t1", "capability": "fs_list", "args": {"path": "."}, "depends_on": []}]
+        },
+        {
+          "conclusion": "第三轮完成。",
+          "reasons": [{"text": "fs.list 成功", "kind": "sourced", "ref": "step:t1"}]
+        },
+        {
+          "decision": "done",
+          "reason": "三轮完成",
+          "evidence_refs": ["epoch:1/step:t1", "step:t1"],
+          "next_focus": ""
+        }
+      ]
+    },
+    {
+      "id": "bound_args_redacted",
+      "tags": ["bound_args", "redaction", "offline"],
+      "prompt": "写入含密钥的文件，验证参数证据先脱敏后入 Checkpoint。",
+      "max_epochs": 1,
+      "max_steps": 4,
+      "expected": {
+        "status": "completed",
+        "epochs": 1,
+        "decisions": ["done"],
+        "max_decision_errors": 0,
+        "require_bound_args": true,
+        "forbidden_substrings": ["sk-EVALTOKEN1234567890"],
+        "file_checks": {"leak.txt": "before"}
+      },
+      "scripted_replies": [
+        {
+          "kind": "plan",
+          "rationale": "写入脱敏测试文件",
+          "tasks": [
+            {
+              "key": "t1",
+              "capability": "fs_write",
+              "args": {
+                "path": "leak.txt",
+                "content": "before sk-EVALTOKEN1234567890 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+              },
+              "depends_on": []
+            }
+          ]
+        },
+        {
+          "conclusion": "已写入文件。",
+          "reasons": [{"text": "fs.write 成功", "kind": "sourced", "ref": "step:t1"}]
+        },
+        {
+          "decision": "done",
+          "reason": "写入完成",
+          "evidence_refs": ["step:t1"],
+          "next_focus": ""
+        }
+      ]
+    }
+  ]
+}

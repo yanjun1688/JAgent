@@ -33,7 +33,7 @@ def _percentile(sorted_vals: list[int], pct: float) -> int:
     return sorted_vals[idx]
 
 
-def _summarize(results: Sequence[EvalCaseResult]) -> EvalSummary:
+def summarize_results(results: Sequence[EvalCaseResult]) -> EvalSummary:
     total = len(results)
     passed = sum(1 for r in results if r.passed)
     first_try = sum(1 for r in results if r.first_try_plan_ok)
@@ -114,4 +114,4 @@ def run_suite(
         "config_hash": cfg.hash,
         "timestamp": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
     }
-    return EvalReport(meta=meta, summary=_summarize(results), cases=results)
+    return EvalReport(meta=meta, summary=summarize_results(results), cases=results)

@@ -170,6 +170,8 @@ class EvalCaseResult:
     duration_ms: int
     tools_used: tuple[str, ...] = ()
     reasons: tuple[str, ...] = ()
+    #: 扩展指标（Job memory eval 等使用）；旧报告缺失按空对象兼容。
+    metrics: dict[str, Any] = field(default_factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -184,6 +186,7 @@ class EvalCaseResult:
             "duration_ms": self.duration_ms,
             "tools_used": list(self.tools_used),
             "reasons": list(self.reasons),
+            "metrics": dict(self.metrics),
         }
 
     @classmethod
@@ -200,6 +203,7 @@ class EvalCaseResult:
             duration_ms=int(data["duration_ms"]),
             tools_used=_str_tuple(data.get("tools_used", ()), "tools_used"),
             reasons=_str_tuple(data.get("reasons", ()), "reasons"),
+            metrics=dict(data.get("metrics") or {}),
         )
 
 

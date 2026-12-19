@@ -109,4 +109,5 @@ def grade_case(case: EvalCase, view: RequestView, workspace: Path, duration_ms: 
         duration_ms=int(metrics["duration_ms"]),
         tools_used=tools_used,
         reasons=tuple(reasons),
+        metrics=dict(metrics),
     )

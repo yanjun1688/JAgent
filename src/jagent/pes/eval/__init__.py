@@ -14,6 +14,13 @@ from .contracts import (
     load_cases,
 )
 from .grader import extract_metrics, grade_case
+from .job_memory import (
+    JobMemoryCase,
+    JobMemoryExpectation,
+    load_job_memory_cases,
+    run_job_memory_case,
+    run_job_memory_suite,
+)
 from .runner import run_case, run_suite
 
 __all__ = [
@@ -23,11 +30,16 @@ __all__ = [
     "EvalExpectation",
     "EvalReport",
     "EvalSummary",
+    "JobMemoryCase",
+    "JobMemoryExpectation",
     "compare_reports",
     "extract_metrics",
     "format_report_markdown",
     "grade_case",
     "load_cases",
+    "load_job_memory_cases",
     "run_case",
+    "run_job_memory_case",
+    "run_job_memory_suite",
     "run_suite",
 ]
