@@ -399,3 +399,17 @@ job.started
   校验 digest、level、源连续覆盖、source 未被其他 Rollup 重复消费、citations、`prior_rollup_digest` 链。
   Context Pack 的 Rollup 历史只列 `active_rollups` 顶层根。`job_runner._maybe_rollup` 循环叶子/同层合并，
   `_make_rollup` 记录 `model.called{purpose:"job.rollup"}`。原始叶子永不删除。
+
+### 决策证据域与动作级累计证据（2026-12-19 后续）
+
+- `jobs.DecisionEvidenceScope` 从已提交 Checkpoints 派生：`cumulative_refs` 含所有 passed step 的
+  `epoch:n/step:id` 及 artifacts；`current_epoch_refs` 只含最新 Epoch（兼容裸 `step:id`）。
+  `DecisionEvidenceScope.from_view` 同时服务 decider prompt 的语义与 `decision_is_valid`，避免域漂移。
+  `DecisionRejection` 保留 `code`、`invalid_refs`、500 字内 `reply_excerpt`，由 JobRunner 写入
+  `job.finished.decision_error`；非法决策终态 `invalid_job_decision` 不变。`done` 至少须引用一条当前证据。
+- `build_checkpoint(..., redact_rules)` 的 passed step additive 字段 `args_excerpt`（300 字符，先 PII/secret
+  脱敏，再逐值截断，按短标识优先排序，避免长 content 挤掉 path）与 `args_digest`（脱敏参数的规范 digest）。
+  旧 Checkpoint 无字段时 `TaskState.EvidenceRecord` 默认空字符串，旧 digest 校验不受影响。
+- `ContextPack [VERIFIED EVIDENCE INDEX]`、`format_checkpoint_context` 的 passed step 与 Rollup `_material`
+  使用 `args_excerpt`；局部 Summary 在各处明确标注“仅本 Epoch，不是累计进度”。Rollup 的 LLM 规则要求以
+  已验证 action/args/artifacts 为累计事实，单轮 summary 只能作为局部解读。旧 Rollup 的结构校验保持原样。

@@ -217,6 +217,13 @@ Job Epoch 现在关闭通用 session memory 的读写（`RequestSpec.use_session
 - **Task State**：从 `JobView` 的 Checkpoint/决策确定性重算的结构化账本，含 epoch 限定证据引用
   （`epoch:<n>/step:<id>`）、产物 sha256 索引、失败尝试、副作用账本、决策记录与 Rollup 摘要；不存长正文，
   不作为第二份事实源。
+- **动作级累计证据**：passed step 记录脱敏、限长的 `args_excerpt`（优先短标识字段，如写入 path）与
+  `args_digest`。每轮 Summary 明确标注为“仅本 Epoch 的局部解读，不是累计进度”；Evidence Index /
+  Rollup prompt 以累计通过动作及参数摘要为主要事实入口。旧 Checkpoint 缺字段兼容，digest 不重写。
+- **统一决策证据域**：`DecisionEvidenceScope` 区分累计真实证据与当前 Epoch 新证据。decider 可以引用
+  所有已提交的旧 Epoch 证据与产物；裸 `step:t1` 只指当前 Epoch；`done` 必须引用至少一条当前 Epoch 证据。
+  非法决策在 `job.finished.decision_error` 记录 `code`、`invalid_refs`、有限 `reply_excerpt`，终态仍是
+  `invalid_job_decision`。
 - **Context Pack**：`assemble_context_pack()` 按优先级拼接有界文本（最近决策/next_focus、副作用、
   已验证证据索引、失败尝试、产物索引、Rollup 历史、最新 Epoch 细节），总长不超过 `job_context_chars`
   （默认 12000）。同一事件流装配结果逐字节一致；经现有 `<checkpoint>` 围栏注入 Planning 与决策器。

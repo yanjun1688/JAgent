@@ -54,6 +54,8 @@ def build_task_state(view: JobView) -> TaskState:  # noqa: C901 - 多类账本�
                     verification=str(raw.get("verification") or ""),
                     artifact_ids=artifact_ids,
                     side_effect=side_effect,
+                    args_digest=str(raw.get("args_digest") or ""),
+                    args_excerpt=str(raw.get("args_excerpt") or ""),
                 )
                 state.evidence.append(record)
                 if side_effect not in ("", "none", "unknown"):

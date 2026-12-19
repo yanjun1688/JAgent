@@ -290,6 +290,33 @@ def test_multilevel_rollups_keep_active_roots_bounded_and_validate() -> None:
     assert inactive and all(f"rollup {r['digest'][:16]}" not in pack for r in inactive)
 
 
+def test_rollup_material_uses_verified_actions_and_labels_epoch_summary_as_local() -> None:
+    view = JobView(job_id="job_args", goal="阶段目标")
+    view.checkpoints = [
+        {
+            "epoch": epoch,
+            "digest": f"digest_{epoch}",
+            "summary": {"conclusion": f"本轮只说完成了 {epoch} 号局部动作，不能推断其他 Epoch"},
+            "steps": [
+                {
+                    "id": "t1",
+                    "status": "passed",
+                    "tool": "fs.write",
+                    "verification": "contract",
+                    "args_excerpt": f'{{"path": "phase{epoch}.txt"}}',
+                }
+            ],
+            "artifacts": [],
+        }
+        for epoch in (1, 2)
+    ]
+    rollup = build_rollup(view, view.checkpoints)
+    assert "phase1.txt" in rollup["summary"] and "phase2.txt" in rollup["summary"]
+    assert "args_excerpt" in rollup["summary"]
+    assert "局部解读" in rollup["summary"] and "不是累计进度" in rollup["summary"]
+    assert validate_rollup(rollup, view)
+
+
 def test_context_pack_long_linear_history_never_crowds_out_rollups_or_latest_detail() -> None:
     view = _rolled_long_view(60)
     assert view.rollups and len(view.checkpoints) == 60

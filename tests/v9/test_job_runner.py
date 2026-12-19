@@ -231,6 +231,58 @@ def test_decider_accepts_true_old_epoch_evidence_with_current_done_evidence(tmp_
         app.close()
 
 
+def test_planner_cumulative_context_exposes_each_epoch_verified_action_args(tmp_path: Path) -> None:
+    def plan(path: str) -> dict:
+        return {
+            "kind": "plan",
+            "rationale": f"写入 {path}",
+            "tasks": [
+                {
+                    "key": "t1",
+                    "capability": "fs_write",
+                    "args": {"path": path, "content": path},
+                    "depends_on": [],
+                }
+            ],
+        }
+
+    def summary(path: str) -> dict:
+        return {
+            "conclusion": f"本轮只写入 {path}；仅凭本轮不知道其他文件状态。",
+            "reasons": [{"text": "本轮写入通过", "kind": "sourced", "ref": "step:t1"}],
+        }
+
+    model = ScriptedModel(
+        [
+            plan("stage1.txt"),
+            summary("stage1.txt"),
+            _decision("continue", reason="继续", next_focus="下一步", refs=["epoch:1/step:t1"]),
+            plan("stage2.txt"),
+            summary("stage2.txt"),
+            _decision("continue", reason="继续", next_focus="下一步", refs=["epoch:2/step:t1"]),
+            plan("stage3.txt"),
+            summary("stage3.txt"),
+            _decision("done", reason="完成", refs=["epoch:1/step:t1", "epoch:3/step:t1"]),
+        ]
+    )
+    app = build_pes(tmp_path, model=model, with_mcp=False)
+    try:
+        view = app.jobs.submit(JobSpec(goal="依次创建三个文件"))
+        assert view.status == "completed" and view.epochs_used == 3
+        # Epoch3 的 Planning 能看到前两轮累计的已验行动参数，而不是只有最新局部 Summary。
+        e3_plan_prompt = model.calls[6][1]
+        assert "[VERIFIED EVIDENCE INDEX]" in e3_plan_prompt
+        assert "args_excerpt" in e3_plan_prompt
+        assert '"path":"stage1.txt"' in e3_plan_prompt
+        assert '"path":"stage2.txt"' in e3_plan_prompt
+        assert "仅是本 Epoch 的局部解读" in e3_plan_prompt
+        assert "不是累计进度" in e3_plan_prompt
+        # 当前运行的新 Checkpoint 有真实动作参数，且被 TaskState/Context Pack 使用。
+        assert view.checkpoints[0]["steps"][0]["args_digest"]
+    finally:
+        app.close()
+
+
 def test_epoch_failure_propagates_to_job_without_outer_retry(tmp_path: Path) -> None:
     model = ScriptedModel([])
     app = build_pes(tmp_path, model=model, with_mcp=False)

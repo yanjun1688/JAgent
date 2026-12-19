@@ -15,6 +15,8 @@ class EvidenceRecord:
     verification: str
     artifact_ids: tuple[str, ...] = ()
     side_effect: str = "unknown"
+    args_digest: str = ""
+    args_excerpt: str = ""
 
 
 @dataclass(frozen=True)

@@ -228,6 +228,8 @@ def test_build_checkpoint_from_real_completed_run_is_deterministic(tmp_path: Pat
         assert any(item["artifact_id"] == step["artifact_ids"][0] for item in cp["artifacts"])
         assert isinstance(step["observations_excerpt"], str)
         assert len(step["observations_excerpt"]) <= 600
+        assert len(step["args_digest"]) == 64
+        assert '"path":"."' in step["args_excerpt"] and len(step["args_excerpt"]) <= 300
         body = {key: value for key, value in cp.items() if key != "digest"}
         assert cp["digest"] == digest_of(body) and len(cp["digest"]) == 64
 
@@ -236,6 +238,40 @@ def test_build_checkpoint_from_real_completed_run_is_deterministic(tmp_path: Pat
         cp_next = build_checkpoint(run_events, epoch=2, run_id=outcome.request_id, prior_digest=cp["digest"])
         assert cp_next["digest"] != cp["digest"]
         assert cp_next["prior_digest"] == cp["digest"]
+    finally:
+        app.close()
+
+
+def test_checkpoint_args_are_redacted_bounded_and_digest_identified(tmp_path: Path) -> None:
+    secret = "sk-ABCDEF1234567890"
+    plan = {
+        "kind": "plan",
+        "rationale": "写入脱敏验证文件",
+        "tasks": [
+            {
+                "key": "t1",
+                "capability": "fs_write",
+                "args": {"path": "secret.txt", "content": f"prefix {secret} " + "长" * 500},
+                "depends_on": [],
+            }
+        ],
+    }
+    app = build_pes(
+        tmp_path,
+        model=ScriptedModel([plan, SUMMARY_LIST]),
+        with_mcp=False,
+    )
+    try:
+        outcome = app.pipeline.handle(RequestSpec(text="写秘密文件", session_id="s_secret_args"))
+        assert outcome.status == "completed"
+        events = app.store.read(run_id=outcome.request_id)
+        cp = build_checkpoint(events, epoch=1, run_id=outcome.request_id, redact_rules=load_config().redact)
+        step = cp["steps"][0]
+        assert secret not in step["args_excerpt"] and "<redacted>" in step["args_excerpt"]
+        assert '"path":"secret.txt"' in step["args_excerpt"]
+        assert len(step["args_excerpt"]) <= 300
+        assert len(step["args_digest"]) == 64
+        assert cp == build_checkpoint(events, epoch=1, run_id=outcome.request_id, redact_rules=load_config().redact)
     finally:
         app.close()
 

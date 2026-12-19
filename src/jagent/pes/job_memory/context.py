@@ -20,9 +20,15 @@ def _job_ledger_block(task_state: TaskState) -> str:
             lines.append(f"{effect.ref} | tool={effect.tool} | class={effect.side_effect}")
     if task_state.evidence:
         lines.append("[VERIFIED EVIDENCE INDEX]")
+        lines.append("(cumulative verified actions; args_excerpt is redacted and bounded)")
         for item in task_state.evidence:
             artifacts = ",".join(item.artifact_ids) if item.artifact_ids else "-"
-            lines.append(f"{item.ref} | tool={item.tool} | verification={item.verification} | artifacts={artifacts}")
+            args = item.args_excerpt or "-"
+            digest = item.args_digest[:12] if item.args_digest else "-"
+            lines.append(
+                f"{item.ref} | tool={item.tool} | verification={item.verification} "
+                f"| args_excerpt={args} | args_digest={digest} | artifacts={artifacts}"
+            )
     if task_state.attempts:
         lines.append("[FAILED ATTEMPTS]")
         for attempt in task_state.attempts:

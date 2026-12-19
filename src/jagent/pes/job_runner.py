@@ -161,6 +161,7 @@ class JobRunner:
                         epoch=current.epoch,
                         run_id=current.epoch_run_id,
                         prior_digest=prior,
+                        redact_rules=self.config.redact,
                     )
                     Writer(self.store, f"job:{job_id}").emit(
                         EventType.JOB_CHECKPOINT,

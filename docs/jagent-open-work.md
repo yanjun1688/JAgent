@@ -440,3 +440,20 @@ run 数"，以及"`plan.degraded{reason:"llm_exhausted"}` 的 run 数 / 总 run 
 - ✅ Rollup 完整化：`job_memory/rollup.py` 支持可校验的模型摘要+模板回退、多级同级合并、`level`/连续覆盖/引用/prior 验证；`job_runner._maybe_rollup` 循环合并、`_make_rollup` 记账 `job.rollup` tokens。新增模型 LLM Rollup 成功断言、20-Epoch 多级压缩单测。
 - 配置：`job_context_chars=12000`、`job_rollup_after_epochs=3`、`conversation_recent_turns=4`、`conversation_compact_after_turns=12`、`conversation_compact_chars=4000`、`conversation_memory_chars=12000`。
 - 验收：全量 **307 passed, 1 skipped**；ruff/format/mypy/craftsmanship 通过（20 WARN，均非阻断）。真实 LLM 回归未重跑（本轮为 deterministic ScriptedModel/本地并发测试）；上一轮真实 2-Epoch 回归仍作为独立记录保留。
+
+## 二十三、累计证据作用域与动作级证据（2026-12-19）
+
+真实 LLM 四阶段 Job 触发了 `invalid_job_decision`。复放确认：decider 引用了 Context Pack 中真实存在、
+已提交的旧 Epoch artifact，而校验器只接受当前 Checkpoint 引用。同时 Epoch 局部 Summary 被误当成累计进度，
+且证据没有 args，Planner 无法知道哪个 phase 文件已写，导致重复写 phase1。
+
+- **阶段一 `3f0402f`**：`DecisionEvidenceScope` 统一 presenter/validator 证据域；累计引用可含旧 Epoch 的
+  `epoch:n/step:id` 与 artifact；`done` 仍要求当前 Epoch 证据；新增 `DecisionRejection` 与
+  `job.finished.decision_error`（code/invalid_refs/reply_excerpt）。`tests/v9/test_job_runner.py` 增真实旧引用
+  回归，`test_jobs.py` 覆盖 done 旧证据拒绝与非法引用原因。
+- **阶段二**：`build_checkpoint` 的 passed step additive 增加脱敏限长 `args_excerpt` 与 `args_digest`
+  （PII 规则 + 通用 secret redaction；长 content 先逐值截断并优先短标识字段）；旧 Checkpoint 缺省兼容。
+  `TaskState.EvidenceRecord`、`ContextPack` 累计索引、latest Checkpoint detail、Rollup template/LLM prompt
+  都带入动作参数摘要，并明确“局部 Summary 不代表累计进度”。`README`/架构文档记录该契约。
+- 验收：全量 **312 passed, 1 skipped**；ruff/format/mypy/craftsmanship 通过。真实失败 prompt 的离线复放
+  已确认跨 Epoch 引用会被接受；随后需重新跑真实多阶段 Job 验证根因修复。
