@@ -7,6 +7,10 @@ max_wall_s = 120.0
 transient_per_step = 3
 max_repairs = 2
 max_plan_attempts = 3
+# E5 渐进式工具披露：> threshold 才做「索引 → 选择 → 按需展开」。
+tool_disclosure_threshold = 50
+tool_disclosure_max = 12
+tool_disclosure_summary_chars = 160
 max_clarify_rounds = 3
 # 用户写进事件日志的文本上限（text / answers / comment / cancel reason）。
 user_input_chars = 2000

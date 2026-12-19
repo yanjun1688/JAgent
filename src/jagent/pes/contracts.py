@@ -529,6 +529,12 @@ class Budget:
     transient_per_step: int = 3
     max_repairs: int = 2
     max_plan_attempts: int = 3
+    #: E5 渐进式工具披露：能力数 > 阈值才启用「索引 → 选择 → 按需展开」。
+    tool_disclosure_threshold: int = 50
+    #: 选择器额外展开的候选能力上限；固定核心能力不占该名额。
+    tool_disclosure_max: int = 12
+    #: 给选择器的每条 when_to_use 摘要字符上限。
+    tool_disclosure_summary_chars: int = 160
     max_clarify_rounds: int = 3
     #: 用户写进事件日志的文本上限（text / answers / comment / cancel reason）。
     user_input_chars: int = 2000
@@ -587,6 +593,9 @@ class Budget:
             "transient_per_step",
             "max_repairs",
             "max_plan_attempts",
+            "tool_disclosure_threshold",
+            "tool_disclosure_max",
+            "tool_disclosure_summary_chars",
             "max_clarify_rounds",
             "evidence_max_steps",
             "evidence_clip_chars",
@@ -602,6 +611,12 @@ class Budget:
             value = values[key]
             if isinstance(value, bool) or not isinstance(value, int):
                 raise ValueError(f"{key} 必须是整数")
+        if values["tool_disclosure_threshold"] < 0:
+            raise ValueError("tool_disclosure_threshold 必须 >= 0")
+        if values["tool_disclosure_max"] < 1:
+            raise ValueError("tool_disclosure_max 必须 >= 1")
+        if values["tool_disclosure_summary_chars"] < 1:
+            raise ValueError("tool_disclosure_summary_chars 必须 >= 1")
         wall = values["max_wall_s"]
         if isinstance(wall, bool) or not isinstance(wall, (int, float)):
             raise ValueError("max_wall_s 必须是数字")

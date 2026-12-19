@@ -8,6 +8,9 @@ from typing import Any
 from .providers import CapabilityProvider, capability_name_for_tool
 from .types import Capability
 
+#: 始终向 Planning 暴露的核心能力来源：本地工具 + 两类子代理。外部能力按需选择。
+_CORE_PROVIDERS = frozenset({"local", "subagent", "bounded"})
+
 
 class CapabilityCatalog:
     """所有 Provider 的能力合集。
@@ -63,6 +66,18 @@ class CapabilityCatalog:
     def expose(self) -> list[dict[str, Any]]:
         """给 Planning 的投影：**只有四个字段**，按 name 排序保证可复现。"""
         return [cap.planner_view() for cap in self.all()]
+
+    def index_entries(self) -> tuple[dict[str, str], ...]:
+        """给能力选择器的轻量索引：只有 name + when_to_use 摘要原文，按 name 排序。"""
+        return tuple({"name": cap.name, "when_to_use": cap.when_to_use} for cap in self.all())
+
+    def subset(self, names: Iterable[str]) -> "CapabilityCatalog":
+        """按能力名构造子目录；未知名字显式抛 KeyError，不静默忽略。"""
+        return CapabilityCatalog(self._by_name[name] for name in names)
+
+    def core_names(self) -> tuple[str, ...]:
+        """始终向 Planning 可见的核心能力名；当前为本地工具与两类子代理。"""
+        return tuple(cap.name for cap in self.all() if cap.provider in _CORE_PROVIDERS)
 
     def by_tool(self, tool: str) -> Capability | None:
         for cap in self._by_name.values():
