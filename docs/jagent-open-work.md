@@ -455,5 +455,8 @@ run 数"，以及"`plan.degraded{reason:"llm_exhausted"}` 的 run 数 / 总 run 
   （PII 规则 + 通用 secret redaction；长 content 先逐值截断并优先短标识字段）；旧 Checkpoint 缺省兼容。
   `TaskState.EvidenceRecord`、`ContextPack` 累计索引、latest Checkpoint detail、Rollup template/LLM prompt
   都带入动作参数摘要，并明确“局部 Summary 不代表累计进度”。`README`/架构文档记录该契约。
-- 验收：全量 **312 passed, 1 skipped**；ruff/format/mypy/craftsmanship 通过。真实失败 prompt 的离线复放
-  已确认跨 Epoch 引用会被接受；随后需重新跑真实多阶段 Job 验证根因修复。
+- 验收：全量 **312 passed, 1 skipped**；ruff/format/mypy/craftsmanship 通过。真实 LLM 重跑四阶段 Job
+  `job_49d8f9431b6c`：4 Epoch 决策 `continue/continue/continue/done`，Epoch2–4 均引用之前 Epoch 的
+  artifact 并通过校验；`decision_error` 0 次；Planner 每轮分别写 phase1→2→3→4，无重复；LLM Rollup
+  generated_by=llm，明确累计已写 phase1/2；最终 completed，四个文件内容正确。耗时 77s，14 次模型调用
+  （54,150 input / 2,182 output tokens）。证据：`.dsh_tmp/live-llm-work/live_job_v2_result.json`。
