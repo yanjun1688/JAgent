@@ -430,4 +430,5 @@ run 数"，以及"`plan.degraded{reason:"llm_exhausted"}` 的 run 数 / 总 run 
 - Checkpoint additive 扩展：passed step 带 `capability`/`side_effect`；`attempts` 记录非通过步骤；旧 Checkpoint 缺字段兼容为空/unknown。
 - 配置：`job_context_chars = 12000`、`job_rollup_after_epochs = 3`。
 - 明确未做：LLM 生成的 Rollup（当前确定性模板）、向量检索、把 Job 最终结果回写用户对话、跨 Job 记忆共享。
-- 验收：`test_job_memory.py` 6 条（真实行为/正反例）；全量 **298 passed, 1 skipped**；ruff/format/mypy/craftsmanship 通过（20 WARN，其中 2 条为 job_memory 函数长度提示，非阻断）。
+- 验收：`test_job_memory.py` 7 条（真实行为/正反例，含 60-Epoch 压缩预算压力测试）+ `test_session_memory.py` 2 条（session 存储 upsert/隔离、真实 pipeline 记忆围栏注入）；全量 **301 passed, 1 skipped**；ruff/format/mypy/craftsmanship 通过（19 WARN，其中 1 条为 job_memory 函数长度提示，非阻断）。
+- 自检修复（2026-12-19）：Context Pack 原来一元 `clip` 可能被线性增长旧账本挤掉最新细节与 Rollup 历史；改为固定比例为最新细节/Rollup 预留预算，剩余给账本，新增 60-Epoch 压力回归。`validate_rollup` 增加 `prior_rollup_digest` 链一致性检查与坏 prior 反例。

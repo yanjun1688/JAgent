@@ -101,6 +101,15 @@ def validate_rollup(rollup: dict[str, Any], view: JobView) -> bool:  # noqa: C90
         return False
     if any(digest not in by_digest for digest in sources):
         return False
+    # prior 链必须指向紧邻的上一枚 Rollup（新 Rollup 指向 view 末尾；已有 Rollup 指向其前驱）。
+    rollup_digests = [str(r.get("digest") or "") for r in view.rollups]
+    if rollup.get("digest") in rollup_digests:
+        position = rollup_digests.index(str(rollup["digest"]))
+        expected_prior = rollup_digests[position - 1] if position > 0 else ""
+    else:
+        expected_prior = rollup_digests[-1] if rollup_digests else ""
+    if str(rollup.get("prior_rollup_digest") or "") != expected_prior:
+        return False
     # 已被其他 Rollup 覆盖的源不可重复压缩（prior 链之外不允许重复）。
     previous_cover = {
         d for r in view.rollups if r.get("digest") != rollup.get("digest") for d in r.get("source_digests") or ()

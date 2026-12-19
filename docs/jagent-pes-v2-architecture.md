@@ -374,9 +374,13 @@ job.started
   来自 `budget.toml`，缺失/非法启动失败。
 - `done` 证据引用接受 `step:<id>` 与 `epoch:<n>/step:<id>`（当前 Checkpoint n），兼容跨轮 TaskState 索引。
 
-**验证**：`tests/v9/test_job_memory.py` 6 条：TaskState 聚合/去重/副作用/attempts，Context Pack 有界
-确定性且保留早期证据，按引用回查/越界拒绝，Rollup 覆盖与实现/篡改/缺源/坏引用拒绝，真实 8-Epoch Job
+**验证**：`tests/v9/test_job_memory.py` 7 条 + `tests/v9/test_session_memory.py` 2 条：TaskState
+聚合/去重/副作用/attempts，Context Pack 有界确定性且保留早期证据（含 60-Epoch 预算压力），按引用
+回查/越界拒绝，Rollup 覆盖/链/digest 与篡改/缺源/坏引用/坏 prior 拒绝，真实 8-Epoch Job
 （max_steps=1）自动生成 2 个 Rollup、旧事件全在、上下文 ≤5000、Job 作用域未写通用 session memory，
-配置严格校验。全量 298 passed, 1 skipped；ruff/format/mypy/craftsmanship 通过（20 条 WARN，其中 2 条
-为 job_memory 长函数提示）。真实 LLM 回归：此前 2-Epoch 真实任务在接入 TaskState 上下文后再次
+配置严格校验；session memory 的 upsert/命名空间隔离与真实 PES memory 围栏注入/跨 session 隔离。
+全量 301 passed, 1 skipped；ruff/format/mypy/craftsmanship 通过（19 条 WARN，其中 1 条为 job_memory
+长函数提示）。自检修正：Context Pack 超预算改为给最新 Checkpoint 细节与 Rollup 各预留固定比例配额，
+避免线性增长的旧账本把当前细节整段挤掉；`validate_rollup` 校验 prior 链。真实 LLM 回归：此前 2-Epoch
+真实任务在接入 TaskState 上下文后再次
 `continue → done` 完成，FINAL.txt 内容正确，incoming_context 从 821→1569 字符（含新结构化账本）。

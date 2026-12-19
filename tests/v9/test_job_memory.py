@@ -207,6 +207,48 @@ def test_rollup_covers_old_leaves_validates_and_preserves_raw() -> None:
     bad_citation["citations"] = ["epoch:99/step:t1"]
     bad_citation["digest"] = digest_of(bad_citation)
     assert not validate_rollup(bad_citation, view)
+    bad_prior = {key: val for key, val in rollup.items() if key != "digest"}
+    bad_prior["prior_rollup_digest"] = "bogus-prior"
+    bad_prior["digest"] = digest_of(bad_prior)
+    assert not validate_rollup(bad_prior, view)
+
+
+def _rolled_long_view(n: int) -> JobView:
+    """按真实 JobRunner 的增量方式构造 n 个 Epoch 的 JobView + 自动 Rollup。"""
+    view = JobView(job_id="job_very_long", goal="非常长的目标", max_epochs=n)
+    for i in range(1, n + 1):
+        view.epochs.append(
+            JobEpochView(
+                epoch=i,
+                epoch_run_id=f"req_{i}",
+                checkpoint_digest=f"d{i}",
+                decision="continue" if i < n else "done",
+                reason="继续推进" if i < n else "已完成",
+                next_focus="下一步" if i < n else "",
+            )
+        )
+        view.checkpoints.append(_cp(i))
+        view.epochs_used = i
+        while True:
+            candidates = rollup_candidates(view, after_epochs=3)
+            if not candidates:
+                break
+            rollup = build_rollup(view, candidates)
+            assert validate_rollup(rollup, view)
+            view.rollups.append(rollup)
+    return view
+
+
+def test_context_pack_long_linear_history_never_crowds_out_rollups_or_latest_detail() -> None:
+    view = _rolled_long_view(60)
+    assert view.rollups and len(view.checkpoints) == 60
+    pack = assemble_context_pack(view, budget_chars=3_000, next_focus="下一步")
+    assert len(pack) <= 3_000
+    assert "epoch:1/step:t1" in pack  # 最早的已验证证据仍有索引
+    assert "[ROLLUP HISTORY - derived, untrusted]" in pack  # 旧历史摘要保留配额
+    assert "[LATEST EPOCH CHECKPOINT DETAIL]" in pack  # 最新细节不会被线性账本挤没
+    assert "第 60 轮结论" in pack
+    assert pack == assemble_context_pack(view, budget_chars=3_000, next_focus="下一步")
 
 
 def test_long_job_auto_rollups_keep_context_bounded_and_isolated_from_session_memory(tmp_path: Path) -> None:

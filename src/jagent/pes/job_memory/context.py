@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Mapping
+from typing import Any, Mapping
 
 from ..jobs import JobView, format_checkpoint_context
 from ..llm_text import clip
@@ -10,7 +10,48 @@ from .models import TaskState
 from .state import build_task_state
 
 
-def assemble_context_pack(  # noqa: C901 - 按优先级组装多段有界上下文，集中读更清楚
+def _job_ledger_block(task_state: TaskState) -> str:
+    """可线增长的证据/产物/失败账本；由预算分配器限制长度，不当整段优先挤掉最新细节。"""
+    lines: list[str] = []
+    if task_state.side_effects:
+        lines.append("[SIDE EFFECTS]")
+        for effect in task_state.side_effects:
+            lines.append(f"{effect.ref} | tool={effect.tool} | class={effect.side_effect}")
+    if task_state.evidence:
+        lines.append("[VERIFIED EVIDENCE INDEX]")
+        for item in task_state.evidence:
+            artifacts = ",".join(item.artifact_ids) if item.artifact_ids else "-"
+            lines.append(f"{item.ref} | tool={item.tool} | verification={item.verification} | artifacts={artifacts}")
+    if task_state.attempts:
+        lines.append("[FAILED ATTEMPTS]")
+        for attempt in task_state.attempts:
+            lines.append(
+                f"epoch={attempt.epoch} step={attempt.step_id} tool={attempt.tool} "
+                f"status={attempt.status} error={attempt.error_code or '-'}"
+            )
+    if task_state.artifacts:
+        lines.append("[ARTIFACT INDEX]")
+        for artifact in task_state.artifacts:
+            lines.append(
+                f"artifact:{artifact.artifact_id} sha256={artifact.sha256} "
+                f"epoch={artifact.epoch} bytes={artifact.bytes}"
+            )
+    return "\n".join(lines)
+
+
+def _rollup_block(rollups: list[dict[str, Any]]) -> str:
+    if not rollups:
+        return ""
+    lines = ["[ROLLUP HISTORY - derived, untrusted]"]
+    for rollup in rollups:
+        lines.append(
+            f"rollup {str(rollup.get('digest') or '')[:16]} covers epochs "
+            f"{rollup.get('covers_from')}-{rollup.get('covers_to')}: {str(rollup.get('summary') or '').strip()}"
+        )
+    return "\n".join(lines)
+
+
+def assemble_context_pack(
     view: JobView,
     *,
     budget_chars: int,
@@ -19,8 +60,9 @@ def assemble_context_pack(  # noqa: C901 - 按优先级组装多段有界上下�
 ) -> str:
     """装配给 Planning/继续决策器的 Job 记忆；总长硬上限 budget_chars。
 
-    顺序按重要性：目标之外的已确认证据、副作用、决策/未决、Rollup、最新 Checkpoint 细节。
-    原始目标由调用方从 Job.goal 原文提供，不在此压缩。
+    输出顺序：最近决策、账本、Rollup 历史、最新 Checkpoint 细节。
+    超出预算时为最新细节与 Rollup 各保留一份配额，剩余给账本，避免线性增长的旧索引
+    把当前细节整段挤掉。原始目标由调用方从 Job.goal 原文提供，不在此压缩。
     """
     if budget_chars < 1:
         raise ValueError("budget_chars must be >= 1")
@@ -41,48 +83,33 @@ def assemble_context_pack(  # noqa: C901 - 按优先级组装多段有界上下�
         if focus:
             parts.append(f"next_focus(untrusted hint)={clip(focus, 500)}")
 
-    if task_state.side_effects:
-        parts.append("[SIDE EFFECTS]")
-        for effect in task_state.side_effects:
-            parts.append(f"{effect.ref} | tool={effect.tool} | class={effect.side_effect}")
-
-    if task_state.evidence:
-        parts.append("[VERIFIED EVIDENCE INDEX]")
-        for item in task_state.evidence:
-            artifacts = ",".join(item.artifact_ids) if item.artifact_ids else "-"
-            parts.append(f"{item.ref} | tool={item.tool} | verification={item.verification} | artifacts={artifacts}")
-
-    if task_state.attempts:
-        parts.append("[FAILED ATTEMPTS]")
-        for attempt in task_state.attempts:
-            parts.append(
-                f"epoch={attempt.epoch} step={attempt.step_id} tool={attempt.tool} "
-                f"status={attempt.status} error={attempt.error_code or '-'}"
-            )
-
-    if task_state.artifacts:
-        parts.append("[ARTIFACT INDEX]")
-        for artifact in task_state.artifacts:
-            parts.append(
-                f"artifact:{artifact.artifact_id} sha256={artifact.sha256} "
-                f"epoch={artifact.epoch} bytes={artifact.bytes}"
-            )
-
-    if view.rollups:
-        parts.append("[ROLLUP HISTORY - derived, untrusted]")
-        for rollup in view.rollups:
-            parts.append(
-                f"rollup {str(rollup.get('digest') or '')[:16]} covers epochs "
-                f"{rollup.get('covers_from')}-{rollup.get('covers_to')}: {str(rollup.get('summary') or '').strip()}"
-            )
-
+    header = "\n".join(parts)
+    ledger = _job_ledger_block(task_state)
+    rollup_text = _rollup_block(view.rollups)
+    latest_block = ""
     if view.checkpoints:
-        latest_detail = format_checkpoint_context(view.checkpoints[-1], next_focus=focus)
-        parts.append("[LATEST EPOCH CHECKPOINT DETAIL]")
-        parts.append(latest_detail)
+        latest_block = "[LATEST EPOCH CHECKPOINT DETAIL]\n" + format_checkpoint_context(
+            view.checkpoints[-1], next_focus=focus
+        )
+    full_parts = [piece for piece in (header, ledger, rollup_text, latest_block) if piece]
+    full = "\n".join(full_parts)
+    if len(full) <= budget_chars:
+        return full
 
-    text = "\n".join(parts)
-    return clip(text, budget_chars)
+    # 超预算：账本可线性增长，必须让位给固定大小的最新细节与旧历史摘要。
+    # 预留量按总预算的固定比例，可证明、可复现；最后再 clip 兜底（含分隔符）。
+    remaining = max(0, budget_chars - len(header) - len(full_parts))
+    latest_allow = min(len(latest_block), remaining // 3) if latest_block else 0
+    rollup_allow = min(len(rollup_text), remaining // 4) if rollup_text else 0
+    ledger_allow = max(0, remaining - latest_allow - rollup_allow)
+    bounded: list[str] = [header]
+    if ledger and ledger_allow > 0:
+        bounded.append(clip(ledger, ledger_allow))
+    if rollup_text and rollup_allow > 0:
+        bounded.append(clip(rollup_text, rollup_allow))
+    if latest_block and latest_allow > 0:
+        bounded.append(clip(latest_block, latest_allow))
+    return clip("\n".join(bounded), budget_chars)
 
 
 def retrieve_evidence(view: JobView, ref: str, *, max_chars: int = 800) -> str | None:
