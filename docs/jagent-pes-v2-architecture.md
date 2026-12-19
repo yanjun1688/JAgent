@@ -413,3 +413,16 @@ job.started
 - `ContextPack [VERIFIED EVIDENCE INDEX]`、`format_checkpoint_context` 的 passed step 与 Rollup `_material`
   使用 `args_excerpt`；局部 Summary 在各处明确标注“仅本 Epoch，不是累计进度”。Rollup 的 LLM 规则要求以
   已验证 action/args/artifacts 为累计事实，单轮 summary 只能作为局部解读。旧 Rollup 的结构校验保持原样。
+
+### P1 Summary 作用域、绑定参数证据与长任务 Eval（2026-12-19）
+
+- `Summary.scope`（request/epoch_delta）成为第一条显式边界。`RequestSpec.summary_scope` 由 JobRunner
+  设为 `epoch_delta`，并进入 context/summary/checkpoint。`llm_summary` 在 epoch_delta 用单独 system：
+  只报告本轮，禁止对未在本轮出现的文件/阶段断言不存在；确定性 template 用“本轮”措辞。Decider 的
+  system 明确局部 Summary 不能作为累计进度或完成依据。
+- `pes/evidence.py` 是 Executor 与 Checkpoint 共用的唯一脱敏有界证据实现。Executor 已完成绑定/coercion
+  后向 `STEP_FINISHED` additive 写 `bound_args_excerpt/digest`；Checkpoint `args_source` 明确 bound 优先、
+  declared 旧事件回退；`effect_key` 仅作为工具中性的动作身份/去重指标。`STEP_STARTED` 不写完整 args，
+  摘要先脱敏再截断，避免长 content 挤掉 path。
+- Eval：长任务 `JobMemoryCase` 独立于 request `EvalCase`，复用 `EvalReport`/`EvalCaseResult.metrics`。
+  离线 5 场景覆盖证据域、bound args/effect、Rollup、脱敏；在线入口允许真实模型但不作为离线通过依据。

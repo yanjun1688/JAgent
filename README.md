@@ -218,8 +218,12 @@ Job Epoch 现在关闭通用 session memory 的读写（`RequestSpec.use_session
   （`epoch:<n>/step:<id>`）、产物 sha256 索引、失败尝试、副作用账本、决策记录与 Rollup 摘要；不存长正文，
   不作为第二份事实源。
 - **动作级累计证据**：passed step 记录脱敏、限长的 `args_excerpt`（优先短标识字段，如写入 path）与
-  `args_digest`。每轮 Summary 明确标注为“仅本 Epoch 的局部解读，不是累计进度”；Evidence Index /
-  Rollup prompt 以累计通过动作及参数摘要为主要事实入口。旧 Checkpoint 缺字段兼容，digest 不重写。
+  `args_digest`。新运行由 Executor 在参数绑定/类型对齐后写入 `bound_args_excerpt/digest`，Checkpoint
+  优先采用并标 `args_source:"bound"`；旧事件回退声明参数并标 `"declared"`。`effect_key` 是
+  `sha256(tool, args_digest, artifact_ids)` 的工具中性动作身份（仅用于去重指标，不代表语义名称）。
+  `Summary.scope` 区分 `request` 与 `epoch_delta`：Job Epoch 只报告本轮事实，模板/提示均显式限定；
+  Evidence Index / Rollup prompt 以累计通过动作及实际参数摘要为主要事实入口。旧 Checkpoint 缺字段兼容，
+  digest 不重写。
 - **统一决策证据域**：`DecisionEvidenceScope` 区分累计真实证据与当前 Epoch 新证据。decider 可以引用
   所有已提交的旧 Epoch 证据与产物；裸 `step:t1` 只指当前 Epoch；`done` 必须引用至少一条当前 Epoch 证据。
   非法决策在 `job.finished.decision_error` 记录 `code`、`invalid_refs`、有限 `reply_excerpt`，终态仍是
@@ -236,6 +240,10 @@ Job Epoch 现在关闭通用 session memory 的读写（`RequestSpec.use_session
   取观测摘录/产物元数据，不把旧细节常驻 prompt。
 - 隔离：`Job` 记忆只在 `job:<job_id>` 的 Job 事件/Checkpoint 上工作；普通对话 session memory 的
   读写保持原语义。Job 最终结果向用户会话回写仍属于后续工作，当前不会把 Job 工作态自动灌入长期对话记忆。
+- **长任务记忆离线评测**：`evals/job_memory/cases.json` + `scripts/run_job_memory_eval.py`，独立
+  `JobMemoryCase`/runner 复用 `EvalReport` 与 compare。场景覆盖旧 Epoch 引用、伪造引用拒绝、绑定参数与
+  effect 去重、LLM Rollup 引用、密钥脱敏；`EvalCaseResult.metrics` 记录 epochs、决策错误、rollup、
+  args_source、effect 重复、summary scope、token 等指标。当前离线 5/5。
 
 ### 5.4 用户对话记忆压缩
 

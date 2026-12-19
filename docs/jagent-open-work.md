@@ -460,3 +460,25 @@ run 数"，以及"`plan.degraded{reason:"llm_exhausted"}` 的 run 数 / 总 run 
   artifact 并通过校验；`decision_error` 0 次；Planner 每轮分别写 phase1→2→3→4，无重复；LLM Rollup
   generated_by=llm，明确累计已写 phase1/2；最终 completed，四个文件内容正确。耗时 77s，14 次模型调用
   （54,150 input / 2,182 output tokens）。证据：`.dsh_tmp/live-llm-work/live_job_v2_result.json`。
+
+## 二十四、P1：Summary 作用域、实际绑定证据与记忆 Eval（2026-12-19）
+
+按 AGENTS 五步设计确认后分三个 Wave 实施：
+
+- **P1-A `65ae435`**：`RequestSpec.summary_scope="request"|"epoch_delta"`，非法值 fail-closed。JobRunner
+  传 `epoch_delta`，写入 `CONTEXT_CREATED.summary_scope`、`SUMMARY_RENDERED.scope` 与
+  `Checkpoint.summary.scope`（旧缺省 request）。Epoch 专用 Summarize system 只报告本轮，模板说“本轮”；
+  decider system 明确局部 Summary 不代表累计进度，累计以 Evidence Index/本轮 verified steps/artifacts 为准。
+- **P1-B `0cea7e9`**：新增 `pes/evidence.py` 集中脱敏/有界摘要/digest；Executor 在绑定+coercion 后把
+  `bound_args_excerpt/digest` 写入 `STEP_FINISHED`。Checkpoint 优先 bound，带 `args_source`、`effect_key`
+  （tool/args_digest/artifact_ids）；旧 STEP_FINISHED 无字段回退 declared。TaskState/Context/Rollup 展示来源。
+- **P1-C `d00facd`**：`eval/job_memory.py` + `JobMemoryCase` + `load_job_memory_cases` +
+  `run_job_memory_suite`，`EvalCaseResult.metrics` additive。`evals/job_memory/cases.json` 5 个离线 case
+  （旧引用接受/伪造拒绝/绑定与 effect/LLM Rollup/脱敏）和 `scripts/run_job_memory_eval.py`；全通过 5/5。
+- 门禁：全量 **318 passed, 1 skipped**；ruff/format/mypy/craftsmanship 通过（20 WARN 基线）。
+- 真实 LLM 回归（30 能力默认实例，`max_steps=1, max_epochs=6, job_rollup_after_epochs=2`）：Job
+  `job_26764453454e` completed / 4 Epoch / decisions continue,continue,continue,done / elapsed 74.49s /
+  13 次模型调用 43,936 input + 1,292 output。四个 Epoch `summary.scope=epoch_delta`；每轮 Summary 只说
+  “本轮执行步骤 t1 ... 本轮围栏事实仅包含该步骤，未涉及其他阶段”，不再错误声称 phase1 未创建。
+  四个 passed step `args_source=bound`，effect_key 互不相同；真实 LLM Rollup level1 covers1–2 正确累计。
+  四个 phase1–4 文件内容正确。证据：`.dsh_tmp/live-llm-work/live_job_p1_result.json`。
