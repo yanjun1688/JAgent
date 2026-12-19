@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import threading
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from jagent.pes.model import ScriptedModel
@@ -76,3 +78,44 @@ def test_pipeline_reads_session_memory_into_planning_and_keeps_sessions_isolated
         assert memory["last_request"] != first_request
     finally:
         app.close()
+
+
+def test_state_serializes_concurrent_session_shared_writeback_reads(tmp_path: Path) -> None:
+    state = PesState(tmp_path / "concurrent.db")
+    workers = 8
+    barrier = threading.Barrier(workers)
+    try:
+
+        def worker(n: int) -> None:
+            barrier.wait()
+            for i in range(40):
+                state.session_put("shared-session", {"k": f"{n}-{i}"})
+                row = state.session_get("shared-session")
+                assert set(row) == {"k"} and isinstance(row["k"], str)
+                state.shared_put("ns", {"x": str(i)})
+                assert isinstance(state.shared_get("ns").get("x"), str)
+                state.commit("req-concurrent", "content_status", {"n": n, "i": i})
+                assert "content_status" in state.read_back("req-concurrent")
+                assert state.latest_for_target("content_status") is not None
+
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            futures = [pool.submit(worker, n) for n in range(workers)]
+            for future in futures:
+                future.result()  # 任一 sqlite 并发异常/断言失败都会在此抛出
+    finally:
+        state.close()
+
+
+def test_conversation_memory_state_roundtrip_is_isolated_by_session(tmp_path: Path) -> None:
+    state = PesState(tmp_path / "conversation.db")
+    try:
+        assert state.conversation_get("s1") is None
+        state.conversation_put("s1", summary="摘要A", facts=["事实A"], through_seq=12)
+        state.conversation_put("s2", summary="摘要B", facts=[], through_seq=4)
+        state.conversation_put("s1", summary="摘要A2", facts=["事实B"], through_seq=20)
+        assert state.conversation_get("s1") == {"summary": "摘要A2", "facts": ["事实B"], "through_seq": 20}
+        assert state.conversation_get("s2") == {"summary": "摘要B", "facts": [], "through_seq": 4}
+        # 对话压缩表与旧 session key-value 缓存互不混用。
+        assert state.session_get("s1") == {}
+    finally:
+        state.close()

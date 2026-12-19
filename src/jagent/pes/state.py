@@ -12,6 +12,7 @@
 
 from __future__ import annotations
 
+import json
 import sqlite3
 import threading
 import time
@@ -37,6 +38,13 @@ CREATE TABLE IF NOT EXISTS writeback (
     PRIMARY KEY(request_id, target),
     CHECK (target = 'content_status' OR target LIKE 'kv/%')  -- 旧行兼容；应用层只放 content_status
 );
+CREATE TABLE IF NOT EXISTS conversation_memory (
+    session_id TEXT PRIMARY KEY,
+    summary TEXT NOT NULL,
+    facts TEXT NOT NULL,
+    through_seq INTEGER NOT NULL,
+    updated_at REAL NOT NULL
+);
 """
 
 
@@ -59,7 +67,7 @@ class PesState:
     def __init__(self, path: str | Path) -> None:
         self.path = Path(path)
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        self._lock = threading.Lock()
+        self._lock = threading.RLock()
         self._conn = sqlite3.connect(str(self.path), check_same_thread=False)
         self._conn.execute("PRAGMA journal_mode=WAL")
         self._conn.executescript(_SCHEMA)
@@ -67,9 +75,10 @@ class PesState:
 
     # ------------------------------------------------------------- memory --
     def session_get(self, session_id: str) -> dict[str, str]:
-        rows = self._conn.execute(
-            "SELECT key, value FROM mem_session WHERE session_id = ? ORDER BY key", (session_id,)
-        ).fetchall()
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT key, value FROM mem_session WHERE session_id = ? ORDER BY key", (session_id,)
+            ).fetchall()
         return {str(k): str(v) for k, v in rows}
 
     def session_put(self, session_id: str, values: dict[str, str]) -> None:
@@ -85,9 +94,10 @@ class PesState:
             self._conn.commit()
 
     def shared_get(self, namespace: str) -> dict[str, str]:
-        rows = self._conn.execute(
-            "SELECT key, value FROM mem_shared WHERE namespace = ? ORDER BY key", (namespace,)
-        ).fetchall()
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT key, value FROM mem_shared WHERE namespace = ? ORDER BY key", (namespace,)
+            ).fetchall()
         return {str(k): str(v) for k, v in rows}
 
     def shared_put(self, namespace: str, values: dict[str, str]) -> None:
@@ -103,10 +113,39 @@ class PesState:
             self._conn.commit()
 
     # ---------------------------------------------------------- writeback --
+    def conversation_get(self, session_id: str) -> dict[str, Any] | None:
+        """读取该会话的压缩长期记忆（派生缓存）；无则 None。"""
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT summary, facts, through_seq FROM conversation_memory WHERE session_id = ?",
+                (session_id,),
+            ).fetchone()
+        if row is None:
+            return None
+        try:
+            facts = json.loads(row[1])
+        except (TypeError, ValueError):
+            facts = []
+        return {
+            "summary": str(row[0]),
+            "facts": [str(item) for item in facts] if isinstance(facts, list) else [],
+            "through_seq": int(row[2]),
+        }
+
+    def conversation_put(
+        self, session_id: str, *, summary: str, facts: list[str] | tuple[str, ...], through_seq: int
+    ) -> None:
+        with self._lock:
+            self._conn.execute(
+                "INSERT INTO conversation_memory(session_id, summary, facts, through_seq, updated_at)"
+                " VALUES (?,?,?,?,?) ON CONFLICT(session_id) DO UPDATE SET summary=excluded.summary,"
+                " facts=excluded.facts, through_seq=excluded.through_seq, updated_at=excluded.updated_at",
+                (session_id, summary, json.dumps(list(facts), ensure_ascii=False), int(through_seq), time.time()),
+            )
+            self._conn.commit()
+
     def commit(self, request_id: str, target: str, payload: dict[str, Any]) -> str:
         """写回并返回 payload digest。target 不在白名单直接拒（不静默忽略）。"""
-        import json
-
         if not target_allowed(target):
             raise WritebackError(f"writeback target not allowed: {target!r}")
         body = json.dumps(payload, ensure_ascii=False, sort_keys=True)
@@ -122,15 +161,17 @@ class PesState:
         return digest
 
     def read_back(self, request_id: str) -> dict[str, Any]:
-        rows = self._conn.execute(
-            "SELECT target, payload FROM writeback WHERE request_id = ? ORDER BY target", (request_id,)
-        ).fetchall()
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT target, payload FROM writeback WHERE request_id = ? ORDER BY target", (request_id,)
+            ).fetchall()
         return {str(t): str(p) for t, p in rows}
 
     def latest_for_target(self, target: str) -> str | None:
-        row = self._conn.execute(
-            "SELECT payload FROM writeback WHERE target = ? ORDER BY committed_at DESC LIMIT 1", (target,)
-        ).fetchone()
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT payload FROM writeback WHERE target = ? ORDER BY committed_at DESC LIMIT 1", (target,)
+            ).fetchone()
         return None if row is None else str(row[0])
 
     def close(self) -> None:

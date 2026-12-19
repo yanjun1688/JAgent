@@ -384,3 +384,18 @@ job.started
 避免线性增长的旧账本把当前细节整段挤掉；`validate_rollup` 校验 prior 链。真实 LLM 回归：此前 2-Epoch
 真实任务在接入 TaskState 上下文后再次
 `continue → done` 完成，FINAL.txt 内容正确，incoming_context 从 821→1569 字符（含新结构化账本）。
+
+### E5 记忆补充：并发读锁、完整对话压缩与多级模型 Rollup（2026-12-19）
+
+- `PesState` 以同一 `RLock` 保护所有读写（含 `conversation_get/put`）；并行读写由真实 8 线程测试覆盖。
+- 对话压缩在独立模块 `pes/conversation_memory.py`，持久表 `conversation_memory` 与 `mem_session`/Job 记忆分离。
+  `conversation_recent_turns` 最近原文；旧轮达到 `conversation_compact_after_turns` 或
+  `conversation_compact_chars` 时调模型生成 `{summary,facts}`，`model.called{purpose:"conversation_compact"}`；
+  非法/模型失败不更新旧记忆。`_memory_digest` 注入旧 key-value + Conversation Summary(untrusted) +
+  Facts + Recent Conversation；Job 的 `use_session_memory=False` 同时跳过该读写。
+- Rollup 增强：`build_rollup` 支持叶子与多级 sources；`build_llm_prompt/parse_llm_rollup` 模型摘要需提供
+  本范围真实 citations，非法/不可用回退模板；`generated_by ∈ {template,llm}`。`rollup_group_candidates`
+  仅合并**同 level** 顶层节点（满阈值进位），避免混合层无限升层，使顶层数量有界；`validate_rollup`
+  校验 digest、level、源连续覆盖、source 未被其他 Rollup 重复消费、citations、`prior_rollup_digest` 链。
+  Context Pack 的 Rollup 历史只列 `active_rollups` 顶层根。`job_runner._maybe_rollup` 循环叶子/同层合并，
+  `_make_rollup` 记录 `model.called{purpose:"job.rollup"}`。原始叶子永不删除。

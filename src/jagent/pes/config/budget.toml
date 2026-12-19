@@ -16,6 +16,11 @@ max_epochs = 3
 # E5 长任务记忆：Job 上下文总字符预算 + 未压缩叶子超过多少轮后生成 Rollup。
 job_context_chars = 12000
 job_rollup_after_epochs = 3
+# 用户对话记忆压缩：保留最近 N 轮原文；旧轮达到条数/字符阈值才调模型压缩。
+conversation_recent_turns = 4
+conversation_compact_after_turns = 12
+conversation_compact_chars = 4000
+conversation_memory_chars = 12000
 max_clarify_rounds = 3
 # 用户写进事件日志的文本上限（text / answers / comment / cancel reason）。
 user_input_chars = 2000

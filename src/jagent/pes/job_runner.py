@@ -12,7 +12,16 @@ from typing import Any
 from .contracts import EventType
 from .harness.store import EventStore
 from .harness.writer import Writer
-from .job_memory import assemble_context_pack, build_rollup, rollup_candidates, validate_rollup
+from .job_memory import (
+    ROLLUP_LLM_SYSTEM,
+    assemble_context_pack,
+    build_llm_prompt,
+    build_rollup,
+    parse_llm_rollup,
+    rollup_candidates,
+    rollup_group_candidates,
+    validate_rollup,
+)
 from .jobs import JobDecision, JobView, build_checkpoint, parse_job_decision, project_job
 from .llm_text import untrusted_block
 from .model import ModelCallFailed
@@ -328,27 +337,61 @@ class JobRunner:
         return parse_job_decision(str(getattr(reply, "text", "") or ""), checkpoint)
 
     def _maybe_rollup(self, job_id: str, view: JobView) -> JobView | None:
-        """超过阈值时压缩除最新外的旧叶子 Checkpoint；确定性、无额外模型调用。"""
+        """叶子/顶层 Rollup 超阈值时压缩；优先模型摘要（引用校验），失败回退模板。"""
         after_epochs = int(getattr(self.config.budget, "job_rollup_after_epochs", 3))
-        checkpoints = rollup_candidates(view, after_epochs=after_epochs)
-        if not checkpoints:
-            return view
-        rollup = build_rollup(view, checkpoints)
-        if not validate_rollup(rollup, view):
-            self._finish(job_id, "failed", "job_rollup_invalid", epochs_used=len(view.epochs))
-            return None
-        Writer(self.store, f"job:{job_id}").emit(
-            EventType.JOB_ROLLUP,
-            {"job_id": job_id, "rollup": rollup, "rollup_digest": rollup["digest"]},
-        )
-        return project_job(self.store.read(job_id=job_id))
+        while True:
+            sources = rollup_candidates(view, after_epochs=after_epochs)
+            if not sources:
+                sources = rollup_group_candidates(view, after_count=after_epochs)
+            if not sources:
+                break
+            rollup = self._make_rollup(job_id, view, sources)
+            if not validate_rollup(rollup, view):
+                self._finish(job_id, "failed", "job_rollup_invalid", epochs_used=len(view.epochs))
+                return None
+            Writer(self.store, f"job:{job_id}").emit(
+                EventType.JOB_ROLLUP,
+                {"job_id": job_id, "rollup": rollup, "rollup_digest": rollup["digest"]},
+            )
+            view = project_job(self.store.read(job_id=job_id))
+        return view
 
-    def _emit_decision_call(self, job_id: str, began: float, reply: ModelReply | None) -> None:
+    def _make_rollup(self, job_id: str, view: JobView, sources: list[dict[str, Any]]) -> dict[str, Any]:
+        """一次模型压缩；非法引用/不可用/异常都回退到已校验的模板摘要。"""
+        template = build_rollup(view, sources)
+        began = time.perf_counter()
+        reply: ModelReply | None = None
+        try:
+            reply = self.model.complete(
+                system=ROLLUP_LLM_SYSTEM,
+                prompt=build_llm_prompt(view, sources, template["summary"]),
+                temperature=0.0,
+            )
+        except (ModelUnavailable, ModelCallFailed):
+            reply = None
+        self._emit_decision_call(job_id, began, reply, purpose="job.rollup")
+        if reply is not None:
+            parsed = parse_llm_rollup(str(getattr(reply, "text", "") or ""), set(template["citations"]))
+            if parsed is not None:
+                candidate = build_rollup(
+                    view,
+                    sources,
+                    generated_by="llm",
+                    llm_summary=parsed[0],
+                    llm_citations=parsed[1],
+                )
+                if validate_rollup(candidate, view):
+                    return candidate
+        return template
+
+    def _emit_decision_call(
+        self, job_id: str, began: float, reply: ModelReply | None, *, purpose: str = "job.decide"
+    ) -> None:
         Writer(self.store, f"job:{job_id}").emit(
             EventType.MODEL_CALLED,
             {
                 "job_id": job_id,
-                "purpose": "job.decide",
+                "purpose": purpose,
                 "tokens_in": int(getattr(reply, "tokens_in", 0) or 0),
                 "tokens_out": int(getattr(reply, "tokens_out", 0) or 0),
                 "duration_ms": int((time.perf_counter() - began) * 1000),

@@ -425,10 +425,18 @@ run 数"，以及"`plan.degraded{reason:"llm_exhausted"}` 的 run 数 / 总 run 
 **状态**：✅ 已完成。目录集中在 `src/jagent/pes/job_memory/`（`models.py` / `state.py` / `context.py` / `rollup.py` / `__init__.py`），测试集中在 `tests/v9/test_job_memory.py`。
 
 - M1 ✅：`TaskState` + `build_task_state(JobView)`；`assemble_context_pack()` 有界 Context Pack；Job Epoch 通过 `RequestSpec.use_session_memory=False` 关闭通用 session memory 的读与写，只使用 Job 自己的记忆；普通对话不受影响。
-- M2 ✅：`job.rollup` 事件 + 模板 Rollup（默认未压缩叶子超过 3 个时把除最新外的旧叶子压缩成组，`covers_from/covers_to/source_digests/prior_rollup_digest/citations/digest`）；`validate_rollup` 拒绝篡改、缺源、重复覆盖、无效引用。Rollup 无模型调用、不删原始事件。`JobView.rollups`。
+- M2 ✅：`job.rollup` 事件 + Rollup（默认未压缩叶子超过 3 个时压缩旧叶子；优先模型带引用摘要 `generated_by:"llm"`，非法/失败回退模板 `"template"`，`model.called{purpose:"job.rollup"}` 记账；同级顶层 Rollup 超阈值自动合并为高级 level，O(log n) 顶层节点；`validate_rollup` 拒绝篡改、层级/覆盖/引用/prior 错）。不删原始事件。`JobView.rollups`。
 - M3 ✅：`retrieve_evidence(view, "epoch:n/step:id"|"artifact:id")` 按参考回查旧叶子观测摘录/产物元数据；真实 8-Epoch 集成测试验证自动 Rollup 后上下文仍 ≤5000 字符且早期 `epoch:1/step:t1` 保留；真实 LLM 2-Epoch 回归仍通过。
 - Checkpoint additive 扩展：passed step 带 `capability`/`side_effect`；`attempts` 记录非通过步骤；旧 Checkpoint 缺字段兼容为空/unknown。
 - 配置：`job_context_chars = 12000`、`job_rollup_after_epochs = 3`。
-- 明确未做：LLM 生成的 Rollup（当前确定性模板）、向量检索、把 Job 最终结果回写用户对话、跨 Job 记忆共享。
-- 验收：`test_job_memory.py` 7 条（真实行为/正反例，含 60-Epoch 压缩预算压力测试）+ `test_session_memory.py` 2 条（session 存储 upsert/隔离、真实 pipeline 记忆围栏注入）；全量 **301 passed, 1 skipped**；ruff/format/mypy/craftsmanship 通过（19 WARN，其中 1 条为 job_memory 函数长度提示，非阻断）。
+- 明确未做：向量检索、把 Job 最终结果回写用户对话、跨 Job 记忆共享。
+- 验收：`test_job_memory.py` 9 条（真实行为/正反例，含 60-Epoch 压缩预算压力、模型 Rollup、非法回退、多级 level 合并）；全量 **307 passed, 1 skipped**；ruff/format/mypy/craftsmanship 通过。
 - 自检修复（2026-12-19）：Context Pack 原来一元 `clip` 可能被线性增长旧账本挤掉最新细节与 Rollup 历史；改为固定比例为最新细节/Rollup 预留预算，剩余给账本，新增 60-Epoch 压力回归。`validate_rollup` 增加 `prior_rollup_digest` 链一致性检查与坏 prior 反例。
+
+## 二十二、用户对话压缩 + 并发读锁 + Rollup 完整化（2026-12-19）
+
+- ✅ `PesState` 所有读方法（session/shared/writeback/conversation）与写共用 `RLock`，修复并发读未加锁；新增 8 线程并发读写回归 `test_session_memory.py::test_state_serializes_concurrent_session_shared_writeback_reads`。
+- ✅ 对话完整压缩器：新增 `src/jagent/pes/conversation_memory.py`（独立于 job_memory），`conversation_memory` 表，滚动摘要 + facts/preferences + recent turns，阈值/水位、模型压缩（真实 tokens 记 `conversation_compact`）、非法输出不覆盖旧记忆；`_memory_digest` 注入围栏。`tests/v9/test_conversation_memory.py` 3 条（阈值压缩后旧原文不再入 prompt/事实与摘要注入、非法输出不污染、Job 不读写对话记忆）。
+- ✅ Rollup 完整化：`job_memory/rollup.py` 支持可校验的模型摘要+模板回退、多级同级合并、`level`/连续覆盖/引用/prior 验证；`job_runner._maybe_rollup` 循环合并、`_make_rollup` 记账 `job.rollup` tokens。新增模型 LLM Rollup 成功断言、20-Epoch 多级压缩单测。
+- 配置：`job_context_chars=12000`、`job_rollup_after_epochs=3`、`conversation_recent_turns=4`、`conversation_compact_after_turns=12`、`conversation_compact_chars=4000`、`conversation_memory_chars=12000`。
+- 验收：全量 **307 passed, 1 skipped**；ruff/format/mypy/craftsmanship 通过（20 WARN，均非阻断）。真实 LLM 回归未重跑（本轮为 deterministic ScriptedModel/本地并发测试）；上一轮真实 2-Epoch 回归仍作为独立记录保留。

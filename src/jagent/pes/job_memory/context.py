@@ -7,6 +7,7 @@ from typing import Any, Mapping
 from ..jobs import JobView, format_checkpoint_context
 from ..llm_text import clip
 from .models import TaskState
+from .rollup import active_rollups
 from .state import build_task_state
 
 
@@ -85,7 +86,7 @@ def assemble_context_pack(
 
     header = "\n".join(parts)
     ledger = _job_ledger_block(task_state)
-    rollup_text = _rollup_block(view.rollups)
+    rollup_text = _rollup_block(active_rollups(view))
     latest_block = ""
     if view.checkpoints:
         latest_block = "[LATEST EPOCH CHECKPOINT DETAIL]\n" + format_checkpoint_context(

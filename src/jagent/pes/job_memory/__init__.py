@@ -13,8 +13,14 @@ from .models import (
     TaskState,
 )
 from .rollup import (
+    ROLLUP_LLM_SYSTEM,
+    active_rollups,
+    build_llm_prompt,
     build_rollup,
+    parse_llm_rollup,
     rollup_candidates,
+    rollup_group_candidates,
+    source_leaves,
     unrolled_checkpoints,
     validate_rollup,
 )
@@ -27,11 +33,17 @@ __all__ = [
     "EvidenceRecord",
     "SideEffectRecord",
     "TaskState",
+    "ROLLUP_LLM_SYSTEM",
+    "active_rollups",
     "assemble_context_pack",
+    "build_llm_prompt",
     "build_rollup",
     "build_task_state",
+    "parse_llm_rollup",
     "retrieve_evidence",
     "rollup_candidates",
+    "rollup_group_candidates",
+    "source_leaves",
     "unrolled_checkpoints",
     "validate_rollup",
 ]

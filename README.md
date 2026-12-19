@@ -220,14 +220,31 @@ Job Epoch 现在关闭通用 session memory 的读写（`RequestSpec.use_session
 - **Context Pack**：`assemble_context_pack()` 按优先级拼接有界文本（最近决策/next_focus、副作用、
   已验证证据索引、失败尝试、产物索引、Rollup 历史、最新 Epoch 细节），总长不超过 `job_context_chars`
   （默认 12000）。同一事件流装配结果逐字节一致；经现有 `<checkpoint>` 围栏注入 Planning 与决策器。
-- **Rollup Checkpoint**：当未压缩叶子 Checkpoint 超过 `job_rollup_after_epochs`（默认 3）时，在下一
-  Epoch 开始前把除最新外的旧叶子压缩成一个确定性模板 Rollup（`job.rollup` 事件，带 `covers_from/to`、
-  `source_digests`、`prior_rollup_digest`、`citations` 与 digest）。旧叶子、事件、产物全部保留，
-  TaskState 仍重建全部证据。Rollup 是带引用的派生摘要，不冒充事实；本版不增加模型调用。
+- **Rollup Checkpoint**：未压缩叶子超过 `job_rollup_after_epochs`（默认 3）时压缩旧叶子；优先调用
+  模型生成带真实证据引用的摘要（`generated_by:"llm"`），模型不可用/输出非法/引用不成立时回退确定性模板
+  （`"template"`）。模型调用以 `model.called{purpose:"job.rollup"}` 记账。同一 level 的顶层 Rollup 超过
+  阈值时按“同级合并”生成上一级，顶层节点数保持 O(log n) 而非线性增长；高级 Rollup 仍只从原始叶子
+  Checkpoint 素材生成，校验 `level`、连续覆盖、source digest、引用与 prior 链。旧叶子、事件、产物全部保留。
 - **按需回查**：`retrieve_evidence(view, "epoch:<n>/step:<id>" | "artifact:<id>")` 从旧叶子 Checkpoint
   取观测摘录/产物元数据，不把旧细节常驻 prompt。
 - 隔离：`Job` 记忆只在 `job:<job_id>` 的 Job 事件/Checkpoint 上工作；普通对话 session memory 的
   读写保持原语义。Job 最终结果向用户会话回写仍属于后续工作，当前不会把 Job 工作态自动灌入长期对话记忆。
+
+### 5.4 用户对话记忆压缩
+
+普通用户请求的 session memory 仍保存 `last_conclusion/last_request`，并新增独立滚动压缩表
+`conversation_memory`（`PesState.conversation_get/put`，与 `mem_session`、Job 记忆分开）：
+
+- 原始对话仍是 EventStore 真相；`conversation_memory.py` 从 `context.created.text` + 完成轮
+  `summary.rendered.conclusion` 投影完成轮。派生缓存只含滚动摘要、模型提取的用户事实/偏好、压缩水位
+  `through_seq`。
+- 保留最近 `conversation_recent_turns`（默认 4）轮原文；不在窗口内的待压缩旧轮达到
+  `conversation_compact_after_turns`（默认 12）或 `conversation_compact_chars`（默认 4000）时，在
+  该轮 Summarize 阶段调用模型压缩，记 `model.called{purpose:"conversation_compact"}`。失败/非法输出不覆盖
+  旧记忆、不影响主请求完成。
+- `_memory_digest()` 注入：旧 `last_conclusion/last_request` 行 + 派生的滚动摘要 + 用户 facts/preferences +
+  尚未压缩的最近对话原文；总长受 `conversation_memory_chars`（默认 12000）限制，仍走 `<memory>` 不可信围栏。
+- Job Epoch 用 `use_session_memory=False`，既不读也不写这套对话压缩表；普通用户 session 独立。
 
 ## 六、配置
 
@@ -238,7 +255,8 @@ Job Epoch 现在关闭通用 session memory 的读写（`RequestSpec.use_session
   缺任一必需文件即拒绝启动。`budget.toml` 的 `tool_disclosure_threshold` / `tool_disclosure_max` /
   `tool_disclosure_summary_chars` 控制渐进式工具披露；`max_epochs` 控制 Job 的 Epoch 硬上限；
   `job_context_chars`（默认 12000）、`job_rollup_after_epochs`（默认 3）控制长任务记忆预算与
-  Rollup 触发；缺失或非法值拒绝启动。
+  Rollup 触发；`conversation_recent_turns`、`conversation_compact_after_turns`、`conversation_compact_chars`、
+  `conversation_memory_chars` 控制对话压缩；缺失或非法值拒绝启动。
 
 ## 七、页面产品行为（`ui-admin/`）
 

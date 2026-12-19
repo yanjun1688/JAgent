@@ -25,6 +25,12 @@ from .contracts import (
     StepOutcome,
     digest_of,
 )
+from .conversation_memory import (
+    compress_conversation,
+    format_conversation_digest,
+    project_conversation_turns,
+    should_compress,
+)
 from .execute import Execution, ExecutionOutcome
 from .harness.artifacts import ArtifactStore
 from .harness.contract_snapshot import snapshot as snapshot_tools
@@ -34,8 +40,9 @@ from .harness.registry import ToolRegistry
 from .harness.store import EventStore
 from .harness.verify import Verifier
 from .harness.writer import Writer
+from .model import ModelCallFailed
 from .planning import check_draft, freeze, llm_plan, rule_plan, select_capabilities
-from .ports import ModelPort, ModelReply
+from .ports import ModelPort, ModelReply, ModelUnavailable
 from .projection import RequestView, frozen_from_payload, project
 from .reference_check import REFERENCE_POLICY, reference_issues
 from .state import PesState
@@ -670,6 +677,7 @@ class PesPipeline:
                 session_id,
                 {"last_conclusion": summary.conclusion[:400], "last_request": request_id},
             )
+            self._compact_conversation(request_id, writer, session_id)
 
         if plan.has_side_effect():
             payload = {
@@ -882,9 +890,49 @@ class PesPipeline:
             return ""
         session_id = events[0].session_id
         items = self.deps.state.session_get(session_id)
-        if not items:
-            return ""
-        return "\n".join(f"- {k}: {v}" for k, v in list(items.items())[:10])
+        lines = [f"- {k}: {v}" for k, v in list(items.items())[:10]]
+        budget = self.deps.config.budget
+        memory = self.deps.state.conversation_get(session_id)
+        turns = project_conversation_turns(self.deps.store.read(session_id=session_id), include_run_id=request_id)
+        digest = format_conversation_digest(
+            memory,
+            turns,
+            recent_turns=int(getattr(budget, "conversation_recent_turns", 4)),
+            max_chars=int(getattr(budget, "conversation_memory_chars", 12_000)),
+        )
+        if digest:
+            lines.append(digest)
+        return "\n".join(lines)
+
+    def _compact_conversation(self, request_id: str, writer: Writer, session_id: str) -> None:
+        """会话级滚动摘要压缩；Job Epoch 已在此前被 use_session_memory=False 跳过。"""
+        budget = self.deps.config.budget
+        turns = project_conversation_turns(self.deps.store.read(session_id=session_id), include_run_id=request_id)
+        memory = self.deps.state.conversation_get(session_id)
+        chosen = should_compress(
+            turns,
+            memory,
+            recent_turns=int(getattr(budget, "conversation_recent_turns", 4)),
+            after_turns=int(getattr(budget, "conversation_compact_after_turns", 12)),
+            compact_chars=int(getattr(budget, "conversation_compact_chars", 4_000)),
+        )
+        if not chosen:
+            return
+        began = time.perf_counter()
+        reply: ModelReply | None = None
+        update = None
+        try:
+            update, reply = compress_conversation(self.deps.model, memory, chosen, through_seq=chosen[-1].end_seq)
+        except (ModelUnavailable, ModelCallFailed):
+            update = None
+        self._model_called(writer, request_id, "summarizing", began, reply, purpose="conversation_compact")
+        if update is not None:
+            self.deps.state.conversation_put(
+                session_id,
+                summary=update.summary,
+                facts=update.facts,
+                through_seq=update.through_seq,
+            )
 
     def _session_memory_enabled(self, request_id: str, events: list[Any] | None = None) -> bool:
         run_events = events if events is not None else self.deps.store.read(run_id=request_id)

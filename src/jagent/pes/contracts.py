@@ -586,6 +586,12 @@ class Budget:
     job_context_chars: int = 12_000
     #: 未汇入 Rollup 的叶子 Checkpoint 超过此数后压缩旧范围（保留最新一个）。
     job_rollup_after_epochs: int = 3
+    #: 对话记忆压缩：保留最近多少轮原文；待压缩旧轮达到条数/字符阈值才调模型。
+    conversation_recent_turns: int = 4
+    conversation_compact_after_turns: int = 12
+    conversation_compact_chars: int = 4_000
+    #: 注入 Planning 的对话记忆文本字符上限。
+    conversation_memory_chars: int = 12_000
     max_clarify_rounds: int = 3
     #: 用户写进事件日志的文本上限（text / answers / comment / cancel reason）。
     user_input_chars: int = 2000
@@ -650,6 +656,10 @@ class Budget:
             "max_epochs",
             "job_context_chars",
             "job_rollup_after_epochs",
+            "conversation_recent_turns",
+            "conversation_compact_after_turns",
+            "conversation_compact_chars",
+            "conversation_memory_chars",
             "max_clarify_rounds",
             "evidence_max_steps",
             "evidence_clip_chars",
@@ -677,6 +687,14 @@ class Budget:
             raise ValueError("job_context_chars 必须 >= 1000")
         if values["job_rollup_after_epochs"] < 1:
             raise ValueError("job_rollup_after_epochs 必须 >= 1")
+        if values["conversation_recent_turns"] < 1:
+            raise ValueError("conversation_recent_turns 必须 >= 1")
+        if values["conversation_compact_after_turns"] < 1:
+            raise ValueError("conversation_compact_after_turns 必须 >= 1")
+        if values["conversation_compact_chars"] < 100:
+            raise ValueError("conversation_compact_chars 必须 >= 100")
+        if values["conversation_memory_chars"] < 1000:
+            raise ValueError("conversation_memory_chars 必须 >= 1000")
         wall = values["max_wall_s"]
         if isinstance(wall, bool) or not isinstance(wall, (int, float)):
             raise ValueError("max_wall_s 必须是数字")

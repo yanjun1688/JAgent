@@ -25,7 +25,12 @@ def build_task_state(view: JobView) -> TaskState:  # noqa: C901 - 多类账本�
     state = TaskState(
         job_id=view.job_id,
         epoch_cursor=view.epochs_used,
-        rollup_digests=[str(r.get("digest") or "") for r in view.rollups if r.get("digest")],
+        rollup_digests=[
+            str(r.get("digest") or "")
+            for r in view.rollups
+            if r.get("digest")
+            and str(r["digest"]) not in {d for other in view.rollups for d in (other.get("source_digests") or ())}
+        ],
     )
     seen_artifacts: set[str] = set()
     for checkpoint in view.checkpoints:
