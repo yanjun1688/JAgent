@@ -50,6 +50,10 @@ class RequestSpec:
     pipeline: str = "system"
     tenant_id: str = "default"
     request_id: str = ""
+    #: E5：上一轮 Checkpoint 的有界纯文本；由 Planning 放入不可信数据围栏。
+    context: str = ""
+    #: E5 Job 共享工作区相对数据根的路径（空 = 旧行为 root/ws/<request_id>）。
+    workspace_rel: str = ""
 
 
 @dataclass
@@ -95,7 +99,7 @@ class PesPipeline:
     def handle(self, spec: RequestSpec) -> PesOutcome:
         request_id = spec.request_id.strip() or ("req_" + uuid.uuid4().hex[:12])
         writer = Writer(self.deps.store, spec.session_id)
-        workspace = self.deps.root / "ws" / request_id
+        workspace = self._workspace_dir(spec.workspace_rel, request_id)
         workspace.mkdir(parents=True, exist_ok=True)
         self.deps.cancel_events[request_id] = threading.Event()
         self._enter_running(request_id)
@@ -106,22 +110,22 @@ class PesPipeline:
                 {"run_id": request_id, "kind": "pes", "env": self._env()},
                 request_id,
             )
-            self._emit(
-                writer,
-                EventType.CONTEXT_CREATED,
-                {
-                    "request_id": request_id,
-                    "session_id": spec.session_id,
-                    "pipeline": spec.pipeline,
-                    "tenant_id": spec.tenant_id,
-                    "stage_versions": dict(self.deps.stage_versions),
-                    "ab_bucket": _bucket(request_id),
-                    "text_hash": digest_of({"text": spec.text})[:16],
-                    # 会话/消息投影需要原文；本地单用户，按需读，不进日志。
-                    "text": spec.text,
-                },
-                request_id,
-            )
+            context_payload: dict[str, Any] = {
+                "request_id": request_id,
+                "session_id": spec.session_id,
+                "pipeline": spec.pipeline,
+                "tenant_id": spec.tenant_id,
+                "stage_versions": dict(self.deps.stage_versions),
+                "ab_bucket": _bucket(request_id),
+                "text_hash": digest_of({"text": spec.text})[:16],
+                # 会话/消息投影需要原文；本地单用户，按需读，不进日志。
+                "text": spec.text,
+            }
+            if spec.context:
+                context_payload["continuation_context"] = spec.context
+            if spec.workspace_rel:
+                context_payload["workspace_rel"] = spec.workspace_rel
+            self._emit(writer, EventType.CONTEXT_CREATED, context_payload, request_id)
 
             plan = self._planning_phase(request_id, writer, spec.text)
             if plan is None:
@@ -361,6 +365,7 @@ class PesPipeline:
                 memory_digest=self._memory_digest(request_id),
                 retry_issues=retry_issues,
                 output_schemas=self.deps.observed_schemas.describe(),
+                checkpoint_context=self._request_context(request_id),
                 on_reply=captured.append,
             )
             self._model_called(
@@ -506,7 +511,7 @@ class PesPipeline:
         already: frozenset[str],
         approved: frozenset[str],
     ) -> ExecutionOutcome:
-        workspace = self.deps.root / "ws" / request_id
+        workspace = self._workspace_for_request(request_id)
         cancel = self.deps.cancel_events.get(request_id)
         executor = Executor(
             self.deps.registry,
@@ -565,6 +570,7 @@ class PesPipeline:
                 "plan_lines": _draft_lines(plan),
             },
             output_schemas=self.deps.observed_schemas.describe(),
+            checkpoint_context=self._request_context(request_id),
             on_reply=captured.append,
         )
         self._model_called(
@@ -885,6 +891,30 @@ class PesPipeline:
             "model": self.deps.model_name or "unknown",
             "reference_policy": REFERENCE_POLICY,
         }
+
+    def _workspace_dir(self, workspace_rel: str, request_id: str) -> Path:
+        """解析工作区：空 = 旧路径；Job 共享路径必须在当前数据根内（无穿越）。"""
+        root = self.deps.root.resolve()
+        if not workspace_rel:
+            return root / "ws" / request_id
+        candidate = (root / workspace_rel).resolve()
+        if candidate == root or not candidate.is_relative_to(root):
+            raise ValueError(f"workspace_rel escapes data root: {workspace_rel!r}")
+        return candidate
+
+    def _workspace_for_request(self, request_id: str) -> Path:
+        for event in self.deps.store.read(run_id=request_id):
+            if event.type is EventType.CONTEXT_CREATED:
+                rel = str(event.payload.get("workspace_rel") or "")
+                if rel:
+                    return self._workspace_dir(rel, request_id)
+        return self._workspace_dir("", request_id)
+
+    def _request_context(self, request_id: str) -> str:
+        for event in self.deps.store.read(run_id=request_id):
+            if event.type is EventType.CONTEXT_CREATED:
+                return str(event.payload.get("continuation_context") or "")
+        return ""
 
     def _downstream(self, plan: FrozenPlan, step_id: str) -> set[str]:
         graph = {s.id: set(s.depends_on) for s in plan.steps}

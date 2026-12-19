@@ -39,6 +39,7 @@ from .harness.artifacts import ArtifactIntegrityError, ArtifactStore
 from .harness.observed_schemas import ObservedSchemaStore
 from .harness.registry import build_tool_registry
 from .harness.store import EventStore
+from .job_runner import JobRunner
 from .knowledge import chapter_markdown, index_markdown
 from .knowledge import chapters as catalog_chapters
 from .knowledge import coverage as catalog_coverage
@@ -148,6 +149,7 @@ class PesApp:
     environments: Any = None
     artifacts: Any = None
     observed_schemas: Any = None
+    jobs: Any = None
     _lock: Any = field(default_factory=threading.Lock, repr=False)
 
     def close(self) -> None:
@@ -176,6 +178,8 @@ class PesApp:
             self.registry = registry
             self.catalog = catalog
             self.pipeline = PesPipeline(deps=replace(self.pipeline.deps, registry=registry, catalog=catalog))
+            if self.jobs is not None:
+                self.jobs.pipeline = self.pipeline
             return catalog
 
 
@@ -240,6 +244,8 @@ def build_pes(
         observed_schemas=observed_schemas,
         model_name=model_name,
     )
+    pipeline = PesPipeline(deps=deps)
+    jobs = JobRunner(pipeline=pipeline, store=store, model=model, root=root, config=config)
     return PesApp(
         root=root,
         config=config,
@@ -248,13 +254,14 @@ def build_pes(
         registry=registry,
         catalog=catalog,
         model=model,
-        pipeline=PesPipeline(deps=deps),
+        pipeline=pipeline,
         model_name=model_name,
         with_mcp=with_mcp,
         log_buffer=install(LogBuffer()),
         environments=environments,
         artifacts=artifacts,
         observed_schemas=observed_schemas,
+        jobs=jobs,
     )
 
 
