@@ -34,7 +34,7 @@ from .harness.registry import ToolRegistry
 from .harness.store import EventStore
 from .harness.verify import Verifier
 from .harness.writer import Writer
-from .planning import check_draft, freeze, llm_plan, rule_plan
+from .planning import check_draft, freeze, llm_plan, rule_plan, select_capabilities
 from .ports import ModelPort, ModelReply
 from .projection import RequestView, frozen_from_payload, project
 from .reference_check import REFERENCE_POLICY, reference_issues
@@ -272,6 +272,41 @@ class PesPipeline:
         return PesOutcome(request_id=request_id, status="cancelled", view=self._view(request_id))
 
     # ========================================================== stage 1 plan ==
+    def _disclose(
+        self, writer: Writer, request_id: str, text: str, *, seed_names: Sequence[str] = ()
+    ) -> tuple[CapabilityCatalog | None, tuple[str, ...] | None]:
+        """E5：大目录先做轻量索引选择，返回 (可见子目录, 可见名)；小目录返回 (完整目录, None)。
+
+        选择器失败时：首次规划返回 ``(None, None)`` 供重试；带旧能力种子的重规划退回
+        「核心 ∪ 种子」，不回落全量 prompt。
+        """
+        catalog = self.deps.catalog
+        budget = self.deps.config.budget
+        threshold = int(getattr(budget, "tool_disclosure_threshold", 50))
+        if len(catalog) <= threshold:
+            return catalog, None
+        began = time.perf_counter()
+        captured: list[ModelReply] = []
+        selected = select_capabilities(
+            self.deps.model,
+            catalog,
+            text,
+            max_selected=int(getattr(budget, "tool_disclosure_max", 12)),
+            summary_chars=int(getattr(budget, "tool_disclosure_summary_chars", 160)),
+            on_reply=captured.append,
+        )
+        reply = captured[0] if captured else None
+        if selected is None and not seed_names:
+            self._model_called(writer, request_id, "planning", began, reply, purpose="tool_select")
+            return None, None
+        names = set(catalog.core_names())
+        names.update(name for name in seed_names if name in catalog)
+        if selected is not None:
+            names.update(selected)
+        visible = tuple(sorted(names))
+        self._model_called(writer, request_id, "planning", began, reply, purpose="tool_select", disclosed=visible)
+        return catalog.subset(visible), visible
+
     def _planning_phase(self, request_id: str, writer: Writer, text: str) -> FrozenPlan | None:
         """第一段：规则快路径 → 模型（含重试）→ 降级 → 冻结。"""
         self._open_stage(writer, request_id, "planning")
@@ -281,43 +316,11 @@ class PesPipeline:
         max_steps = int(getattr(self.deps.config.budget, "max_steps", 8))
         draft = self._rule_draft(writer, request_id, text)
         frozen: FrozenPlan | None = None
-        retry_issues: list[dict[str, Any]] = []
         if draft is None:
-            attempts = int(getattr(self.deps.config.budget, "max_plan_attempts", 3))
-            for attempt in range(1, attempts + 1):
-                began = time.perf_counter()
-                captured: list[ModelReply] = []
-                result = llm_plan(
-                    self.deps.model,
-                    self.deps.catalog,
-                    text,
-                    max_steps=max_steps,
-                    memory_digest=self._memory_digest(request_id),
-                    retry_issues=retry_issues,
-                    output_schemas=self.deps.observed_schemas.describe(),
-                    on_reply=captured.append,
-                )
-                self._model_called(writer, request_id, "planning", began, captured[0] if captured else None)
-                if self._cancel_requested(request_id):
-                    self._close_stage(writer, request_id, "planning", ok=False)
-                    return None
-                if result is None:
-                    continue
-                if result.kind == "clarify":
-                    # 澄清是"补输入"不是"改计划"：**不关闭 planning 阶段**，
-                    # 用户回答后从同一阶段继续（阶段仍只有一对）。
-                    self._emit_clarify(writer, request_id, result)
-                    return None
-                if result.plan is None:
-                    continue
-                candidate, rejected = self._accept_draft(
-                    writer, request_id, result.plan, attempt=attempt, max_steps=max_steps
-                )
-                if candidate is not None:
-                    draft = result.plan
-                    frozen = candidate
-                    break
-                retry_issues = rejected
+            planned = self._model_plan_drafts(request_id, writer, text, max_steps=max_steps)
+            if planned is None:
+                return None
+            draft, frozen = planned
 
         if draft is None:
             draft = self._fallback_draft(writer, request_id, text)
@@ -330,6 +333,69 @@ class PesPipeline:
         self._emit_frozen(writer, request_id, frozen, EventType.PLAN_FROZEN, kind="")
         self._close_stage(writer, request_id, "planning", ok=True)
         return frozen
+
+    def _model_plan_drafts(
+        self, request_id: str, writer: Writer, text: str, *, max_steps: int
+    ) -> tuple[PlanDraft | None, FrozenPlan | None] | None:
+        """模型规划 + 重试；返回 None 表示取消或澄清已在此处收口。"""
+        attempts = int(getattr(self.deps.config.budget, "max_plan_attempts", 3))
+        disclosure: tuple[CapabilityCatalog, tuple[str, ...] | None] | None = None
+        retry_issues: list[dict[str, Any]] = []
+        for attempt in range(1, attempts + 1):
+            if disclosure is None:
+                disclosed_catalog, disclosed_names = self._disclose(writer, request_id, text)
+                if self._cancel_requested(request_id):
+                    self._close_stage(writer, request_id, "planning", ok=False)
+                    return None
+                if disclosed_catalog is None:
+                    continue
+                disclosure = disclosed_catalog, disclosed_names
+            visible_catalog, visible_names = disclosure
+            began = time.perf_counter()
+            captured: list[ModelReply] = []
+            result = llm_plan(
+                self.deps.model,
+                visible_catalog,
+                text,
+                max_steps=max_steps,
+                memory_digest=self._memory_digest(request_id),
+                retry_issues=retry_issues,
+                output_schemas=self.deps.observed_schemas.describe(),
+                on_reply=captured.append,
+            )
+            self._model_called(
+                writer,
+                request_id,
+                "planning",
+                began,
+                captured[0] if captured else None,
+                disclosed=visible_names,
+            )
+            if self._cancel_requested(request_id):
+                self._close_stage(writer, request_id, "planning", ok=False)
+                return None
+            if result is None:
+                continue
+            if result.kind == "clarify":
+                # 澄清是"补输入"不是"改计划"：**不关闭 planning 阶段**，
+                # 用户回答后从同一阶段继续（阶段仍只有一对）。
+                self._emit_clarify(writer, request_id, result)
+                return None
+            if result.plan is None:
+                continue
+            candidate, rejected = self._accept_draft(
+                writer, request_id, result.plan, attempt=attempt, max_steps=max_steps
+            )
+            if candidate is not None:
+                return result.plan, candidate
+            retry_issues = rejected
+            if visible_names is not None:
+                named = {self.deps.catalog.canonical_name(task.capability) for task in result.plan.tasks}
+                promoted = tuple(sorted(set(visible_names) | {name for name in named if name in self.deps.catalog}))
+                if promoted != visible_names:
+                    visible_catalog = self.deps.catalog.subset(promoted)
+                    disclosure = visible_catalog, promoted
+        return None, None
 
     def _rule_draft(self, writer: Writer, request_id: str, text: str) -> PlanDraft | None:
         """规则快路径（H3）：命中即用，不进入模型循环。"""
@@ -478,11 +544,15 @@ class PesPipeline:
         info = outcome.replan_for
         if info is None:
             return None
+        disclosed = self._disclose(writer, request_id, text or "", seed_names=tuple(plan.capability_snapshot))
+        visible_catalog, visible_names = disclosed
+        if visible_catalog is None:  # 非空旧计划种子走确定性降级；空种子没有可安全展开的集合
+            return None
         began = time.perf_counter()
         captured: list[ModelReply] = []
         result = llm_plan(
             self.deps.model,
-            self.deps.catalog,
+            visible_catalog,
             text or "",
             max_steps=int(getattr(self.deps.config.budget, "max_steps", 8)),
             replan_context={
@@ -497,7 +567,9 @@ class PesPipeline:
             output_schemas=self.deps.observed_schemas.describe(),
             on_reply=captured.append,
         )
-        self._model_called(writer, request_id, "executing", began, captured[0] if captured else None)
+        self._model_called(
+            writer, request_id, "executing", began, captured[0] if captured else None, disclosed=visible_names
+        )
         max_steps = int(getattr(self.deps.config.budget, "max_steps", 8))
         draft = result.plan if result is not None and result.kind == "plan" else None
         if draft is None or check_draft(draft, self.deps.catalog, max_steps=max_steps):
@@ -702,17 +774,23 @@ class PesPipeline:
         stage: str,
         began: float,
         reply: ModelReply | None = None,
+        *,
+        purpose: str = "",
+        disclosed: Sequence[str] | None = None,
     ) -> None:
         """落一次模型调用的事实；token 直接取适配器解析出的 usage（B8）。"""
+        payload: dict[str, Any] = {
+            "purpose": purpose or stage,
+            "tokens_in": int(getattr(reply, "tokens_in", 0) or 0),
+            "tokens_out": int(getattr(reply, "tokens_out", 0) or 0),
+            "duration_ms": int((time.perf_counter() - began) * 1000),
+        }
+        if disclosed is not None:
+            payload["disclosed"] = list(disclosed)
         self._emit(
             writer,
             EventType.MODEL_CALLED,
-            {
-                "purpose": stage,
-                "tokens_in": int(getattr(reply, "tokens_in", 0) or 0),
-                "tokens_out": int(getattr(reply, "tokens_out", 0) or 0),
-                "duration_ms": int((time.perf_counter() - began) * 1000),
-            },
+            payload,
             request_id,
         )
 
