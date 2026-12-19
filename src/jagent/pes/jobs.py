@@ -101,6 +101,7 @@ def project_job(events: Sequence[Event]) -> JobView:  # noqa: C901 - 事件投�
             view.epochs.append(
                 JobEpochView(epoch=int(payload.get("epoch") or 0), epoch_run_id=str(payload.get("epoch_run_id") or ""))
             )
+            view.epochs_used = len(view.epochs)
         elif kind is EventType.JOB_CHECKPOINT:
             current = _epoch_at(view, int(payload.get("epoch") or 0))
             if current is not None:

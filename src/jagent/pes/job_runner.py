@@ -179,13 +179,53 @@ class JobRunner:
                 self._active.discard(job_id)
 
     def decide(self, job_id: str, *, decision: str, approval_id: str = "", delta: str = "") -> JobView:
-        raise NotImplementedError
+        view = self.view(job_id)
+        if view.terminal:
+            raise ValueError("job is already terminal")
+        current = view.current_epoch
+        if current is None:
+            raise ValueError("job has no active epoch")
+        run_events = self.store.read(run_id=current.epoch_run_id)
+        run_view = project(run_events)
+        if run_view.status == "needs_input":
+            raise ValueError("job is waiting for clarification, not approval")
+        if run_view.status != "waiting_human":
+            raise ValueError("job is not waiting for approval")
+        token = approval_id or _open_approval_token(run_events)
+        if not token:
+            raise ValueError("no pending approval")
+        self.pipeline.decide(current.epoch_run_id, approval_id=token, decision=decision, delta=delta)
+        return self.run(job_id)
 
     def answer(self, job_id: str, *, text: str) -> JobView:
-        raise NotImplementedError
+        view = self.view(job_id)
+        if view.terminal:
+            raise ValueError("job is already terminal")
+        current = view.current_epoch
+        if current is None:
+            raise ValueError("job has no active epoch")
+        run_view = project(self.store.read(run_id=current.epoch_run_id))
+        if run_view.status == "waiting_human":
+            raise ValueError("job is waiting for approval, not clarification")
+        if run_view.status != "needs_input":
+            raise ValueError("job is not waiting for clarification")
+        self.pipeline.answer(current.epoch_run_id, text=text)
+        return self.run(job_id)
 
     def cancel(self, job_id: str, reason: str = "user cancelled") -> JobView:
-        raise NotImplementedError
+        view = self.view(job_id)
+        if view.terminal:
+            return view
+        current = view.current_epoch
+        if current is None:
+            self._finish(job_id, "cancelled", reason, epochs_used=0)
+            return self.view(job_id)
+        self.pipeline.cancel(current.epoch_run_id, reason)
+        with self._active_lock:
+            active = job_id in self._active
+        if active:
+            return self.view(job_id)
+        return self.run(job_id)
 
     # ------------------------------------------------------------------ 内部 --
     def _finish(self, job_id: str, outcome: str, reason: str, *, epochs_used: int) -> None:
@@ -283,3 +323,16 @@ class JobRunner:
                 "duration_ms": int((time.perf_counter() - began) * 1000),
             },
         )
+
+
+def _open_approval_token(events: list[Any]) -> str:
+    """当前尚未收到决定的最早一个审批 token（与 wiring 兼容端点同口径）。"""
+    for event in events:
+        if event.type is not EventType.APPROVAL_REQUESTED:
+            continue
+        token = str(event.payload.get("token") or "")
+        if token and not any(
+            other.type is EventType.APPROVAL_RECEIVED and other.payload.get("token") == token for other in events
+        ):
+            return token
+    return ""

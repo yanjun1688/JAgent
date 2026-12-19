@@ -39,7 +39,7 @@ from .harness.artifacts import ArtifactIntegrityError, ArtifactStore
 from .harness.observed_schemas import ObservedSchemaStore
 from .harness.registry import build_tool_registry
 from .harness.store import EventStore
-from .job_runner import JobRunner
+from .job_runner import JobRunner, JobSpec
 from .knowledge import chapter_markdown, index_markdown
 from .knowledge import chapters as catalog_chapters
 from .knowledge import coverage as catalog_coverage
@@ -149,7 +149,7 @@ class PesApp:
     environments: Any = None
     artifacts: Any = None
     observed_schemas: Any = None
-    jobs: Any = None
+    jobs: JobRunner | None = None
     _lock: Any = field(default_factory=threading.Lock, repr=False)
 
     def close(self) -> None:
@@ -300,6 +300,11 @@ class CancelIn(BaseModel):
     reason: str = "user cancelled"
 
 
+class JobIn(BaseModel):
+    goal: str
+    max_epochs: int | None = None
+
+
 class EnvironmentIn(BaseModel):
     """前端 `EnvironmentUpsert`：`base_url` 是 MCP 端点，`auth.value` 是凭据。
 
@@ -316,6 +321,9 @@ class EnvironmentIn(BaseModel):
 
 def create_app(app: PesApp) -> FastAPI:  # noqa: C901 - 10 个端点集中注册，拆文件反而增加跳转
     api = FastAPI(title="JAgent PES", docs_url=None, openapi_url=None)
+    jobs = app.jobs
+    if jobs is None:
+        raise RuntimeError("JobRunner is not configured for this app")
 
     @api.get("/healthz")
     def healthz() -> dict[str, Any]:
@@ -409,6 +417,50 @@ def create_app(app: PesApp) -> FastAPI:  # noqa: C901 - 10 个端点集中注册
         app.pipeline.cancel(request_id, (payload.reason if payload else "user cancelled"))
         view = project(app.store.read(run_id=request_id))
         return _view_payload(view)
+
+    # ---------------------------------------------------------------- E5 Job --
+    @api.post("/jobs")
+    def create_job(payload: JobIn) -> dict[str, Any]:
+        try:
+            view = jobs.submit(JobSpec(goal=payload.goal, max_epochs=payload.max_epochs))
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        return view.to_dict()
+
+    @api.get("/jobs/{job_id}")
+    def get_job(job_id: str) -> dict[str, Any]:
+        try:
+            return jobs.view(job_id).to_dict()
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail="unknown job") from exc
+
+    @api.post("/jobs/{job_id}/decision")
+    def decide_job(job_id: str, payload: DecisionIn) -> dict[str, Any]:
+        try:
+            view = jobs.decide(job_id, decision=payload.decision, approval_id=payload.approval_id, delta=payload.delta)
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        return view.to_dict()
+
+    @api.post("/jobs/{job_id}/answer")
+    def answer_job(job_id: str, payload: AnswerIn) -> dict[str, Any]:
+        try:
+            view = jobs.answer(job_id, text=payload.text)
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        return view.to_dict()
+
+    @api.post("/jobs/{job_id}/cancel")
+    def cancel_job(job_id: str, payload: CancelIn | None = None) -> dict[str, Any]:
+        try:
+            view = jobs.cancel(job_id, payload.reason if payload else "user cancelled")
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        return view.to_dict()
 
     @api.get("/capabilities")
     def capabilities(view: str = "planner") -> dict[str, Any]:
@@ -678,7 +730,7 @@ def create_app(app: PesApp) -> FastAPI:  # noqa: C901 - 10 个端点集中注册
     if (dist / "index.html").is_file():
         #: API 前缀；未命中必须 404，不能回落 SPA，
         #: 否则前端拼错接口会静默拿到 200 text/html。
-        reserved = ("api/", "requests/", "capabilities", "healthz", "sessions/")
+        reserved = ("api/", "requests/", "jobs/", "capabilities", "healthz", "sessions/")
 
         @api.get("/{full_path:path}")
         def spa(full_path: str) -> Any:
