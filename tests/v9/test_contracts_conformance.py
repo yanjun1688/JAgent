@@ -100,6 +100,7 @@ ORCHESTRATION_MODULES: frozenset[str] = frozenset(
         "projection",
         "jobs",
         "job_runner",
+        "job_memory",
         "wiring",
     }
 )

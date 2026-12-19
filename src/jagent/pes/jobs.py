@@ -11,7 +11,7 @@ from typing import Any, Mapping, Sequence
 
 from .contracts import Event, EventType, digest_of, payload_job_id
 from .llm_text import clip, dump, parse_json_object
-from .projection import project
+from .projection import frozen_from_payload, project
 
 JOB_OUTCOMES: frozenset[str] = frozenset({"completed", "blocked", "failed", "cancelled"})
 JOB_DECISIONS: frozenset[str] = frozenset({"done", "continue", "blocked"})
@@ -49,6 +49,8 @@ class JobView:
     waiting_kind: str = ""
     epochs: list[JobEpochView] = field(default_factory=list)
     checkpoints: list[dict[str, Any]] = field(default_factory=list)
+    #: E5 长任务记忆：已压缩旧 Checkpoint 范围的 Rollup（派生，不是事实源）。
+    rollups: list[dict[str, Any]] = field(default_factory=list)
     decisions: list[dict[str, Any]] = field(default_factory=list)
     outcome: str = ""
     reason: str = ""
@@ -119,6 +121,10 @@ def project_job(events: Sequence[Event]) -> JobView:  # noqa: C901 - 事件投�
                 refs = payload.get("evidence_refs")
                 current.evidence_refs = [str(ref) for ref in refs] if isinstance(refs, list) else []
             view.decisions.append(dict(payload))
+        elif kind is EventType.JOB_ROLLUP:
+            rollup = payload.get("rollup")
+            if isinstance(rollup, Mapping):
+                view.rollups.append(dict(rollup))
         elif kind is EventType.JOB_FINISHED:
             view.terminal = True
             view.outcome = str(payload.get("outcome") or "")
@@ -154,10 +160,12 @@ def build_checkpoint(
         raise ValueError(f"run_id mismatch: {run_id!r} != {view.request_id!r}")
 
     steps: list[dict[str, Any]] = []
+    capability_by_tool = _capability_by_tool(run_events)
     for step_id in view.step_order:
         step = view.steps[step_id]
         if step.status != "passed":
             continue
+        capability = capability_by_tool.get(step.tool)
         steps.append(
             {
                 "id": step_id,
@@ -166,8 +174,20 @@ def build_checkpoint(
                 "verification": step.verification,
                 "artifact_ids": list(step.artifacts),
                 "observations_excerpt": clip(dump(step.observations), CHECKPOINT_OBSERVATION_CHARS),
+                "capability": capability.name if capability is not None else "",
+                "side_effect": capability.side_effect if capability is not None else "unknown",
             }
         )
+    attempts = [
+        {
+            "step_id": step_id,
+            "tool": view.steps[step_id].tool,
+            "status": view.steps[step_id].status,
+            "error_code": view.steps[step_id].error_code or "",
+        }
+        for step_id in view.step_order
+        if view.steps[step_id].status != "passed"
+    ]
     raw_summary = view.summary or {}
     raw_reasons = raw_summary.get("reasons")
     reasons = (
@@ -183,10 +203,25 @@ def build_checkpoint(
             "reasons": reasons,
         },
         "steps": steps,
+        "attempts": attempts,
         "artifacts": [dict(artifact) for artifact in view.artifacts],
         "prior_digest": prior_digest,
     }
     return {**body, "digest": digest_of(body)}
+
+
+def _capability_by_tool(run_events: Sequence[Event]) -> dict[str, Any]:
+    """从最后一次冻结/修订计划的能力快照取 tool → Capability（Checkpoint 侧效应标注用）。"""
+    plan = None
+    for event in run_events:
+        if event.type in (EventType.PLAN_FROZEN, EventType.PLAN_REVISED):
+            plan = frozen_from_payload(dict(event.payload))
+    out: dict[str, Any] = {}
+    if plan is not None:
+        for capability in plan.capability_snapshot.values():
+            for tool in capability.tools:
+                out[tool] = capability
+    return out
 
 
 def format_checkpoint_context(checkpoint: Mapping[str, Any], *, next_focus: str = "") -> str:
@@ -270,11 +305,14 @@ def decision_is_valid(item: JobDecision, checkpoint: Mapping[str, Any]) -> bool:
 
 def _valid_evidence_refs(checkpoint: Mapping[str, Any]) -> set[str]:
     valid: set[str] = set()
+    epoch = int(checkpoint.get("epoch") or 0)
     raw_steps = checkpoint.get("steps")
     if isinstance(raw_steps, list):
         for raw in raw_steps:
             if isinstance(raw, Mapping) and raw.get("status") == "passed" and raw.get("id"):
                 valid.add(f"step:{raw['id']}")
+                if epoch:
+                    valid.add(f"epoch:{epoch}/step:{raw['id']}")
     raw_artifacts = checkpoint.get("artifacts")
     if isinstance(raw_artifacts, list):
         for raw in raw_artifacts:

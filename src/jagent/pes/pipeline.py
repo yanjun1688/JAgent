@@ -54,6 +54,8 @@ class RequestSpec:
     context: str = ""
     #: E5 Job 共享工作区相对数据根的路径（空 = 旧行为 root/ws/<request_id>）。
     workspace_rel: str = ""
+    #: E5：Job Epoch 关闭通用 session memory 读写，只使用 Job 自己的任务记忆。
+    use_session_memory: bool = True
 
 
 @dataclass
@@ -125,6 +127,8 @@ class PesPipeline:
                 context_payload["continuation_context"] = spec.context
             if spec.workspace_rel:
                 context_payload["workspace_rel"] = spec.workspace_rel
+            if not spec.use_session_memory:
+                context_payload["use_session_memory"] = False
             self._emit(writer, EventType.CONTEXT_CREATED, context_payload, request_id)
 
             plan = self._planning_phase(request_id, writer, spec.text)
@@ -661,7 +665,7 @@ class PesPipeline:
         # 会话记忆：收口之后把结论写进去，供下一轮 Planning 参考（B7）。
         # 记忆是派生缓存，不是事实源；事件流仍是唯一真相。
         session_id = self._view(request_id).session_id
-        if session_id:
+        if session_id and self._session_memory_enabled(request_id):
             self.deps.state.session_put(
                 session_id,
                 {"last_conclusion": summary.conclusion[:400], "last_request": request_id},
@@ -874,11 +878,20 @@ class PesPipeline:
         events = self.deps.store.read(run_id=request_id)
         if not events:
             return ""
+        if not self._session_memory_enabled(request_id, events):
+            return ""
         session_id = events[0].session_id
         items = self.deps.state.session_get(session_id)
         if not items:
             return ""
         return "\n".join(f"- {k}: {v}" for k, v in list(items.items())[:10])
+
+    def _session_memory_enabled(self, request_id: str, events: list[Any] | None = None) -> bool:
+        run_events = events if events is not None else self.deps.store.read(run_id=request_id)
+        for event in run_events:
+            if event.type is EventType.CONTEXT_CREATED and event.payload.get("use_session_memory") is False:
+                return False
+        return True
 
     def _env(self) -> dict[str, Any]:
         """run.started.env：本次运行的装配指纹（内容自由，用于回放对账）。"""

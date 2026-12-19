@@ -126,6 +126,7 @@ class EventType(StrEnum):
     JOB_EPOCH_STARTED = "job.epoch_started"
     JOB_CHECKPOINT = "job.checkpoint"
     JOB_DECIDED = "job.decided"
+    JOB_ROLLUP = "job.rollup"
     JOB_FINISHED = "job.finished"
 
 
@@ -136,6 +137,7 @@ JOB_EVENT_TYPES: frozenset[EventType] = frozenset(
         EventType.JOB_EPOCH_STARTED,
         EventType.JOB_CHECKPOINT,
         EventType.JOB_DECIDED,
+        EventType.JOB_ROLLUP,
         EventType.JOB_FINISHED,
     }
 )
@@ -180,6 +182,7 @@ REQUIRED_FIELDS: dict[EventType, tuple[str, ...]] = {
     EventType.JOB_EPOCH_STARTED: ("job_id", "epoch", "epoch_run_id"),
     EventType.JOB_CHECKPOINT: ("job_id", "epoch", "checkpoint", "checkpoint_digest"),
     EventType.JOB_DECIDED: ("job_id", "epoch", "decision", "reason"),
+    EventType.JOB_ROLLUP: ("job_id", "rollup", "rollup_digest"),
     EventType.JOB_FINISHED: ("job_id", "outcome", "reason", "epochs_used"),
 }
 
@@ -579,6 +582,10 @@ class Budget:
     tool_disclosure_summary_chars: int = 160
     #: E5 宏观多轮：一个 Job 最多启动多少个 Epoch（一期默认 3，代码硬上限）。
     max_epochs: int = 3
+    #: E5 长任务记忆：注入 Planning 的 Job 上下文总字符预算。
+    job_context_chars: int = 12_000
+    #: 未汇入 Rollup 的叶子 Checkpoint 超过此数后压缩旧范围（保留最新一个）。
+    job_rollup_after_epochs: int = 3
     max_clarify_rounds: int = 3
     #: 用户写进事件日志的文本上限（text / answers / comment / cancel reason）。
     user_input_chars: int = 2000
@@ -611,7 +618,7 @@ class Budget:
     auto_approve_tools: tuple[str, ...] = ()
 
     @classmethod
-    def from_mapping(cls, data: dict[str, Any]) -> Budget:
+    def from_mapping(cls, data: dict[str, Any]) -> Budget:  # noqa: C901 - 配置严格校验逐字段报错
         """从外部配置构造预算；缺字段 / 多字段 / 类型不对都抛 ``ValueError``。
 
         这是配置的**加载入口**：字段必须齐全。不用 dataclass 的字段默认值兜底，
@@ -641,6 +648,8 @@ class Budget:
             "tool_disclosure_max",
             "tool_disclosure_summary_chars",
             "max_epochs",
+            "job_context_chars",
+            "job_rollup_after_epochs",
             "max_clarify_rounds",
             "evidence_max_steps",
             "evidence_clip_chars",
@@ -664,6 +673,10 @@ class Budget:
             raise ValueError("tool_disclosure_summary_chars 必须 >= 1")
         if values["max_epochs"] < 1:
             raise ValueError("max_epochs 必须 >= 1")
+        if values["job_context_chars"] < 1000:
+            raise ValueError("job_context_chars 必须 >= 1000")
+        if values["job_rollup_after_epochs"] < 1:
+            raise ValueError("job_rollup_after_epochs 必须 >= 1")
         wall = values["max_wall_s"]
         if isinstance(wall, bool) or not isinstance(wall, (int, float)):
             raise ValueError("max_wall_s 必须是数字")
