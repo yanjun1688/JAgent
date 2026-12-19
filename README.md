@@ -209,6 +209,26 @@ Job 事件是 `job.started / job.epoch_started / job.checkpoint / job.decided / 
 一期恢复边界：审批/澄清后可继续同一 Epoch；Epoch 之间可凭持久事件继续。**执行中进程崩溃不自动重放该
 Epoch**（副作用安全优先），后台 worker、SSE、并发 Job 与累计 token 硬预算留给二期。
 
+### 5.3 长任务记忆（E5 记忆 Wave 1–3）
+
+Job Epoch 现在关闭通用 session memory 的读写（`RequestSpec.use_session_memory=False`），不再把
+`last_conclusion` 当任务状态。Job 改用独立的 `pes/job_memory/` 包：
+
+- **Task State**：从 `JobView` 的 Checkpoint/决策确定性重算的结构化账本，含 epoch 限定证据引用
+  （`epoch:<n>/step:<id>`）、产物 sha256 索引、失败尝试、副作用账本、决策记录与 Rollup 摘要；不存长正文，
+  不作为第二份事实源。
+- **Context Pack**：`assemble_context_pack()` 按优先级拼接有界文本（最近决策/next_focus、副作用、
+  已验证证据索引、失败尝试、产物索引、Rollup 历史、最新 Epoch 细节），总长不超过 `job_context_chars`
+  （默认 12000）。同一事件流装配结果逐字节一致；经现有 `<checkpoint>` 围栏注入 Planning 与决策器。
+- **Rollup Checkpoint**：当未压缩叶子 Checkpoint 超过 `job_rollup_after_epochs`（默认 3）时，在下一
+  Epoch 开始前把除最新外的旧叶子压缩成一个确定性模板 Rollup（`job.rollup` 事件，带 `covers_from/to`、
+  `source_digests`、`prior_rollup_digest`、`citations` 与 digest）。旧叶子、事件、产物全部保留，
+  TaskState 仍重建全部证据。Rollup 是带引用的派生摘要，不冒充事实；本版不增加模型调用。
+- **按需回查**：`retrieve_evidence(view, "epoch:<n>/step:<id>" | "artifact:<id>")` 从旧叶子 Checkpoint
+  取观测摘录/产物元数据，不把旧细节常驻 prompt。
+- 隔离：`Job` 记忆只在 `job:<job_id>` 的 Job 事件/Checkpoint 上工作；普通对话 session memory 的
+  读写保持原语义。Job 最终结果向用户会话回写仍属于后续工作，当前不会把 Job 工作态自动灌入长期对话记忆。
+
 ## 六、配置
 
 - `.env`：`LLM_BASE_URL / LLM_API_KEY / LLM_MODEL_NAME`（或 `JAGENT_LLM_*`）、`JAGENT_MCP_API_KEY`；
@@ -217,7 +237,8 @@ Epoch**（副作用安全优先），后台 worker、SSE、并发 Job 与累计 
 - `src/jagent/pes/config/`：`budget.toml`、`protect.toml`（高危目标）、`mcp.toml`（MCP 服务清单）、`redact.toml`（脱敏）。
   缺任一必需文件即拒绝启动。`budget.toml` 的 `tool_disclosure_threshold` / `tool_disclosure_max` /
   `tool_disclosure_summary_chars` 控制渐进式工具披露；`max_epochs` 控制 Job 的 Epoch 硬上限；
-  缺失或非法值拒绝启动。
+  `job_context_chars`（默认 12000）、`job_rollup_after_epochs`（默认 3）控制长任务记忆预算与
+  Rollup 触发；缺失或非法值拒绝启动。
 
 ## 七、页面产品行为（`ui-admin/`）
 

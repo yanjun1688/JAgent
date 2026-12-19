@@ -336,3 +336,47 @@ job.started
 - 每个 Epoch 仍是普通 Run：I1–I11、审批、取消、预算、工具披露全部原样。`run.completed` 只结束 Epoch；只有 `job.finished` 结束 Job。Job 的 `done` 语义仍由模型判断，代码只保证有证据引用与硬性边界。
 - 审批/澄清：`job.waiting_human` 由当前 Run 的 waiting_human/needs_input 推导，不重复落 Job 事件；决定/回答后恢复**同一 Epoch Run**，不新开轮。Epoch 边界可凭事件恢复；执行中进程崩溃不自动重放该 Epoch（一期不承诺）。
 - 一期不做：后台异步执行/worker、SSE、并发 Job、并行 Epoch、累计 token 硬预算、层级子任务。
+
+## 附录 · E5 长任务记忆（2026-12-19 实现，M1–M3）
+
+**原则**：原始 EventStore / ArtifactStore 是唯一事实源；Job 记忆全部是派生视图，不建第二份真值。与用户
+对话的通用 session memory 逻辑隔离。
+
+**模块**（`src/jagent/pes/job_memory/`，按职责拆分）：
+
+- `models.py`：不可变记录 `EvidenceRecord / ArtifactRecord / AttemptRecord / SideEffectRecord /
+  DecisionRecord` 与 `TaskState`（epoch_cursor、last_checkpoint_digest、evidence、artifacts、attempts、
+  side_effects、decisions、rollup_digests）。
+- `state.py`：`build_task_state(JobView)` 纯投影；跨 Epoch 的步骤引用统一 `epoch:<n>/step:<id>`；
+  同 artifact 去重；checkpoint 的 `side_effect` 决定是否进副作用账本。
+- `context.py`：`assemble_context_pack(view, budget_chars, next_focus=...)` 确定性有界 Context Pack；
+  顺序：最近决策/next_focus → 副作用 → 已验证证据索引 → 失败尝试 → 产物索引 → Rollup 历史 → 最新
+  Checkpoint 细节；末尾 `clip` 到 `job_context_chars`。`retrieve_evidence(view, ref)` 按引用回查旧叶子。
+- `rollup.py`：`unrolled_checkpoints()`、`rollup_candidates(view, after_epochs)`：未压缩叶子超过阈值时，
+  除最新外全部成为候选。`build_rollup(view, checkpoints)` 只从旧叶子/决策生成确定性模板摘要，body
+  `{level=1,covers_from,covers_to,source_digests,prior_rollup_digest,summary,citations,generated_by:"template"}`
+  加 `digest=digest_of(body)`。`validate_rollup()` 校验 digest、连续完整覆盖、源 digest 存在、不覆盖
+  已压缩源、citations 必须指向真实 passed step/artifact。Rollup 不调模型、不删旧事件。
+
+**集成**：
+
+- `build_checkpoint()` 约定扩展：每个通过步骤带 `capability` + `side_effect`（来自最后一次
+  PLAN_FROZEN/PLAN_REVISED 的 capability_snapshot）；另存非 passed 的 `attempts`（step/tool/status/error_code）。
+  这是 Additive 字段，旧 Checkpoint 缺失时按空/unknown 兼容。
+- 新增 `job.rollup` EventType（必填 `job_id,rollup,rollup_digest`，不得带 run_id），`JobView.rollups`。
+- `JobRunner._start_epoch`：下一 Epoch 前 `_maybe_rollup()`（`rollup_candidates` → build → validate →
+  `job.rollup` → 重读 JobView），再 `assemble_context_pack`；`_ask_decider` 也用 Context Pack（围栏仍
+  `job_checkpoint`）。`Rollup` 不产生模型调用，`model.calls` 数量不因压缩增加。
+- `RequestSpec.use_session_memory`（默认 True）落 `context.created.use_session_memory=False`；Job Epoch
+  传 False。`_memory_digest()` 对该 Run 返回空，`_summarize_phase()` 不写通用 `session_put`。普通
+  单轮/对话记忆完全不变。Job 结束向对话回写最终结果未实现（显式留白，不做隐式灌入）。
+- 新配置 `Budget.job_context_chars >= 1000`（默认 12000）、`job_rollup_after_epochs >= 1`（默认 3），
+  来自 `budget.toml`，缺失/非法启动失败。
+- `done` 证据引用接受 `step:<id>` 与 `epoch:<n>/step:<id>`（当前 Checkpoint n），兼容跨轮 TaskState 索引。
+
+**验证**：`tests/v9/test_job_memory.py` 6 条：TaskState 聚合/去重/副作用/attempts，Context Pack 有界
+确定性且保留早期证据，按引用回查/越界拒绝，Rollup 覆盖与实现/篡改/缺源/坏引用拒绝，真实 8-Epoch Job
+（max_steps=1）自动生成 2 个 Rollup、旧事件全在、上下文 ≤5000、Job 作用域未写通用 session memory，
+配置严格校验。全量 298 passed, 1 skipped；ruff/format/mypy/craftsmanship 通过（20 条 WARN，其中 2 条
+为 job_memory 长函数提示）。真实 LLM 回归：此前 2-Epoch 真实任务在接入 TaskState 上下文后再次
+`continue → done` 完成，FINAL.txt 内容正确，incoming_context 从 821→1569 字符（含新结构化账本）。

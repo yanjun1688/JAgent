@@ -419,3 +419,15 @@ run 数"，以及"`plan.degraded{reason:"llm_exhausted"}` 的 run 数 / 总 run 
 **Wave 提交**：W1 `92d0dbd` 事件/投影/Checkpoint；W2 `6161f33` 有界 JobRunner + 上下文 + 决策；W3 `abf6ae7` 审批/澄清/取消/API；W4 文档。
 
 **测试（真实行为，非空断言）**：`test_jobs.py`（事件作用域/拒 run_id、终态吸收、真实 Run 生成 Checkpoint、确定性 digest、上下文边界、决策证据正反例）；`test_job_runner.py`（两轮真实文件写入→共享工作区读回完成、max_epochs 硬停、blocked/非法决策、Epoch 失败不重试、非法上限）；`test_job_control.py`（审批暂停→批准同一 Epoch 完成、澄清→回答不新开 Epoch、等审批取消幂等、HTTP submit/get/decision/errors）。全量：**292 passed, 1 skipped**；ruff/format/mypy/craftsmanship 通过（17 条 WARN，含既有）；离线 eval 24/24。未做真实 LLM 的在线验收；未做 SSE/异步。
+
+## 二十一、E5 长任务记忆（M1–M3，2026-12-19）
+
+**状态**：✅ 已完成。目录集中在 `src/jagent/pes/job_memory/`（`models.py` / `state.py` / `context.py` / `rollup.py` / `__init__.py`），测试集中在 `tests/v9/test_job_memory.py`。
+
+- M1 ✅：`TaskState` + `build_task_state(JobView)`；`assemble_context_pack()` 有界 Context Pack；Job Epoch 通过 `RequestSpec.use_session_memory=False` 关闭通用 session memory 的读与写，只使用 Job 自己的记忆；普通对话不受影响。
+- M2 ✅：`job.rollup` 事件 + 模板 Rollup（默认未压缩叶子超过 3 个时把除最新外的旧叶子压缩成组，`covers_from/covers_to/source_digests/prior_rollup_digest/citations/digest`）；`validate_rollup` 拒绝篡改、缺源、重复覆盖、无效引用。Rollup 无模型调用、不删原始事件。`JobView.rollups`。
+- M3 ✅：`retrieve_evidence(view, "epoch:n/step:id"|"artifact:id")` 按参考回查旧叶子观测摘录/产物元数据；真实 8-Epoch 集成测试验证自动 Rollup 后上下文仍 ≤5000 字符且早期 `epoch:1/step:t1` 保留；真实 LLM 2-Epoch 回归仍通过。
+- Checkpoint additive 扩展：passed step 带 `capability`/`side_effect`；`attempts` 记录非通过步骤；旧 Checkpoint 缺字段兼容为空/unknown。
+- 配置：`job_context_chars = 12000`、`job_rollup_after_epochs = 3`。
+- 明确未做：LLM 生成的 Rollup（当前确定性模板）、向量检索、把 Job 最终结果回写用户对话、跨 Job 记忆共享。
+- 验收：`test_job_memory.py` 6 条（真实行为/正反例）；全量 **298 passed, 1 skipped**；ruff/format/mypy/craftsmanship 通过（20 WARN，其中 2 条为 job_memory 函数长度提示，非阻断）。
