@@ -220,6 +220,8 @@ class Summary:
     reasons: tuple[Reason, ...] = ()
     generated_by: str = "template"  # "llm" | "template"
     fallback_reason: str = ""
+    #: Summary 的作用域。Job Epoch 用 epoch_delta 表示只描述本轮，不是累计进度。
+    scope: str = "request"
 
     def counts(self) -> tuple[int, int]:
         sourced = sum(1 for r in self.reasons if r.kind == "sourced" and r.ref)

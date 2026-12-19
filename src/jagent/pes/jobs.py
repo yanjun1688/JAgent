@@ -270,6 +270,7 @@ def build_checkpoint(
         "summary": {
             "conclusion": str(raw_summary.get("conclusion") or ""),
             "reasons": reasons,
+            "scope": str(raw_summary.get("scope") or "request"),
         },
         "steps": steps,
         "attempts": attempts,
@@ -352,10 +353,13 @@ def format_checkpoint_context(checkpoint: Mapping[str, Any], *, next_focus: str 
         f"epoch={checkpoint.get('epoch', '')} run_id={checkpoint.get('run_id', '')}",
         f"checkpoint_digest={checkpoint.get('digest', '')} prior_digest={checkpoint.get('prior_digest', '')}",
         f"plan_digest={checkpoint.get('plan_digest', '')}",
-        "以下模型解读仅是本 Epoch 的局部解读，不是累计进度，也不是已验证事实（untrusted）：",
+        "以下模型解读不是已验证事实（untrusted）：",
     ]
     summary = checkpoint.get("summary")
     conclusion = str(summary.get("conclusion") or "") if isinstance(summary, Mapping) else ""
+    summary_scope = str(summary.get("scope") or "request") if isinstance(summary, Mapping) else "request"
+    if summary_scope == "epoch_delta":
+        lines[3] = "以下模型解读仅是本 Epoch 的局部解读，不是累计进度，也不是已验证事实（untrusted）："
     lines.append(clip(conclusion, 2_000))
     raw_steps = checkpoint.get("steps")
     if isinstance(raw_steps, list):

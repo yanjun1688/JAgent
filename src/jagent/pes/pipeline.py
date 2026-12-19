@@ -46,7 +46,7 @@ from .ports import ModelPort, ModelReply, ModelUnavailable
 from .projection import RequestView, frozen_from_payload, project
 from .reference_check import REFERENCE_POLICY, reference_issues
 from .state import PesState
-from .summarize import llm_summary, template_summary
+from .summarize import SUMMARY_SCOPES, llm_summary, template_summary
 from .types import CommitmentPolicy, FrozenPlan, PlanDraft, PlanningResult, Summary
 
 
@@ -63,6 +63,8 @@ class RequestSpec:
     workspace_rel: str = ""
     #: E5：Job Epoch 关闭通用 session memory 读写，只使用 Job 自己的任务记忆。
     use_session_memory: bool = True
+    #: "request"=面向用户的普通结果；"epoch_delta"=Job 单轮局部事实，不代表累计进度。
+    summary_scope: str = "request"
 
 
 @dataclass
@@ -106,6 +108,8 @@ class PesPipeline:
 
     # ================================================================ handle ==
     def handle(self, spec: RequestSpec) -> PesOutcome:
+        if spec.summary_scope not in SUMMARY_SCOPES:
+            raise ValueError(f"summary_scope must be one of {sorted(SUMMARY_SCOPES)}, got {spec.summary_scope!r}")
         request_id = spec.request_id.strip() or ("req_" + uuid.uuid4().hex[:12])
         writer = Writer(self.deps.store, spec.session_id)
         workspace = self._workspace_dir(spec.workspace_rel, request_id)
@@ -136,6 +140,8 @@ class PesPipeline:
                 context_payload["workspace_rel"] = spec.workspace_rel
             if not spec.use_session_memory:
                 context_payload["use_session_memory"] = False
+            if spec.summary_scope != "request":
+                context_payload["summary_scope"] = spec.summary_scope
             self._emit(writer, EventType.CONTEXT_CREATED, context_payload, request_id)
 
             plan = self._planning_phase(request_id, writer, spec.text)
@@ -634,9 +640,10 @@ class PesPipeline:
         # 恢复后的 outcome 只含恢复后跑过的步骤，用它收口会丢掉挂起前的步骤事实。
         results = self._results_from_events(request_id)
         version = self.deps.stage_versions.get("summarizing", "llm")
+        scope = self._summary_scope(request_id)
         summary: Summary
         if version == "template":
-            summary = template_summary(plan, results)
+            summary = template_summary(plan, results, scope=scope)
         else:
             began = time.perf_counter()
             captured: list[ModelReply] = []
@@ -647,6 +654,7 @@ class PesPipeline:
                 results,
                 user_goal=user_goal,
                 on_reply=captured.append,
+                scope=scope,
             )
             self._model_called(writer, request_id, "summarizing", began, captured[0] if captured else None)
 
@@ -656,6 +664,7 @@ class PesPipeline:
             EventType.SUMMARY_RENDERED,
             {
                 "generated_by": summary.generated_by,
+                "scope": summary.scope,
                 "sourced_count": sourced,
                 "inferred_count": inferred,
                 "chars": len(summary.conclusion),
@@ -976,6 +985,12 @@ class PesPipeline:
             if event.type is EventType.CONTEXT_CREATED:
                 return str(event.payload.get("continuation_context") or "")
         return ""
+
+    def _summary_scope(self, request_id: str) -> str:
+        for event in self.deps.store.read(run_id=request_id):
+            if event.type is EventType.CONTEXT_CREATED:
+                return str(event.payload.get("summary_scope") or "request")
+        return "request"
 
     def _downstream(self, plan: FrozenPlan, step_id: str) -> set[str]:
         graph = {s.id: set(s.depends_on) for s in plan.steps}
