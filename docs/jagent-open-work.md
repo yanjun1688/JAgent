@@ -369,8 +369,8 @@ run 数"，以及"`plan.degraded{reason:"llm_exhausted"}` 的 run 数 / 总 run 
 - [ ] **E5 · 宏观多轮长任务与大规模工具扩展（按需触发）**
   - **触发条件**：单轮已无法容纳分钟级跨阶段探索+开发任务，或接入 MCP 工具总数超过 50+ 导致 Planning 退化。
   - **交付内容**：
-    1. 有界 `P→E→S` 宏观迭代环（`max_epochs` 硬上限 + `done/continue/blocked` 出口）与带溯源的 `Task Checkpoint`（防记忆投毒）。
-    2. 后台异步任务执行 + SSE 进度推送（突破同步 HTTP 超时限制）。
+    1. ✅ 有界 `P→E→S` 宏观迭代环（`max_epochs` 硬上限 + `done/continue/blocked` 出口）与带溯源的 `Task Checkpoint`（防记忆投毒）。2026-12-19 一期完成，见 §二十。
+    2. ⏳ 后台异步任务执行 + SSE 进度推送（突破同步 HTTP 超时限制）；SSE 暂缓，未做。
     3. ✅ 渐进式工具披露（2026-12-19 完成；见 §十九。E5 其余两项未做，故 E5 总项仍为未完成）。
   - **完成判据**：分钟级开放长任务可跨多轮断点续跑、可取消、无上下文爆炸。
 
@@ -389,3 +389,33 @@ run 数"，以及"`plan.degraded{reason:"llm_exhausted"}` 的 run 数 / 总 run 
 - 重试时会并入被拒草案点名的合法能力；重规划并入当前计划用过的能力，避免上一次可见的能力突然消失。
 
 **验收（2026-12-19 本机）**：新增 `tests/v9/test_tool_disclosure.py` 21 条正反用例，覆盖索引字段最小化/排序、围栏与注入字符、未知/非法选择、空选择、阈值下零变化、51 能力实测（选择器无 schema/Planner 只展开候选）、隐藏但合法能力仍可执行、选择器失败不回落全量、被拒重试提升、重规划成功/退路。全量 `pytest -q tests`：**273 passed, 1 skipped**；ruff/format/mypy/craftsmanship 五项门禁通过（15 条既有 WARN）。离线 eval：24/24（默认不含 4 条 MCP）。提交：Wave 1 `33a1115`、Wave 2 `bf07880`。
+
+## 二十、E5 宏观多轮 Job（方案 B 一期，2026-12-19）
+
+**状态**：✅ 一期核心完成（Wave 1–3）。范围：单进程、同步、串行 JobRunner；未做后台 worker、SSE、并发 Job、并行 Epoch、累计 token 硬预算。
+
+**术语**：Job = 一条原始目标的宏观任务；Epoch = 一次完整普通 PES Run；Checkpoint = Epoch 完成后从 Run 事件确定性投影的阶段成果快照。
+
+**事件与投影（`jobs.py`）**：
+
+- 新增 `job.started / job.epoch_started / job.checkpoint / job.decided / job.finished`（`JOB_EVENT_TYPES`）。Job 事件只带 `job_id`，禁止携带 `run_id`，不进入 `RequestView` 的 Run 状态机；`EventStore.read(job_id=...)` 可按 Job 读取。
+- 新增 `project_job()` → `JobView`（终态吸收、零模型）。`epochs_used` 在 `job.epoch_started` 即递增；`waiting_human/waiting_kind` 由 JobRunner 读当前 Run 状态补充，不复制到 Job 事件。
+- `build_checkpoint(run_events, epoch, run_id, prior_digest)`：只读 completed Run；从 `RequestView` 取 passed steps、验证等级、产物、摘要；观测摘录按 600 字符上限；`digest = sha256(canonical body)`；`prior_digest` 串链。
+- `format_checkpoint_context()`：有界（12000 字符）纯文本，明确标注“模型解读 untrusted”；调用方用 `checkpoint` / `job_checkpoint` 不可信围栏注入。
+- `parse_job_decision()` + `decision_is_valid()`：只接受 `done/continue/blocked`；`done` 至少引用当前 Checkpoint 的真实 `step:<id>`（passed）或 `artifact:<id>`；`continue` 必须有 `next_focus`；非法 → 显式 `invalid_job_decision`。
+
+**编排（`job_runner.py`）**：
+
+- `JobSpec(goal, max_epochs=None)`；上限来自 `Budget.max_epochs = 3`，请求只能调低、不能超过；空 goal/非法上限拒绝且不落事件。
+- `submit()` 写 `job.started` 后同步 `run()`；`run()` 是有界状态循环：开始 Epoch → 等 Run 终态 → completed 时构建 Checkpoint → 调继续决策器 → 写 `job.decided` → done/blocked 收口或 continue 启动下一 Epoch。达到硬上限仍 continue → `job.finished{failed, max_epochs_exhausted}`。
+- Epoch 仍是 `PesPipeline.handle()` 的普通 Run：`RequestSpec` 新增可选 `context`（写进 `context.created.continuation_context`）与 `workspace_rel`（写进 `context.created.workspace_rel`，限制在当前数据根内）。Job Epoch 固定 `workspace_rel=jobs/<job_id>/ws`、`session_id=job:<job_id>`。
+- `llm_plan` 新可选 `checkpoint_context`，经 `_fenced_text(tag="checkpoint")` 注入；原目标 `RequestSpec.text` 永远保持原文；`_replan` 同样带上一轮上下文。工具披露照常工作。
+- 继续决策器系统提示与调用在 `job_runner._ask_decider`；调用记 `model.called{job_id, purpose:"job.decide"}`（不带 run_id），tokens/duration 为真实值并在 `JobView.model_calls` 可读。解析失败/模型失败 → `invalid_job_decision`，不续轮。
+- Epoch 失败/取消直接传播：`epoch_failed:<reason>` / `cancelled`；Job 不在外层自动重试。未预期异常显式 `epoch_exception:<Type>` 收口。
+- `decide()` 缺省取当前未决审批，转发 `PesPipeline.decide` 后继续同一 Epoch；`answer()` 转发澄清后继续同一 Run；`cancel()` 等审批时直接取消 run 并落 Job `cancelled`，重复取消幂等。当前 Epoch 非终态且非等待（如进程中断）时 `run()` 不复跑，保持可见。
+
+**HTTP（wiring）**：`POST /jobs`、`GET /jobs/{id}`、`POST /jobs/{id}/decision`、`POST /jobs/{id}/answer`、`POST /jobs/{id}/cancel`；400 参数、404 未知、409 状态不对。`/jobs/` 进入 SPA 保留前缀，未知 Job 路由不回落 HTML。`PesApp.jobs`/`build_pes` 装配 JobRunner，`reload()` 同步新 pipeline。
+
+**Wave 提交**：W1 `92d0dbd` 事件/投影/Checkpoint；W2 `6161f33` 有界 JobRunner + 上下文 + 决策；W3 `abf6ae7` 审批/澄清/取消/API；W4 文档。
+
+**测试（真实行为，非空断言）**：`test_jobs.py`（事件作用域/拒 run_id、终态吸收、真实 Run 生成 Checkpoint、确定性 digest、上下文边界、决策证据正反例）；`test_job_runner.py`（两轮真实文件写入→共享工作区读回完成、max_epochs 硬停、blocked/非法决策、Epoch 失败不重试、非法上限）；`test_job_control.py`（审批暂停→批准同一 Epoch 完成、澄清→回答不新开 Epoch、等审批取消幂等、HTTP submit/get/decision/errors）。全量：**292 passed, 1 skipped**；ruff/format/mypy/craftsmanship 通过（17 条 WARN，含既有）；离线 eval 24/24。未做真实 LLM 的在线验收；未做 SSE/异步。

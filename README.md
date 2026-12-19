@@ -183,6 +183,32 @@ curl -s -X POST localhost:8021/requests \
 `GET /api/runs`、`GET /api/runs/{id}/{console,verify,export}`、`GET /api/sessions`、
 `POST /api/sessions`、`GET /api/sessions/{id}/messages`、`GET /api/logs`、`GET /api/logs/stream`。
 明细见 §7.2；`/api/environments` 映射 MCP 服务，`/api/knowledge` 映射能力清单，`/api/skills` 返回空形状（PES 无对应概念）。
+
+### 5.2 宏观多轮 Job（E5 一期）
+
+一个 **Job** 固定一个原始目标，串行跑有界个 **Epoch**；每个 Epoch 都是完整的普通 PES Run。
+`Budget.max_epochs`（默认 3）是硬上限。一期只有同步、单进程、单活跃 Epoch，不使用 SSE/后台 worker。
+
+| 方法 | 路径 | 用途 |
+|---|---|---|
+| POST | `/jobs` | 创建并同步驱动 Job；返回 `active / waiting_human / completed / blocked / failed / cancelled` |
+| GET | `/jobs/{id}` | Job 投影：原始目标、Epoch、Checkpoint、决策、成本、当前状态 |
+| POST | `/jobs/{id}/decision` | 把审批转给当前 Epoch；恢复的是同一个 Run/Epoch |
+| POST | `/jobs/{id}/answer` | 回答当前 Epoch 的澄清；不新开 Epoch |
+| POST | `/jobs/{id}/cancel` | 取消当前 Epoch 并落 Job `cancelled` |
+
+Job 事件是 `job.started / job.epoch_started / job.checkpoint / job.decided / job.finished`，只带
+`job_id` 不带 `run_id`。Epoch 结束只产生该 Run 的 `run.completed`；Job 只由 `job.finished` 收口。
+每个 Epoch 完成时从 Run 事件确定性构建 **Task Checkpoint**（摘要、证据引用、产物 sha256、digest），
+下轮 Planning 只收到经 `checkpoint` 不可信围栏注入的有界上下文与 `next_focus` 提示；原始目标不改写。
+继续决策器独立调模型（`model.called{purpose:"job.decide"}`），只允许 `done / continue / blocked`；
+`done` 必须引用当前 Checkpoint 中真实存在的 `step:<id>` 或 `artifact:<id>`，否则 Job 显式失败。
+达到 `max_epochs` 仍想继续 → `failed(max_epochs_exhausted)`。同一 Job 的 Epoch 共享
+`jobs/<job_id>/ws` 工作区并使用 `job:<job_id>` 会话作用域。
+
+一期恢复边界：审批/澄清后可继续同一 Epoch；Epoch 之间可凭持久事件继续。**执行中进程崩溃不自动重放该
+Epoch**（副作用安全优先），后台 worker、SSE、并发 Job 与累计 token 硬预算留给二期。
+
 ## 六、配置
 
 - `.env`：`LLM_BASE_URL / LLM_API_KEY / LLM_MODEL_NAME`（或 `JAGENT_LLM_*`）、`JAGENT_MCP_API_KEY`；
@@ -190,7 +216,8 @@ curl -s -X POST localhost:8021/requests \
 - `JAGENT_DATA_DIR`：事件库、产物、工作区、记忆的位置（默认 `data/pes`）；
 - `src/jagent/pes/config/`：`budget.toml`、`protect.toml`（高危目标）、`mcp.toml`（MCP 服务清单）、`redact.toml`（脱敏）。
   缺任一必需文件即拒绝启动。`budget.toml` 的 `tool_disclosure_threshold` / `tool_disclosure_max` /
-  `tool_disclosure_summary_chars` 控制渐进式工具披露；缺失或非法值拒绝启动。
+  `tool_disclosure_summary_chars` 控制渐进式工具披露；`max_epochs` 控制 Job 的 Epoch 硬上限；
+  缺失或非法值拒绝启动。
 
 ## 七、页面产品行为（`ui-admin/`）
 

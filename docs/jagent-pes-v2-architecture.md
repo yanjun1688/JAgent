@@ -309,3 +309,30 @@ damage > thr → REPLAN（version+1，≤max_revisions，plan.revised{kind:repla
   `model.called` 额外带 `disclosed` 名单供审计。无新事件类型、无新状态机。
 - 小目录（≤阈值）路径零变化：单次 Planning 调用，不产生 `tool_select`，`model.called` 不带
   `disclosed`。披露不改变 I1–I11：选择只发生于 Planning（replan 属既有例外）。
+
+## 附录 · E5 宏观多轮 Job（方案 B 一期，2026-12-19 实现）
+
+**术语**：Job（外层目标，最多 `max_epochs` 个 Epoch）／Epoch（一次普通 PES Run）／Checkpoint（Epoch 完成后的确定性阶段成果快照）。
+
+**数据**：Job 事件 `job.started / job.epoch_started / job.checkpoint / job.decided / job.finished` 只带 `job_id`（必填，**禁止 run_id**），`payload_job_id` 是唯一读法；`EventStore.read(job_id=...)`。Job 事件不经 Run 的终态守卫但被 `project_job()` 终态吸收；`JobView`、`JobEpochView`、`JobDecision` 见 `jobs.py`。
+
+**有界状态机（`JobRunner`，同步单进程）**：
+
+```text
+job.started
+  → epoch_started(e) → 普通 PesPipeline.handle（独立 run_id）
+      → completed → job.checkpoint（从 Run 事件确定性生成）→ decider（独立 model.called job.decide）
+          → job.decided(done)     → job.finished(completed)
+          → job.decided(blocked)  → job.finished(blocked)
+          → job.decided(continue) → e < max_epochs ? epoch_started(e+1) : job.finished(failed, max_epochs_exhausted)
+      → failed/cancelled → job.finished(failed/cancelled)
+```
+
+- `max_epochs` 在 `budget.toml`（默认 3，硬上限）；JobSpec 只能调低不能超过。`max_epochs_exhausted` 不冒充完成。
+- `build_checkpoint()` 只接受 completed Run：passed steps + verification + artifact refs + 有界观测摘录(600) + 模型总结(untrusted) + prior_digest；`digest=sha256(canonical body)` 串链。模型总结绝不当事实或指令。
+- `format_checkpoint_context()` 12000 字符上限；`llm_plan` 的可选 `checkpoint_context` 经 `<checkpoint>` 数据围栏注入；决策器用 `<job_checkpoint>` 围栏；原始 `goal` 不变。`next_focus` 只作 untrusted hint。
+- `parse_job_decision()` 仅认 `done/continue/blocked`：`done` 必须引用当前 Checkpoint 的真实 passed step 或 artifact；`continue` 必须有 `next_focus`；不合法/模型失败 → `job.finished(failed, invalid_job_decision)`，不续轮。
+- `RequestSpec.context` / `RequestSpec.workspace_rel` 是内部可选输入，落 `context.created` 的两字段；workspace_rel 必须位于当前数据根内。Job 的 Epoch 全用 `jobs/<job_id>/ws` 和 `session_id=job:<job_id>`；单轮旧路径完全不变。
+- 每个 Epoch 仍是普通 Run：I1–I11、审批、取消、预算、工具披露全部原样。`run.completed` 只结束 Epoch；只有 `job.finished` 结束 Job。Job 的 `done` 语义仍由模型判断，代码只保证有证据引用与硬性边界。
+- 审批/澄清：`job.waiting_human` 由当前 Run 的 waiting_human/needs_input 推导，不重复落 Job 事件；决定/回答后恢复**同一 Epoch Run**，不新开轮。Epoch 边界可凭事件恢复；执行中进程崩溃不自动重放该 Epoch（一期不承诺）。
+- 一期不做：后台异步执行/worker、SSE、并发 Job、并行 Epoch、累计 token 硬预算、层级子任务。
