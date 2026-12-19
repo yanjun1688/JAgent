@@ -14,11 +14,14 @@ from jagent.pes.harness.store import EventStore
 from jagent.pes.harness.writer import Writer
 from jagent.pes.jobs import (
     CHECKPOINT_CONTEXT_CHARS,
+    DecisionEvidenceScope,
+    DecisionRejection,
     JobDecision,
     build_checkpoint,
     decision_is_valid,
     format_checkpoint_context,
     parse_job_decision,
+    parse_job_decision_detailed,
     project_job,
 )
 from jagent.pes.model import ScriptedModel
@@ -352,6 +355,57 @@ def test_parse_job_decision_continue_blocked_requirements() -> None:
         decision="blocked", reason="需要用户提供生产环境访问权限", evidence_refs=(), next_focus=""
     )
     assert parse_job_decision(json.dumps({"decision": "blocked", "reason": ""}), checkpoint) is None
+
+
+def test_decision_evidence_scope_accepts_old_committed_refs_but_done_requires_current() -> None:
+    first = {
+        "epoch": 1,
+        "steps": [{"id": "t1", "status": "passed", "artifact_ids": ["old_art"]}],
+        "artifacts": [{"artifact_id": "old_art"}],
+    }
+    current = {
+        "epoch": 2,
+        "steps": [{"id": "t1", "status": "passed", "artifact_ids": ["new_art"]}],
+        "artifacts": [{"artifact_id": "new_art"}],
+    }
+    from jagent.pes.jobs import JobView
+
+    scope = DecisionEvidenceScope.from_view(JobView(checkpoints=[first, current]))
+
+    # 真实失败复现：decider 可以引用当前证据 + 已提交的旧 Epoch 证据。
+    continue_text = json.dumps(
+        {
+            "decision": "continue",
+            "reason": "还差第三阶段",
+            "evidence_refs": ["epoch:2/step:t1", "artifact:old_art"],
+            "next_focus": "创建 phase3.txt",
+        }
+    )
+    parsed = parse_job_decision_detailed(continue_text, scope)
+    assert isinstance(parsed, JobDecision) and parsed.decision == "continue"
+
+    done = {
+        "decision": "done",
+        "reason": "完成了",
+        "evidence_refs": ["epoch:1/step:t1", "epoch:2/step:t1"],
+        "next_focus": "",
+    }
+    assert isinstance(parse_job_decision_detailed(json.dumps(done), scope), JobDecision)
+    assert parse_job_decision_detailed(json.dumps({**done, "evidence_refs": []}), scope) == DecisionRejection(
+        code="done_missing_evidence", reply_excerpt=json.dumps({**done, "evidence_refs": []})
+    )
+    old_only = parse_job_decision_detailed(json.dumps({**done, "evidence_refs": ["epoch:1/step:t1"]}), scope)
+    assert isinstance(old_only, DecisionRejection)
+    assert old_only.code == "done_missing_current_evidence"
+
+    unknown = parse_job_decision_detailed(
+        json.dumps({**done, "evidence_refs": ["epoch:1/step:t1", "artifact:hallucinated"]}), scope
+    )
+    assert isinstance(unknown, DecisionRejection)
+    assert unknown.code == "unknown_evidence_refs" and unknown.invalid_refs == ("artifact:hallucinated",)
+    # 裸 step:t1 只指当前 Epoch，不能借裸名引用旧 Epoch。
+    assert all(ref != "step:t1" for ref in scope.cumulative_refs)
+    assert "step:t1" in scope.current_epoch_refs
 
 
 def test_max_epochs_budget_defaults_and_is_strictly_validated() -> None:

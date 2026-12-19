@@ -80,6 +80,74 @@ class JobDecision:
         return asdict(self)
 
 
+@dataclass(frozen=True)
+class DecisionEvidenceScope:
+    """决策器可见且可引用的真实证据域；累计域与当前 Epoch 新证据分开。"""
+
+    cumulative_refs: frozenset[str] = frozenset()
+    current_epoch_refs: frozenset[str] = frozenset()
+    current_epoch: int = 0
+
+    @classmethod
+    def from_checkpoints(cls, checkpoints: Sequence[Mapping[str, Any]]) -> DecisionEvidenceScope:  # noqa: C901
+        cumulative: set[str] = set()
+        current: set[str] = set()
+        for index, checkpoint in enumerate(checkpoints):
+            is_current = index == len(checkpoints) - 1
+            epoch = int(checkpoint.get("epoch") or 0)
+            raw_steps = checkpoint.get("steps")
+            if isinstance(raw_steps, list):
+                for raw in raw_steps:
+                    if not isinstance(raw, Mapping) or raw.get("status") != "passed" or not raw.get("id"):
+                        continue
+                    step_id = str(raw["id"])
+                    bare = f"step:{step_id}"
+                    canonical = f"epoch:{epoch}/step:{step_id}" if epoch else bare
+                    cumulative.add(canonical)
+                    if is_current:
+                        current.add(canonical)
+                        current.add(bare)
+                    artifact_ids = raw.get("artifact_ids")
+                    if isinstance(artifact_ids, list):
+                        for artifact_id in artifact_ids:
+                            ref = f"artifact:{artifact_id}"
+                            cumulative.add(ref)
+                            if is_current:
+                                current.add(ref)
+            raw_artifacts = checkpoint.get("artifacts")
+            if isinstance(raw_artifacts, list):
+                for raw in raw_artifacts:
+                    if isinstance(raw, Mapping) and raw.get("artifact_id"):
+                        ref = f"artifact:{raw['artifact_id']}"
+                        cumulative.add(ref)
+                        if is_current:
+                            current.add(ref)
+        current_epoch = int(checkpoints[-1].get("epoch") or 0) if checkpoints else 0
+        return cls(frozenset(cumulative), frozenset(current), current_epoch)
+
+    @classmethod
+    def from_view(cls, view: JobView) -> DecisionEvidenceScope:
+        return cls.from_checkpoints(view.checkpoints)
+
+    def allows(self, ref: str) -> bool:
+        return ref in self.cumulative_refs or ref in self.current_epoch_refs
+
+
+@dataclass(frozen=True)
+class DecisionRejection:
+    """非法决策的结构化原因；供事件记录，不改变 invalid_job_decision 的终态语义。"""
+
+    code: str
+    reply_excerpt: str = ""
+    invalid_refs: tuple[str, ...] = ()
+
+    def to_dict(self) -> dict[str, Any]:
+        payload: dict[str, Any] = {"code": self.code, "reply_excerpt": self.reply_excerpt}
+        if self.invalid_refs:
+            payload["invalid_refs"] = list(self.invalid_refs)
+        return payload
+
+
 def project_job(events: Sequence[Event]) -> JobView:  # noqa: C901 - 事件投影按类型分派，集中读最清楚
     """把 Job 事件流投影为 JobView；终态吸收，重放零模型调用。"""
     view = JobView()
@@ -261,61 +329,78 @@ def format_checkpoint_context(checkpoint: Mapping[str, Any], *, next_focus: str 
     return clip("\n".join(lines), CHECKPOINT_CONTEXT_CHARS)
 
 
-def parse_job_decision(text: str, checkpoint: Mapping[str, Any]) -> JobDecision | None:
-    """解析并确定性校验继续决策器的 JSON；非法/无有效依据的 done 返回 None。"""
+def _decision_scope(evidence: DecisionEvidenceScope | Mapping[str, Any]) -> DecisionEvidenceScope:
+    if isinstance(evidence, DecisionEvidenceScope):
+        return evidence
+    return DecisionEvidenceScope.from_checkpoints([evidence])
+
+
+def _validate_decision(item: JobDecision, scope: DecisionEvidenceScope) -> tuple[str, tuple[str, ...]] | None:
+    if item.decision not in JOB_DECISIONS:
+        return "unknown_decision", ()
+    if not item.reason.strip():
+        return "empty_reason", ()
+    invalid = tuple(ref for ref in item.evidence_refs if not scope.allows(ref))
+    if invalid:
+        return "unknown_evidence_refs", invalid
+    if item.decision == "done":
+        if not item.evidence_refs:
+            return "done_missing_evidence", ()
+        if not any(ref in scope.current_epoch_refs for ref in item.evidence_refs):
+            return "done_missing_current_evidence", ()
+    if item.decision == "continue" and not item.next_focus.strip():
+        return "continue_missing_next_focus", ()
+    return None
+
+
+def parse_job_decision_detailed(
+    text: str, evidence: DecisionEvidenceScope | Mapping[str, Any]
+) -> JobDecision | DecisionRejection:
+    """解析并校验继续决策；失败方保留机器可读的原因与有限回复摘录。"""
+    scope = _decision_scope(evidence)
+    raw_excerpt = clip(text or "", 500)
+
+    def reject(code: str, invalid_refs: tuple[str, ...] = ()) -> DecisionRejection:
+        return DecisionRejection(code=code, reply_excerpt=raw_excerpt, invalid_refs=invalid_refs)
+
     data = parse_json_object(text or "", prefer_keys=("decision", "reason"))
     if data is None:
-        return None
+        return reject("invalid_json")
     decision = data.get("decision")
     reason = data.get("reason")
-    if not isinstance(decision, str) or not isinstance(reason, str) or not reason.strip():
-        return None
+    if not isinstance(decision, str) or not isinstance(reason, str):
+        return reject("invalid_schema")
     raw_refs = data.get("evidence_refs", [])
     if raw_refs is None:
         raw_refs = []
     if not isinstance(raw_refs, list) or not all(isinstance(ref, str) for ref in raw_refs):
-        return None
+        return reject("invalid_schema")
     raw_next = data.get("next_focus", "")
     if raw_next is None:
         raw_next = ""
     if not isinstance(raw_next, str):
-        return None
+        return reject("invalid_schema")
     item = JobDecision(
         decision=decision.strip(),
         reason=clip(reason.strip(), 1_000),
         evidence_refs=tuple(ref.strip() for ref in raw_refs),
         next_focus=clip(raw_next.strip(), 500),
     )
-    return item if decision_is_valid(item, checkpoint) else None
+    invalid = _validate_decision(item, scope)
+    return item if invalid is None else reject(*invalid)
 
 
-def decision_is_valid(item: JobDecision, checkpoint: Mapping[str, Any]) -> bool:
-    """done 至少引用一条当前 Checkpoint 的真实证据；continue 必须有 next_focus。"""
-    if item.decision not in JOB_DECISIONS or not item.reason.strip():
-        return False
-    valid_refs = _valid_evidence_refs(checkpoint)
-    if any(ref not in valid_refs for ref in item.evidence_refs):
-        return False
-    if item.decision == "done":
-        return bool(item.evidence_refs)
-    if item.decision == "continue":
-        return bool(item.next_focus.strip())
-    return True
+def parse_job_decision(text: str, evidence: DecisionEvidenceScope | Mapping[str, Any]) -> JobDecision | None:
+    """兼容旧调用方的二值入口；JobRunner 用 detailed 版本记录拒绝原因。"""
+    parsed = parse_job_decision_detailed(text, evidence)
+    return parsed if isinstance(parsed, JobDecision) else None
+
+
+def decision_is_valid(item: JobDecision, evidence: DecisionEvidenceScope | Mapping[str, Any]) -> bool:
+    """所有引用必须在累计真实证据域；done 至少一条指向当前 Epoch 的新证据。"""
+    return _validate_decision(item, _decision_scope(evidence)) is None
 
 
 def _valid_evidence_refs(checkpoint: Mapping[str, Any]) -> set[str]:
-    valid: set[str] = set()
-    epoch = int(checkpoint.get("epoch") or 0)
-    raw_steps = checkpoint.get("steps")
-    if isinstance(raw_steps, list):
-        for raw in raw_steps:
-            if isinstance(raw, Mapping) and raw.get("status") == "passed" and raw.get("id"):
-                valid.add(f"step:{raw['id']}")
-                if epoch:
-                    valid.add(f"epoch:{epoch}/step:{raw['id']}")
-    raw_artifacts = checkpoint.get("artifacts")
-    if isinstance(raw_artifacts, list):
-        for raw in raw_artifacts:
-            if isinstance(raw, Mapping) and raw.get("artifact_id"):
-                valid.add(f"artifact:{raw['artifact_id']}")
-    return valid
+    scope = DecisionEvidenceScope.from_checkpoints([checkpoint])
+    return set(scope.cumulative_refs | scope.current_epoch_refs)

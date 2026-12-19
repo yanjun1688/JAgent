@@ -199,8 +199,36 @@ def test_job_blocked_and_invalid_decision_are_explicit_terminal_outcomes(tmp_pat
         job_events = app2.store.read(job_id=view2.job_id)
         assert sum(e.type is EventType.JOB_DECIDED for e in job_events) == 0
         assert sum(e.type is EventType.MODEL_CALLED for e in job_events) == 1
+        assert job_events[-1].payload["decision_error"]["code"] == "invalid_json"
+        assert job_events[-1].payload["decision_error"]["reply_excerpt"] == "not json"
     finally:
         app2.close()
+
+
+def test_decider_accepts_true_old_epoch_evidence_with_current_done_evidence(tmp_path: Path) -> None:
+    """真实回归：累计证据索引给出的旧 Epoch 引用合法；done 仍需当前 Epoch 的新证据。"""
+    model = ScriptedModel(
+        [
+            PLAN_LIST,
+            SUMMARY_LIST,
+            _decision("continue", reason="继续下一轮", next_focus="再列一次目录", refs=["epoch:1/step:t1"]),
+            PLAN_LIST,
+            SUMMARY_LIST,
+            _decision(
+                "done",
+                reason="两轮完成",
+                refs=["epoch:1/step:t1", "epoch:2/step:t1"],
+            ),
+        ]
+    )
+    app = build_pes(tmp_path, model=model, with_mcp=False)
+    try:
+        view = app.jobs.submit(JobSpec(goal="两轮目录巡检"))
+        assert view.status == "completed" and view.epochs_used == 2
+        assert [e.decision for e in view.epochs] == ["continue", "done"]
+        assert view.epochs[1].evidence_refs == ["epoch:1/step:t1", "epoch:2/step:t1"]
+    finally:
+        app.close()
 
 
 def test_epoch_failure_propagates_to_job_without_outer_retry(tmp_path: Path) -> None:

@@ -22,7 +22,15 @@ from .job_memory import (
     rollup_group_candidates,
     validate_rollup,
 )
-from .jobs import JobDecision, JobView, build_checkpoint, parse_job_decision, project_job
+from .jobs import (
+    DecisionEvidenceScope,
+    DecisionRejection,
+    JobDecision,
+    JobView,
+    build_checkpoint,
+    parse_job_decision_detailed,
+    project_job,
+)
 from .llm_text import untrusted_block
 from .model import ModelCallFailed
 from .pipeline import PesPipeline, RequestSpec
@@ -166,7 +174,16 @@ class JobRunner:
                     )
                     continue
                 if not current.decision:
-                    decision = self._ask_decider(job_id, view, current.epoch, current.checkpoint)
+                    decision = self._ask_decider(job_id, view, current.epoch)
+                    if isinstance(decision, DecisionRejection):
+                        self._finish(
+                            job_id,
+                            "failed",
+                            "invalid_job_decision",
+                            epochs_used=len(view.epochs),
+                            decision_error=decision,
+                        )
+                        continue
                     if decision is None:
                         self._finish(job_id, "failed", "invalid_job_decision", epochs_used=len(view.epochs))
                         continue
@@ -238,7 +255,15 @@ class JobRunner:
         return self.run(job_id)
 
     # ------------------------------------------------------------------ 内部 --
-    def _finish(self, job_id: str, outcome: str, reason: str, *, epochs_used: int) -> None:
+    def _finish(
+        self,
+        job_id: str,
+        outcome: str,
+        reason: str,
+        *,
+        epochs_used: int,
+        decision_error: DecisionRejection | None = None,
+    ) -> None:
         events = self.store.read(job_id=job_id)
         view = project_job(events)
         if view.terminal:
@@ -251,6 +276,8 @@ class JobRunner:
         }
         if view.checkpoints:
             payload["final_checkpoint_digest"] = str(view.checkpoints[-1].get("digest") or "")
+        if decision_error is not None:
+            payload["decision_error"] = decision_error.to_dict()
         Writer(self.store, f"job:{job_id}").emit(EventType.JOB_FINISHED, payload)
 
     def _start_epoch(self, job_id: str, view: JobView) -> None:
@@ -301,7 +328,7 @@ class JobRunner:
             )
             return
 
-    def _ask_decider(self, job_id: str, view: JobView, epoch: int, checkpoint: dict[str, Any]) -> JobDecision | None:
+    def _ask_decider(self, job_id: str, view: JobView, epoch: int) -> JobDecision | DecisionRejection | None:
         context = assemble_context_pack(
             view,
             budget_chars=int(getattr(self.config.budget, "job_context_chars", 12_000)),
@@ -334,7 +361,8 @@ class JobRunner:
         self._emit_decision_call(job_id, began, reply)
         if reply is None:
             return None
-        return parse_job_decision(str(getattr(reply, "text", "") or ""), checkpoint)
+        scope = DecisionEvidenceScope.from_view(view)
+        return parse_job_decision_detailed(str(getattr(reply, "text", "") or ""), scope)
 
     def _maybe_rollup(self, job_id: str, view: JobView) -> JobView | None:
         """叶子/顶层 Rollup 超阈值时压缩；优先模型摘要（引用校验），失败回退模板。"""
