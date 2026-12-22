@@ -374,6 +374,12 @@ run 数"，以及"`plan.degraded{reason:"llm_exhausted"}` 的 run 数 / 总 run 
     3. ✅ 渐进式工具披露（2026-12-19 完成；见 §十九。E5 其余两项未做，故 E5 总项仍为未完成）。
   - **完成判据**：分钟级开放长任务可跨多轮断点续跑、可取消、无上下文爆炸。
 
+- [ ] **E6 · 子代理原生 Function Calling 适配与工具命名空间治理（低优先级，按需触发）**
+  - **触发条件**：E3 Eval 显示 `code_runner` / `explore` 频繁出现 JSON/代码字符串转义失败，或接入更多自定义 MCP 服务触发命名归属/64 字符上限限制。
+  - **交付内容**：
+    1. 保持 PES Planning/Summarizing 的结构化 JSON 协议不变；在 `ModelPort` 为 `BoundedExplorer` 与 `CodeRunner` 微循环增加可选原生 `tools` / `tool_calls` 支持（保留纯文本 JSON 兜底）。
+    2. 将 `LocalToolProvider`（`providers.py`）的硬编码排除前缀黑名单改为显式本地白名单（`fs.` / `shell.` 等），并补充 MCP 工具名 `<= 64` 字符长度保护。
+
 ## 十九、E5 渐进式工具披露（方案 B，2026-12-19）
 
 **状态**：✅ 完成（Wave 1–3）。触发条件 `len(catalog) > tool_disclosure_threshold`，默认 50；小目录行为零变化。
