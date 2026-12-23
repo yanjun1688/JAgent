@@ -129,7 +129,7 @@ class EgoCliRunner:
         return self._exec(["skill"], stdin_text=None, timeout_s=timeout_s)
 
     def run_eval(self, script: str, *, timeout_s: float = DEFAULT_TIMEOUT_S) -> EgoExecResult:
-        return self._exec([], stdin_text=script, timeout_s=timeout_s)
+        return self._exec(["nodejs"], stdin_text=script, timeout_s=timeout_s)
 
 
 def _tool_specs() -> list[dict[str, Any]]:
@@ -145,15 +145,20 @@ def _tool_specs() -> list[dict[str, Any]]:
             "name": "ego_eval",
             "version": "1",
             "description": (
-                "在 ego-lite 隔离后台 Space 中执行 JavaScript 自动化脚本，"
-                "可复用已登录会话并一次完成导航、快照与数据提取。"
+                "在 ego-lite 隔离后台 Space 中执行可执行的 JavaScript 自动化脚本（禁止填自然语言！）。"
+                "API 模板：const task = await createTaskSpace('goal'); const page = task.page('p1'); "
+                "await page.goto('https://...'); console.log(await page.snapshot()); "
+                "后续轮次用 useTaskSpace('goal') 续接，结束时调 await task.finish({ keep: [] });"
             ),
             "sideEffect": "irreversible",
             "inputSchema": {
                 "type": "object",
                 "required": ["script"],
                 "properties": {
-                    "script": {"type": "string", "description": "要交给 ego-browser 执行的 JS 代码片段"},
+                    "script": {
+                        "type": "string",
+                        "description": "可执行的 Node.js/ego JavaScript 代码（严禁填中文指令或自然语言）",
+                    },
                     "timeout_s": {"type": "number", "description": "执行超时秒数（默认 30，最大 120）"},
                 },
             },

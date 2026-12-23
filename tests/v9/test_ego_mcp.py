@@ -25,12 +25,15 @@ def _write_fake_ego_cli(tmp_path: Path, *, mode: str = "normal") -> str:
             "args = sys.argv[1:]\n"
             "if args == ['skill']:\n"
             "    print('# ego-browser API\\nawait globalThis.ego.goto(url)')\n"
-            "else:\n"
+            "elif args == ['nodejs']:\n"
             "    code = sys.stdin.read()\n"
             "    if 'RAISE_ERR' in code:\n"
             "        sys.stderr.write('ReferenceError: boom\\n')\n"
             "        raise SystemExit(1)\n"
             "    print('EVAL_OK:' + code.strip())\n"
+            "else:\n"
+            "    sys.stderr.write('Usage: ego-browser nodejs < script.js\\n')\n"
+            "    raise SystemExit(1)\n"
         )
     script.write_text(body, encoding="utf-8")
     if sys.platform == "win32":
