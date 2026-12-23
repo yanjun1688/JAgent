@@ -12,7 +12,7 @@ tool_disclosure_threshold = 50
 tool_disclosure_max = 12
 tool_disclosure_summary_chars = 160
 # E5 宏观多轮：一个 Job 最多启动的 Epoch 数（硬上限）。
-max_epochs = 3
+max_epochs = 6
 # E5 长任务记忆：Job 上下文总字符预算 + 未压缩叶子超过多少轮后生成 Rollup。
 job_context_chars = 12000
 job_rollup_after_epochs = 3
@@ -33,7 +33,7 @@ delivery_max_steps = 12
 delivery_observation_chars = 2000
 delivery_observations_chars = 8000
 # 工具 data 写进事件观测前的上限（B07）：防事件库被撑爆，全文仍落产物库。
-observation_data_value_chars = 2000
+observation_data_value_chars = 4000
 observation_data_total_chars = 8000
 observation_data_max_nodes = 256
 # 已安装 skill 正文注入 planner prompt 的总字符预算（D-084）：按名排序确定性累加。
