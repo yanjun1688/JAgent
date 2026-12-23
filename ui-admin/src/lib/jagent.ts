@@ -640,4 +640,75 @@ export const api = {
     request<KnowledgeCoverage>(
       `/api/knowledge/coverage?run_id=${encodeURIComponent(runId)}${envId ? `&env_id=${encodeURIComponent(envId)}` : ''}`
     ),
+
+  /** E5 宏观多轮 Job 异步调度与 SSE 事件流。 */
+  listJobs: (limit = 50) => request<JobsPage>(`/jobs?limit=${limit}`),
+  createJob: (goal: string, maxEpochs?: number, background = true) =>
+    post<JobView>('/jobs', {
+      goal,
+      max_epochs: maxEpochs ?? null,
+      background,
+    }),
+  getJob: (jobId: string) =>
+    request<JobView>(`/jobs/${encodeURIComponent(jobId)}`),
+  decideJob: (jobId: string, decision: string, background = true) =>
+    post<JobView>(`/jobs/${encodeURIComponent(jobId)}/decision`, {
+      decision,
+      background,
+    }),
+  answerJob: (jobId: string, text: string, background = true) =>
+    post<JobView>(`/jobs/${encodeURIComponent(jobId)}/answer`, {
+      text,
+      background,
+    }),
+  cancelJob: (jobId: string, reason = 'user cancelled') =>
+    post<JobView>(`/jobs/${encodeURIComponent(jobId)}/cancel`, { reason }),
+  jobStreamUrl: (jobId: string, afterSeq = 0) =>
+    `${BASE}/jobs/${encodeURIComponent(jobId)}/stream?after_seq=${afterSeq}`,
+}
+
+export interface JobCheckpointStep {
+  id: string
+  capability?: string
+  tool?: string
+  status: string
+  verification?: string
+  args_excerpt?: string
+  observations_excerpt?: string
+}
+
+export interface JobEpochView {
+  epoch: number
+  epoch_run_id: string
+  checkpoint?: {
+    digest?: string
+    summary?: { conclusion?: string; scope?: string }
+    steps?: JobCheckpointStep[]
+    artifacts?: { artifact_id: string }[]
+  } | null
+  checkpoint_digest?: string
+  decision?: string
+  reason?: string
+  evidence_refs?: string[]
+  next_focus?: string
+}
+
+export interface JobView {
+  job_id: string
+  goal: string
+  max_epochs: number
+  status: string
+  waiting_kind: string
+  outcome: string
+  reason: string
+  epochs_used: number
+  terminal: boolean
+  events: number
+  epochs: JobEpochView[]
+  rollups: Record<string, unknown>[]
+  decisions: Record<string, unknown>[]
+}
+
+export interface JobsPage {
+  jobs: JobView[]
 }

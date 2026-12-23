@@ -18,6 +18,7 @@ import { Route as errors503RouteImport } from './routes/(errors)/503'
 import { Route as AuthenticatedIndexRouteImport } from './routes/_authenticated/index'
 import { Route as AuthenticatedSettingsRouteRouteImport } from './routes/_authenticated/settings/route'
 import { Route as AuthenticatedEnvironmentsIndexRouteImport } from './routes/_authenticated/environments/index'
+import { Route as AuthenticatedJobsIndexRouteImport } from './routes/_authenticated/jobs/index'
 import { Route as AuthenticatedKnowledgeIndexRouteImport } from './routes/_authenticated/knowledge/index'
 import { Route as AuthenticatedLogsIndexRouteImport } from './routes/_authenticated/logs/index'
 import { Route as AuthenticatedRunsIndexRouteImport } from './routes/_authenticated/runs/index'
@@ -76,6 +77,11 @@ const AuthenticatedEnvironmentsIndexRoute =
     path: '/environments/',
     getParentRoute: () => AuthenticatedRouteRoute,
   } as any)
+const AuthenticatedJobsIndexRoute = AuthenticatedJobsIndexRouteImport.update({
+  id: '/jobs/',
+  path: '/jobs/',
+  getParentRoute: () => AuthenticatedRouteRoute,
+} as any)
 const AuthenticatedKnowledgeIndexRoute =
   AuthenticatedKnowledgeIndexRouteImport.update({
     id: '/knowledge/',
@@ -153,6 +159,7 @@ export interface FileRoutesByFullPath {
   '/tasks/$sessionId': typeof AuthenticatedTasksSessionIdRoute
   '/tasks/create': typeof AuthenticatedTasksCreateRoute
   '/environments/': typeof AuthenticatedEnvironmentsIndexRoute
+  '/jobs/': typeof AuthenticatedJobsIndexRoute
   '/knowledge/': typeof AuthenticatedKnowledgeIndexRoute
   '/logs/': typeof AuthenticatedLogsIndexRoute
   '/runs/': typeof AuthenticatedRunsIndexRoute
@@ -173,6 +180,7 @@ export interface FileRoutesByTo {
   '/tasks/$sessionId': typeof AuthenticatedTasksSessionIdRoute
   '/tasks/create': typeof AuthenticatedTasksCreateRoute
   '/environments': typeof AuthenticatedEnvironmentsIndexRoute
+  '/jobs': typeof AuthenticatedJobsIndexRoute
   '/knowledge': typeof AuthenticatedKnowledgeIndexRoute
   '/logs': typeof AuthenticatedLogsIndexRoute
   '/runs': typeof AuthenticatedRunsIndexRoute
@@ -196,6 +204,7 @@ export interface FileRoutesById {
   '/_authenticated/tasks/$sessionId': typeof AuthenticatedTasksSessionIdRoute
   '/_authenticated/tasks/create': typeof AuthenticatedTasksCreateRoute
   '/_authenticated/environments/': typeof AuthenticatedEnvironmentsIndexRoute
+  '/_authenticated/jobs/': typeof AuthenticatedJobsIndexRoute
   '/_authenticated/knowledge/': typeof AuthenticatedKnowledgeIndexRoute
   '/_authenticated/logs/': typeof AuthenticatedLogsIndexRoute
   '/_authenticated/runs/': typeof AuthenticatedRunsIndexRoute
@@ -219,6 +228,7 @@ export interface FileRouteTypes {
     | '/tasks/$sessionId'
     | '/tasks/create'
     | '/environments/'
+    | '/jobs/'
     | '/knowledge/'
     | '/logs/'
     | '/runs/'
@@ -239,6 +249,7 @@ export interface FileRouteTypes {
     | '/tasks/$sessionId'
     | '/tasks/create'
     | '/environments'
+    | '/jobs'
     | '/knowledge'
     | '/logs'
     | '/runs'
@@ -261,6 +272,7 @@ export interface FileRouteTypes {
     | '/_authenticated/tasks/$sessionId'
     | '/_authenticated/tasks/create'
     | '/_authenticated/environments/'
+    | '/_authenticated/jobs/'
     | '/_authenticated/knowledge/'
     | '/_authenticated/logs/'
     | '/_authenticated/runs/'
@@ -341,6 +353,13 @@ declare module '@tanstack/react-router' {
       path: '/environments'
       fullPath: '/environments/'
       preLoaderRoute: typeof AuthenticatedEnvironmentsIndexRouteImport
+      parentRoute: typeof AuthenticatedRouteRoute
+    }
+    '/_authenticated/jobs/': {
+      id: '/_authenticated/jobs/'
+      path: '/jobs'
+      fullPath: '/jobs/'
+      preLoaderRoute: typeof AuthenticatedJobsIndexRouteImport
       parentRoute: typeof AuthenticatedRouteRoute
     }
     '/_authenticated/knowledge/': {
@@ -448,6 +467,7 @@ interface AuthenticatedRouteRouteChildren {
   AuthenticatedTasksSessionIdRoute: typeof AuthenticatedTasksSessionIdRoute
   AuthenticatedTasksCreateRoute: typeof AuthenticatedTasksCreateRoute
   AuthenticatedEnvironmentsIndexRoute: typeof AuthenticatedEnvironmentsIndexRoute
+  AuthenticatedJobsIndexRoute: typeof AuthenticatedJobsIndexRoute
   AuthenticatedKnowledgeIndexRoute: typeof AuthenticatedKnowledgeIndexRoute
   AuthenticatedLogsIndexRoute: typeof AuthenticatedLogsIndexRoute
   AuthenticatedRunsIndexRoute: typeof AuthenticatedRunsIndexRoute
@@ -462,6 +482,7 @@ const AuthenticatedRouteRouteChildren: AuthenticatedRouteRouteChildren = {
   AuthenticatedTasksSessionIdRoute: AuthenticatedTasksSessionIdRoute,
   AuthenticatedTasksCreateRoute: AuthenticatedTasksCreateRoute,
   AuthenticatedEnvironmentsIndexRoute: AuthenticatedEnvironmentsIndexRoute,
+  AuthenticatedJobsIndexRoute: AuthenticatedJobsIndexRoute,
   AuthenticatedKnowledgeIndexRoute: AuthenticatedKnowledgeIndexRoute,
   AuthenticatedLogsIndexRoute: AuthenticatedLogsIndexRoute,
   AuthenticatedRunsIndexRoute: AuthenticatedRunsIndexRoute,
