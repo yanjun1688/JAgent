@@ -77,5 +77,19 @@
       "output_contains": ["Example Domain"],
       "require_sourced_reasons": true
     }
+  },
+  {
+    "id": "mcp_07_ego_subtree_and_click",
+    "category": "mcp",
+    "tags": ["mcp", "online", "ego"],
+    "prompt": "用 ego-lite 打开 https://example.com，过滤主区域快照并用 @ref 或 loc=role: 选择器读取链接信息后返回页面标题。",
+    "setup_files": {},
+    "approval_mode": "auto_approve",
+    "expected": {
+      "status": "completed",
+      "must_use_tools": ["ego.ego_eval"],
+      "output_contains": ["Example Domain"],
+      "require_sourced_reasons": true
+    }
   }
 ]

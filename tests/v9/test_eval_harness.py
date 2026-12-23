@@ -287,7 +287,7 @@ def test_core_eval_dataset_loads_and_passes_offline() -> None:
     core_cases = load_cases(dataset_dir, include_mcp=False)
     all_cases = load_cases(dataset_dir, include_mcp=True)
     assert len(core_cases) == 24
-    assert len(all_cases) == 30
+    assert len(all_cases) == 31
 
     report = run_suite(core_cases, mode="offline", model_name="offline-ci")
     assert report.summary.total == 24

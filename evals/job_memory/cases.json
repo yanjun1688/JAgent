@@ -339,6 +339,60 @@
           "next_focus": ""
         }
       ]
+    },
+    {
+      "id": "multi_epoch_truncated_obs_then_filtered_verify",
+      "tags": ["multi_epoch", "truncated_obs", "offline"],
+      "prompt": "第一轮观测截断时继续推进，第二轮通过过滤后的精确核验确认完成。",
+      "max_epochs": 2,
+      "max_steps": 4,
+      "expected": {
+        "status": "completed",
+        "epochs": 2,
+        "decisions": ["continue", "done"],
+        "max_decision_errors": 0,
+        "file_checks": {"verified_filtered.txt": "sent_ok"}
+      },
+      "scripted_replies": [
+        {
+          "kind": "plan",
+          "rationale": "第一轮列出工作区状态",
+          "tasks": [{"key": "t1", "capability": "fs_list", "args": {"path": "."}, "depends_on": []}]
+        },
+        {
+          "conclusion": "观测列表未包含目标回执，需进一步精确核验。",
+          "reasons": [{"text": "fs.list 返回当前目录", "kind": "sourced", "ref": "step:t1"}]
+        },
+        {
+          "decision": "continue",
+          "reason": "首轮观测未包含最终核验结果，需过滤并确认目标写入",
+          "evidence_refs": ["epoch:1/step:t1"],
+          "next_focus": "写入 verified_filtered.txt 并回读精确内容"
+        },
+        {
+          "kind": "plan",
+          "rationale": "写入并回读核验 verified_filtered.txt",
+          "tasks": [
+            {
+              "key": "t1",
+              "capability": "fs_write",
+              "args": {"path": "verified_filtered.txt", "content": "sent_ok"},
+              "depends_on": []
+            },
+            {"key": "t2", "capability": "fs_read", "args": {"path": "verified_filtered.txt"}, "depends_on": ["t1"]}
+          ]
+        },
+        {
+          "conclusion": "verified_filtered.txt 已写入并精确核验为 sent_ok。",
+          "reasons": [{"text": "fs.read 返回 sent_ok", "kind": "sourced", "ref": "step:t2"}]
+        },
+        {
+          "decision": "done",
+          "reason": "已通过过滤核验并确认完成",
+          "evidence_refs": ["step:t1", "step:t2"],
+          "next_focus": ""
+        }
+      ]
     }
   ]
 }

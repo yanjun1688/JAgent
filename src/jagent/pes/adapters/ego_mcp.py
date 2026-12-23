@@ -150,7 +150,10 @@ def _tool_specs() -> list[dict[str, Any]]:
                 "catch { task = await createTaskSpace('name'); } const page = task.page('p1'); "
                 "重型 SPA 容错导航：try { await page.goto('https://...'); } catch (e) { "
                 "if (!String(e).includes('PageNavigationTimeoutError')) throw e; } "
-                "console.log(await page.snapshot()); "
+                "操作选择器仅支持非空字符串（无 page.locator()）：page.click('@152')、"
+                "page.click(\"loc=role:button[name='发送']\")、page.fill('@21', '文本')。"
+                "重型页面勿全量裸打 page.snapshot()（导航栏会占满观测窗口），"
+                "请用 JS 过滤关键行或用 page.snapshot({ scope: 'subtree', root: '@ref' }) 输出主区域。"
                 "多步交互中途勿调 task.finish()，全部完成后再调 await task.finish({ keep: [] });"
             ),
             "sideEffect": "irreversible",

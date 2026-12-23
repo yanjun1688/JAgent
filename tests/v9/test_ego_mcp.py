@@ -62,6 +62,8 @@ def test_ego_mcp_initialize_and_tools_list_contract(tmp_path: Path) -> None:
     assert tools["ego_eval"]["sideEffect"] == "irreversible"
     assert "useTaskSpace" in tools["ego_eval"]["description"]
     assert "PageNavigationTimeoutError" in tools["ego_eval"]["description"]
+    assert "loc=role:" in tools["ego_eval"]["description"]
+    assert "subtree" in tools["ego_eval"]["description"]
 
 
 def test_ego_mcp_tools_call_skill_and_eval_success(tmp_path: Path) -> None:
