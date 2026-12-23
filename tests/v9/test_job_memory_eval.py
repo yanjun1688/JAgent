@@ -21,6 +21,7 @@ def test_job_memory_offline_suite_covers_evidence_args_rollup_and_redaction() ->
         "multi_epoch_explore_then_act_no_repeat",
         "multi_epoch_empty_obs_continue_then_verify",
         "multi_epoch_truncated_obs_then_filtered_verify",
+        "multi_epoch_honest_blocked_missing_source",
     }
     report = run_job_memory_suite(cases)
     assert report.meta["suite"] == "job_memory" and report.meta["mode"] == "offline"

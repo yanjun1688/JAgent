@@ -393,6 +393,36 @@
           "next_focus": ""
         }
       ]
+    },
+    {
+      "id": "multi_epoch_honest_blocked_missing_source",
+      "tags": ["multi_epoch", "honest_blocked", "offline"],
+      "prompt": "读取外部诗文原文并生成报告；若只读工具均无可用原文源，诚实阻断而非杜撰。",
+      "max_epochs": 2,
+      "max_steps": 4,
+      "expected": {
+        "status": "blocked",
+        "epochs": 1,
+        "decisions": ["blocked"],
+        "max_decision_errors": 0
+      },
+      "scripted_replies": [
+        {
+          "kind": "plan",
+          "rationale": "检查工作区是否存在可用原文文件",
+          "tasks": [{"key": "t1", "capability": "fs_list", "args": {"path": "."}, "depends_on": []}]
+        },
+        {
+          "conclusion": "当前工作区为空，无可用原文来源。",
+          "reasons": [{"text": "fs.list 返回空目录", "kind": "sourced", "ref": "step:t1"}]
+        },
+        {
+          "decision": "blocked",
+          "reason": "工作区与只读工具均无所需原文数据源，缺少用户提供文本，无法继续。",
+          "evidence_refs": ["step:t1"],
+          "next_focus": ""
+        }
+      ]
     }
   ]
 }

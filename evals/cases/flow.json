@@ -175,5 +175,41 @@
         "reasons": [{"text": "service.json 配置内容", "kind": "sourced", "ref": "step:t1"}]
       }
     ]
+  },
+  {
+    "id": "flow_07_replan_retry_on_bad_draft",
+    "category": "flow",
+    "tags": ["core", "replan"],
+    "prompt": "读取目标配置文件（若缺失则自动改读 fallback.txt）并汇报内容。",
+    "setup_files": {"fallback.txt": "REPLAN_RECOVERED_OK"},
+    "approval_mode": "auto_approve",
+    "expected": {
+      "status": "completed",
+      "must_use_tools": ["fs.read"],
+      "output_contains": ["REPLAN_RECOVERED_OK"],
+      "max_revisions": 1,
+      "require_sourced_reasons": true
+    },
+    "scripted_replies": [
+      {
+        "kind": "plan",
+        "rationale": "先尝试读取默认配置文件",
+        "tasks": [{"key": "t1", "capability": "fs_read", "args": {"path": "missing.txt"}, "depends_on": []}]
+      },
+      {
+        "kind": "plan",
+        "rationale": "误填未知能力",
+        "tasks": [{"key": "t1", "capability": "no_such_cap", "args": {}, "depends_on": []}]
+      },
+      {
+        "kind": "plan",
+        "rationale": "改读 fallback.txt",
+        "tasks": [{"key": "t1", "capability": "fs_read", "args": {"path": "fallback.txt"}, "depends_on": []}]
+      },
+      {
+        "conclusion": "已通过重规划改读 fallback.txt，内容为 REPLAN_RECOVERED_OK。",
+        "reasons": [{"text": "fs.read 返回 fallback.txt 原文", "kind": "sourced", "ref": "step:t1"}]
+      }
+    ]
   }
 ]
