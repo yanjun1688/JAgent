@@ -430,6 +430,10 @@ def create_app(app: PesApp) -> FastAPI:  # noqa: C901 - 10 个端点集中注册
         return _view_payload(view)
 
     # ---------------------------------------------------------------- E5 Job --
+    @api.get("/jobs")
+    def list_jobs(limit: int = 50) -> dict[str, Any]:
+        return {"jobs": [v.to_dict() for v in jobs.list_jobs(limit=limit)]}
+
     @api.post("/jobs", response_model=None)
     def create_job(payload: JobIn) -> dict[str, Any] | JSONResponse:
         spec = JobSpec(goal=payload.goal, max_epochs=payload.max_epochs)

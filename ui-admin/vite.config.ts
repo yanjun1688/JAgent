@@ -41,6 +41,7 @@ export default defineConfig({
       // PES 原生端点（事件 / 写回 / 记忆 / 模型视角）：`npm run dev` 也走同源代理，
       // 否则 Vite 的 SPA 回退会给 index.html（200 HTML），前端解析直接报错。
       '/requests': BACKEND,
+      '/jobs': BACKEND,
       '/sessions': BACKEND,
       '/capabilities': BACKEND,
     },

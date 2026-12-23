@@ -208,3 +208,24 @@ def test_http_jobs_stream_supports_last_event_id_resume_and_404_unknown(tmp_path
         assert all(int(f["id"]) > int(mid_seq) for f in resumed_frames)
     finally:
         app.close()
+
+
+def test_http_get_jobs_lists_recent_jobs_newest_first(tmp_path: Path) -> None:
+    from jagent.pes.model import ScriptedModel
+
+    app = build_pes(
+        tmp_path,
+        model=ScriptedModel([PLAN_WRITE, SUMMARY_OK, DECIDE_DONE, PLAN_WRITE, SUMMARY_OK, DECIDE_DONE]),
+        with_mcp=False,
+    )
+    try:
+        client = TestClient(create_app(app))
+        r1 = client.post("/jobs", json={"goal": "第一个任务"})
+        r2 = client.post("/jobs", json={"goal": "第二个任务"})
+        assert r1.status_code == 200 and r2.status_code == 200
+        listed = client.get("/jobs?limit=10")
+        assert listed.status_code == 200
+        jobs = listed.json()["jobs"]
+        assert [j["job_id"] for j in jobs[:2]] == [r2.json()["job_id"], r1.json()["job_id"]]
+    finally:
+        app.close()

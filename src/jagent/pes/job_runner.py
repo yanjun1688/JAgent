@@ -94,6 +94,22 @@ class JobRunner:
         view = self.create(spec)
         return self.run(view.job_id)
 
+    def list_jobs(self, *, limit: int = 50) -> list[JobView]:
+        """按最新创建顺序返回最近的 Job 视图列表。"""
+        capped = max(1, min(int(limit), 200))
+        seen: list[str] = []
+        seen_set: set[str] = set()
+        for ev in reversed(self.store.read()):
+            if ev.type is not EventType.JOB_STARTED:
+                continue
+            jid = str(ev.payload.get("job_id") or "").strip()
+            if jid and jid not in seen_set:
+                seen_set.add(jid)
+                seen.append(jid)
+                if len(seen) >= capped:
+                    break
+        return [self.view(jid) for jid in seen]
+
     def view(self, job_id: str) -> JobView:
         events = self.store.read(job_id=job_id)
         if not events:
