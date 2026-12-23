@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import Any
 
 from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import FileResponse, PlainTextResponse, Response, StreamingResponse
+from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, Response, StreamingResponse
 from pydantic import BaseModel
 
 from .adapters.mcp import discover_mcp_tools
@@ -39,7 +39,9 @@ from .harness.artifacts import ArtifactIntegrityError, ArtifactStore
 from .harness.observed_schemas import ObservedSchemaStore
 from .harness.registry import build_tool_registry
 from .harness.store import EventStore
+from .job_executor import JobExecutor, JobQueueFullError
 from .job_runner import JobRunner, JobSpec
+from .job_stream import iter_job_sse
 from .knowledge import chapter_markdown, index_markdown
 from .knowledge import chapters as catalog_chapters
 from .knowledge import coverage as catalog_coverage
@@ -150,9 +152,13 @@ class PesApp:
     artifacts: Any = None
     observed_schemas: Any = None
     jobs: JobRunner | None = None
+    job_executor: JobExecutor | None = None
     _lock: Any = field(default_factory=threading.Lock, repr=False)
 
     def close(self) -> None:
+        self.store.close_waiters()
+        if self.job_executor is not None:
+            self.job_executor.shutdown(cancel_active=True, timeout=5.0)
         self.store.close()
         self.state.close()
 
@@ -246,6 +252,7 @@ def build_pes(
     )
     pipeline = PesPipeline(deps=deps)
     jobs = JobRunner(pipeline=pipeline, store=store, model=model, root=root, config=config)
+    job_executor = JobExecutor(jobs)
     return PesApp(
         root=root,
         config=config,
@@ -262,6 +269,7 @@ def build_pes(
         artifacts=artifacts,
         observed_schemas=observed_schemas,
         jobs=jobs,
+        job_executor=job_executor,
     )
 
 
@@ -282,10 +290,12 @@ class DecisionIn(BaseModel):
     approval_id: str = ""
     delta: str = ""
     comment: str = ""
+    background: bool = False
 
 
 class AnswerIn(BaseModel):
     text: str
+    background: bool = False
 
 
 class ChatIn(BaseModel):
@@ -303,6 +313,7 @@ class CancelIn(BaseModel):
 class JobIn(BaseModel):
     goal: str
     max_epochs: int | None = None
+    background: bool = False
 
 
 class EnvironmentIn(BaseModel):
@@ -419,10 +430,19 @@ def create_app(app: PesApp) -> FastAPI:  # noqa: C901 - 10 个端点集中注册
         return _view_payload(view)
 
     # ---------------------------------------------------------------- E5 Job --
-    @api.post("/jobs")
-    def create_job(payload: JobIn) -> dict[str, Any]:
+    @api.post("/jobs", response_model=None)
+    def create_job(payload: JobIn) -> dict[str, Any] | JSONResponse:
+        spec = JobSpec(goal=payload.goal, max_epochs=payload.max_epochs)
+        if payload.background and app.job_executor is not None:
+            try:
+                view = app.job_executor.submit_async(spec)
+            except JobQueueFullError as exc:
+                raise HTTPException(status_code=429, detail=str(exc)) from exc
+            except ValueError as exc:
+                raise HTTPException(status_code=400, detail=str(exc)) from exc
+            return JSONResponse(status_code=202, content=view.to_dict())
         try:
-            view = jobs.submit(JobSpec(goal=payload.goal, max_epochs=payload.max_epochs))
+            view = jobs.submit(spec)
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         return view.to_dict()
@@ -434,8 +454,47 @@ def create_app(app: PesApp) -> FastAPI:  # noqa: C901 - 10 个端点集中注册
         except KeyError as exc:
             raise HTTPException(status_code=404, detail="unknown job") from exc
 
-    @api.post("/jobs/{job_id}/decision")
-    def decide_job(job_id: str, payload: DecisionIn) -> dict[str, Any]:
+    @api.get("/jobs/{job_id}/stream")
+    async def stream_job(
+        job_id: str,
+        request: Request,
+        after_seq: int = 0,
+        include_runs: bool = True,
+        follow: bool = True,
+    ) -> StreamingResponse:
+        try:
+            jobs.view(job_id)
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail="unknown job") from exc
+        cursor = after_seq
+        if cursor == 0:
+            raw_last = request.headers.get("last-event-id", "").strip()
+            if raw_last.isdigit():
+                cursor = int(raw_last)
+        stream = iter_job_sse(
+            app.store,
+            job_id,
+            is_disconnected=request.is_disconnected,
+            after_seq=cursor,
+            include_runs=include_runs,
+            follow=follow,
+        )
+        return StreamingResponse(stream, media_type="text/event-stream")
+
+    @api.post("/jobs/{job_id}/decision", response_model=None)
+    def decide_job(job_id: str, payload: DecisionIn) -> dict[str, Any] | JSONResponse:
+        if payload.background and app.job_executor is not None:
+            try:
+                view = app.job_executor.decide_async(
+                    job_id, decision=payload.decision, approval_id=payload.approval_id, delta=payload.delta
+                )
+            except KeyError as exc:
+                raise HTTPException(status_code=404, detail=str(exc)) from exc
+            except JobQueueFullError as exc:
+                raise HTTPException(status_code=429, detail=str(exc)) from exc
+            except ValueError as exc:
+                raise HTTPException(status_code=409, detail=str(exc)) from exc
+            return JSONResponse(status_code=202, content=view.to_dict())
         try:
             view = jobs.decide(job_id, decision=payload.decision, approval_id=payload.approval_id, delta=payload.delta)
         except KeyError as exc:
@@ -444,8 +503,18 @@ def create_app(app: PesApp) -> FastAPI:  # noqa: C901 - 10 个端点集中注册
             raise HTTPException(status_code=409, detail=str(exc)) from exc
         return view.to_dict()
 
-    @api.post("/jobs/{job_id}/answer")
-    def answer_job(job_id: str, payload: AnswerIn) -> dict[str, Any]:
+    @api.post("/jobs/{job_id}/answer", response_model=None)
+    def answer_job(job_id: str, payload: AnswerIn) -> dict[str, Any] | JSONResponse:
+        if payload.background and app.job_executor is not None:
+            try:
+                view = app.job_executor.answer_async(job_id, text=payload.text)
+            except KeyError as exc:
+                raise HTTPException(status_code=404, detail=str(exc)) from exc
+            except JobQueueFullError as exc:
+                raise HTTPException(status_code=429, detail=str(exc)) from exc
+            except ValueError as exc:
+                raise HTTPException(status_code=409, detail=str(exc)) from exc
+            return JSONResponse(status_code=202, content=view.to_dict())
         try:
             view = jobs.answer(job_id, text=payload.text)
         except KeyError as exc:
