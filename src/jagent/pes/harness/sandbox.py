@@ -86,6 +86,7 @@ ALLOWED_BINARIES = frozenset(
         "ls",
         "which",
         "grep",
+        "ego-browser",
     }
 )
 
