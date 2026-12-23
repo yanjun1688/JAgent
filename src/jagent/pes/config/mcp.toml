@@ -24,3 +24,8 @@ url = "http://127.0.0.1:8030/mcp"
 # 未启动时发现阶段警告跳过，不影响其余服务。
 name = "playwright"
 url = "http://127.0.0.1:8931/mcp"
+
+[[server]]
+# ego-lite 浏览器 MCP 桥接服务（uv run python -m jagent.pes.adapters.ego_mcp --port 8932）。
+name = "ego"
+url = "http://127.0.0.1:8932/mcp"
