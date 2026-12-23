@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
 import { useNavigate } from '@tanstack/react-router'
 import { useQuery } from '@tanstack/react-query'
 import {
@@ -16,12 +16,14 @@ import {
   ComposedChart,
   Legend,
   Line,
+  Pie,
+  PieChart,
   ResponsiveContainer,
   Tooltip,
   XAxis,
   YAxis,
 } from 'recharts'
-import { api } from '@/lib/jagent'
+import { api, type AnalyticsActivityResponse } from '@/lib/jagent'
 import { AppHeader } from '@/components/layout/app-header'
 import { Main } from '@/components/layout/main'
 import { StatusBadge } from '@/components/status-badge'
@@ -57,6 +59,112 @@ const STATUS_COLORS: Record<string, string> = {
   unrun: '#94a3b8',
 }
 
+type TrendPoint = AnalyticsActivityResponse['trend'][number]
+type CandleMetric = 'duration_ms' | 'tokens'
+
+interface CandlePoint {
+  label: string
+  open: number
+  high: number
+  low: number
+  close: number
+  ma5: number
+  count: number
+  isUp: boolean
+  range: [number, number]
+}
+
+function buildCandles(
+  trend: TrendPoint[],
+  metric: CandleMetric
+): CandlePoint[] {
+  if (!trend.length) return []
+  const bucketSize = trend.length > 8 ? 3 : 1
+  const raw: Omit<CandlePoint, 'ma5'>[] = []
+
+  for (let i = 0; i < trend.length; i += bucketSize) {
+    const slice = trend.slice(i, i + bucketSize)
+    const vals = slice.map((p) => Number(p[metric] ?? 0))
+    const open =
+      bucketSize === 1 && i > 0
+        ? Number(trend[i - 1][metric] ?? vals[0])
+        : vals[0]
+    const close = vals[vals.length - 1]
+    const high = Math.max(open, close, ...vals)
+    const low = Math.min(open, close, ...vals)
+    const label =
+      slice.length > 1
+        ? `${slice[0].label}~${slice[slice.length - 1].label}`
+        : slice[0].label
+    raw.push({
+      label,
+      open,
+      high,
+      low,
+      close,
+      count: slice.length,
+      isUp: close >= open,
+      range: [low, high],
+    })
+  }
+
+  return raw.map((c, idx) => {
+    const win = raw.slice(Math.max(0, idx - 4), idx + 1)
+    const ma5 = Math.round(win.reduce((acc, x) => acc + x.close, 0) / win.length)
+    return { ...c, ma5 }
+  })
+}
+
+interface CandlestickShapeProps {
+  x?: number
+  y?: number
+  width?: number
+  height?: number
+  payload?: CandlePoint
+}
+
+function CandlestickShape(props: CandlestickShapeProps) {
+  const { x = 0, y = 0, width = 0, height = 0, payload } = props
+  if (!payload || width <= 0) return null
+  const { open, high, low, close, isUp } = payload
+  const color = isUp ? '#ef4444' : '#10b981'
+  const cx = x + width / 2
+  const span = high - low
+
+  let openY = y
+  let closeY = y
+  if (span > 0 && height > 0) {
+    openY = y + ((high - open) / span) * height
+    closeY = y + ((high - close) / span) * height
+  }
+
+  const bodyTop = Math.min(openY, closeY)
+  const bodyHeight = Math.max(2, Math.abs(closeY - openY))
+  const bodyWidth = Math.max(4, Math.min(18, width * 0.65))
+  const bodyX = cx - bodyWidth / 2
+
+  return (
+    <g>
+      <line
+        x1={cx}
+        x2={cx}
+        y1={y}
+        y2={y + Math.max(2, height)}
+        stroke={color}
+        strokeWidth={1.5}
+      />
+      <rect
+        x={bodyX}
+        y={bodyTop}
+        width={bodyWidth}
+        height={bodyHeight}
+        fill={color}
+        rx={1}
+      />
+    </g>
+  )
+}
+
 function fmtDuration(ms: number) {
   if (!ms) return '0 ms'
   return ms >= 1000 ? `${(ms / 1000).toFixed(1)} s` : `${ms} ms`
@@ -66,6 +174,41 @@ function fmtTokens(n: number) {
   if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(2)}M`
   if (n >= 1000) return `${(n / 1000).toFixed(1)}k`
   return String(n)
+}
+
+function KLineTooltip({
+  active,
+  payload,
+  metric,
+}: {
+  active?: boolean
+  payload?: ReadonlyArray<{ payload?: CandlePoint }>
+  metric: CandleMetric
+}) {
+  if (!active || !payload?.length || !payload[0]?.payload) return null
+  const c = payload[0].payload
+  const fmt = metric === 'duration_ms' ? fmtDuration : fmtTokens
+  return (
+    <div className='rounded-md border bg-popover px-3 py-2 text-xs text-popover-foreground shadow-md'>
+      <div className='mb-1 font-medium'>
+        {c.label}（{c.count} 条样本）
+      </div>
+      <div className='grid grid-cols-2 gap-x-4 gap-y-0.5 tabular-nums'>
+        <span className='text-muted-foreground'>开 (O)</span>
+        <span>{fmt(c.open)}</span>
+        <span className='text-muted-foreground'>高 (H)</span>
+        <span>{fmt(c.high)}</span>
+        <span className='text-muted-foreground'>低 (L)</span>
+        <span>{fmt(c.low)}</span>
+        <span className='text-muted-foreground'>收 (C)</span>
+        <span className={c.isUp ? 'text-red-500' : 'text-emerald-500'}>
+          {fmt(c.close)}
+        </span>
+        <span className='text-muted-foreground'>MA5</span>
+        <span className='text-amber-500'>{fmt(c.ma5)}</span>
+      </div>
+    </div>
+  )
 }
 
 function PaginationBar({
@@ -111,6 +254,7 @@ function PaginationBar({
 export function AnalyticsPage() {
   const navigate = useNavigate()
   const [tab, setTab] = useState<'activity' | 'evals'>('activity')
+  const [kMetric, setKMetric] = useState<CandleMetric>('duration_ms')
 
   // Tab 1: 真实运行过滤与分页状态
   const [actQ, setActQ] = useState('')
@@ -170,6 +314,11 @@ export function AnalyticsPage() {
   const act = activityQuery.data
   const ev = evalsQuery.data
 
+  const candles = useMemo(
+    () => buildCandles(act?.trend ?? [], kMetric),
+    [act?.trend, kMetric]
+  )
+
   return (
     <>
       <AppHeader />
@@ -182,7 +331,7 @@ export function AnalyticsPage() {
               观测与评测中心
             </h1>
             <p className='text-xs text-muted-foreground'>
-              真实运行（Jobs / Runs）与 Eval 评测体系的聚合分析、图表趋势和分页检索
+              真实运行（Jobs / Runs）与 Eval 评测体系的聚合分析、K 线趋势和分页检索
             </p>
           </div>
           <Button
@@ -259,63 +408,70 @@ export function AnalyticsPage() {
             </div>
 
             <div className='grid gap-4 lg:grid-cols-3'>
-              <Card>
-                <CardHeader className='pb-2'>
-                  <CardTitle className='text-sm'>状态分布</CardTitle>
-                </CardHeader>
-                <CardContent className='h-56'>
-                  <ResponsiveContainer width='100%' height='100%'>
-                    <BarChart data={act?.status_distribution ?? []}>
-                      <CartesianGrid strokeDasharray='3 3' opacity={0.2} />
-                      <XAxis dataKey='status' fontSize={11} />
-                      <YAxis allowDecimals={false} fontSize={11} />
-                      <Tooltip />
-                      <Bar dataKey='count' name='数量' radius={[4, 4, 0, 0]}>
-                        {(act?.status_distribution ?? []).map((entry) => (
-                          <Cell
-                            key={entry.status}
-                            fill={STATUS_COLORS[entry.status] ?? '#64748b'}
-                          />
-                        ))}
-                      </Bar>
-                    </BarChart>
-                  </ResponsiveContainer>
-                </CardContent>
-              </Card>
-
-              <Card>
-                <CardHeader className='pb-2'>
+              <Card className='lg:col-span-2'>
+                <CardHeader className='flex-row items-center justify-between space-y-0 pb-2'>
                   <CardTitle className='text-sm'>
-                    耗时与 Token 消耗趋势（最近 30 条）
+                    运行波动 K 线图（OHLC + MA5）
                   </CardTitle>
+                  <div className='flex items-center gap-1'>
+                    <Button
+                      size='sm'
+                      className='h-7 px-2.5 text-xs'
+                      variant={
+                        kMetric === 'duration_ms' ? 'default' : 'outline'
+                      }
+                      onClick={() => setKMetric('duration_ms')}
+                    >
+                      耗时 K 线
+                    </Button>
+                    <Button
+                      size='sm'
+                      className='h-7 px-2.5 text-xs'
+                      variant={kMetric === 'tokens' ? 'default' : 'outline'}
+                      onClick={() => setKMetric('tokens')}
+                    >
+                      Token K 线
+                    </Button>
+                  </div>
                 </CardHeader>
-                <CardContent className='h-56'>
+                <CardContent className='h-64'>
                   <ResponsiveContainer width='100%' height='100%'>
-                    <ComposedChart data={act?.trend ?? []}>
+                    <ComposedChart data={candles}>
                       <CartesianGrid strokeDasharray='3 3' opacity={0.2} />
                       <XAxis dataKey='label' fontSize={10} />
-                      <YAxis yAxisId='left' fontSize={10} />
                       <YAxis
-                        yAxisId='right'
-                        orientation='right'
                         fontSize={10}
+                        tickFormatter={(v: number) =>
+                          kMetric === 'duration_ms'
+                            ? fmtDuration(v)
+                            : fmtTokens(v)
+                        }
                       />
-                      <Tooltip />
-                      <Legend wrapperStyle={{ fontSize: 11 }} />
+                      <Tooltip
+                        content={({ active, payload }) => (
+                          <KLineTooltip
+                            active={active}
+                            payload={
+                              payload as ReadonlyArray<{
+                                payload?: CandlePoint
+                              }>
+                            }
+                            metric={kMetric}
+                          />
+                        )}
+                      />
                       <Bar
-                        yAxisId='left'
-                        dataKey='duration_ms'
-                        name='耗时(ms)'
-                        fill='#3b82f6'
-                        radius={[3, 3, 0, 0]}
+                        dataKey='range'
+                        name={kMetric === 'duration_ms' ? '耗时区间' : 'Token区间'}
+                        shape={<CandlestickShape />}
+                        isAnimationActive={false}
                       />
                       <Line
-                        yAxisId='right'
                         type='monotone'
-                        dataKey='tokens'
-                        name='总 Token'
+                        dataKey='ma5'
+                        name='MA5'
                         stroke='#f59e0b'
-                        strokeWidth={2}
+                        strokeWidth={1.8}
                         dot={false}
                       />
                     </ComposedChart>
@@ -325,23 +481,54 @@ export function AnalyticsPage() {
 
               <Card>
                 <CardHeader className='pb-2'>
+                  <CardTitle className='text-sm'>状态分布</CardTitle>
+                </CardHeader>
+                <CardContent className='h-64'>
+                  <ResponsiveContainer width='100%' height='100%'>
+                    <PieChart>
+                      <Pie
+                        data={act?.status_distribution ?? []}
+                        dataKey='count'
+                        nameKey='status'
+                        innerRadius={45}
+                        outerRadius={75}
+                        paddingAngle={3}
+                      >
+                        {(act?.status_distribution ?? []).map((entry) => (
+                          <Cell
+                            key={entry.status}
+                            fill={STATUS_COLORS[entry.status] ?? '#64748b'}
+                          />
+                        ))}
+                      </Pie>
+                      <Tooltip />
+                      <Legend wrapperStyle={{ fontSize: 11 }} />
+                    </PieChart>
+                  </ResponsiveContainer>
+                </CardContent>
+              </Card>
+            </div>
+
+            {(act?.failure_reasons?.length ?? 0) > 0 && (
+              <Card>
+                <CardHeader className='pb-2'>
                   <CardTitle className='text-sm'>
                     失败原因与 Replan Top 排行
                   </CardTitle>
                 </CardHeader>
-                <CardContent className='h-56'>
+                <CardContent className='h-44'>
                   <ResponsiveContainer width='100%' height='100%'>
                     <BarChart
                       data={act?.failure_reasons ?? []}
                       layout='vertical'
-                      margin={{ left: 12, right: 16 }}
+                      margin={{ left: 16, right: 20 }}
                     >
                       <CartesianGrid strokeDasharray='3 3' opacity={0.2} />
                       <XAxis type='number' allowDecimals={false} fontSize={11} />
                       <YAxis
                         type='category'
                         dataKey='reason'
-                        width={130}
+                        width={220}
                         fontSize={10}
                       />
                       <Tooltip />
@@ -355,7 +542,7 @@ export function AnalyticsPage() {
                   </ResponsiveContainer>
                 </CardContent>
               </Card>
-            </div>
+            )}
 
             <Card>
               <CardHeader className='pb-3'>
@@ -547,8 +734,8 @@ export function AnalyticsPage() {
               </Card>
             </div>
 
-            <div className='grid gap-4 lg:grid-cols-2'>
-              <Card>
+            <div className='grid gap-4 lg:grid-cols-3'>
+              <Card className='lg:col-span-2'>
                 <CardHeader className='pb-2'>
                   <CardTitle className='text-sm'>
                     Eval 分类覆盖与基线通过情况
@@ -591,20 +778,25 @@ export function AnalyticsPage() {
                 </CardHeader>
                 <CardContent className='h-60'>
                   <ResponsiveContainer width='100%' height='100%'>
-                    <BarChart data={ev?.status_distribution ?? []}>
-                      <CartesianGrid strokeDasharray='3 3' opacity={0.2} />
-                      <XAxis dataKey='status' fontSize={11} />
-                      <YAxis allowDecimals={false} fontSize={11} />
-                      <Tooltip />
-                      <Bar dataKey='count' name='用例数' radius={[4, 4, 0, 0]}>
+                    <PieChart>
+                      <Pie
+                        data={ev?.status_distribution ?? []}
+                        dataKey='count'
+                        nameKey='status'
+                        innerRadius={45}
+                        outerRadius={75}
+                        paddingAngle={3}
+                      >
                         {(ev?.status_distribution ?? []).map((entry) => (
                           <Cell
                             key={entry.status}
                             fill={STATUS_COLORS[entry.status] ?? '#64748b'}
                           />
                         ))}
-                      </Bar>
-                    </BarChart>
+                      </Pie>
+                      <Tooltip />
+                      <Legend wrapperStyle={{ fontSize: 11 }} />
+                    </PieChart>
                   </ResponsiveContainer>
                 </CardContent>
               </Card>
