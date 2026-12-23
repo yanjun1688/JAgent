@@ -146,9 +146,12 @@ def _tool_specs() -> list[dict[str, Any]]:
             "version": "1",
             "description": (
                 "在 ego-lite 隔离后台 Space 中执行可执行的 JavaScript 自动化脚本（禁止填自然语言！）。"
-                "API 模板：const task = await createTaskSpace('goal'); const page = task.page('p1'); "
-                "await page.goto('https://...'); console.log(await page.snapshot()); "
-                "后续轮次用 useTaskSpace('goal') 续接，结束时调 await task.finish({ keep: [] });"
+                "幂等获取 Space（防重试报错）：let task; try { task = await useTaskSpace('name'); } "
+                "catch { task = await createTaskSpace('name'); } const page = task.page('p1'); "
+                "重型 SPA 容错导航：try { await page.goto('https://...'); } catch (e) { "
+                "if (!String(e).includes('PageNavigationTimeoutError')) throw e; } "
+                "console.log(await page.snapshot()); "
+                "多步交互中途勿调 task.finish()，全部完成后再调 await task.finish({ keep: [] });"
             ),
             "sideEffect": "irreversible",
             "inputSchema": {
