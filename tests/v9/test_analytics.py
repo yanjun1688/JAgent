@@ -106,3 +106,49 @@ def test_analytics_evals_loads_all_suites_and_paginates(tmp_path: Path) -> None:
         assert all(item["category"] == "mcp" and item["mode"] == "online" for item in filtered["items"])
     finally:
         app.close()
+
+
+def test_analytics_edge_cases_empty_store_bounds_and_filters(tmp_path: Path) -> None:
+    app = build_pes(tmp_path, model=ScriptedModel([]), with_mcp=False)
+    try:
+        client = TestClient(create_app(app))
+        empty_act = client.get("/api/analytics/activity")
+        assert empty_act.status_code == 200
+        ea = empty_act.json()
+        assert ea["total"] == 0
+        assert ea["total_pages"] == 1
+        assert ea["items"] == []
+        assert ea["summary"]["pass_rate"] == 0.0
+        assert ea["summary"]["avg_duration_ms"] == 0
+
+        for params in (
+            {"page": 0, "page_size": 0},
+            {"page": 999, "page_size": 500},
+            {"q": "NO_SUCH_XYZ"},
+        ):
+            r = client.get("/api/analytics/activity", params=params)
+            assert r.status_code == 200
+            body = r.json()
+            assert body["page"] == 1
+            assert 1 <= body["page_size"] <= 100
+            assert body["total"] == 0
+            assert body["total_pages"] == 1
+            assert body["items"] == []
+
+        for status in ("passed", "failed", "unrun"):
+            r = client.get("/api/analytics/evals", params={"status": status, "page_size": 50})
+            assert r.status_code == 200
+            body = r.json()
+            assert all(item["baseline_status"] == status for item in body["items"])
+
+        over_page = client.get("/api/analytics/evals", params={"page": 999, "page_size": 10}).json()
+        assert over_page["page"] == over_page["total_pages"]
+
+        no_hit = client.get("/api/analytics/evals", params={"q": "NO_SUCH_XYZ"})
+        assert no_hit.status_code == 200
+        nh = no_hit.json()
+        assert nh["total"] == 0
+        assert nh["total_pages"] == 1
+        assert nh["items"] == []
+    finally:
+        app.close()
