@@ -40,6 +40,7 @@ from .harness.registry import ToolRegistry
 from .harness.store import EventStore
 from .harness.verify import Verifier
 from .harness.writer import Writer
+from .llm_text import clip
 from .model import ModelCallFailed
 from .planning import check_draft, freeze, llm_plan, rule_plan, select_capabilities
 from .ports import ModelPort, ModelReply, ModelUnavailable
@@ -383,6 +384,7 @@ class PesPipeline:
                 retry_issues=retry_issues,
                 output_schemas=self.deps.observed_schemas.describe(),
                 checkpoint_context=self._request_context(request_id),
+                multi_epoch=(self._summary_scope(request_id) == "epoch_delta"),
                 on_reply=captured.append,
             )
             self._model_called(
@@ -553,6 +555,71 @@ class PesPipeline:
         initial_steps = int(self._view(request_id).budget.get("step", 0))
         return execution.run(request_id, plan, already_passed=already, approved=approved, initial_steps=initial_steps)
 
+    def _emit_replan_rejected(
+        self,
+        writer: Writer,
+        request_id: str,
+        *,
+        version: int,
+        issues: list[dict[str, Any]],
+        plan_hash: str,
+    ) -> None:
+        self._emit(
+            writer,
+            EventType.PLAN_REJECTED,
+            {
+                # replan 的"第几次"是计划版本，不是草案 attempt；字段名必须区分。
+                "plan_version": version,
+                "issues": issues,
+                "plan_hash": plan_hash,
+            },
+            request_id,
+        )
+
+    def _validate_replan_result(
+        self,
+        writer: Writer,
+        request_id: str,
+        outcome: ExecutionOutcome,
+        *,
+        version: int,
+        max_steps: int,
+        result: PlanningResult | None,
+        raw_reply: str,
+    ) -> tuple[FrozenPlan | None, list[dict[str, Any]]]:
+        """校验一次 replan 结果；不通过时落 `plan.rejected` 并返回诊断 issues。"""
+        if result is None:
+            issues = [
+                {
+                    "code": "unparseable_reply",
+                    "detail": f"replan 输出无法解析为合法 JSON: {clip(raw_reply, 200)}",
+                }
+            ]
+            self._emit_replan_rejected(writer, request_id, version=version, issues=issues, plan_hash="")
+            outcome.replan_reason = "replan_rejected:unparseable"
+            return None, issues
+        if result.kind != "plan" or result.plan is None:
+            issues = [{"code": "non_plan_reply", "detail": f"replan 必须输出 kind=plan，收到 kind={result.kind}"}]
+            self._emit_replan_rejected(writer, request_id, version=version, issues=issues, plan_hash="")
+            outcome.replan_reason = "replan_rejected:non_plan"
+            return None, issues
+        draft = result.plan
+        draft_hash = _draft_hash(draft)
+        draft_issues = check_draft(draft, self.deps.catalog, max_steps=max_steps)
+        if draft_issues:
+            self._emit_replan_rejected(writer, request_id, version=version, issues=draft_issues, plan_hash=draft_hash)
+            outcome.replan_reason = "replan_rejected:draft"
+            return None, draft_issues
+        revised = self._freeze(draft, version=version)
+        reference_problems = reference_issues(revised, self._tool_schemas(), self._tool_specs())
+        if reference_problems:
+            self._emit_replan_rejected(
+                writer, request_id, version=version, issues=reference_problems, plan_hash=draft_hash
+            )
+            outcome.replan_reason = "replan_rejected:reference"
+            return None, reference_problems
+        return revised, []
+
     def _replan(
         self,
         request_id: str,
@@ -563,7 +630,7 @@ class PesPipeline:
         text: str,
         version: int,
     ) -> FrozenPlan | None:
-        """有界修订：把失败事实交给 Planning 重写一次（≤max_revisions）。"""
+        """有界修订：把失败事实交给 Planning 重写（≤max_plan_attempts 次纠错重试）。"""
         info = outcome.replan_for
         if info is None:
             return None
@@ -571,59 +638,65 @@ class PesPipeline:
         visible_catalog, visible_names = disclosed
         if visible_catalog is None:  # 非空旧计划种子走确定性降级；空种子没有可安全展开的集合
             return None
-        began = time.perf_counter()
-        captured: list[ModelReply] = []
-        result = llm_plan(
-            self.deps.model,
-            visible_catalog,
-            text or "",
-            max_steps=int(getattr(self.deps.config.budget, "max_steps", 8)),
-            replan_context={
-                "step_id": info.step_id,
-                "failure_class": str(info.failure_class),
-                "error_code": info.error_code or "",
-                "error_message": info.error_message,
-                "damage": info.damage,
-                "threshold": info.threshold,
-                "plan_lines": _draft_lines(plan),
-            },
-            output_schemas=self.deps.observed_schemas.describe(),
-            checkpoint_context=self._request_context(request_id),
-            on_reply=captured.append,
-        )
-        self._model_called(
-            writer, request_id, "executing", began, captured[0] if captured else None, disclosed=visible_names
-        )
+        attempts = max(1, int(getattr(self.deps.config.budget, "max_plan_attempts", 3)))
         max_steps = int(getattr(self.deps.config.budget, "max_steps", 8))
-        draft = result.plan if result is not None and result.kind == "plan" else None
-        if draft is None or check_draft(draft, self.deps.catalog, max_steps=max_steps):
-            return None
-        revised = self._freeze(draft, version=version)
-        reference_problems = reference_issues(revised, self._tool_schemas(), self._tool_specs())
-        if reference_problems:
-            self._emit(
-                writer,
-                EventType.PLAN_REJECTED,
-                {
-                    # replan 的"第几次"是计划版本，不是草案 attempt；字段名必须区分。
-                    "plan_version": version,
-                    "issues": reference_problems,
-                    "plan_hash": _draft_hash(draft),
-                },
-                request_id,
+        replan_ctx = {
+            "step_id": info.step_id,
+            "failure_class": str(info.failure_class),
+            "error_code": info.error_code or "",
+            "error_message": info.error_message,
+            "damage": info.damage,
+            "threshold": info.threshold,
+            "plan_lines": _draft_lines(plan),
+        }
+        multi_epoch = self._summary_scope(request_id) == "epoch_delta"
+        retry_issues: list[dict[str, Any]] = []
+        for _ in range(attempts):
+            if self._cancel_requested(request_id):
+                return None
+            began = time.perf_counter()
+            captured: list[ModelReply] = []
+            result = llm_plan(
+                self.deps.model,
+                visible_catalog,
+                text or "",
+                max_steps=max_steps,
+                retry_issues=retry_issues,
+                replan_context=replan_ctx,
+                output_schemas=self.deps.observed_schemas.describe(),
+                checkpoint_context=self._request_context(request_id),
+                multi_epoch=multi_epoch,
+                on_reply=captured.append,
             )
-            outcome.replan_reason = "replan_rejected:reference"
-            return None
-        self._emit_frozen(
-            writer,
-            request_id,
-            revised,
-            EventType.PLAN_REVISED,
-            kind=str(info.decision),
-            invalidated=sorted(self._downstream(plan, info.step_id)),
-            damage=info.damage,
-        )
-        return revised
+            self._model_called(
+                writer, request_id, "executing", began, captured[0] if captured else None, disclosed=visible_names
+            )
+            if self._cancel_requested(request_id) or not captured:
+                return None
+            revised, issues = self._validate_replan_result(
+                writer,
+                request_id,
+                outcome,
+                version=version,
+                max_steps=max_steps,
+                result=result,
+                raw_reply=str(captured[0].text or ""),
+            )
+            if revised is None:
+                retry_issues = issues
+                continue
+            outcome.replan_reason = ""
+            self._emit_frozen(
+                writer,
+                request_id,
+                revised,
+                EventType.PLAN_REVISED,
+                kind=str(info.decision),
+                invalidated=sorted(self._downstream(plan, info.step_id)),
+                damage=info.damage,
+            )
+            return revised
+        return None
 
     # ===================================================== stage 3 summarize ==
     def _summarize_phase(

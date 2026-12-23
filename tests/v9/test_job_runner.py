@@ -84,7 +84,7 @@ def test_job_runs_two_epochs_with_shared_workspace_and_checkpoint_context(tmp_pa
         view = app.jobs.submit(JobSpec(goal=GOAL))
         assert view.status == "completed" and view.terminal is True
         assert view.outcome == "completed" and view.epochs_used == 2
-        assert view.goal == GOAL and view.max_epochs == 3
+        assert view.goal == GOAL and view.max_epochs == 6
         assert [e.decision for e in view.epochs] == ["continue", "done"]
         assert len(view.checkpoints) == 2
         first, second = view.epochs
@@ -161,7 +161,7 @@ def test_job_cannot_exceed_max_epochs_even_if_decider_says_continue(tmp_path: Pa
     model = ScriptedModel(replies)
     app = build_pes(tmp_path, model=model, with_mcp=False)
     try:
-        view = app.jobs.submit(JobSpec(goal="持续检查目录"))
+        view = app.jobs.submit(JobSpec(goal="持续检查目录", max_epochs=3))
         assert view.status == "failed" and view.terminal is True
         assert view.outcome == "failed" and view.reason == "max_epochs_exhausted"
         assert view.epochs_used == 3
@@ -307,7 +307,7 @@ def test_max_epochs_override_cannot_exceed_configured_cap_or_unknown_job(tmp_pat
     app = build_pes(tmp_path, model=ScriptedModel([]), with_mcp=False)
     try:
         with pytest.raises(ValueError, match="max_epochs"):
-            app.jobs.submit(JobSpec(goal="x", max_epochs=4))
+            app.jobs.submit(JobSpec(goal="x", max_epochs=app.config.budget.max_epochs + 1))
         with pytest.raises(ValueError, match="max_epochs"):
             app.jobs.submit(JobSpec(goal="x", max_epochs=0))
         with pytest.raises(KeyError):

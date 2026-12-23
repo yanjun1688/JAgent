@@ -14,6 +14,7 @@ from jagent.pes.harness.store import EventStore
 from jagent.pes.harness.writer import Writer
 from jagent.pes.jobs import (
     CHECKPOINT_CONTEXT_CHARS,
+    CHECKPOINT_OBSERVATION_CHARS,
     DecisionEvidenceScope,
     DecisionRejection,
     JobDecision,
@@ -227,7 +228,7 @@ def test_build_checkpoint_from_real_completed_run_is_deterministic(tmp_path: Pat
         assert step["artifact_ids"], "fs.list 的真实观测会落产物库"
         assert any(item["artifact_id"] == step["artifact_ids"][0] for item in cp["artifacts"])
         assert isinstance(step["observations_excerpt"], str)
-        assert len(step["observations_excerpt"]) <= 600
+        assert len(step["observations_excerpt"]) <= CHECKPOINT_OBSERVATION_CHARS
         assert len(step["args_digest"]) == 64
         assert '"path":"."' in step["args_excerpt"] and len(step["args_excerpt"]) <= 300
         body = {key: value for key, value in cp.items() if key != "digest"}
@@ -446,7 +447,7 @@ def test_decision_evidence_scope_accepts_old_committed_refs_but_done_requires_cu
 
 def test_max_epochs_budget_defaults_and_is_strictly_validated() -> None:
     budget = load_config().budget
-    assert budget.max_epochs == 3
+    assert budget.max_epochs == 6
     raw = asdict(Budget())
     for value in (0, -1, True, "3"):
         with pytest.raises(ValueError):

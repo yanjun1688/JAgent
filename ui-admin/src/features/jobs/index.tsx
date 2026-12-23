@@ -53,7 +53,7 @@ const STREAM_EVENT_TYPES = [
 export function JobsPanel() {
   const queryClient = useQueryClient()
   const [goal, setGoal] = useState('')
-  const [maxEpochs, setMaxEpochs] = useState('3')
+  const [maxEpochs, setMaxEpochs] = useState('5')
   const [selectedId, setSelectedId] = useState('')
   const [clarifyText, setClarifyText] = useState('')
   const [sseByJob, setSseByJob] = useState<Record<string, SseFrame[]>>({})
@@ -196,6 +196,9 @@ export function JobsPanel() {
                         <SelectItem value='1'>1 轮</SelectItem>
                         <SelectItem value='2'>2 轮</SelectItem>
                         <SelectItem value='3'>3 轮</SelectItem>
+                        <SelectItem value='4'>4 轮</SelectItem>
+                        <SelectItem value='5'>5 轮</SelectItem>
+                        <SelectItem value='6'>6 轮</SelectItem>
                       </SelectContent>
                     </Select>
                   </div>

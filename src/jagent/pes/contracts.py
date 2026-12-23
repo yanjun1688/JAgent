@@ -581,7 +581,7 @@ class Budget:
     #: 给选择器的每条 when_to_use 摘要字符上限。
     tool_disclosure_summary_chars: int = 160
     #: E5 宏观多轮：一个 Job 最多启动多少个 Epoch（一期默认 3，代码硬上限）。
-    max_epochs: int = 3
+    max_epochs: int = 6
     #: E5 长任务记忆：注入 Planning 的 Job 上下文总字符预算。
     job_context_chars: int = 12_000
     #: 未汇入 Rollup 的叶子 Checkpoint 超过此数后压缩旧范围（保留最新一个）。
@@ -607,7 +607,7 @@ class Budget:
     #: 事实包里单步观测（JSON）合计上限。
     delivery_observations_chars: int = 8000
     #: 工具 data 写进事件观测前的单字符串值上限（全文仍在产物库）。
-    observation_data_value_chars: int = 2000
+    observation_data_value_chars: int = 4000
     #: 工具 data 写进事件观测前的 JSON 总字符上限。
     observation_data_total_chars: int = 8000
     #: 工具 data 写进事件观测前的节点上限（dict/list/scalar 合计）。

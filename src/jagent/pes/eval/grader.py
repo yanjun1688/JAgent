@@ -19,7 +19,8 @@ def extract_metrics(view: RequestView, duration_ms: int) -> dict[str, Any]:
             tokens_in += int(metrics.get("tokens_in") or 0)
             tokens_out += int(metrics.get("tokens_out") or 0)
     tools_used = tuple(sorted({s.tool for s in view.steps.values() if s.tool}))
-    first_try_plan_ok = len(view.plan_attempts) >= 1 and len(view.plan_rejections) == 0
+    initial_plan_rejections = [r for r in view.plan_rejections if r.get("plan_version") is None]
+    first_try_plan_ok = len(view.plan_attempts) >= 1 and len(initial_plan_rejections) == 0
     return {
         "tokens_in": tokens_in,
         "tokens_out": tokens_out,

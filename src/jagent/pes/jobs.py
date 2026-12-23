@@ -18,7 +18,7 @@ JOB_OUTCOMES: frozenset[str] = frozenset({"completed", "blocked", "failed", "can
 JOB_DECISIONS: frozenset[str] = frozenset({"done", "continue", "blocked"})
 
 #: 单个步骤的观测摘录上限（Checkpoint 只留证据摘要，全文留在事件/产物库）。
-CHECKPOINT_OBSERVATION_CHARS = 600
+CHECKPOINT_OBSERVATION_CHARS = 4000
 #: 兼容旧导入名；实现集中在 evidence.py。
 CHECKPOINT_ARGS_CHARS = EVIDENCE_ARGS_CHARS
 #: 注入下一轮 Planning 的 Checkpoint 文本预算（防止上下文跨轮膨胀）。
@@ -385,7 +385,7 @@ def format_checkpoint_context(checkpoint: Mapping[str, Any], *, next_focus: str 
             if args_excerpt:
                 lines.append(f"verified_args_excerpt: {clip(args_excerpt, CHECKPOINT_ARGS_CHARS)}")
             if excerpt:
-                lines.append(f"observation_excerpt: {clip(excerpt, 800)}")
+                lines.append(f"observation_excerpt: {clip(excerpt, CHECKPOINT_OBSERVATION_CHARS)}")
     raw_artifacts = checkpoint.get("artifacts")
     if isinstance(raw_artifacts, list) and raw_artifacts:
         pieces = []
