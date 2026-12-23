@@ -93,6 +93,7 @@ class LocalToolProvider:
 
     def __init__(self, registry: ToolRegistry, *, names: Iterable[str] | None = None) -> None:
         self._registry = registry
+        self._explicit_names = names is not None
         self._names = tuple(names) if names is not None else tuple(registry.names())
 
     def capabilities(self) -> Sequence[Capability]:
@@ -102,8 +103,8 @@ class LocalToolProvider:
                 spec = self._registry.get(tool)
             except KeyError:
                 continue
-            if tool.startswith(("meta.", "a_share.", "devtools.", "subagent.", "bounded.")):
-                # 外部服务的工具有自己的 Provider（见 McpToolProvider）。
+            if not self._explicit_names and not tool.startswith(("fs.", "shell.")):
+                # 内置工具白名单：外部 MCP 与子代理工具有各自专属的 Provider。
                 continue
             when = _LOCAL_META.get(tool) or (spec.description or f"调用 {tool}")
             out.append(

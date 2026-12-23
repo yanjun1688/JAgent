@@ -282,7 +282,31 @@ def test_capability_block_keeps_large_output_schema() -> None:
         },
     )
     registry = ToolRegistry([ToolBundle(spec, lambda **kw: None)])
-    catalog = CapabilityCatalog.from_providers([LocalToolProvider(registry)])
+    catalog = CapabilityCatalog.from_providers([LocalToolProvider(registry, names=("big.tool",))])
     block = _capability_block(catalog)
     assert len(block) > 60_000, len(block)
     assert big[:200] in block
+
+
+def test_local_tool_provider_uses_whitelist_and_ignores_custom_mcp() -> None:
+    from jagent.pes.capability import CapabilityCatalog
+    from jagent.pes.harness.registry import ToolBundle, ToolRegistry
+    from jagent.pes.providers import LocalToolProvider, McpToolProvider
+
+    fs_spec = ToolSpec(name="fs.read", version="1", args_schema={"type": "object", "properties": {}})
+    pw_spec = ToolSpec(name="playwright.browser_navigate", version="1", args_schema={"type": "object", "properties": {}})
+    registry = ToolRegistry(
+        [
+            ToolBundle(fs_spec, lambda **kw: None),
+            ToolBundle(pw_spec, lambda **kw: None),
+        ]
+    )
+    catalog = CapabilityCatalog.from_providers(
+        [
+            LocalToolProvider(registry),
+            McpToolProvider(registry, namespace="playwright"),
+        ]
+    )
+    assert catalog.get("fs_read").provider == "local"
+    assert catalog.get("playwright_browser_navigate").provider == "playwright"
+    assert "playwright_browser_navigate" not in catalog.core_names()
