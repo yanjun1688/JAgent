@@ -408,6 +408,7 @@ def create_app(app: PesApp) -> FastAPI:  # noqa: C901 - 10 个端点集中注册
             outcome = app.pipeline.answer(request_id, text=payload.text)
         except KeyError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
+        _resume_parent_job(app, outcome.request_id)
         return _outcome_payload(outcome)
 
     @api.post("/requests/{request_id}/decision")
@@ -421,11 +422,13 @@ def create_app(app: PesApp) -> FastAPI:  # noqa: C901 - 10 个端点集中注册
             )
         except KeyError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
+        _resume_parent_job(app, outcome.request_id)
         return _outcome_payload(outcome)
 
     @api.post("/requests/{request_id}/cancel")
     def cancel(request_id: str, payload: CancelIn | None = None) -> dict[str, Any]:
         app.pipeline.cancel(request_id, (payload.reason if payload else "user cancelled"))
+        _resume_parent_job(app, request_id)
         view = project(app.store.read(run_id=request_id))
         return _view_payload(view)
 
@@ -612,12 +615,14 @@ def create_app(app: PesApp) -> FastAPI:  # noqa: C901 - 10 个端点集中注册
             )
         except KeyError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
+        _resume_parent_job(app, outcome.request_id)
         events = app.store.read(run_id=outcome.request_id)
         return chat_reply(events, session_id=_session_of(events))
 
     @api.post("/runs/{run_id}/cancel")
     def run_cancel(run_id: str, payload: CancelIn | None = None) -> dict[str, Any]:
         app.pipeline.cancel(run_id, (payload.reason if payload else "user cancelled"))
+        _resume_parent_job(app, run_id)
         events = app.store.read(run_id=run_id)
         return chat_reply(events, session_id=_session_of(events))
 
@@ -831,6 +836,17 @@ def _open_approval(events: list[Any]) -> str:
 
 def _session_of(events: list[Any]) -> str:
     return events[0].session_id if events else "s_main"
+
+
+def _resume_parent_job(app: PesApp, run_id: str) -> None:
+    if app.job_executor is None:
+        return
+    session_id = _session_of(app.store.read(run_id=run_id))
+    if not session_id.startswith("job:"):
+        return
+    job_id = session_id.removeprefix("job:").strip()
+    if job_id:
+        app.job_executor.resume_async(job_id)
 
 
 def _outcome_payload(outcome: PesOutcome) -> dict[str, Any]:

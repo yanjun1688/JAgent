@@ -73,6 +73,20 @@ class JobExecutor:
         self._enqueue(job_id, _resume)
         return self._runner.view(job_id)
 
+    def resume_async(self, job_id: str) -> bool:
+        """若指定 Job 存在、未终态且未在后台运行，则将其重新入队推进。"""
+        try:
+            view = self._runner.view(job_id)
+        except KeyError:
+            return False
+        if view.terminal:
+            return False
+        try:
+            self._enqueue(job_id, lambda: self._runner.run(job_id))
+        except (ValueError, RuntimeError, JobQueueFullError):
+            return False
+        return True
+
     def wait(self, job_id: str, timeout: float = 10.0) -> JobView:
         with self._lock:
             done_ev = self._done_events.get(job_id)
