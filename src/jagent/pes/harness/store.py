@@ -61,6 +61,9 @@ class EventStore:
         self.path = Path(path)
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self._lock = threading.Lock()
+        self._read_lock = threading.RLock()
+        self._cond = threading.Condition()
+        self._closed = False
         self.write_lock = threading.RLock()
         self._conn = sqlite3.connect(str(self.path), check_same_thread=False)
         self._read_conn = sqlite3.connect(str(self.path), check_same_thread=False)
@@ -68,6 +71,8 @@ class EventStore:
         self._read_conn.execute("PRAGMA journal_mode=WAL")
         self._conn.executescript(SCHEMA)
         self._conn.commit()
+        row = self._conn.execute("SELECT COALESCE(MAX(seq), 0) FROM events").fetchone()
+        self._latest_seq = int(row[0]) if row else 0
 
     # ---------------------------------------------------------------- write --
     def append(self, drafts: Sequence[EventDraft], expected_seq: int | None = None) -> list[Event]:
@@ -130,6 +135,9 @@ class EventStore:
                         )
                     )
                 cur.execute("COMMIT")
+                with self._cond:
+                    self._latest_seq = out[-1].seq
+                    self._cond.notify_all()
                 return out
             except Exception:
                 cur.execute("ROLLBACK")
@@ -146,10 +154,11 @@ class EventStore:
     ) -> list[Event]:
         # BUG2-07：哈希链从第一条锚定，任何过滤读都可能"跳过"被篡改的行。
         # 先取全量、校验整条链，再在内存里过滤——篡改无论从哪个入口读都暴露。
-        rows = self._read_conn.execute(
-            "SELECT seq, event_id, type, payload, session_id, step_id, at,"
-            " schema_version, digest FROM events ORDER BY seq"
-        ).fetchall()
+        with self._read_lock:
+            rows = self._read_conn.execute(
+                "SELECT seq, event_id, type, payload, session_id, step_id, at,"
+                " schema_version, digest FROM events ORDER BY seq"
+            ).fetchall()
         # 哈希链先按原始类型字符串校验（旧事件的类型已从 EventType 删除，
         # 但仍要覆盖在链里）；校验通过后再跳过已删除类型，旧账本仍可读。
         self._verify_rows(rows)
@@ -193,10 +202,28 @@ class EventStore:
             prev = r[8]
 
     def max_seq(self) -> int:
-        row = self._conn.execute("SELECT COALESCE(MAX(seq), 0) FROM events").fetchone()
-        return int(row[0])
+        with self._cond:
+            return self._latest_seq
+
+    def wait_for_new(self, after_seq: int, timeout: float = 15.0) -> int:
+        """阻塞等待直到出现 seq > after_seq 的新事件、超时或存储关闭。"""
+        deadline = time.monotonic() + max(0.0, float(timeout))
+        with self._cond:
+            while not self._closed and self._latest_seq <= after_seq:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0.0:
+                    break
+                self._cond.wait(timeout=remaining)
+            return self._latest_seq
+
+    def close_waiters(self) -> None:
+        """唤醒所有挂起的 SSE/事件等待方，使其在停机前立即退出。"""
+        with self._cond:
+            self._closed = True
+            self._cond.notify_all()
 
     def close(self) -> None:
+        self.close_waiters()
         self._conn.close()
         self._read_conn.close()
 

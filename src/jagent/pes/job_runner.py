@@ -72,7 +72,8 @@ class JobRunner:
         self._active: set[str] = set()
         self._active_lock = threading.Lock()
 
-    def submit(self, spec: JobSpec) -> JobView:
+    def create(self, spec: JobSpec) -> JobView:
+        """同步校验并落盘 JOB_STARTED；返回持久化后的初始视图。"""
         if not spec.goal.strip():
             raise ValueError("goal must be non-empty")
         cap = int(getattr(self.config.budget, "max_epochs", 3))
@@ -87,7 +88,11 @@ class JobRunner:
             EventType.JOB_STARTED,
             {"job_id": job_id, "goal": spec.goal, "max_epochs": requested},
         )
-        return self.run(job_id)
+        return self.view(job_id)
+
+    def submit(self, spec: JobSpec) -> JobView:
+        view = self.create(spec)
+        return self.run(view.job_id)
 
     def view(self, job_id: str) -> JobView:
         events = self.store.read(job_id=job_id)
@@ -209,7 +214,8 @@ class JobRunner:
             with self._active_lock:
                 self._active.discard(job_id)
 
-    def decide(self, job_id: str, *, decision: str, approval_id: str = "", delta: str = "") -> JobView:
+    def prepare_decide(self, job_id: str, *, approval_id: str = "") -> tuple[str, str]:
+        """同步校验审批前提并返回 (epoch_run_id, approval_token)。"""
         view = self.view(job_id)
         if view.terminal:
             raise ValueError("job is already terminal")
@@ -225,10 +231,15 @@ class JobRunner:
         token = approval_id or _open_approval_token(run_events)
         if not token:
             raise ValueError("no pending approval")
-        self.pipeline.decide(current.epoch_run_id, approval_id=token, decision=decision, delta=delta)
+        return current.epoch_run_id, token
+
+    def decide(self, job_id: str, *, decision: str, approval_id: str = "", delta: str = "") -> JobView:
+        epoch_run_id, token = self.prepare_decide(job_id, approval_id=approval_id)
+        self.pipeline.decide(epoch_run_id, approval_id=token, decision=decision, delta=delta)
         return self.run(job_id)
 
-    def answer(self, job_id: str, *, text: str) -> JobView:
+    def prepare_answer(self, job_id: str) -> str:
+        """同步校验澄清前提并返回 epoch_run_id。"""
         view = self.view(job_id)
         if view.terminal:
             raise ValueError("job is already terminal")
@@ -240,8 +251,21 @@ class JobRunner:
             raise ValueError("job is waiting for approval, not clarification")
         if run_view.status != "needs_input":
             raise ValueError("job is not waiting for clarification")
-        self.pipeline.answer(current.epoch_run_id, text=text)
+        return current.epoch_run_id
+
+    def answer(self, job_id: str, *, text: str) -> JobView:
+        epoch_run_id = self.prepare_answer(job_id)
+        self.pipeline.answer(epoch_run_id, text=text)
         return self.run(job_id)
+
+    def fail_unexpected(self, job_id: str, reason: str) -> None:
+        """后台 worker 异常兜底收口：未终态时强制落盘 failed，防止僵尸任务。"""
+        events = self.store.read(job_id=job_id)
+        if not events:
+            return
+        view = project_job(events)
+        if not view.terminal:
+            self._finish(job_id, "failed", reason, epochs_used=len(view.epochs))
 
     def cancel(self, job_id: str, reason: str = "user cancelled") -> JobView:
         view = self.view(job_id)
