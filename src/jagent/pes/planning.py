@@ -32,15 +32,20 @@ from .types import (
     plan_digest,
 )
 
-_SYSTEM = """你是 JAgent 的任务规划器。你只做一件事：把用户目标拆成任务清单。
+_SYSTEM = """你是 JAgent 的任务规划器。你只做一件事：把用户目标拆成可执行的任务清单。
 
 规则（必须遵守）：
 1. 只能从给定的能力列表里选 capability，名字必须逐字一致。
-2. 你只填 capability 的输入槽位（args），不要写工具名、命令行、URL 协议细节。
-3. 后一个任务需要前一任务的输出时，用 "{{t1.字段路径}}" 的形式引用，例如 "{{t1.data.close}}"。
-4. 用户一句话里包含多个动作时，**一个动作一个任务**，按依赖顺序排列（例如"先写入再删除"= 两步）。
-   不要合并成一步，也不要因为某个动作看起来多余、无所谓而反问。
-5. 只有**缺关键输入**（缺少文件名、缺少要写入的内容、缺少标的代码等）时才输出 clarify；
+2. 你只填 capability 的输入槽位（args），不要写工具名、命令行或协议细节。
+3. 每个任务的 args 必须是可直接执行的真实参数（字面量或 "{{t1.字段路径}}" 引用）：
+   - 严禁填写自然语言描述、伪代码、TODO 或纯注释占位符（例如 "// 依据 t1 编写..."）。
+4. 如何排列多步任务：
+   - 数据连接：后一步需要前一步的结构化字段时，用 "{{t1.字段路径}}" 引用，排在同一计划内。
+   - 已知参数的顺序动作：一句话包含多个动作且各步参数均已确定时（如"先写入再删除"），
+     一个动作一个任务，用 depends_on 排在同一计划内，不要合并也不要反问。
+   - 未知内容的动态依赖：若后一步的代码或操作必须先读懂前一步的真实输出才能决定
+     （无法通过 "{{t1.字段路径}}" 直接替换），不要在当前计划里用占位符硬凑后一步。
+5. 只有**缺关键用户输入**（缺少文件名、缺少目标对象、缺少标的代码等）时才输出 clarify；
    "要不要做"、"是不是多余"不是缺输入，照做即可。
 6. 任务数不超过上限。
 
@@ -48,6 +53,13 @@ _SYSTEM = """你是 JAgent 的任务规划器。你只做一件事：把用户�
 {"kind":"plan","rationale":"一句理由","tasks":[{"key":"t1","capability":"<能力名>","args":{},"depends_on":[],"note":""}]}
 或
 {"kind":"clarify","question":"一句话问题","options":["选项1","选项2"]}
+"""
+
+_MULTI_EPOCH_SYSTEM_SUFFIX = """补充（当前为多轮 Job 模式）：
+- 本轮执行结束后，系统会把本轮真实输出交给你进入下一轮继续推进。
+- 因此遇到“必须先看上一步输出才能写后续代码/操作”的情况时，
+  本轮只排到能确定真实参数的最后一步即可，不要提前瞎编后续步骤。
+- 若上一轮 Checkpoint 已包含已完成步骤和所需信息，直接推进下一步，不要重复执行已完成的查询。
 """
 
 _SELECTOR_SYSTEM = """你是 JAgent 的能力选择器。你只做一件事：按用户目标从能力索引里挑候选能力。
@@ -321,6 +333,7 @@ def llm_plan(
     replan_context: Mapping[str, Any] | None = None,
     output_schemas: str = "",
     checkpoint_context: str = "",
+    multi_epoch: bool = False,
     on_reply: Callable[[Any], None] | None = None,
 ) -> PlanningResult | None:
     """一次模型调用 → PlanningResult。模型不可用/输出不可解析返回 None。"""
@@ -351,8 +364,9 @@ def llm_plan(
     if replan_hint:
         head.extend(["", replan_hint])
     head.extend(["", "## 用户目标", text])
+    system = f"{_SYSTEM}\n{_MULTI_EPOCH_SYSTEM_SUFFIX}" if multi_epoch else _SYSTEM
     try:
-        reply = model.complete(system=_SYSTEM, prompt="\n".join(head), temperature=0.0)
+        reply = model.complete(system=system, prompt="\n".join(head), temperature=0.0)
         if on_reply is not None:
             on_reply(reply)
     except (ModelUnavailable, ModelCallFailed):

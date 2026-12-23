@@ -383,6 +383,7 @@ class PesPipeline:
                 retry_issues=retry_issues,
                 output_schemas=self.deps.observed_schemas.describe(),
                 checkpoint_context=self._request_context(request_id),
+                multi_epoch=(self._summary_scope(request_id) == "epoch_delta"),
                 on_reply=captured.append,
             )
             self._model_called(
@@ -589,6 +590,7 @@ class PesPipeline:
             },
             output_schemas=self.deps.observed_schemas.describe(),
             checkpoint_context=self._request_context(request_id),
+            multi_epoch=(self._summary_scope(request_id) == "epoch_delta"),
             on_reply=captured.append,
         )
         self._model_called(

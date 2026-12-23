@@ -488,3 +488,7 @@ run 数"，以及"`plan.degraded{reason:"llm_exhausted"}` 的 run 数 / 总 run 
   “本轮执行步骤 t1 ... 本轮围栏事实仅包含该步骤，未涉及其他阶段”，不再错误声称 phase1 未创建。
   四个 passed step `args_source=bound`，effect_key 互不相同；真实 LLM Rollup level1 covers1–2 正确累计。
   四个 phase1–4 文件内容正确。证据：`.dsh_tmp/live-llm-work/live_job_p1_result.json`。
+
+## 二十五、待办补充（2026-12-23）
+
+- **系统默认提示词配置化（⏳ 待办）**：将分散在 `planning.py`（`_SYSTEM` / `_MULTI_EPOCH_SYSTEM_SUFFIX` / `_SELECTOR_SYSTEM`）、`job_runner.py`（`_DECIDER_SYSTEM`）、`summarize.py`、`job_memory/rollup.py` 等处的默认系统提示词统一收敛到集中配置文件（如 `src/jagent/pes/config/prompts.toml`）并由 `Config` 统一加载，实现单点维护、全局读取与版本哈希追踪。

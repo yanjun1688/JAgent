@@ -49,5 +49,33 @@
       "must_use_tools": ["bounded.explore"],
       "require_sourced_reasons": true
     }
+  },
+  {
+    "id": "mcp_05_ego_dynamic_inspect",
+    "category": "mcp",
+    "tags": ["mcp", "online", "ego"],
+    "prompt": "用 ego-lite 打开 https://example.com 并读取页面标题和正文摘要（先查 ego_ego_skill 了解 API 再执行 ego_ego_eval）。",
+    "setup_files": {},
+    "approval_mode": "auto_approve",
+    "expected": {
+      "status": "completed",
+      "must_use_tools": ["ego.ego_skill", "ego.ego_eval"],
+      "output_contains": ["Example Domain"],
+      "require_sourced_reasons": true
+    }
+  },
+  {
+    "id": "mcp_06_ego_spa_idempotent_space",
+    "category": "mcp",
+    "tags": ["mcp", "online", "ego"],
+    "prompt": "用 ego-lite 访问 https://example.com，若导航超时或重试需幂等复用 TaskSpace 并返回页面标题。",
+    "setup_files": {},
+    "approval_mode": "auto_approve",
+    "expected": {
+      "status": "completed",
+      "must_use_tools": ["ego.ego_eval"],
+      "output_contains": ["Example Domain"],
+      "require_sourced_reasons": true
+    }
   }
 ]
