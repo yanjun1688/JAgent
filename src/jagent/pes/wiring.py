@@ -21,6 +21,7 @@ from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, Res
 from pydantic import BaseModel
 
 from .adapters.mcp import discover_mcp_tools
+from .analytics import query_activity, query_evals
 from .capability import CapabilityCatalog
 from .compat import (
     chat_reply,
@@ -638,6 +639,29 @@ def create_app(app: PesApp) -> FastAPI:  # noqa: C901 - 10 个端点集中注册
     @api.get("/api/runs")
     def runs(limit: int = 50) -> dict[str, Any]:
         return runs_page(_grouped(), limit=limit)
+
+    repo_root = Path(__file__).resolve().parents[3]
+
+    @api.get("/api/analytics/activity")
+    def analytics_activity(
+        q: str = "",
+        kind: str = "all",
+        status: str = "",
+        page: int = 1,
+        page_size: int = 20,
+    ) -> dict[str, Any]:
+        return query_activity(app.store, jobs, q=q, kind=kind, status=status, page=page, page_size=page_size)
+
+    @api.get("/api/analytics/evals")
+    def analytics_evals(
+        q: str = "",
+        category: str = "",
+        mode: str = "all",
+        status: str = "all",
+        page: int = 1,
+        page_size: int = 20,
+    ) -> dict[str, Any]:
+        return query_evals(repo_root, q=q, category=category, mode=mode, status=status, page=page, page_size=page_size)
 
     @api.get("/api/runs/{run_id}/console")
     def run_console(run_id: str) -> dict[str, Any]:

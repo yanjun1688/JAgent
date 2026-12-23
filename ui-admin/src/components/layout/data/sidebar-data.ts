@@ -1,5 +1,6 @@
 ﻿import {
   Activity,
+  BarChart3,
   Layers,
   MessageSquare,
   ScrollText,
@@ -19,6 +20,7 @@ export const navGroups: NavGroup[] = [
       { title: '工作台', url: '/', icon: MessageSquare },
       { title: '多轮任务', url: '/jobs', icon: Layers },
       { title: '执行记录', url: '/runs', icon: Activity },
+      { title: '观测与评测', url: '/analytics', icon: BarChart3 },
       { title: '工具与 MCP', url: '/environments', icon: Server },
     ],
   },
