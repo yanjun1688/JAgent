@@ -85,7 +85,10 @@ export function Environments() {
     () => query.data?.environments ?? [],
     [query.data]
   )
-  const activeId = query.data?.active ?? null
+  const enabledCount = useMemo(
+    () => environments.filter((row) => row.status === 'active').length,
+    [environments]
+  )
 
   const refresh = () =>
     queryClient.invalidateQueries({ queryKey: ['environments'] })
@@ -109,24 +112,6 @@ export function Environments() {
     onError: (error) => setFormError(errorText(error)),
   })
 
-  const activate = useMutation({
-    mutationFn: (envId: string) => api.activateEnvironment(envId),
-    onSuccess: () => {
-      toast.success('已启用；能力矩阵已重建')
-      void refresh()
-    },
-    onError: (error) => toast.error(errorText(error)),
-  })
-
-  const deactivate = useMutation({
-    mutationFn: () => api.deactivateEnvironment(),
-    onSuccess: () => {
-      toast.success('已停用全部外部工具')
-      void refresh()
-    },
-    onError: (error) => toast.error(errorText(error)),
-  })
-
   const remove = useMutation({
     mutationFn: (envId: string) => api.deleteEnvironment(envId),
     onSuccess: () => {
@@ -136,28 +121,9 @@ export function Environments() {
     onError: (error) => toast.error(errorText(error)),
   })
 
-  const active = useMemo(
-    () => environments.find((row) => row.env_id === activeId),
-    [environments, activeId]
-  )
-
   function openCreate() {
     setEditing(null)
     setForm(EMPTY_FORM)
-    setFormError(null)
-    setOpen(true)
-  }
-
-  function openEdit(row: EnvironmentRow) {
-    setEditing(row)
-    setForm({
-      env_id: row.env_id,
-      name: row.name,
-      base_url: row.base_url,
-      auth_type: row.auth.type || 'none',
-      auth_value: '',
-      note: row.note,
-    })
     setFormError(null)
     setOpen(true)
   }
@@ -226,7 +192,7 @@ export function Environments() {
               </TableHeader>
               <TableBody>
                 {environments.map((row) => {
-                  const isActive = row.env_id === activeId
+                  const isEnabled = row.status === 'active'
                   return (
                     <TableRow key={row.env_id}>
                       <TableCell>
@@ -246,43 +212,29 @@ export function Environments() {
                         {row.auth.type}
                       </TableCell>
                       <TableCell>
-                        <div className='flex items-center gap-2'>
-                          <StatusBadge status={row.status} />
-                          {isActive ? (
-                            <Badge variant='secondary'>当前</Badge>
-                          ) : null}
-                        </div>
+                        <StatusBadge status={row.status} />
                       </TableCell>
                       <TableCell className='max-w-[220px] truncate text-sm text-muted-foreground'>
                         {row.note || '—'}
                       </TableCell>
                       <TableCell>
                         <div className='flex justify-end gap-1'>
-                          {isActive ? (
-                            <Button
-                              variant='ghost'
-                              size='sm'
-                              onClick={() => deactivate.mutate()}
-                              disabled={deactivate.isPending}
-                            >
-                              <Power className='size-4' />
-                              停用
-                            </Button>
-                          ) : (
-                            <Button
-                              variant='ghost'
-                              size='sm'
-                              onClick={() => activate.mutate(row.env_id)}
-                              disabled={activate.isPending}
-                            >
-                              <Power className='size-4' />
-                              激活
-                            </Button>
-                          )}
+                          <Button
+                            variant='ghost'
+                            size='sm'
+                            disabled
+                            title='单服务独立启停待后端支持'
+                            className='cursor-not-allowed opacity-50'
+                          >
+                            <Power className='size-4' />
+                            {isEnabled ? '已启用' : '激活'}
+                          </Button>
                           <Button
                             variant='ghost'
                             size='icon'
-                            onClick={() => openEdit(row)}
+                            disabled
+                            title='编辑服务待后端完善'
+                            className='cursor-not-allowed opacity-50'
                           >
                             <Pencil className='size-4' />
                           </Button>
@@ -312,13 +264,11 @@ export function Environments() {
           </div>
         )}
 
-        {active ? (
+        {enabledCount > 0 ? (
           <p className='text-xs text-muted-foreground'>
-            当前启用 MCP 服务：
-            <span className='font-medium text-foreground'>
-              {active.name || active.env_id}
-            </span>
-            {' · '}
+            当前已启用{' '}
+            <span className='font-medium text-foreground'>{enabledCount}</span>{' '}
+            个 MCP 服务 ·{' '}
             <Link to='/' className='underline underline-offset-4'>
               去工作台使用
             </Link>

@@ -150,7 +150,7 @@ export function RunDetail({ runId }: { runId: string }) {
     return (
       <>
         <AppHeader />
-        <Main>
+        <Main fluid>
           <ErrorState
             message={String(consoleQuery.error ?? runQuery.error)}
             onRetry={() => {

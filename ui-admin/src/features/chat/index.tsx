@@ -1,25 +1,43 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { Link } from '@tanstack/react-router'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import {
+  Activity,
+  Check,
+  CheckCircle2,
+  Copy,
+  FolderOpen,
+  Layers,
   MessageSquare,
+  PanelRightClose,
+  PanelRightOpen,
   Plus,
   Search,
   Send,
   ShieldAlert,
   Sparkles,
   Square,
+  XCircle,
 } from 'lucide-react'
 import { toast } from 'sonner'
-import { api, type ChatReply, type SessionSummary } from '@/lib/jagent'
+import { api, type ChatReply, type JobView, type SessionSummary } from '@/lib/jagent'
 import { formatTime } from '@/lib/format'
 import { cn } from '@/lib/utils'
 import { AppHeader } from '@/components/layout/app-header'
 import { Main } from '@/components/layout/main'
 import { MarkdownContent } from '@/components/markdown-content'
+import { StatusBadge } from '@/components/status-badge'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select'
 import { Textarea } from '@/components/ui/textarea'
 import { RunTracker } from './run-tracker'
 
@@ -31,10 +49,33 @@ type UiMessage = {
   at: number
 }
 
-const EXAMPLES = [
+type SessionKindFilter = 'all' | 'chat' | 'job'
+type ExecMode = 'chat' | 'job'
+
+const CHAT_EXAMPLES = [
   '列出当前工作区文件并总结目录结构',
   '用 explore 排查目录中的线索并汇总发现',
   '用 code_runner 写 Python 脚本计算 [12, 25, 38, 45] 的均值与标准差',
+]
+
+const JOB_EXAMPLES = [
+  '分阶段调研比亚迪最新财报与资产负债率，生成 byd_brief.md 跨源快报',
+  '对比贵州茅台与宁德时代近 20 日行情表现，输出对比分析报告',
+]
+
+const JOB_STREAM_EVENTS = [
+  'job.started',
+  'job.epoch_started',
+  'run.started',
+  'plan.proposed',
+  'plan.frozen',
+  'step.started',
+  'step.finished',
+  'run.completed',
+  'job.checkpoint',
+  'job.rollup',
+  'job.decided',
+  'job.finished',
 ]
 
 function readSessionFromUrl(): string {
@@ -54,6 +95,14 @@ function writeSessionToUrl(sid: string) {
   window.history.replaceState(null, '', url.toString())
 }
 
+function workspaceHintOf(sessionId: string): string {
+  if (!sessionId) return ''
+  if (sessionId.startsWith('job:')) {
+    return `jobs/${sessionId.slice(4)}/ws`
+  }
+  return `ws/sessions/${sessionId}`
+}
+
 function describeApproval(what: string): { title: string; risk: string } {
   const lower = what.toLowerCase()
   if (lower.includes('code_runner')) {
@@ -68,10 +117,112 @@ function describeApproval(what: string): { title: string; risk: string } {
   return { title: '高风险操作确认', risk: '该步骤需要人工确认后才会继续执行' }
 }
 
+function FactsList({ facts }: { facts: string }) {
+  const lines = facts
+    .split('\n')
+    .map((line) => line.trim())
+    .filter(Boolean)
+
+  return (
+    <details className='rounded-lg border bg-muted/30 px-3 py-2 text-xs'>
+      <summary className='cursor-pointer font-medium text-muted-foreground select-none hover:text-foreground'>
+        查看执行依据（{lines.length} 项）
+      </summary>
+      <div className='mt-2 space-y-1.5 border-t pt-2'>
+        {lines.map((line, idx) => {
+          const matched = /^([✓✗])\s+(\S+)\s+(\S+)\s+\[([^\]]+)\](.*)$/.exec(
+            line
+          )
+          if (!matched) {
+            return (
+              <pre
+                key={idx}
+                className='font-mono text-[11px] whitespace-pre-wrap text-muted-foreground'
+              >
+                {line}
+              </pre>
+            )
+          }
+          const [, mark, stepId, tool, status, detail] = matched
+          const ok = mark === '✓'
+          return (
+            <div
+              key={idx}
+              className='flex flex-wrap items-center gap-2 rounded border bg-background/70 px-2 py-1'
+            >
+              {ok ? (
+                <CheckCircle2 className='size-3.5 shrink-0 text-emerald-600 dark:text-emerald-400' />
+              ) : (
+                <XCircle className='size-3.5 shrink-0 text-destructive' />
+              )}
+              <span className='font-mono text-[11px] text-muted-foreground'>
+                {stepId}
+              </span>
+              <span className='font-mono text-[11px] font-medium'>{tool}</span>
+              <Badge variant='outline' className='h-4 px-1.5 text-[10px]'>
+                {status}
+              </Badge>
+              {detail.trim() ? (
+                <span className='text-[11px] text-muted-foreground'>
+                  {detail.trim()}
+                </span>
+              ) : null}
+            </div>
+          )
+        })}
+      </div>
+    </details>
+  )
+}
+
+function CopyMarkdownButton({ text }: { text: string }) {
+  const [copied, setCopied] = useState(false)
+
+  function copy() {
+    void navigator.clipboard.writeText(text).then(() => {
+      setCopied(true)
+      window.setTimeout(() => setCopied(false), 1500)
+    })
+  }
+
+  return (
+    <button
+      type='button'
+      onClick={copy}
+      className='inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] text-muted-foreground transition-colors hover:bg-muted hover:text-foreground'
+    >
+      {copied ? (
+        <>
+          <Check className='size-3' />
+          已复制
+        </>
+      ) : (
+        <>
+          <Copy className='size-3' />
+          复制 Markdown
+        </>
+      )}
+    </button>
+  )
+}
+
+function jobDotClass(status: string): string {
+  if (status === 'running') return 'bg-sky-500 animate-pulse'
+  if (status === 'waiting_human' || status === 'needs_input')
+    return 'bg-amber-500'
+  if (status === 'completed') return 'bg-emerald-500'
+  if (status === 'failed' || status === 'blocked') return 'bg-destructive'
+  return 'bg-muted-foreground/50'
+}
+
 export function ChatHome() {
   const queryClient = useQueryClient()
   const [sessionId, setSessionId] = useState(() => readSessionFromUrl())
   const [sessionFilter, setSessionFilter] = useState('')
+  const [kindFilter, setKindFilter] = useState<SessionKindFilter>('all')
+  const [execMode, setExecMode] = useState<ExecMode>('chat')
+  const [maxEpochs, setMaxEpochs] = useState('5')
+  const [trackerOpen, setTrackerOpen] = useState(true)
   const [messages, setMessages] = useState<UiMessage[]>([])
   const [input, setInput] = useState('')
   const [busy, setBusy] = useState(false)
@@ -80,18 +231,94 @@ export function ChatHome() {
   const [pending, setPending] = useState<ChatReply | null>(null)
   const [gate, setGate] = useState<{ runId: string; what: string } | null>(null)
   const [lastRunId, setLastRunId] = useState('')
+  const [jobClarify, setJobClarify] = useState('')
+  const [liveEvent, setLiveEvent] = useState<{
+    jobId: string
+    label: string
+  } | null>(null)
   const bottomRef = useRef<HTMLDivElement>(null)
-  const hydratedRef = useRef(false)
+
+  const activeJobId = sessionId.startsWith('job:') ? sessionId.slice(4) : ''
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ block: 'end' })
-  }, [messages.length, busy, pending, gate])
+  }, [messages.length, busy, pending, gate, activeJobId])
 
   const sessionsQuery = useQuery({
     queryKey: ['sessions'],
     queryFn: () => api.listSessions(),
-    refetchInterval: 15000,
+    refetchInterval: 10000,
   })
+
+  const jobsQuery = useQuery({
+    queryKey: ['jobs'],
+    queryFn: () => api.listJobs(30),
+    refetchInterval: 10000,
+  })
+
+  const jobDetailQuery = useQuery({
+    queryKey: ['job', activeJobId],
+    queryFn: () => api.getJob(activeJobId),
+    enabled: Boolean(activeJobId),
+    refetchInterval: (q) => (q.state.data?.terminal ? false : 3000),
+  })
+
+  const activeJob: JobView | undefined =
+    jobDetailQuery.data ??
+    jobsQuery.data?.jobs.find((j) => j.job_id === activeJobId)
+
+  async function loadSessionMessages(sid: string) {
+    try {
+      const page = await api.sessionMessages(sid)
+      setMessages(
+        page.messages.map((m, idx) => ({
+          id: `hist-${sid}-${m.seq}-${idx}`,
+          role: m.role === 'user' ? 'you' : 'agent',
+          text: m.text || (m.facts ? '本次只有事实块，模型没有给出解读。' : ''),
+          facts: m.facts || undefined,
+          at: m.at,
+        }))
+      )
+    } catch (error) {
+      toast.error(String(error))
+    }
+  }
+
+  useEffect(() => {
+    if (!activeJobId || activeJob?.terminal) {
+      return
+    }
+    const es = new EventSource(api.jobStreamUrl(activeJobId, 0))
+    const handleEvent = (ev: MessageEvent<string>) => {
+      let typeName = ev.type
+      try {
+        const parsed = JSON.parse(ev.data) as { type?: string }
+        if (parsed.type) typeName = parsed.type
+      } catch {
+        // keep event name
+      }
+      setLiveEvent({ jobId: activeJobId, label: typeName })
+      void queryClient.invalidateQueries({ queryKey: ['job', activeJobId] })
+      void queryClient.invalidateQueries({ queryKey: ['jobs'] })
+      void queryClient.invalidateQueries({ queryKey: ['sessions'] })
+      if (typeName === 'job.finished') {
+        void loadSessionMessages(`job:${activeJobId}`)
+        es.close()
+      }
+    }
+
+    for (const eventName of JOB_STREAM_EVENTS) {
+      es.addEventListener(eventName, handleEvent as EventListener)
+    }
+    return () => {
+      es.close()
+    }
+  }, [activeJobId, activeJob?.terminal, queryClient])
+
+  const liveEventLabel =
+    liveEvent && liveEvent.jobId === activeJobId && !activeJob?.terminal
+      ? liveEvent.label
+      : ''
 
   const sessionLastRun = useMemo(() => {
     if (!sessionId || !sessionsQuery.data) return ''
@@ -101,7 +328,11 @@ export function ChatHome() {
     )
   }, [sessionId, sessionsQuery.data])
 
-  const activeRunId = lastRunId || sessionLastRun
+  const jobLatestRunId =
+    activeJob && activeJob.epochs.length > 0
+      ? activeJob.epochs[activeJob.epochs.length - 1].epoch_run_id
+      : ''
+  const activeRunId = lastRunId || jobLatestRunId || sessionLastRun
 
   const runQuery = useQuery({
     queryKey: ['chat-run', activeRunId],
@@ -124,28 +355,31 @@ export function ChatHome() {
     },
   })
 
-  async function loadSessionMessages(sid: string) {
-    try {
-      const page = await api.sessionMessages(sid)
-      setMessages(
-        page.messages.map((m, idx) => ({
-          id: `hist-${sid}-${m.seq}-${idx}`,
-          role: m.role === 'user' ? 'you' : 'agent',
-          text: m.text || (m.facts ? '本次只有事实块，模型没有给出解读。' : ''),
-          facts: m.facts || undefined,
-          at: m.at,
-        }))
-      )
-    } catch (error) {
-      toast.error(String(error))
-    }
-  }
-
   useEffect(() => {
-    if (hydratedRef.current || !sessionId) return
-    hydratedRef.current = true
-    void loadSessionMessages(sessionId)
-  }, [sessionId])
+    const initial = readSessionFromUrl()
+    if (!initial) return
+    let cancelled = false
+    void api
+      .sessionMessages(initial)
+      .then((page) => {
+        if (cancelled) return
+        setMessages(
+          page.messages.map((m, idx) => ({
+            id: `hist-${initial}-${m.seq}-${idx}`,
+            role: m.role === 'user' ? 'you' : 'agent',
+            text: m.text || (m.facts ? '本次只有事实块，模型没有给出解读。' : ''),
+            facts: m.facts || undefined,
+            at: m.at,
+          }))
+        )
+      })
+      .catch((error) => {
+        if (!cancelled) toast.error(String(error))
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [])
 
   function applyReply(reply: ChatReply) {
     const facts = reply.delivery?.facts?.trim()
@@ -174,22 +408,49 @@ export function ChatHome() {
 
   async function selectSession(session: SessionSummary) {
     if (busy) return
-    hydratedRef.current = true
     setSessionId(session.session_id)
     writeSessionToUrl(session.session_id)
     setPending(null)
     setGate(null)
     setLastRunId(session.last_run_id ?? '')
+    setExecMode('chat')
     await loadSessionMessages(session.session_id)
   }
 
   async function send(
     raw: string,
     answers?: Record<string, string>,
-    label?: string
+    label?: string,
+    overrideMode?: ExecMode
   ) {
     const text = raw.trim()
     if (!text || busy) return
+    const mode = overrideMode ?? execMode
+
+    if (mode === 'job' && !answers) {
+      setBusy(true)
+      setInput('')
+      setPending(null)
+      setGate(null)
+      try {
+        const created = await api.createJob(text, Number(maxEpochs) || 5)
+        const nextSid = `job:${created.job_id}`
+        setSessionId(nextSid)
+        writeSessionToUrl(nextSid)
+        setLastRunId('')
+        setMessages([])
+        setExecMode('chat')
+        toast.success(`已启动多轮任务 ${created.job_id}`)
+        void queryClient.invalidateQueries({ queryKey: ['jobs'] })
+        void queryClient.invalidateQueries({ queryKey: ['sessions'] })
+      } catch (error) {
+        toast.error(String(error))
+      } finally {
+        setBusy(false)
+      }
+      return
+    }
+
     setBusy(true)
     setPending(null)
     setMessages((current) => [
@@ -208,7 +469,6 @@ export function ChatHome() {
       if (!sid) {
         const created = await api.createSession()
         sid = created.session_id
-        hydratedRef.current = true
         setSessionId(sid)
         writeSessionToUrl(sid)
       }
@@ -225,6 +485,13 @@ export function ChatHome() {
     if (cancelling) return
     setCancelling(true)
     try {
+      if (activeJob && !activeJob.terminal) {
+        await api.cancelJob(activeJob.job_id, 'user cancelled from workbench')
+        void queryClient.invalidateQueries({ queryKey: ['job', activeJob.job_id] })
+        void queryClient.invalidateQueries({ queryKey: ['jobs'] })
+        toast.success('已发送多轮任务停止请求')
+        return
+      }
       let targetId =
         runQuery.data?.status === 'running' ||
         runQuery.data?.status === 'waiting_human'
@@ -264,8 +531,36 @@ export function ChatHome() {
       .finally(() => setBusy(false))
   }
 
+  async function submitJobDecision(decision: 'approve' | 'reject') {
+    if (!activeJob) return
+    setBusy(true)
+    try {
+      await api.decideJob(activeJob.job_id, decision)
+      void queryClient.invalidateQueries({ queryKey: ['job', activeJob.job_id] })
+      toast.success(decision === 'approve' ? '已批准并继续' : '已拒绝')
+    } catch (error) {
+      toast.error(String(error))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function submitJobClarify() {
+    if (!activeJob || !jobClarify.trim()) return
+    setBusy(true)
+    try {
+      await api.answerJob(activeJob.job_id, jobClarify.trim())
+      setJobClarify('')
+      void queryClient.invalidateQueries({ queryKey: ['job', activeJob.job_id] })
+      toast.success('已提交澄清')
+    } catch (error) {
+      toast.error(String(error))
+    } finally {
+      setBusy(false)
+    }
+  }
+
   function reset() {
-    hydratedRef.current = false
     setSessionId('')
     writeSessionToUrl('')
     setMessages([])
@@ -273,28 +568,78 @@ export function ChatHome() {
     setGate(null)
     setLastRunId('')
     setInput('')
+    setLiveEvent(null)
   }
 
+  const jobMap = useMemo(() => {
+    const map = new Map<string, JobView>()
+    for (const j of jobsQuery.data?.jobs ?? []) {
+      map.set(`job:${j.job_id}`, j)
+    }
+    return map
+  }, [jobsQuery.data])
+
+  const mergedSessions = useMemo(() => {
+    const base = sessionsQuery.data?.sessions ?? []
+    const existing = new Set(base.map((s) => s.session_id))
+    const extras: SessionSummary[] = []
+    for (const j of jobsQuery.data?.jobs ?? []) {
+      const sid = `job:${j.job_id}`
+      if (!existing.has(sid)) {
+        const ts = jobsQuery.dataUpdatedAt
+          ? jobsQuery.dataUpdatedAt / 1000
+          : 0
+        extras.push({
+          session_id: sid,
+          title: j.goal,
+          turns: j.epochs_used,
+          runs: j.epochs.length,
+          last_run_id:
+            j.epochs.length > 0
+              ? j.epochs[j.epochs.length - 1].epoch_run_id
+              : '',
+          first_at: ts,
+          last_at: ts,
+        })
+      }
+    }
+    return [...extras, ...base]
+  }, [sessionsQuery.data, jobsQuery.data, jobsQuery.dataUpdatedAt])
+
   const filteredSessions = useMemo(() => {
-    const all = sessionsQuery.data?.sessions ?? []
     const q = sessionFilter.trim().toLowerCase()
-    if (!q) return all
-    return all.filter(
-      (s) =>
+    return mergedSessions.filter((s) => {
+      const isJob = s.session_id.startsWith('job:')
+      if (kindFilter === 'chat' && isJob) return false
+      if (kindFilter === 'job' && !isJob) return false
+      if (!q) return true
+      return (
         s.title.toLowerCase().includes(q) ||
         s.session_id.toLowerCase().includes(q)
-    )
-  }, [sessionsQuery.data, sessionFilter])
+      )
+    })
+  }, [mergedSessions, sessionFilter, kindFilter])
 
-  const isRunning = busy || runQuery.data?.status === 'running'
+  const isRunning =
+    busy ||
+    runQuery.data?.status === 'running' ||
+    Boolean(activeJob && !activeJob.terminal)
   const approvalMeta = gate ? describeApproval(gate.what) : null
+  const wsHint = workspaceHintOf(sessionId)
 
   return (
     <>
       <AppHeader />
-      <Main fixed className='flex min-h-0 flex-1 flex-col gap-3'>
-        <div className='grid min-h-0 flex-1 gap-3 lg:grid-cols-[240px_minmax(0,1fr)_320px]'>
-          {/* 左栏：会话列表 */}
+      <Main fixed fluid className='flex min-h-0 flex-1 flex-col gap-3'>
+        <div
+          className={cn(
+            'grid min-h-0 flex-1 gap-3',
+            trackerOpen
+              ? 'lg:grid-cols-[260px_minmax(0,1fr)_360px] xl:grid-cols-[280px_minmax(0,1fr)_400px]'
+              : 'lg:grid-cols-[260px_minmax(0,1fr)] xl:grid-cols-[280px_minmax(0,1fr)]'
+          )}
+        >
+          {/* 左栏：会话与多轮任务列表 */}
           <Card className='hidden min-h-0 flex-col lg:flex'>
             <CardHeader className='shrink-0 flex-row items-center justify-between border-b py-3'>
               <CardTitle className='text-sm font-semibold'>会话</CardTitle>
@@ -309,15 +654,38 @@ export function ChatHome() {
                 新对话
               </Button>
             </CardHeader>
-            <div className='shrink-0 border-b p-2'>
+            <div className='shrink-0 space-y-2 border-b p-2'>
               <div className='relative'>
                 <Search className='absolute top-2 left-2 size-3.5 text-muted-foreground' />
                 <Input
                   value={sessionFilter}
                   onChange={(e) => setSessionFilter(e.target.value)}
-                  placeholder='搜索会话…'
+                  placeholder='搜索会话或任务…'
                   className='h-7 pl-7 text-xs'
                 />
+              </div>
+              <div className='grid grid-cols-3 gap-1 rounded-md bg-muted/60 p-0.5'>
+                {(
+                  [
+                    ['all', '全部'],
+                    ['chat', '对话'],
+                    ['job', '多轮'],
+                  ] as const
+                ).map(([value, label]) => (
+                  <button
+                    key={value}
+                    type='button'
+                    onClick={() => setKindFilter(value)}
+                    className={cn(
+                      'rounded py-1 text-[11px] font-medium transition-colors',
+                      kindFilter === value
+                        ? 'bg-background text-foreground shadow-xs'
+                        : 'text-muted-foreground hover:text-foreground'
+                    )}
+                  >
+                    {label}
+                  </button>
+                ))}
               </div>
             </div>
             <CardContent className='min-h-0 flex-1 space-y-1 overflow-y-auto p-2'>
@@ -328,6 +696,8 @@ export function ChatHome() {
               ) : (
                 filteredSessions.map((s) => {
                   const active = s.session_id === sessionId
+                  const isJob = s.session_id.startsWith('job:')
+                  const jobInfo = isJob ? jobMap.get(s.session_id) : undefined
                   return (
                     <button
                       key={s.session_id}
@@ -341,15 +711,38 @@ export function ChatHome() {
                           : 'hover:bg-muted/60'
                       )}
                     >
-                      <div className='flex items-center gap-1.5'>
-                        <MessageSquare className='size-3.5 shrink-0 text-muted-foreground' />
-                        <span className='truncate text-xs font-medium'>
-                          {s.title || s.session_id}
-                        </span>
+                      <div className='flex items-center justify-between gap-1.5'>
+                        <div className='flex min-w-0 items-center gap-1.5'>
+                          {isJob ? (
+                            <Layers className='size-3.5 shrink-0 text-primary' />
+                          ) : (
+                            <MessageSquare className='size-3.5 shrink-0 text-muted-foreground' />
+                          )}
+                          <span className='truncate text-xs font-medium'>
+                            {s.title || s.session_id}
+                          </span>
+                        </div>
+                        {jobInfo ? (
+                          <span
+                            className={cn(
+                              'size-2 shrink-0 rounded-full',
+                              jobDotClass(jobInfo.status)
+                            )}
+                            title={jobInfo.status}
+                          />
+                        ) : null}
                       </div>
-                      <span className='text-[11px] text-muted-foreground'>
-                        {formatTime(s.last_at)}
-                      </span>
+                      <div className='flex items-center justify-between gap-2 text-[11px] text-muted-foreground'>
+                        <span>{formatTime(s.last_at)}</span>
+                        {isJob ? (
+                          <Badge
+                            variant='outline'
+                            className='h-4 px-1 text-[10px]'
+                          >
+                            多轮
+                          </Badge>
+                        ) : null}
+                      </div>
                     </button>
                   )
                 })
@@ -357,92 +750,293 @@ export function ChatHome() {
             </CardContent>
           </Card>
 
-          {/* 中栏：对话流 */}
+          {/* 中栏：统一工作台对话流 */}
           <Card className='flex min-h-0 flex-col'>
-            <CardHeader className='shrink-0 flex-row items-center justify-between border-b py-3'>
-              <div className='flex items-center gap-2'>
+            <CardHeader className='shrink-0 flex-row items-center justify-between gap-2 border-b py-3'>
+              <div className='flex min-w-0 flex-wrap items-center gap-2'>
                 <CardTitle className='text-base'>工作台</CardTitle>
                 {sessionId ? (
                   <Badge variant='outline' className='font-mono text-[11px]'>
                     {sessionId}
                   </Badge>
                 ) : null}
-              </div>
-              <Button
-                variant='ghost'
-                size='sm'
-                onClick={reset}
-                disabled={busy}
-                className='lg:hidden'
-              >
-                <Plus className='size-4' />
-                新对话
-              </Button>
-            </CardHeader>
-            <CardContent className='flex min-h-0 flex-1 flex-col gap-3 pt-4'>
-              <div className='min-h-0 flex-1 space-y-4 overflow-y-auto pe-1'>
-                {messages.length === 0 ? (
-                  <div className='space-y-3 py-8 text-center'>
-                    <p className='text-sm font-medium'>
-                      说一句话，规划工具、探索线索或运行沙箱代码
-                    </p>
-                    <div className='flex flex-col items-center gap-2'>
-                      {EXAMPLES.map((example) => (
-                        <Button
-                          key={example}
-                          variant='outline'
-                          size='sm'
-                          onClick={() => void send(example)}
-                          disabled={busy}
-                        >
-                          <Sparkles className='size-4' />
-                          {example}
-                        </Button>
-                      ))}
-                    </div>
-                  </div>
-                ) : (
-                  messages.map((message) => (
-                    <div
-                      key={message.id}
-                      className={
-                        message.role === 'you'
-                          ? 'ms-auto max-w-[85%] rounded-lg border bg-muted px-3 py-2'
-                          : 'me-auto max-w-[92%] space-y-2'
-                      }
-                    >
-                      {message.role === 'you' ? (
-                        <p className='text-sm leading-6 whitespace-pre-wrap'>
-                          {message.text}
-                        </p>
-                      ) : (
-                        <>
-                          <MarkdownContent content={message.text} />
-                          {message.facts ? (
-                            <details className='rounded-md border bg-muted/30 px-2.5 py-1.5 text-xs'>
-                              <summary className='cursor-pointer font-medium text-muted-foreground select-none hover:text-foreground'>
-                                查看执行依据
-                              </summary>
-                              <pre className='mt-2 max-h-60 overflow-auto border-t pt-2 font-mono text-[11px] whitespace-pre-wrap'>
-                                {message.facts}
-                              </pre>
-                            </details>
-                          ) : null}
-                        </>
-                      )}
-                    </div>
-                  ))
-                )}
-                {busy ? (
-                  <p className='text-sm text-muted-foreground'>
-                    JAgent 执行中…
-                  </p>
+                {wsHint ? (
+                  <button
+                    type='button'
+                    onClick={() => {
+                      void navigator.clipboard.writeText(wsHint)
+                      toast.success(`已复制工作区路径：${wsHint}`)
+                    }}
+                    className='hidden items-center gap-1 rounded-md border bg-muted/40 px-2 py-0.5 font-mono text-[11px] text-muted-foreground hover:text-foreground sm:inline-flex'
+                    title='点击复制当前会话共享工作区路径'
+                  >
+                    <FolderOpen className='size-3' />
+                    {wsHint}
+                  </button>
                 ) : null}
-                <div ref={bottomRef} />
+              </div>
+              <div className='flex items-center gap-1'>
+                <Button
+                  variant='ghost'
+                  size='sm'
+                  onClick={reset}
+                  disabled={busy}
+                  className='lg:hidden'
+                >
+                  <Plus className='size-4' />
+                  新对话
+                </Button>
+                <Button
+                  variant='ghost'
+                  size='sm'
+                  onClick={() => setTrackerOpen((v) => !v)}
+                  className='hidden h-7 gap-1 px-2 text-xs text-muted-foreground lg:inline-flex'
+                >
+                  {trackerOpen ? (
+                    <>
+                      <PanelRightClose className='size-3.5' />
+                      收起追踪
+                    </>
+                  ) : (
+                    <>
+                      <PanelRightOpen className='size-3.5' />
+                      展开追踪
+                    </>
+                  )}
+                </Button>
+              </div>
+            </CardHeader>
+
+            <CardContent className='flex min-h-0 flex-1 flex-col gap-3 pt-4'>
+              <div className='min-h-0 flex-1 overflow-y-auto pe-1'>
+                <div className='mx-auto w-full max-w-4xl space-y-4'>
+                  {activeJob ? (
+                    <div className='space-y-3 rounded-xl border bg-muted/20 p-4'>
+                      <div className='flex flex-wrap items-start justify-between gap-2'>
+                        <div className='space-y-1'>
+                          <div className='flex flex-wrap items-center gap-2'>
+                            <Badge variant='secondary' className='gap-1 text-[11px]'>
+                              <Layers className='size-3' />
+                              多轮任务
+                            </Badge>
+                            <StatusBadge status={activeJob.status} />
+                            <span className='font-mono text-xs text-muted-foreground'>
+                              Epoch {activeJob.epochs_used}/{activeJob.max_epochs}
+                            </span>
+                            {liveEventLabel ? (
+                              <span className='inline-flex items-center gap-1 rounded bg-sky-500/10 px-1.5 py-0.5 font-mono text-[10px] text-sky-600 dark:text-sky-400'>
+                                <Activity className='size-3' />
+                                {liveEventLabel}
+                              </span>
+                            ) : null}
+                          </div>
+                          <p className='text-sm font-medium'>{activeJob.goal}</p>
+                          {activeJob.reason ? (
+                            <p className='text-xs text-muted-foreground'>
+                              {activeJob.reason}
+                            </p>
+                          ) : null}
+                        </div>
+                        {!activeJob.terminal ? (
+                          <Button
+                            size='sm'
+                            variant='outline'
+                            onClick={() => void cancelActiveRun()}
+                            disabled={cancelling}
+                          >
+                            <Square className='size-3.5' />
+                            停止任务
+                          </Button>
+                        ) : null}
+                      </div>
+
+                      {activeJob.epochs.length > 0 ? (
+                        <div className='space-y-1.5'>
+                          {activeJob.epochs.map((ep) => (
+                            <div
+                              key={ep.epoch}
+                              className='flex flex-wrap items-center justify-between gap-2 rounded-md border bg-background px-2.5 py-1.5 text-xs'
+                            >
+                              <div className='flex min-w-0 flex-1 items-center gap-2'>
+                                <Badge variant='outline' className='font-mono text-[10px]'>
+                                  E{ep.epoch}
+                                </Badge>
+                                {ep.decision ? (
+                                  <Badge variant='secondary' className='text-[10px]'>
+                                    {ep.decision}
+                                  </Badge>
+                                ) : null}
+                                <span className='truncate text-muted-foreground'>
+                                  {ep.checkpoint?.summary?.conclusion ||
+                                    ep.reason ||
+                                    '执行中…'}
+                                </span>
+                              </div>
+                              <div className='flex items-center gap-2'>
+                                <button
+                                  type='button'
+                                  onClick={() => setLastRunId(ep.epoch_run_id)}
+                                  className='text-[11px] text-primary hover:underline'
+                                >
+                                  追踪
+                                </button>
+                                <Link
+                                  to='/runs/$runId'
+                                  params={{ runId: ep.epoch_run_id }}
+                                  className='font-mono text-[11px] text-muted-foreground hover:underline'
+                                >
+                                  详情
+                                </Link>
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      ) : null}
+
+                      {activeJob.status === 'waiting_human' ? (
+                        <div className='flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-300 bg-amber-50/70 p-2.5 dark:border-amber-900 dark:bg-amber-950/30'>
+                          <span className='text-xs font-medium'>
+                            当前 Epoch 包含不可逆操作，等待人工审批后继续推进
+                          </span>
+                          <div className='flex gap-2'>
+                            <Button
+                              size='sm'
+                              onClick={() => void submitJobDecision('approve')}
+                              disabled={busy}
+                            >
+                              批准并继续
+                            </Button>
+                            <Button
+                              size='sm'
+                              variant='outline'
+                              onClick={() => void submitJobDecision('reject')}
+                              disabled={busy}
+                            >
+                              拒绝
+                            </Button>
+                          </div>
+                        </div>
+                      ) : null}
+
+                      {activeJob.status === 'needs_input' ? (
+                        <div className='flex gap-2'>
+                          <Input
+                            value={jobClarify}
+                            onChange={(e) => setJobClarify(e.target.value)}
+                            placeholder='补充澄清信息以继续多轮任务…'
+                            className='h-8 text-xs'
+                          />
+                          <Button
+                            size='sm'
+                            onClick={() => void submitJobClarify()}
+                            disabled={busy || !jobClarify.trim()}
+                          >
+                            提交澄清
+                          </Button>
+                        </div>
+                      ) : null}
+                    </div>
+                  ) : null}
+
+                  {messages.length === 0 && !activeJob ? (
+                    <div className='space-y-6 py-10 text-center'>
+                      <div className='space-y-1'>
+                        <p className='text-base font-semibold'>
+                          统一智能体工作台
+                        </p>
+                        <p className='text-sm text-muted-foreground'>
+                          既可单轮快速问答与检索，也可在下方切换「多轮任务」让 Agent 自主分阶段推进并在同一工作区续聊。
+                        </p>
+                      </div>
+                      <div className='mx-auto grid max-w-2xl gap-4 text-left md:grid-cols-2'>
+                        <div className='space-y-2 rounded-xl border p-3.5'>
+                          <div className='flex items-center gap-1.5 text-xs font-semibold text-muted-foreground'>
+                            <MessageSquare className='size-3.5' />
+                            单轮快速示例
+                          </div>
+                          <div className='space-y-1.5'>
+                            {CHAT_EXAMPLES.map((example) => (
+                              <Button
+                                key={example}
+                                variant='outline'
+                                size='sm'
+                                className='h-auto w-full justify-start py-2 text-left whitespace-normal'
+                                onClick={() =>
+                                  void send(example, undefined, undefined, 'chat')
+                                }
+                                disabled={busy}
+                              >
+                                <Sparkles className='size-3.5 shrink-0' />
+                                <span className='text-xs'>{example}</span>
+                              </Button>
+                            ))}
+                          </div>
+                        </div>
+                        <div className='space-y-2 rounded-xl border p-3.5'>
+                          <div className='flex items-center gap-1.5 text-xs font-semibold text-muted-foreground'>
+                            <Layers className='size-3.5' />
+                            多轮复杂任务示例
+                          </div>
+                          <div className='space-y-1.5'>
+                            {JOB_EXAMPLES.map((example) => (
+                              <Button
+                                key={example}
+                                variant='outline'
+                                size='sm'
+                                className='h-auto w-full justify-start py-2 text-left whitespace-normal'
+                                onClick={() =>
+                                  void send(example, undefined, undefined, 'job')
+                                }
+                                disabled={busy}
+                              >
+                                <Layers className='size-3.5 shrink-0 text-primary' />
+                                <span className='text-xs'>{example}</span>
+                              </Button>
+                            ))}
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  ) : (
+                    messages.map((message) => (
+                      <div
+                        key={message.id}
+                        className={
+                          message.role === 'you'
+                            ? 'ms-auto max-w-[82%] rounded-xl border bg-muted px-3.5 py-2.5'
+                            : 'me-auto w-full max-w-[95%] space-y-2'
+                        }
+                      >
+                        {message.role === 'you' ? (
+                          <p className='text-sm leading-6 whitespace-pre-wrap'>
+                            {message.text}
+                          </p>
+                        ) : (
+                          <>
+                            <MarkdownContent content={message.text} />
+                            <div className='flex flex-wrap items-center justify-between gap-2 pt-0.5'>
+                              <CopyMarkdownButton text={message.text} />
+                            </div>
+                            {message.facts ? (
+                              <FactsList facts={message.facts} />
+                            ) : null}
+                          </>
+                        )}
+                      </div>
+                    ))
+                  )}
+
+                  {busy ? (
+                    <p className='text-sm text-muted-foreground'>
+                      JAgent 执行中…
+                    </p>
+                  ) : null}
+                  <div ref={bottomRef} />
+                </div>
               </div>
 
               {pending?.choices?.length ? (
-                <div className='flex shrink-0 flex-wrap gap-2 border-t pt-3'>
+                <div className='mx-auto flex w-full max-w-4xl shrink-0 flex-wrap gap-2 border-t pt-3'>
                   {pending.choices.map((choice) => (
                     <Button
                       key={choice.value}
@@ -464,7 +1058,7 @@ export function ChatHome() {
               ) : null}
 
               {gate && approvalMeta ? (
-                <div className='shrink-0 space-y-2 rounded-lg border border-amber-300 bg-amber-50/60 p-3 dark:border-amber-900 dark:bg-amber-950/30'>
+                <div className='mx-auto w-full max-w-4xl shrink-0 space-y-2 rounded-lg border border-amber-300 bg-amber-50/60 p-3 dark:border-amber-900 dark:bg-amber-950/30'>
                   <div className='flex items-center justify-between gap-2'>
                     <div className='flex items-center gap-1.5 text-sm font-semibold'>
                       <ShieldAlert className='size-4 text-amber-600 dark:text-amber-400' />
@@ -500,49 +1094,111 @@ export function ChatHome() {
                 </div>
               ) : null}
 
-              <div className='flex shrink-0 items-end gap-2 border-t pt-3'>
-                <Textarea
-                  rows={2}
-                  value={input}
-                  placeholder='输入指令：探索线索、调用 MCP、运行沙箱计算…（Enter 发送，Shift+Enter 换行）'
-                  onChange={(event) => setInput(event.target.value)}
-                  onKeyDown={(event) => {
-                    if (
-                      event.key === 'Enter' &&
-                      !event.shiftKey &&
-                      !event.nativeEvent.isComposing
-                    ) {
-                      event.preventDefault()
-                      void send(input)
+              <div className='mx-auto w-full max-w-4xl shrink-0 space-y-2 border-t pt-3'>
+                <div className='flex flex-wrap items-center justify-between gap-2'>
+                  <div className='inline-flex items-center gap-1 rounded-lg bg-muted/60 p-0.5'>
+                    <button
+                      type='button'
+                      onClick={() => setExecMode('chat')}
+                      className={cn(
+                        'inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium transition-colors',
+                        execMode === 'chat'
+                          ? 'bg-background text-foreground shadow-xs'
+                          : 'text-muted-foreground hover:text-foreground'
+                      )}
+                    >
+                      <MessageSquare className='size-3.5' />
+                      单轮对话
+                    </button>
+                    <button
+                      type='button'
+                      onClick={() => setExecMode('job')}
+                      className={cn(
+                        'inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium transition-colors',
+                        execMode === 'job'
+                          ? 'bg-background text-foreground shadow-xs'
+                          : 'text-muted-foreground hover:text-foreground'
+                      )}
+                    >
+                      <Layers className='size-3.5' />
+                      多轮任务
+                    </button>
+                  </div>
+
+                  {execMode === 'job' ? (
+                    <div className='flex items-center gap-2 text-xs text-muted-foreground'>
+                      <span>最多轮次</span>
+                      <Select value={maxEpochs} onValueChange={setMaxEpochs}>
+                        <SelectTrigger className='h-7 w-24 text-xs'>
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value='3'>3 轮</SelectItem>
+                          <SelectItem value='5'>5 轮</SelectItem>
+                          <SelectItem value='8'>8 轮</SelectItem>
+                          <SelectItem value='10'>10 轮</SelectItem>
+                        </SelectContent>
+                      </Select>
+                    </div>
+                  ) : sessionId.startsWith('job:') ? (
+                    <span className='text-[11px] text-muted-foreground'>
+                      当前在多轮任务工作区续聊，可直接读取该任务产物
+                    </span>
+                  ) : null}
+                </div>
+
+                <div className='flex items-end gap-2'>
+                  <Textarea
+                    rows={2}
+                    value={input}
+                    placeholder={
+                      execMode === 'job'
+                        ? '输入多轮复杂目标：Agent 将按 Epoch 自主拆解、执行与汇总…（Enter 启动）'
+                        : '输入指令：探索线索、调用 MCP、追问或读取文件…（Enter 发送，Shift+Enter 换行）'
                     }
-                  }}
-                />
-                {isRunning ? (
+                    onChange={(event) => setInput(event.target.value)}
+                    onKeyDown={(event) => {
+                      if (
+                        event.key === 'Enter' &&
+                        !event.shiftKey &&
+                        !event.nativeEvent.isComposing
+                      ) {
+                        event.preventDefault()
+                        void send(input)
+                      }
+                    }}
+                  />
+                  {isRunning ? (
+                    <Button
+                      variant='destructive'
+                      onClick={() => void cancelActiveRun()}
+                      disabled={cancelling}
+                    >
+                      <Square className='size-4' />
+                      停止
+                    </Button>
+                  ) : null}
                   <Button
-                    variant='destructive'
-                    onClick={() => void cancelActiveRun()}
-                    disabled={cancelling}
+                    onClick={() => void send(input)}
+                    disabled={busy || !input.trim()}
                   >
-                    <Square className='size-4' />
-                    停止
+                    <Send className='size-4' />
+                    {execMode === 'job' ? '启动任务' : '发送'}
                   </Button>
-                ) : null}
-                <Button
-                  onClick={() => void send(input)}
-                  disabled={busy || !input.trim()}
-                >
-                  <Send className='size-4' />
-                  发送
-                </Button>
+                </div>
               </div>
             </CardContent>
           </Card>
 
-          <RunTracker
-            runId={activeRunId}
-            runData={runQuery.data}
-            consoleData={consoleQuery.data}
-          />
+          {trackerOpen ? (
+            <RunTracker
+              runId={activeRunId}
+              runData={runQuery.data}
+              consoleData={consoleQuery.data}
+              activeJob={activeJob}
+              onSelectEpochRun={(id) => setLastRunId(id)}
+            />
+          ) : null}
         </div>
       </Main>
     </>

@@ -494,3 +494,5 @@ run 数"，以及"`plan.degraded{reason:"llm_exhausted"}` 的 run 数 / 总 run 
 - **系统默认提示词配置化（✅ 已完成，2026-12-24）**：已将分散在 `planning.py`、`job_runner.py`、`summarize.py`、`job_memory/rollup.py` 的默认系统提示词统一收敛到 [prompts.toml](file:///D:/Project/JAgent/src/jagent/pes/config/prompts.toml)，由 `pes/prompts.py` + `Config.prompts` 统一加载并纳入 `Config.hash`（`test_prompts_config.py`）。
 - **模型推理/思考开关适配（✅ 已完成，2026-12-24）**：在 `src/jagent/pes/model.py` 中补齐 DeepSeek 官方接口的 `thinking: {"type": "disabled"}` 与 `reasoning_effort` 适配，并支持 400 自动剥离被拒字段重试（`test_model_thinking.py`）。
 - **`irreversible` 工具超时重试与 MCP 超时对齐（✅ 已完成，2026-12-24）**：在 `commitment.py` / `execute.py` 中禁止 `irreversible` 副作用工具 `timeout` 原地盲目 `transient` 重试 3 次（直接交回 `replan`），并在 `adapters/mcp.py` 中将 HTTP 超时与入参 `timeout_s` 对齐（`test_irreversible_timeout.py`）。
+- **MCP 单服务独立启停接口（待办）**：新增 `POST /api/environments/{env_id}/deactivate`（与现有 `activate` 对称），解除前端「工具与 MCP」页单服务开关置灰。
+- **MCP 编辑服务与连通性测试完善（待办）**：完善 `PUT /api/environments/{env_id}`（支持清空 `note`、显式保存鉴权类型、返回更新后完整配置），并补齐 `POST /api/environments/{env_id}/ping` 连通性测试接口，解除前端编辑按钮置灰。

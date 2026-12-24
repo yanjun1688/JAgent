@@ -165,7 +165,7 @@ export function JobsPanel() {
   return (
     <>
       <AppHeader />
-      <Main fixed className='flex min-h-0 flex-1 flex-col gap-3'>
+      <Main fixed fluid className='flex min-h-0 flex-1 flex-col gap-3'>
         <div className='grid min-h-0 flex-1 gap-3 lg:grid-cols-[320px_minmax(0,1fr)]'>
           {/* 左栏：后台发起 + Job 列表 */}
           <div className='flex min-h-0 flex-col gap-3'>
