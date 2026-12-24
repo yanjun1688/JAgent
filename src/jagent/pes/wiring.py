@@ -23,6 +23,7 @@ from pydantic import BaseModel
 
 from .adapters.mcp import MCPClient, discover_mcp_tools
 from .analytics import query_activity, query_evals
+from .auth import CredentialStore
 from .capability import CapabilityCatalog
 from .compat import (
     chat_reply,
@@ -151,6 +152,7 @@ class PesApp:
     with_mcp: bool = True
     log_buffer: Any = None
     environments: Any = None
+    credentials: Any = None
     artifacts: Any = None
     observed_schemas: Any = None
     jobs: JobRunner | None = None
@@ -217,8 +219,14 @@ def build_pes(
     observed_schemas = ObservedSchemaStore(root / "observed_schemas.json")
 
     # 环境 = MCP 服务 + 凭据：清单落 data/environments.json，首次从 config/mcp.toml 播种。
+    credentials = CredentialStore(root / "credentials.json", env=env_map)
     default_key = env_map.get("JAGENT_MCP_API_KEY", "")
-    environments = EnvironmentStore(root / "environments.json", defaults=load_mcp_servers(), default_key=default_key)
+    environments = EnvironmentStore(
+        root / "environments.json",
+        defaults=load_mcp_servers(),
+        default_key=default_key,
+        credentials=credentials,
+    )
     # 凭据回落逻辑只在 EnvironmentStore.servers() 一处实现，热重载与本处共用。
     servers = environments.servers()
 
@@ -268,6 +276,7 @@ def build_pes(
         with_mcp=with_mcp,
         log_buffer=install(LogBuffer()),
         environments=environments,
+        credentials=credentials,
         artifacts=artifacts,
         observed_schemas=observed_schemas,
         jobs=jobs,
@@ -330,7 +339,20 @@ class EnvironmentIn(BaseModel):
     base_url: str = ""
     auth: dict[str, str] = {}
     headers: dict[str, str] | None = None
+    credential_id: str | None = None
     note: str = ""
+
+
+class CredentialIn(BaseModel):
+    cred_id: str = ""
+    name: str = ""
+    scheme: str = "bearer"
+    secret: str | None = None
+    env_ref: str | None = None
+    header_name: str | None = None
+    param_name: str | None = None
+    username: str | None = None
+    note: str | None = None
 
 
 def create_app(app: PesApp) -> FastAPI:  # noqa: C901 - 10 个端点集中注册，拆文件反而增加跳转
@@ -786,6 +808,7 @@ def create_app(app: PesApp) -> FastAPI:  # noqa: C901 - 10 个端点集中注册
             note=payload.note,
             auth_type=(payload.auth or {}).get("type"),
             headers=payload.headers,
+            credential_id=payload.credential_id,
         )
         app.reload()
         return {"status": "ok"}
@@ -841,6 +864,7 @@ def create_app(app: PesApp) -> FastAPI:  # noqa: C901 - 10 个端点集中注册
                 server.api_key,
                 auth_type=server.auth_type,
                 headers=server.headers,
+                resolved_auth=server.resolved_auth,
             )
             client.initialize(timeout=5.0)
             tools = client.list_tools(timeout=5.0)
@@ -866,6 +890,53 @@ def create_app(app: PesApp) -> FastAPI:  # noqa: C901 - 10 个端点集中注册
     def environment_deactivate() -> dict[str, Any]:
         app.environments.disable_all()
         app.reload()
+        return {"status": "ok"}
+
+    @api.get("/api/credentials")
+    def credentials_list() -> dict[str, Any]:
+        usage = app.environments.credential_usage()
+        return {"credentials": app.credentials.rows(usage_map=usage)}
+
+    def _upsert_credential(cred_id: str, payload: CredentialIn) -> dict[str, Any]:
+        key = (payload.cred_id or cred_id or payload.name).strip()
+        if not key:
+            raise HTTPException(status_code=400, detail="cred_id 不能为空")
+        try:
+            app.credentials.upsert(
+                cred_id=key,
+                name=payload.name or key,
+                scheme=payload.scheme,
+                secret=payload.secret,
+                env_ref=payload.env_ref,
+                header_name=payload.header_name,
+                param_name=payload.param_name,
+                username=payload.username,
+                note=payload.note,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        app.reload()
+        usage = app.environments.credential_usage()
+        return {"status": "ok", "credential": app.credentials.row_of(key, usage_map=usage)}
+
+    @api.post("/api/credentials")
+    def credential_create(payload: CredentialIn) -> dict[str, Any]:
+        return _upsert_credential("", payload)
+
+    @api.put("/api/credentials/{cred_id}")
+    def credential_put(cred_id: str, payload: CredentialIn) -> dict[str, Any]:
+        return _upsert_credential(cred_id, payload)
+
+    @api.delete("/api/credentials/{cred_id}")
+    def credential_delete(cred_id: str) -> dict[str, Any]:
+        used_by = app.environments.credential_usage().get(cred_id, [])
+        if used_by:
+            raise HTTPException(
+                status_code=409,
+                detail=f"凭据正被 MCP 服务引用：{', '.join(used_by)}",
+            )
+        if not app.credentials.delete(cred_id):
+            raise HTTPException(status_code=404, detail="unknown credential")
         return {"status": "ok"}
 
     @api.get("/api/knowledge")

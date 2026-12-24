@@ -29,6 +29,7 @@ from urllib.parse import urlparse
 import httpx
 import jsonschema
 
+from ..auth import ResolvedAuth, apply_auth
 from ..contracts import (
     Idempotency,
     McpServerConfig,
@@ -63,6 +64,7 @@ class McpServer:
     api_key: str = ""
     auth_type: str = ""
     headers: tuple[tuple[str, str], ...] = ()
+    resolved_auth: ResolvedAuth | None = None
 
 
 def _is_loopback(url: str) -> bool:
@@ -94,14 +96,25 @@ class MCPClient:
         timeout: float = 60.0,
         auth_type: str = "",
         headers: Mapping[str, str] | Sequence[tuple[str, str]] | None = None,
+        resolved_auth: ResolvedAuth | None = None,
     ) -> None:
         self.url = url
         self.api_key = api_key
         self.timeout = timeout
         self.auth_type = auth_type.strip().lower()
         self.extra_headers = {str(k).strip(): str(v).strip() for k, v in (dict(headers).items() if headers else ())}
+        self.resolved_auth = resolved_auth
         self.session: str | None = None
         self._id = 0
+
+    def _effective_auth(self) -> ResolvedAuth | None:
+        if self.resolved_auth is not None:
+            return self.resolved_auth
+        if not self.api_key:
+            return None
+        if self.auth_type == "bearer":
+            return ResolvedAuth(scheme="bearer", secret=self.api_key)
+        return ResolvedAuth(scheme="header", header_name="X-api-key", secret=self.api_key)
 
     def _post(self, payload: dict[str, Any], *, timeout: float | None = None) -> dict[str, Any]:  # noqa: C901 - 预存复杂度热点（架构审计 §3 P1-1 God Object），待专项重构；门禁仍拦截新增热点
         headers = {
@@ -111,21 +124,17 @@ class MCPClient:
         for k, v in self.extra_headers.items():
             if k and v:
                 headers[k] = v
-        if self.api_key:
-            if self.auth_type == "bearer":
-                headers["Authorization"] = f"Bearer {self.api_key}"
-            else:
-                headers["X-api-key"] = self.api_key
+        post_url, headers = apply_auth(self.url, headers, self._effective_auth())
         if self.session:
             headers["Mcp-Session-Id"] = self.session
         try:
             # D-083：loopback 直连，外部端点尊重平台代理配置（env 变量 / 注册表）。
             response = httpx.post(
-                self.url,
+                post_url,
                 json=payload,
                 headers=headers,
                 timeout=timeout or self.timeout,
-                trust_env=not _is_loopback(self.url),
+                trust_env=not _is_loopback(post_url),
             )
         except httpx.TimeoutException as exc:
             raise MCPError(f"timeout: {exc}", error_code="timeout") from exc
@@ -405,6 +414,7 @@ def discover_mcp_tools(
                 server.api_key,
                 auth_type=server.auth_type,
                 headers=server.headers,
+                resolved_auth=server.resolved_auth,
             )
             client.initialize(timeout=discover_timeout)
             tools = client.list_tools(timeout=discover_timeout)

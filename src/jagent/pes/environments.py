@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import Any
 
 from .adapters.mcp import McpServer
+from .auth import CredentialStore, ResolvedAuth
 from .contracts import McpServerConfig
 
 MASK = "***"
@@ -32,6 +33,7 @@ class McpEntry:
     note: str = ""
     auth_type: str = ""
     headers: dict[str, str] = field(default_factory=dict)
+    credential_id: str = ""
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -52,6 +54,7 @@ class McpEntry:
             note=str(raw.get("note") or ""),
             auth_type=str(raw.get("auth_type") or ""),
             headers=clean_headers,
+            credential_id=str(raw.get("credential_id") or "").strip(),
         )
 
 
@@ -63,11 +66,13 @@ class EnvironmentStore:
         path: str | Path,
         defaults: tuple[McpServerConfig, ...] = (),
         default_key: str = "",
+        credentials: CredentialStore | None = None,
     ) -> None:
         self.path = Path(path)
         self._lock = threading.Lock()
         #: `.env` 里的共享 key：只用于**展示**"是否已配置"，不落盘。
         self._default_key = default_key
+        self._credentials = credentials
         self._entries: list[McpEntry] = []
         if self.path.is_file():
             self._entries = self._read()
@@ -104,6 +109,25 @@ class EnvironmentStore:
             return ""
         return entry.api_key or self._default_key
 
+    def _resolve_auth(self, entry: McpEntry) -> ResolvedAuth:
+        if entry.credential_id and self._credentials is not None:
+            return self._credentials.resolve(entry.credential_id) or ResolvedAuth(scheme="none")
+        if entry.auth_type == "none":
+            return ResolvedAuth(scheme="none")
+        key = self._resolve_key(entry)
+        if not key:
+            return ResolvedAuth(scheme="none")
+        if entry.auth_type == "bearer":
+            return ResolvedAuth(scheme="bearer", secret=key)
+        return ResolvedAuth(scheme="header", header_name="X-api-key", secret=key)
+
+    def credential_usage(self) -> dict[str, list[str]]:
+        usage: dict[str, list[str]] = {}
+        for entry in self.entries():
+            if entry.credential_id:
+                usage.setdefault(entry.credential_id, []).append(entry.name)
+        return usage
+
     def servers(self) -> list[McpServer]:
         """给 MCP 发现用的启用清单（凭据在此处解析，不出服务端）。
 
@@ -118,6 +142,7 @@ class EnvironmentStore:
                 api_key=self._resolve_key(entry),
                 auth_type=entry.auth_type,
                 headers=tuple(entry.headers.items()),
+                resolved_auth=self._resolve_auth(entry),
             )
             for entry in self.enabled()
         ]
@@ -134,18 +159,23 @@ class EnvironmentStore:
         rows: list[dict[str, Any]] = []
         for entry in self.entries():
             status = self._status(entry)
-            configured = bool(self._resolve_key(entry))
+            auth = self._resolve_auth(entry)
+            configured = bool(auth.secret)
             row: dict[str, Any] = {
                 "env_id": entry.name,
                 "name": entry.name,
                 "base_url": entry.url,
                 "auth": {
-                    "type": entry.auth_type or ("bearer" if configured else "none"),
+                    "type": auth.scheme
+                    if entry.credential_id
+                    else (entry.auth_type or ("bearer" if configured else "none")),
                     "value": MASK if configured else "",
                 },
                 "note": entry.note,
                 "status": status,
             }
+            if entry.credential_id:
+                row["credential_id"] = entry.credential_id
             if entry.headers:
                 row["headers"] = dict(entry.headers)
             if status == "invalid":
@@ -170,6 +200,7 @@ class EnvironmentStore:
             api_key=self._resolve_key(entry),
             auth_type=entry.auth_type,
             headers=tuple(entry.headers.items()),
+            resolved_auth=self._resolve_auth(entry),
         )
 
     def row_of(self, env_id: str) -> dict[str, Any] | None:
@@ -199,6 +230,7 @@ class EnvironmentStore:
         enabled: bool | None = None,
         auth_type: str | None = None,
         headers: dict[str, str] | None = None,
+        credential_id: str | None = None,
     ) -> None:
         key = (env_id or name).strip()
         if not key:
@@ -212,8 +244,13 @@ class EnvironmentStore:
             for index, entry in enumerate(self._entries):
                 if entry.name != key:
                     continue
+                next_cred = entry.credential_id if credential_id is None else credential_id.strip()
                 next_auth = entry.auth_type if auth_type is None else auth_type
-                next_key = "" if next_auth == "none" else (entry.api_key if api_key in (None, "", MASK) else api_key)
+                next_key = (
+                    ""
+                    if (next_cred or next_auth == "none")
+                    else (entry.api_key if api_key in (None, "", MASK) else api_key)
+                )
                 self._entries[index] = McpEntry(
                     name=key,
                     url=url.strip() or entry.url,
@@ -223,11 +260,13 @@ class EnvironmentStore:
                     note=entry.note if note is None else note,
                     auth_type=next_auth,
                     headers=entry.headers if sanitized_headers is None else sanitized_headers,
+                    credential_id=next_cred,
                 )
                 self._write()
                 return
+            next_cred = (credential_id or "").strip()
             next_auth = auth_type or ""
-            next_key = "" if next_auth == "none" or api_key in (None, MASK) else api_key
+            next_key = "" if (next_cred or next_auth == "none" or api_key in (None, MASK)) else api_key
             self._entries.append(
                 McpEntry(
                     name=key,
@@ -237,6 +276,7 @@ class EnvironmentStore:
                     note=note or "",
                     auth_type=next_auth,
                     headers=sanitized_headers or {},
+                    credential_id=next_cred,
                 )
             )
             self._write()
@@ -263,6 +303,7 @@ class EnvironmentStore:
                     note=entry.note,
                     auth_type=entry.auth_type,
                     headers=entry.headers,
+                    credential_id=entry.credential_id,
                 )
                 self._write()
                 return True
@@ -279,6 +320,7 @@ class EnvironmentStore:
                     note=e.note,
                     auth_type=e.auth_type,
                     headers=e.headers,
+                    credential_id=e.credential_id,
                 )
                 for e in self._entries
             ]
