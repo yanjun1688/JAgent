@@ -586,6 +586,18 @@ def create_app(app: PesApp) -> FastAPI:  # noqa: C901 - 10 个端点集中注册
         view = project(app.store.read(run_id=latest[1]))
         return latest[1] if view.status == "needs_input" else ""
 
+    _safe_ws_id = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
+
+    def _chat_workspace_rel(session_id: str) -> str:
+        """为 /chat 会话分配稳定工作区：job:<id> 复用 jobs/<id>/ws，普通会话复用 ws/sessions/<id>。"""
+        if session_id.startswith("job:"):
+            job_id = session_id.removeprefix("job:")
+            if _safe_ws_id.fullmatch(job_id):
+                return f"jobs/{job_id}/ws"
+        if _safe_ws_id.fullmatch(session_id):
+            return f"ws/sessions/{session_id}"
+        return ""
+
     @api.post("/chat")
     def chat(payload: ChatIn) -> dict[str, Any]:
         """一句话入口：新请求，或对上一次澄清作答。"""
@@ -599,7 +611,13 @@ def create_app(app: PesApp) -> FastAPI:  # noqa: C901 - 10 个端点集中注册
         if pending:
             outcome = app.pipeline.answer(pending, text=text)
         else:
-            outcome = app.pipeline.handle(RequestSpec(text=text, session_id=payload.session_id))
+            outcome = app.pipeline.handle(
+                RequestSpec(
+                    text=text,
+                    session_id=payload.session_id,
+                    workspace_rel=_chat_workspace_rel(payload.session_id),
+                )
+            )
         return chat_reply(app.store.read(run_id=outcome.request_id), session_id=payload.session_id)
 
     @api.post("/runs/{run_id}/decision")
