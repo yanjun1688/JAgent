@@ -1,18 +1,18 @@
 # PES 管线接缝与工具链摩擦 Bug 报告（2026-12-24）
 
-> 状态：**open（只记录，尚未修复）**。本文整理自近期真实联调 `job_b546ba644c00`、`job_07e6393e0b84` 以及历史会话 `s_25941b4fc8ae` 暴露的 5 处框架接缝问题，给出代码定位、真实事件日志、根因、修复顺序和统一验收命令，可直接交给开发工具按 Red → Green TDD 处理。
+> 状态：**已修复（2026-12-24）**。本文整理自近期真实联调 `job_b546ba644c00`、`job_07e6393e0b84` 以及历史会话 `s_25941b4fc8ae` 暴露的 5 处框架接缝问题，给出代码定位、真实事件日志、根因、修复顺序和统一验收命令。下文保留修复前的诊断口径；最终实现与验证记录见第四节。
 >
 > 代码行号以 `55bf746` 为基线。事件 `seq` 是 2026-12-24 本机 `data/pes/events.db` 的快照序号；按 `job_id` / `run_id` 也能回查同一事实。
 
 ## 一、问题总览
 
-| 编号 | 严重度 | 所属模块 | 现象 |
-|---|---|---|---|
-| **BUG-01** | P0 | `src/jagent/pes/harness/binding.py` | 参数对齐不支持 JSON Schema 的 `["integer", "null"]` 联合类型；`fs.read(max_lines=200)` 被误判为 `invalid_args` |
-| **BUG-02** | P0 | `src/jagent/pes/subagents/coderunner/adapter.py` | `code_runner` 沙箱只拿到显式 `inputs`，看不到当前会话工作区已经落盘的 JSON/Markdown，最后耗尽 `max_turns` |
-| **BUG-03** | P1 | `src/jagent/pes/adapters/apifox_tools.py` | `apifox.export_folder` 没拆开 `content[0].text` 里的 `{"success": true, "data": [...]}`，把 121 个目录当成 0 个，只扫根目录并得到 `total=0` |
-| **BUG-04** | P1 | `src/jagent/pes/subagents/bounded/runtime.py` | `explore` 的 `namespaces` 匹配区分大小写；`namespaces=["apifox"]` 匹配不到注册名为 `Apifox.*` 的工具，直接报 `no_readonly_tools` |
-| **BUG-05** | P2 | `src/jagent/pes/reference_path.py` | 引用语法没有带引号的字符串键段；`{{t4.output_files['outputs/green-sketch-apis.md']}}` 在点号处被切碎，绑定失败 |
+| 编号 | 严重度 | 所属模块 | 现象 | 修复提交 |
+|---|---|---|---|---|
+| **BUG-01** | P0 | `src/jagent/pes/harness/binding.py` | 参数对齐不支持 JSON Schema 的 `["integer", "null"]` 联合类型；`fs.read(max_lines=200)` 被误判为 `invalid_args` | `2b00b27` |
+| **BUG-02** | P0 | `src/jagent/pes/subagents/coderunner/adapter.py` | `code_runner` 沙箱只拿到显式 `inputs`，看不到当前会话工作区已经落盘的 JSON/Markdown，最后耗尽 `max_turns` | `0866393` |
+| **BUG-03** | P1 | `src/jagent/pes/adapters/apifox_tools.py` | `apifox.export_folder` 没拆开 `content[0].text` 里的 `{"success": true, "data": [...]}`，把 121 个目录当成 0 个，只扫根目录并得到 `total=0` | `d302019` |
+| **BUG-04** | P1 | `src/jagent/pes/subagents/bounded/runtime.py` | `explore` 的 `namespaces` 匹配区分大小写；`namespaces=["apifox"]` 匹配不到注册名为 `Apifox.*` 的工具，直接报 `no_readonly_tools` | `81cb03c` |
+| **BUG-05** | P2 | `src/jagent/pes/reference_path.py` | 引用语法没有带引号的字符串键段；`{{t4.output_files['outputs/green-sketch-apis.md']}}` 在点号处被切碎，绑定失败 | `cd4ae09` |
 
 ## 二、逐项定位、证据与修复
 
@@ -185,7 +185,9 @@ uv run python scripts/check_craftsmanship.py
 uv run pytest -q tests
 ```
 
-写报告时在未改动 `src/` 的基线上实跑：五条命令均 exit 0，pytest 为 **370 passed**（3 条第三方弃用警告；craftsmanship 有 28 条既有非阻断 WARN）。
+修复前在未改动 `src/` 的基线上实跑：五条命令均 exit 0，pytest 为 **370 passed**（3 条第三方弃用警告；craftsmanship 有 28 条既有非阻断 WARN）。
+
+五项修复全部落地后再次执行同一组命令：五条仍全部 exit 0；pytest 为 **394 passed**（新增 24 条回归用例，3 条第三方弃用警告）；ruff format 覆盖 75 个文件，mypy 75 个源文件无问题，craftsmanship 28 条均为既有非阻断 WARN。
 
 全通过后再做真实链路验收。需要已配置可用的 LLM、Apifox MCP 凭据和本地后端；当前本机后端为 `http://127.0.0.1:8021`，未启动时先在仓库根目录运行 `.\scripts\start_local.ps1`（或只运行 `uv run python -m jagent.pes`）。`code_runner` / `test.run_pytest` 是不可逆能力，工作台里遇到审批请点批准。
 
@@ -220,3 +222,15 @@ $view2 | Select-Object job_id,status,outcome,reason,terminal
 3. 事件账本中不再出现 `binding failed: max_lines`、`explore error: no_readonly_tools`、`binding failed: output_files.'outputs/green-sketch-apis` 或 `budget_exhausted:max_turns`。工作区文件是否存在、测试是否执行等，以 `step.finished.observations` 和产物为准。
 
 > 范围提醒（不另立编号）：现有 `apifox.export_folder` 在 `folder_id=None` 分支只取 `page=1, pageSize=100`，实跑观测为 `total=100`；这次只把“成功返回的响应可正常解析”作为 BUG-03 的事实，**不把那次 391KB / 100 条称为全量**。如后续验收以“项目全部接口”为口径，应另开分页覆盖问题，不要混进本报告 5 项。
+
+## 四、修复落地与架构说明（2026-12-24）
+
+实际修复顺序为 **BUG-01 → BUG-02 → BUG-03 → BUG-04 → BUG-05**。每项均独立 Red → Green 并通过全部门禁后提交；表中修复提交可直接对照 `git show`。
+
+1. **BUG-01**：在共用的纯函数层新增 `schema_type_names()`，让执行期 coercion 与规划期 Y1 预测都按同一份 JSON Schema `type` 归一逻辑读取联合类型。`_coerce_scalar` 按声明顺序尝试非 null 分支；规划期也不会再漏掉 nullable 入参的容器/标量错配。
+2. **BUG-02**：新增 `coderunner/workspace.py` 封装“会话工作区 → 临时沙箱”的只读快照策略：可见普通文件、字节/数量上限、排除隐藏/缓存/保留目录/符号链接。`CodeRunner.run(..., seed_files=...)` 只接受副本，模型提示以独立不可信围栏列出文件；`CodeRunTask`/规划期输入 Schema 不变。沙箱写入不会反向修改宿主文件，原有 `_sync_outputs_to_workspace` 出向写回保留。
+3. **BUG-03**：把 `mcp.py` 的结果解包提升为共用的 `extract_mcp_result()`。通用 MCP 工具与专用 `apifox.export_folder` 现在共用同一层 `content` / `structuredContent` / `success:false` 归一化，删除 apifox 中手写的半套解包。
+4. **BUG-04**：`_matches_namespace` 只在匹配比较时统一 `casefold()`，工具注册名称保持不变；只读/无副作用/非嵌套的过滤门槛未放宽。
+5. **BUG-05**：`reference_path.py` 用一个引号感知的扫描器替代按字符类切分；支持 `['a.b']`、`["a.b"]`、`.'a.b'` 与转义，`Reference.text` 对特殊键输出可回读的 JSON 字符串下标。规划期校验与执行期绑定共用同一 `Reference.segments`；新增语法诊断并让 `check_references` 在冻结前拒绝未闭合引号/方括号。
+
+**修复后真实验证**：2026-12-24 本机对项目 `5928245`、目录 `52001072`、`max_folders=100` 实际执行一次只读 `apifox.export_folder`。结果 `ok=true`、`folders_scanned` 共 **71** 个且包含 `52451929`、`total=830`、`sample_endpoints` 8 条，临时工作区 Markdown 正常写入。它验证了 BUG-03 的真实目录信封与递归路径；没有调用真实 LLM 跑完整 Job。上线前仍建议按上一节启动新代码，人工完成两单真实 E2E 审批并核对证据。
