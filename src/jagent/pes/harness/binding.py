@@ -45,6 +45,7 @@ from ..reference_path import (
     ValueNode,
     parse_reference,
     render_binding,
+    schema_type_names,
     split_reference,
     walk,
 )
@@ -200,6 +201,23 @@ _COERCERS = {
 
 
 def _coerce_scalar(value: Any, declared: Any) -> Any:
-    """按声明的 JSON 类型转换；未声明的类型原样透传。"""
-    coercer = _COERCERS.get(declared)
-    return coercer(value) if coercer is not None else value
+    """按声明的 JSON 类型（含 nullable 联合类型）对齐标量；非标量原样透传。"""
+    names = schema_type_names(declared)
+    if not names:
+        return value
+    if value is None and "null" in names:
+        return None
+    failure: TypeError | ValueError | None = None
+    saw_coercer = False
+    for name in names:
+        coercer = _COERCERS.get(name)
+        if coercer is None:
+            continue
+        saw_coercer = True
+        try:
+            return coercer(value)
+        except (TypeError, ValueError) as exc:
+            failure = exc
+    if saw_coercer and failure is not None:
+        raise failure
+    return value

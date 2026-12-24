@@ -39,6 +39,16 @@ _STRUCTURAL = frozenset({"object", "array"})
 _SCALARS = frozenset({"string", "integer", "number", "boolean", "null"})
 
 
+def schema_type_names(raw: object) -> tuple[str, ...]:
+    """归一 JSON Schema 的 ``type``：单名或联合列表，保留声明顺序并去重。"""
+    items: Sequence[object] = (raw,) if isinstance(raw, str) else raw if isinstance(raw, (list, tuple)) else ()
+    names: list[str] = []
+    for item in items:
+        if isinstance(item, str) and item and item not in names:
+            names.append(item)
+    return tuple(names)
+
+
 @dataclass(frozen=True)
 class Reference:
     """解析后的引用：步骤 id + 路径段（段保留 `"0"` 这类字符串，先按键再按下标）。"""

@@ -342,6 +342,34 @@ def test_binding_coercion_failure_is_diagnostic() -> None:
     assert "integer" in str(excinfo.value), str(excinfo.value)
 
 
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [(200, 200), ("200", 200), (" 200\n", 200), (None, None)],
+)
+def test_binding_coerces_nullable_integer_union(value: object, expected: object) -> None:
+    """JSON Schema 的联合类型是声明列表，不能直接当 dict 的 key。"""
+    from jagent.pes.harness.binding import coerce_to_schema
+
+    schema = {"properties": {"max_lines": {"type": ["null", "integer"]}}}
+    assert coerce_to_schema({"max_lines": value}, schema) == {"max_lines": expected}
+
+
+def test_binding_rejects_uncoercible_nullable_integer_union() -> None:
+    from jagent.pes.harness.binding import BindingError, coerce_to_schema
+
+    schema = {"properties": {"max_lines": {"type": ["integer", "null"]}}}
+    with pytest.raises(BindingError, match="integer"):
+        coerce_to_schema({"max_lines": "abc"}, schema)
+
+
+def test_binding_leaves_non_scalar_union_unchanged() -> None:
+    from jagent.pes.harness.binding import coerce_to_schema
+
+    schema = {"properties": {"payload": {"type": ["object", "null"]}}}
+    payload = {"items": [1, 2]}
+    assert coerce_to_schema({"payload": payload}, schema) == {"payload": payload}
+
+
 def test_shape_sample_marks_optional_keys() -> None:
     """B15：列表元素结构不一致时，样本要标出"某些元素没有这个键"。
 
@@ -498,9 +526,7 @@ def test_read_skips_removed_legacy_events(tmp_path: Path) -> None:
 
     store = EventStore(tmp_path / "events.db")
     try:
-        first = store.append(
-            [EventDraft(EventType.RUN_STARTED, {"run_id": "r1", "kind": "x", "env": {}}, "s1")]
-        )[0]
+        first = store.append([EventDraft(EventType.RUN_STARTED, {"run_id": "r1", "kind": "x", "env": {}}, "s1")])[0]
         legacy_payload = {"run_id": "r1", "text_hash": "x"}
         legacy_seq = first.seq + 1
         legacy_digest = _digest(first.digest, legacy_seq, "turn.received", legacy_payload)

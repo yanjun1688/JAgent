@@ -26,6 +26,7 @@ from .reference_path import (
     SchemaNode,
     iter_references,
     render_check,
+    schema_type_names,
     walk,
 )
 from .types import FrozenPlan
@@ -141,19 +142,21 @@ def _prediction_issues(
     declared = ((spec.args_schema or {}).get("properties") or {}).get(arg_key)
     if not isinstance(declared, Mapping):
         return []
-    declared_type = declared.get("type")
-    if not isinstance(declared_type, str):
+    raw_declared_type = declared.get("type")
+    declared_types = set(schema_type_names(raw_declared_type))
+    if not declared_types:
         return []
     upstream = _schema_types(leaf_schema)
     if not upstream:
         return []
     upstream_structural = upstream & {"array", "object"}
-    upstream_scalar = upstream - {"array", "object"}
-    declared_structural = declared_type in {"array", "object"}
-    if declared_structural and upstream_scalar and not upstream_structural:
-        return [f"{step.id}.{arg_key}: 需要 {declared_type}，引用 {reference.text} 是 {'/'.join(sorted(upstream))}"]
-    if not declared_structural and upstream_structural and not upstream_scalar:
-        return [f"{step.id}.{arg_key}: 需要 {declared_type}，引用 {reference.text} 是 {'/'.join(sorted(upstream))}"]
+    upstream_scalar = upstream - upstream_structural
+    declared_structural = declared_types & {"array", "object"}
+    declared_scalar = declared_types - declared_structural
+    structural_ok = bool(upstream_structural & declared_structural)
+    scalar_ok = bool(upstream_scalar and declared_scalar)
+    if not structural_ok and not scalar_ok:
+        return [f"{step.id}.{arg_key}: 需要 {raw_declared_type}，引用 {reference.text} 是 {'/'.join(sorted(upstream))}"]
     return []
 
 
@@ -177,9 +180,4 @@ def _ancestors(plan: FrozenPlan, step_id: str) -> set[str]:
 
 def _schema_types(schema: Mapping[str, Any]) -> set[str]:
     """叶子 schema 的可能类型；数组/对象都算其自身。"""
-    kind = schema.get("type")
-    if isinstance(kind, str):
-        return {kind}
-    if isinstance(kind, list):
-        return {item for item in kind if isinstance(item, str)}
-    return set()
+    return set(schema_type_names(schema.get("type")))

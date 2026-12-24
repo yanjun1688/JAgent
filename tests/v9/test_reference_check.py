@@ -137,14 +137,24 @@ def test_pipeline_rejects_self_and_downstream_references(tmp_path: Path) -> None
             "kind": "plan",
             "rationale": "引用自己",
             "tasks": [
-                {"key": "t1", "capability": "fs_write", "args": {"path": "{{t1.data.path}}", "content": "x"}, "depends_on": []}
+                {
+                    "key": "t1",
+                    "capability": "fs_write",
+                    "args": {"path": "{{t1.data.path}}", "content": "x"},
+                    "depends_on": [],
+                }
             ],
         },
         "downstream": {
             "kind": "plan",
             "rationale": "引用下游",
             "tasks": [
-                {"key": "t1", "capability": "fs_write", "args": {"path": "{{t2.data}}", "content": "x"}, "depends_on": []},
+                {
+                    "key": "t1",
+                    "capability": "fs_write",
+                    "args": {"path": "{{t2.data}}", "content": "x"},
+                    "depends_on": [],
+                },
                 {"key": "t2", "capability": "fs_read", "args": {"path": "a.txt"}, "depends_on": ["t1"]},
             ],
         },
@@ -372,6 +382,24 @@ def test_string_into_integer_is_deferred() -> None:
         ]
     )
     assert issues == [], issues
+
+
+def test_container_into_nullable_integer_is_rejected() -> None:
+    """Y1：声明类型是联合列表时，也只看容器/标量类别，不能被静默跳过。"""
+    nullable_spec = ToolSpec(
+        name=PRICES_TOOL,
+        version="1",
+        args_schema={
+            "type": "object",
+            "properties": {"limit": {"type": ["integer", "null"]}},
+        },
+    )
+    plan = _frozen(
+        Step(id="t1", tool=SEARCH_TOOL),
+        Step(id="t2", tool=PRICES_TOOL, args={"limit": "{{t1.data}}"}, depends_on=("t1",)),
+    )
+    issues = check_references(plan, {SEARCH_TOOL: SEARCH_SCHEMA}, {PRICES_TOOL: nullable_spec})
+    assert issues and "需要" in issues[0] and "integer" in issues[0], issues
 
 
 def test_unknown_schema_passes() -> None:
