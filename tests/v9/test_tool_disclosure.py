@@ -180,9 +180,9 @@ def test_select_capabilities_rejects_nonpositive_limits(max_selected: int, summa
 # Wave 2：接入 Planning / 重试 / 重规划
 # --------------------------------------------------------------------------- #
 def _add_large_catalog(app: object) -> None:
-    """给 hermetic 实例补到 51 个合成外部能力；只进目录，不进真实注册表。"""
-    while len(app.catalog) <= 50:
-        index = len(app.catalog) - 7
+    """给 hermetic 实例补到至少 51 个合成外部能力（含 mcp_item_00..43）；只进目录，不进真实注册表。"""
+    count = max(44, 51 - len(app.catalog))
+    for index in range(count):
         cap = Capability(
             name=f"mcp_item_{index:02d}",
             provider="demo_mcp",
@@ -249,7 +249,7 @@ def test_large_catalog_exposes_index_then_only_selected_schemas(tmp_path: Path) 
     app = build_pes(tmp_path, model=model, with_mcp=False)
     try:
         _add_large_catalog(app)
-        assert len(app.catalog) == 51
+        assert len(app.catalog) >= 51
         outcome = app.pipeline.handle(RequestSpec(text="查第 00 类演示数据", session_id="s_disclosure_big"))
         assert outcome.status == "completed", outcome
         assert len(model.calls) == 3

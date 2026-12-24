@@ -83,6 +83,12 @@ _LOCAL_META: dict[str, str] = {
     "fs.write": "在 workspace 内创建或覆盖写入一个文本文件（可逆）",
     "fs.delete": "删除 workspace 内的文件或目录（不可逆，需要人工审批）",
     "shell.exec": "在沙箱里执行一条 shell 命令（不可逆，需要人工审批）",
+    "apifox.export_folder": (
+        "一键递归拉取 Apifox 项目/目录下的全部接口（含子目录）并保存为 Markdown 或 JSON 文件到工作区（可逆，免审批）"
+    ),
+    "test.run_pytest": (
+        "在工作区执行 pytest 测试文件并输出结构化逐条用例报告（支持注入 base_url 与共享凭据，不可逆需审批）"
+    ),
 }
 
 
@@ -103,7 +109,7 @@ class LocalToolProvider:
                 spec = self._registry.get(tool)
             except KeyError:
                 continue
-            if not self._explicit_names and not tool.startswith(("fs.", "shell.")):
+            if not self._explicit_names and not tool.startswith(("fs.", "shell.", "test.", "apifox.")):
                 # 内置工具白名单：外部 MCP 与子代理工具有各自专属的 Provider。
                 continue
             when = _LOCAL_META.get(tool) or (spec.description or f"调用 {tool}")

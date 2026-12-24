@@ -45,6 +45,7 @@ CODE_RUNNER_OBSERVATIONS: tuple[str, ...] = (
     "answer",
     "data",
     "output_files",
+    "workspace_files",
     "journal_artifact_id",
     "metrics",
 )
@@ -56,6 +57,7 @@ CODE_RUNNER_OBSERVATIONS_SCHEMA: dict[str, Any] = {
         "answer": {"type": "string"},
         "data": {"type": "object"},
         "output_files": {"type": "object"},
+        "workspace_files": {"type": "array", "items": {"type": "string"}},
         "journal_artifact_id": {"type": "string"},
         "metrics": {
             "type": "object",
@@ -91,6 +93,7 @@ def coderunner_tool_spec(*, timeout_s: float = 120.0) -> ToolSpec:
             "answer": Provenance.DATA,
             "data": Provenance.DATA,
             "output_files": Provenance.DATA,
+            "workspace_files": Provenance.DATA,
             "journal_artifact_id": Provenance.DATA,
             "metrics": Provenance.PROCESS,
         },
@@ -142,12 +145,40 @@ def _collect_artifact_refs(artifacts: ArtifactStore, result: CodeRunResult) -> t
     return tuple(refs)
 
 
-def _to_tool_result(artifacts: ArtifactStore, run_result: CodeRunResult) -> ToolResult:
+def _sync_outputs_to_workspace(
+    artifacts: ArtifactStore,
+    output_files: dict[str, str],
+    workspace: Path,
+) -> list[str]:
+    synced: list[str] = []
+    root = workspace.resolve()
+    for raw_rel, aid in output_files.items():
+        if not artifacts.exists(aid):
+            continue
+        rel = raw_rel.removeprefix("outputs/").lstrip("/")
+        if not rel or Path(rel).is_absolute():
+            continue
+        target = (root / rel).resolve()
+        if target != root and root not in target.parents:
+            continue
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(artifacts.get_bytes(aid))
+        synced.append(target.relative_to(root).as_posix())
+    return sorted(synced)
+
+
+def _to_tool_result(
+    artifacts: ArtifactStore,
+    run_result: CodeRunResult,
+    *,
+    workspace_files: list[str] | None = None,
+) -> ToolResult:
     refs = _collect_artifact_refs(artifacts, run_result)
     payload_data = {
         "answer": run_result.answer,
         "data": run_result.output_data,
         "output_files": dict(run_result.output_files),
+        "workspace_files": list(workspace_files or ()),
         "journal_artifact_id": run_result.journal_artifact,
         "metrics": {
             "turns": run_result.turns,
@@ -202,6 +233,12 @@ def build_coderunner_bundle(
             task.validate()
         except ValueError as exc:
             return ToolResult(ok=False, error_code="invalid_args", error_message=str(exc))
-        return _to_tool_result(artifacts, runner.run(task, cancel=current_cancel_event()))
+        run_result = runner.run(task, cancel=current_cancel_event())
+        synced = (
+            _sync_outputs_to_workspace(artifacts, dict(run_result.output_files), _workspace)
+            if run_result.output_files
+            else []
+        )
+        return _to_tool_result(artifacts, run_result, workspace_files=synced)
 
     return ToolBundle(spec, _run_tool)
