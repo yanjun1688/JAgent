@@ -447,6 +447,7 @@ export interface EnvironmentRow {
   name: string
   base_url: string
   auth: EnvironmentAuth
+  headers?: Record<string, string>
   note: string
   status: string
   /** 仅 invalid 行携带原因。 */
@@ -464,6 +465,7 @@ export interface EnvironmentUpsert {
   name: string
   base_url: string
   auth: EnvironmentAuth
+  headers?: Record<string, string>
   note: string
 }
 

@@ -329,6 +329,7 @@ class EnvironmentIn(BaseModel):
     name: str = ""
     base_url: str = ""
     auth: dict[str, str] = {}
+    headers: dict[str, str] | None = None
     note: str = ""
 
 
@@ -784,6 +785,7 @@ def create_app(app: PesApp) -> FastAPI:  # noqa: C901 - 10 个端点集中注册
             api_key=(payload.auth or {}).get("value", ""),
             note=payload.note,
             auth_type=(payload.auth or {}).get("type"),
+            headers=payload.headers,
         )
         app.reload()
         return {"status": "ok"}
@@ -834,7 +836,12 @@ def create_app(app: PesApp) -> FastAPI:  # noqa: C901 - 10 个端点集中注册
             }
         t0 = time.monotonic()
         try:
-            client = MCPClient(server.url, server.api_key)
+            client = MCPClient(
+                server.url,
+                server.api_key,
+                auth_type=server.auth_type,
+                headers=server.headers,
+            )
             client.initialize(timeout=5.0)
             tools = client.list_tools(timeout=5.0)
             elapsed_ms = int((time.monotonic() - t0) * 1000)

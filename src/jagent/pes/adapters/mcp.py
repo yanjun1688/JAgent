@@ -61,6 +61,8 @@ class McpServer:
     name: str
     url: str
     api_key: str = ""
+    auth_type: str = ""
+    headers: tuple[tuple[str, str], ...] = ()
 
 
 def _is_loopback(url: str) -> bool:
@@ -84,10 +86,20 @@ def _is_loopback(url: str) -> bool:
 class MCPClient:
     """最小 MCP 客户端：initialize / tools/list / tools/call。"""
 
-    def __init__(self, url: str, api_key: str = "", *, timeout: float = 60.0) -> None:
+    def __init__(
+        self,
+        url: str,
+        api_key: str = "",
+        *,
+        timeout: float = 60.0,
+        auth_type: str = "",
+        headers: Mapping[str, str] | Sequence[tuple[str, str]] | None = None,
+    ) -> None:
         self.url = url
         self.api_key = api_key
         self.timeout = timeout
+        self.auth_type = auth_type.strip().lower()
+        self.extra_headers = {str(k).strip(): str(v).strip() for k, v in (dict(headers).items() if headers else ())}
         self.session: str | None = None
         self._id = 0
 
@@ -96,8 +108,14 @@ class MCPClient:
             "Content-Type": "application/json",
             "Accept": "application/json, text/event-stream",
         }
+        for k, v in self.extra_headers.items():
+            if k and v:
+                headers[k] = v
         if self.api_key:
-            headers["X-api-key"] = self.api_key
+            if self.auth_type == "bearer":
+                headers["Authorization"] = f"Bearer {self.api_key}"
+            else:
+                headers["X-api-key"] = self.api_key
         if self.session:
             headers["Mcp-Session-Id"] = self.session
         try:
@@ -382,7 +400,12 @@ def discover_mcp_tools(
     allow = set(tool_allowlist) if tool_allowlist is not None else None
     for server in servers:
         try:
-            client = MCPClient(server.url, server.api_key)
+            client = MCPClient(
+                server.url,
+                server.api_key,
+                auth_type=server.auth_type,
+                headers=server.headers,
+            )
             client.initialize(timeout=discover_timeout)
             tools = client.list_tools(timeout=discover_timeout)
         except Exception as exc:  # noqa: BLE001 - 发现失败不阻断启动

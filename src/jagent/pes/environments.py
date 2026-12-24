@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import json
 import threading
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -31,12 +31,19 @@ class McpEntry:
     enabled: bool = True
     note: str = ""
     auth_type: str = ""
+    headers: dict[str, str] = field(default_factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
 
     @classmethod
     def from_dict(cls, raw: dict[str, Any]) -> "McpEntry":
+        raw_headers = raw.get("headers")
+        clean_headers = (
+            {str(k).strip(): str(v).strip() for k, v in raw_headers.items() if str(k).strip() and str(v).strip()}
+            if isinstance(raw_headers, dict)
+            else {}
+        )
         return cls(
             name=str(raw.get("name") or ""),
             url=str(raw.get("url") or ""),
@@ -44,6 +51,7 @@ class McpEntry:
             enabled=bool(raw.get("enabled", True)),
             note=str(raw.get("note") or ""),
             auth_type=str(raw.get("auth_type") or ""),
+            headers=clean_headers,
         )
 
 
@@ -103,7 +111,16 @@ class EnvironmentStore:
         否则一次环境启停就会把共享 key 弄丢，全部 MCP 工具报 Missing X-api-key。
         `auth_type == "none"` 时明确不发送任何凭据。
         """
-        return [McpServer(name=entry.name, url=entry.url, api_key=self._resolve_key(entry)) for entry in self.enabled()]
+        return [
+            McpServer(
+                name=entry.name,
+                url=entry.url,
+                api_key=self._resolve_key(entry),
+                auth_type=entry.auth_type,
+                headers=tuple(entry.headers.items()),
+            )
+            for entry in self.enabled()
+        ]
 
     def _status(self, entry: McpEntry) -> str:
         if not entry.enabled:
@@ -122,12 +139,15 @@ class EnvironmentStore:
                 "env_id": entry.name,
                 "name": entry.name,
                 "base_url": entry.url,
-                # 前端把 type/value 直接渲染成"鉴权：Bearer ***"。
-                # 凭据可能来自本条，也可能来自 `.env` 的共享 key；两者都算"已配置"。
-                "auth": {"type": "bearer" if configured else "none", "value": MASK if configured else ""},
+                "auth": {
+                    "type": entry.auth_type or ("bearer" if configured else "none"),
+                    "value": MASK if configured else "",
+                },
                 "note": entry.note,
                 "status": status,
             }
+            if entry.headers:
+                row["headers"] = dict(entry.headers)
             if status == "invalid":
                 row["reason"] = "url 必须是 http(s):// 开头"
             rows.append(row)
@@ -144,7 +164,13 @@ class EnvironmentStore:
         entry = self.get(env_id)
         if entry is None:
             return None
-        return McpServer(name=entry.name, url=entry.url, api_key=self._resolve_key(entry))
+        return McpServer(
+            name=entry.name,
+            url=entry.url,
+            api_key=self._resolve_key(entry),
+            auth_type=entry.auth_type,
+            headers=tuple(entry.headers.items()),
+        )
 
     def row_of(self, env_id: str) -> dict[str, Any] | None:
         for row in self.rows():
@@ -172,10 +198,16 @@ class EnvironmentStore:
         note: str | None = None,
         enabled: bool | None = None,
         auth_type: str | None = None,
+        headers: dict[str, str] | None = None,
     ) -> None:
         key = (env_id or name).strip()
         if not key:
             raise ValueError("env_id 不能为空")
+        sanitized_headers = (
+            {str(k).strip(): str(v).strip() for k, v in headers.items() if str(k).strip() and str(v).strip()}
+            if headers is not None
+            else None
+        )
         with self._lock:
             for index, entry in enumerate(self._entries):
                 if entry.name != key:
@@ -190,6 +222,7 @@ class EnvironmentStore:
                     enabled=entry.enabled if enabled is None else enabled,
                     note=entry.note if note is None else note,
                     auth_type=next_auth,
+                    headers=entry.headers if sanitized_headers is None else sanitized_headers,
                 )
                 self._write()
                 return
@@ -203,6 +236,7 @@ class EnvironmentStore:
                     enabled=True if enabled is None else enabled,
                     note=note or "",
                     auth_type=next_auth,
+                    headers=sanitized_headers or {},
                 )
             )
             self._write()
@@ -228,6 +262,7 @@ class EnvironmentStore:
                     enabled=enabled,
                     note=entry.note,
                     auth_type=entry.auth_type,
+                    headers=entry.headers,
                 )
                 self._write()
                 return True
@@ -243,6 +278,7 @@ class EnvironmentStore:
                     enabled=False,
                     note=e.note,
                     auth_type=e.auth_type,
+                    headers=e.headers,
                 )
                 for e in self._entries
             ]

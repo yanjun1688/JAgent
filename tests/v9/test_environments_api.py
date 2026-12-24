@@ -15,6 +15,7 @@ from jagent.pes.wiring import build_pes, create_app
 
 class _MockMcpHandler(BaseHTTPRequestHandler):
     def do_POST(self) -> None:  # noqa: N802
+        self.server.last_headers = {k.lower(): v for k, v in self.headers.items()}  # type: ignore[attr-defined]
         length = int(self.headers.get("Content-Length", "0"))
         raw = self.rfile.read(length) if length > 0 else b"{}"
         req = json.loads(raw.decode("utf-8"))
@@ -184,3 +185,45 @@ def test_environment_auth_none_does_not_leak_default_key(tmp_path: Path) -> None
         assert rows["pub_http"]["auth"] == {"type": "none", "value": ""}
     finally:
         app.close()
+
+
+def test_environment_bearer_auth_and_custom_headers_sent_on_ping(tmp_path: Path) -> None:
+    """bearer 认证应发送 Authorization: Bearer，并透传自定义请求头（如 Apifox 版本头）。"""
+    server = ThreadingHTTPServer(("127.0.0.1", 0), _MockMcpHandler)
+    server.last_headers = {}  # type: ignore[attr-defined]
+    port = server.server_address[1]
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    app = build_pes(tmp_path, model=ScriptedModel([]), with_mcp=False)
+    try:
+        client = TestClient(create_app(app))
+        resp = client.post(
+            "/api/environments",
+            json={
+                "env_id": "apifox_mock",
+                "name": "Apifox Mock",
+                "base_url": f"http://127.0.0.1:{port}/mcp",
+                "auth": {"type": "bearer", "value": "apfx-secret-123"},
+                "headers": {"X-Apifox-Api-Version": "2025-09-01"},
+            },
+        )
+        assert resp.status_code == 200, resp.text
+
+        rows = {r["env_id"]: r for r in client.get("/api/environments").json()["environments"]}
+        assert rows["apifox_mock"]["auth"] == {"type": "bearer", "value": "***"}
+        assert rows["apifox_mock"]["headers"] == {"X-Apifox-Api-Version": "2025-09-01"}
+
+        ping_resp = client.post("/api/environments/apifox_mock/ping")
+        assert ping_resp.status_code == 200, ping_resp.text
+        ping_data = ping_resp.json()
+        assert ping_data["ok"] is True
+        assert ping_data["tools_count"] == 1
+
+        got = server.last_headers  # type: ignore[attr-defined]
+        assert got.get("authorization") == "Bearer apfx-secret-123"
+        assert got.get("x-apifox-api-version") == "2025-09-01"
+        assert "x-api-key" not in got
+    finally:
+        app.close()
+        server.shutdown()
+        server.server_close()
