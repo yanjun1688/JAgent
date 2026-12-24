@@ -21,7 +21,9 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, Response, StreamingResponse
 from pydantic import BaseModel
 
+from .adapters.apifox_tools import build_apifox_export_bundle
 from .adapters.mcp import MCPClient, discover_mcp_tools
+from .adapters.pytest_tool import build_pytest_runner_bundle
 from .analytics import query_activity, query_evals
 from .auth import CredentialStore
 from .capability import CapabilityCatalog
@@ -105,6 +107,8 @@ def _build_registry_and_catalog(
     use_mcp: bool,
     coderunner_budget: Any = None,
     bounded_budget: Any = None,
+    environments: Any = None,
+    credentials: Any = None,
 ) -> tuple[Any, CapabilityCatalog]:
     workspace = root / "ws"
     mcp_bundles = []
@@ -114,14 +118,19 @@ def _build_registry_and_catalog(
         except Exception:  # 外部工具源不可用不该阻止服务起来
             mcp_bundles = []
     registry_holder: list[Any] = []
+    extra: list[Any] = [
+        build_coderunner_bundle(model, artifacts, budget=coderunner_budget),
+        build_explore_bundle(model, artifacts, registry_getter=lambda: registry_holder[0], budget=bounded_budget),
+    ]
+    if environments is not None:
+        extra.append(build_apifox_export_bundle(environments))
+    if credentials is not None:
+        extra.append(build_pytest_runner_bundle(credentials))
     registry = build_tool_registry(
         workspace,
         protect=protect,
         external_bundles=mcp_bundles,
-        extra_bundles=(
-            build_coderunner_bundle(model, artifacts, budget=coderunner_budget),
-            build_explore_bundle(model, artifacts, registry_getter=lambda: registry_holder[0], budget=bounded_budget),
-        ),
+        extra_bundles=tuple(extra),
     )
     registry_holder.append(registry)
     providers: list[Any] = [LocalToolProvider(registry)]
@@ -184,6 +193,8 @@ class PesApp:
                 use_mcp=use_mcp,
                 coderunner_budget=self.config.coderunner_budget,
                 bounded_budget=self.config.bounded_budget,
+                environments=self.environments,
+                credentials=self.credentials,
             )
             self.registry = registry
             self.catalog = catalog
@@ -243,6 +254,8 @@ def build_pes(
         use_mcp=with_mcp,
         coderunner_budget=config.coderunner_budget,
         bounded_budget=config.bounded_budget,
+        environments=environments,
+        credentials=credentials,
     )
 
     deps = PipelineDeps(
