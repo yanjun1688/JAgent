@@ -665,6 +665,44 @@ export const api = {
     post<JobView>(`/jobs/${encodeURIComponent(jobId)}/cancel`, { reason }),
   jobStreamUrl: (jobId: string, afterSeq = 0) =>
     `${BASE}/jobs/${encodeURIComponent(jobId)}/stream?after_seq=${afterSeq}`,
+
+  /** 观测与评测聚合分页查询。 */
+  analyticsActivity: (params: {
+    q?: string
+    kind?: string
+    status?: string
+    page?: number
+    page_size?: number
+  }) => {
+    const qs = new URLSearchParams()
+    if (params.q) qs.set('q', params.q)
+    if (params.kind) qs.set('kind', params.kind)
+    if (params.status) qs.set('status', params.status)
+    if (params.page) qs.set('page', String(params.page))
+    if (params.page_size) qs.set('page_size', String(params.page_size))
+    return request<AnalyticsActivityResponse>(
+      `/api/analytics/activity?${qs.toString()}`
+    )
+  },
+  analyticsEvals: (params: {
+    q?: string
+    category?: string
+    mode?: string
+    status?: string
+    page?: number
+    page_size?: number
+  }) => {
+    const qs = new URLSearchParams()
+    if (params.q) qs.set('q', params.q)
+    if (params.category) qs.set('category', params.category)
+    if (params.mode) qs.set('mode', params.mode)
+    if (params.status) qs.set('status', params.status)
+    if (params.page) qs.set('page', String(params.page))
+    if (params.page_size) qs.set('page_size', String(params.page_size))
+    return request<AnalyticsEvalsResponse>(
+      `/api/analytics/evals?${qs.toString()}`
+    )
+  },
 }
 
 export interface JobCheckpointStep {
@@ -711,4 +749,110 @@ export interface JobView {
 
 export interface JobsPage {
   jobs: JobView[]
+}
+
+export interface ActivityRow {
+  id: string
+  kind: 'job' | 'run'
+  title: string
+  status: string
+  created_at: string
+  duration_ms: number
+  tokens_in: number
+  tokens_out: number
+  epochs_used: number
+  max_epochs: number
+  replans: number
+  failure_reason: string
+  tools: string[]
+  detail_path: string
+}
+
+export interface AnalyticsActivityResponse {
+  summary: {
+    total: number
+    completed: number
+    failed: number
+    blocked: number
+    waiting_human: number
+    cancelled: number
+    active: number
+    pass_rate: number
+    total_tokens_in: number
+    total_tokens_out: number
+    avg_duration_ms: number
+    total_replans: number
+  }
+  status_distribution: Array<{ status: string; count: number }>
+  trend: Array<{
+    label: string
+    id: string
+    kind: string
+    duration_ms: number
+    tokens: number
+    tokens_in: number
+    tokens_out: number
+    status: string
+  }>
+  failure_reasons: Array<{ reason: string; count: number }>
+  items: ActivityRow[]
+  page: number
+  page_size: number
+  total: number
+  total_pages: number
+}
+
+export interface EvalCaseRow {
+  id: string
+  suite: string
+  category: string
+  mode: 'offline' | 'online'
+  prompt: string
+  tags: string[]
+  expected_status: string
+  baseline_status: 'passed' | 'failed' | 'unrun'
+  duration_ms: number
+  tokens_in: number
+  tokens_out: number
+  revisions: number
+  first_try_plan_ok: boolean | null
+  reasons: string[]
+}
+
+export interface AnalyticsEvalsResponse {
+  baseline_meta: {
+    model: string
+    mode: string
+    timestamp: string
+    task_pass_rate: number
+    first_try_plan_rate: number
+    p50_ms: number
+    p95_ms: number
+    total_tokens_in: number
+    total_tokens_out: number
+  } | null
+  categories: string[]
+  summary: {
+    total_cases: number
+    offline_cases: number
+    online_cases: number
+    baseline_passed: number
+    baseline_failed: number
+    baseline_unrun: number
+    baseline_pass_rate: number
+  }
+  by_category: Array<{
+    category: string
+    total: number
+    passed: number
+    failed: number
+    unrun: number
+    pass_rate: number
+  }>
+  status_distribution: Array<{ status: string; count: number }>
+  items: EvalCaseRow[]
+  page: number
+  page_size: number
+  total: number
+  total_pages: number
 }
