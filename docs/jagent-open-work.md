@@ -491,6 +491,6 @@ run 数"，以及"`plan.degraded{reason:"llm_exhausted"}` 的 run 数 / 总 run 
 
 ## 二十五、待办补充（2026-12-23）
 
-- **系统默认提示词配置化（⏳ 待办）**：将分散在 `planning.py`（`_SYSTEM` / `_MULTI_EPOCH_SYSTEM_SUFFIX` / `_SELECTOR_SYSTEM`）、`job_runner.py`（`_DECIDER_SYSTEM`）、`summarize.py`、`job_memory/rollup.py` 等处的默认系统提示词统一收敛到集中配置文件（如 `src/jagent/pes/config/prompts.toml`）并由 `Config` 统一加载，实现单点维护、全局读取与版本哈希追踪。
-- **模型推理/思考开关适配（⏳ 待办）**：在 `src/jagent/pes/model.py` 中除 DashScope `enable_thinking` 外，补齐 DeepSeek 官方接口的 `thinking: {"type": "disabled"}` 与 `reasoning_effort` 适配，避免简单规划/总结/决策被长思考拖慢至 40–60 秒。
-- **`irreversible` 工具超时重试与 MCP 超时对齐（⏳ 待办）**：在 `commitment.py` / `execute.py` 中对 `irreversible` 副作用工具的 `timeout` 禁止原地盲目 `transient` 重试 3 次（防止重复副作用与 3×60s 空转，改为直接交回 `replan` 或暂停）；同时对齐 MCP HTTP 客户端超时与工具自身 `timeout_s`。
+- **系统默认提示词配置化（✅ 已完成，2026-12-24）**：已将分散在 `planning.py`、`job_runner.py`、`summarize.py`、`job_memory/rollup.py` 的默认系统提示词统一收敛到 [prompts.toml](file:///D:/Project/JAgent/src/jagent/pes/config/prompts.toml)，由 `pes/prompts.py` + `Config.prompts` 统一加载并纳入 `Config.hash`（`test_prompts_config.py`）。
+- **模型推理/思考开关适配（✅ 已完成，2026-12-24）**：在 `src/jagent/pes/model.py` 中补齐 DeepSeek 官方接口的 `thinking: {"type": "disabled"}` 与 `reasoning_effort` 适配，并支持 400 自动剥离被拒字段重试（`test_model_thinking.py`）。
+- **`irreversible` 工具超时重试与 MCP 超时对齐（✅ 已完成，2026-12-24）**：在 `commitment.py` / `execute.py` 中禁止 `irreversible` 副作用工具 `timeout` 原地盲目 `transient` 重试 3 次（直接交回 `replan`），并在 `adapters/mcp.py` 中将 HTTP 超时与入参 `timeout_s` 对齐（`test_irreversible_timeout.py`）。

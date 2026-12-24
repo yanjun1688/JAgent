@@ -48,6 +48,11 @@ DISABLE_THINKING_ENVS: tuple[str, ...] = (
     "JAGENT_LLM_DISABLE_THINKING",
     "LLM_DISABLE_THINKING",
 )
+REASONING_EFFORT_ENVS: tuple[str, ...] = (
+    "JAGENT_LLM_REASONING_EFFORT",
+    "LLM_REASONING_EFFORT",
+)
+_THINKING_KEYS: tuple[str, ...] = ("enable_thinking", "thinking", "reasoning_effort")
 
 
 class ModelCallFailed(RuntimeError):  # noqa: N818
@@ -163,16 +168,15 @@ class OpenAICompatibleModel:
         try:
             with httpx.Client(timeout=self.timeout_s, transport=self.transport) as client:
                 response = self._post(client, payload)
-                # 有些模型不允许关闭思考（enable_thinking 只能是 True）：
-                # 400 且点名这个参数时，去掉它重试一次，并记住不再带。
-                if (
-                    response.status_code == 400
-                    and "enable_thinking" in response.text
-                    and "enable_thinking" in self.extra
-                ):
-                    self.extra.pop("enable_thinking", None)
-                    payload.pop("enable_thinking", None)
-                    response = self._post(client, payload)
+                # 有些模型不支持关闭思考或不支持某种思考字段：
+                # 400 且点名相关参数时，去掉它重试一次，并记住不再带。
+                if response.status_code == 400:
+                    rejected = [k for k in _THINKING_KEYS if k in self.extra and k in response.text]
+                    if rejected:
+                        for key in rejected:
+                            self.extra.pop(key, None)
+                            payload.pop(key, None)
+                        response = self._post(client, payload)
         except httpx.HTTPError as exc:
             raise ModelCallFailed(f"model request failed: {type(exc).__name__}: {exc}") from exc
 
@@ -250,7 +254,14 @@ def from_env(env: dict[str, str] | None = None) -> OpenAICompatibleModel | None:
         max_tokens = DEFAULT_MAX_TOKENS
     extra: dict[str, Any] = {}
     if _first_present(values, DISABLE_THINKING_ENVS).lower() in {"1", "true", "yes", "on"}:
-        extra["enable_thinking"] = False
+        if "api.deepseek.com" in base_url.lower():
+            extra["thinking"] = {"type": "disabled"}
+        else:
+            extra["enable_thinking"] = False
+    else:
+        effort = _first_present(values, REASONING_EFFORT_ENVS)
+        if effort:
+            extra["reasoning_effort"] = effort
     return OpenAICompatibleModel(
         base_url=base_url,
         api_key=api_key,

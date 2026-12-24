@@ -346,7 +346,15 @@ def _build_tool(client: MCPClient, server_name: str, tool: Mapping[str, Any]) ->
 
     def run(args: dict[str, Any], workspace: Any, timeout: float) -> ToolResult:
         try:
-            result = client.call(raw_name, args, timeout=timeout or spec.timeout_s)
+            base_timeout = timeout or spec.timeout_s
+            raw_arg_timeout = args.get("timeout_s")
+            if (
+                isinstance(raw_arg_timeout, (int, float))
+                and not isinstance(raw_arg_timeout, bool)
+                and raw_arg_timeout > 0
+            ):
+                base_timeout = max(base_timeout, min(float(raw_arg_timeout) + 10.0, 180.0))
+            result = client.call(raw_name, args, timeout=base_timeout)
         except MCPError as exc:
             return ToolResult(ok=False, error_code=exc.error_code, error_message=str(exc))
         except Exception as exc:  # noqa: BLE001 - 外部服务，失败就是 ToolResult

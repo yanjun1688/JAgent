@@ -266,6 +266,9 @@ class Execution:
         repairs: dict[str, int],
     ) -> FailureInfo:
         graph = {s.id: set(s.depends_on) for s in plan.steps}
+        spec = self._spec(step)
+        side_effect = str(getattr(spec.side_effect, "value", spec.side_effect)) if spec is not None else ""
+        allow_transient = not (side_effect == "irreversible" and step_outcome.error_code == "timeout")
         return decide(
             policy=self.policy,
             graph=graph,
@@ -275,6 +278,7 @@ class Execution:
             repairs=repairs.get(step.id, 0),
             error_code=step_outcome.error_code,
             error_message=step_outcome.error_message or verify_reason,
+            allow_transient_retry=allow_transient,
         )
 
     # --------------------------------------------------------------- approval --

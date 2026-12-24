@@ -127,15 +127,11 @@ def test_bounded_explorer_cancels_between_turns(tmp_path: Path) -> None:
             self.calls += 1
             if self.calls == 1:
                 return ModelReply(
-                    text=json.dumps(
-                        {"action": "call", "calls": [{"tool": "fs.list", "args": {"path": "."}}]}
-                    )
+                    text=json.dumps({"action": "call", "calls": [{"tool": "fs.list", "args": {"path": "."}}]})
                 )
             cancel.set()
             return ModelReply(
-                text=json.dumps(
-                    {"action": "call", "calls": [{"tool": "fs.read", "args": {"path": "a.txt"}}]}
-                )
+                text=json.dumps({"action": "call", "calls": [{"tool": "fs.read", "args": {"path": "a.txt"}}]})
             )
 
     model = _CancellingOnSecondCallModel()
@@ -228,7 +224,15 @@ def test_subagents_toml_loads_and_validates_fail_closed(tmp_path: Path) -> None:
     src_cfg = Path(__file__).resolve().parents[2] / "src" / "jagent" / "pes" / "config"
     cfg_dir = tmp_path / "cfg"
     cfg_dir.mkdir()
-    for fname in ("budget.toml", "protect.toml", "mcp.toml", "redact.toml", "rules.toml", "subagents.toml"):
+    for fname in (
+        "budget.toml",
+        "protect.toml",
+        "mcp.toml",
+        "redact.toml",
+        "rules.toml",
+        "subagents.toml",
+        "prompts.toml",
+    ):
         (cfg_dir / fname).write_text((src_cfg / fname).read_text(encoding="utf-8"), encoding="utf-8")
 
     cfg = load_config(cfg_dir)

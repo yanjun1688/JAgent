@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Any
 
 from .contracts import Budget, McpServerConfig, PiiPattern, ProtectRule, RedactRules
+from .prompts import PromptBundle, default_prompts, load_prompts
 from .subagents.bounded.contracts import BoundedBudget
 from .subagents.coderunner.contracts import TaskBudget
 
@@ -29,7 +30,7 @@ class ConfigError(RuntimeError):
 
 
 #: 非 prompt 的必需配置文件；缺失即拒绝启动。
-REQUIRED_FILES: tuple[str, ...] = ("protect.toml", "mcp.toml", "redact.toml", "subagents.toml")
+REQUIRED_FILES: tuple[str, ...] = ("protect.toml", "mcp.toml", "redact.toml", "subagents.toml", "prompts.toml")
 
 
 @dataclass(frozen=True)
@@ -51,6 +52,7 @@ class Config:
     pes_rules: tuple[dict[str, Any], ...] = ()
     coderunner_budget: TaskBudget = field(default_factory=TaskBudget)
     bounded_budget: BoundedBudget = field(default_factory=BoundedBudget)
+    prompts: PromptBundle = field(default_factory=default_prompts)
 
 
 def load_config(root: Path | None = None) -> Config:
@@ -70,6 +72,7 @@ def load_config(root: Path | None = None) -> Config:
     redact = _load_redact(root / "redact.toml")
     rules = _load_rules(root / "rules.toml")
     coderunner_budget, bounded_budget = _load_subagents(root / "subagents.toml")
+    prompts = _load_prompts(root / "prompts.toml")
     return Config(
         root=root,
         budget=budget,
@@ -78,8 +81,16 @@ def load_config(root: Path | None = None) -> Config:
         pes_rules=rules,
         coderunner_budget=coderunner_budget,
         bounded_budget=bounded_budget,
+        prompts=prompts,
         hash=_hash(root),
     )
+
+
+def _load_prompts(path: Path) -> PromptBundle:
+    try:
+        return load_prompts(path)
+    except (OSError, tomllib.TOMLDecodeError, ValueError) as exc:
+        raise ConfigError(f"prompts.toml 解析失败：{exc}") from exc
 
 
 def _load_subagents(path: Path) -> tuple[TaskBudget, BoundedBudget]:

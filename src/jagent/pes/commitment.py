@@ -91,13 +91,16 @@ def decide(
     repairs: int = 0,
     error_code: str | None = None,
     error_message: str = "",
+    allow_transient_retry: bool = True,
 ) -> FailureInfo:
     """按失败类别与损伤深度给出裁决。纯函数，便于单测与回放。"""
     damage = graph_damage(graph, step_id)
     threshold = policy.threshold_for(plan_parallelism(graph))
 
-    if failure is FailureClass.TRANSIENT and attempt <= policy.max_retries_transient:
-        decision = Decision.RETRY
+    if failure is FailureClass.TRANSIENT:
+        decision = (
+            Decision.RETRY if allow_transient_retry and attempt <= policy.max_retries_transient else Decision.REPLAN
+        )
     elif failure is FailureClass.DETERMINISTIC:
         # 前提不成立：同一份参数重跑没有意义。
         decision = Decision.REPLAN
