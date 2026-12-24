@@ -16,3 +16,18 @@ url = "https://fuyao.aicubes.cn/mcp/a-share"
 # ego-lite 浏览器 MCP 桥接服务（uv run python -m jagent.pes.adapters.ego_mcp --port 8932）。
 name = "ego"
 url = "http://127.0.0.1:8932/mcp"
+
+[[server]]
+# Exa AI 联网搜索与网页内容抓取（免 Key 公开端点）。
+name = "exa"
+url = "https://mcp.exa.ai/mcp"
+
+[[server]]
+# Context7 最新开源库文档检索（免 Key 公开端点）。
+name = "context7"
+url = "https://mcp.context7.com/mcp"
+
+[[server]]
+# DeepWiki GitHub 开源仓库架构与文档问答（免 Key 公开端点）。
+name = "deepwiki"
+url = "https://mcp.deepwiki.com/mcp"

@@ -30,6 +30,7 @@ class McpEntry:
     api_key: str = ""
     enabled: bool = True
     note: str = ""
+    auth_type: str = ""
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -42,6 +43,7 @@ class McpEntry:
             api_key=str(raw.get("api_key") or ""),
             enabled=bool(raw.get("enabled", True)),
             note=str(raw.get("note") or ""),
+            auth_type=str(raw.get("auth_type") or ""),
         )
 
 
@@ -89,16 +91,19 @@ class EnvironmentStore:
     def enabled(self) -> list[McpEntry]:
         return [entry for entry in self.entries() if entry.enabled and entry.url]
 
+    def _resolve_key(self, entry: McpEntry) -> str:
+        if entry.auth_type == "none":
+            return ""
+        return entry.api_key or self._default_key
+
     def servers(self) -> list[McpServer]:
         """给 MCP 发现用的启用清单（凭据在此处解析，不出服务端）。
 
         单条没有自己的 key 时回落到 `.env` 的共享 key——**热重载也走这条路**，
         否则一次环境启停就会把共享 key 弄丢，全部 MCP 工具报 Missing X-api-key。
+        `auth_type == "none"` 时明确不发送任何凭据。
         """
-        return [
-            McpServer(name=entry.name, url=entry.url, api_key=entry.api_key or self._default_key)
-            for entry in self.enabled()
-        ]
+        return [McpServer(name=entry.name, url=entry.url, api_key=self._resolve_key(entry)) for entry in self.enabled()]
 
     def _status(self, entry: McpEntry) -> str:
         if not entry.enabled:
@@ -112,7 +117,7 @@ class EnvironmentStore:
         rows: list[dict[str, Any]] = []
         for entry in self.entries():
             status = self._status(entry)
-            configured = bool(entry.api_key or self._default_key)
+            configured = bool(self._resolve_key(entry))
             row: dict[str, Any] = {
                 "env_id": entry.name,
                 "name": entry.name,
@@ -139,7 +144,7 @@ class EnvironmentStore:
         entry = self.get(env_id)
         if entry is None:
             return None
-        return McpServer(name=entry.name, url=entry.url, api_key=entry.api_key or self._default_key)
+        return McpServer(name=entry.name, url=entry.url, api_key=self._resolve_key(entry))
 
     def row_of(self, env_id: str) -> dict[str, Any] | None:
         for row in self.rows():
@@ -166,6 +171,7 @@ class EnvironmentStore:
         api_key: str | None = None,
         note: str | None = None,
         enabled: bool | None = None,
+        auth_type: str | None = None,
     ) -> None:
         key = (env_id or name).strip()
         if not key:
@@ -174,23 +180,29 @@ class EnvironmentStore:
             for index, entry in enumerate(self._entries):
                 if entry.name != key:
                     continue
+                next_auth = entry.auth_type if auth_type is None else auth_type
+                next_key = "" if next_auth == "none" else (entry.api_key if api_key in (None, "", MASK) else api_key)
                 self._entries[index] = McpEntry(
                     name=key,
                     url=url.strip() or entry.url,
                     # 空字符串 = 不改凭据；`***` = 前端回传的掩码，也不改。
-                    api_key=(entry.api_key if api_key in (None, "", MASK) else api_key),
+                    api_key=next_key,
                     enabled=entry.enabled if enabled is None else enabled,
                     note=entry.note if note is None else note,
+                    auth_type=next_auth,
                 )
                 self._write()
                 return
+            next_auth = auth_type or ""
+            next_key = "" if next_auth == "none" or api_key in (None, MASK) else api_key
             self._entries.append(
                 McpEntry(
                     name=key,
                     url=url.strip(),
-                    api_key="" if api_key in (None, MASK) else api_key,
+                    api_key=next_key,
                     enabled=True if enabled is None else enabled,
                     note=note or "",
+                    auth_type=next_auth,
                 )
             )
             self._write()
@@ -215,6 +227,7 @@ class EnvironmentStore:
                     api_key=entry.api_key,
                     enabled=enabled,
                     note=entry.note,
+                    auth_type=entry.auth_type,
                 )
                 self._write()
                 return True
@@ -223,6 +236,14 @@ class EnvironmentStore:
     def disable_all(self) -> None:
         with self._lock:
             self._entries = [
-                McpEntry(name=e.name, url=e.url, api_key=e.api_key, enabled=False, note=e.note) for e in self._entries
+                McpEntry(
+                    name=e.name,
+                    url=e.url,
+                    api_key=e.api_key,
+                    enabled=False,
+                    note=e.note,
+                    auth_type=e.auth_type,
+                )
+                for e in self._entries
             ]
             self._write()

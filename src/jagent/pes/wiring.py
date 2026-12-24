@@ -783,6 +783,7 @@ def create_app(app: PesApp) -> FastAPI:  # noqa: C901 - 10 个端点集中注册
             url=url,
             api_key=(payload.auth or {}).get("value", ""),
             note=payload.note,
+            auth_type=(payload.auth or {}).get("type"),
         )
         app.reload()
         return {"status": "ok"}

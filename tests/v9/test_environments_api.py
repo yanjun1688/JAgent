@@ -145,3 +145,42 @@ def test_environment_ping_unreachable_and_live_mock(tmp_path: Path) -> None:
         app.close()
         server.shutdown()
         server.server_close()
+
+
+def test_environment_auth_none_does_not_leak_default_key(tmp_path: Path) -> None:
+    """auth_type='none' 的公开 MCP 服务不得回落继承全局共享 JAGENT_MCP_API_KEY。"""
+    from jagent.pes.environments import EnvironmentStore
+
+    store = EnvironmentStore(tmp_path / "environments.json", default_key="secret-shared-key")
+    store.upsert(
+        env_id="public",
+        name="Public",
+        url="https://example.com/mcp",
+        api_key="",
+        auth_type="none",
+    )
+    server = store.server_of("public")
+    assert server is not None
+    assert server.api_key == ""
+    row = store.row_of("public")
+    assert row is not None
+    assert row["auth"] == {"type": "none", "value": ""}
+
+    app = build_pes(tmp_path, model=ScriptedModel([]), with_mcp=False)
+    try:
+        client = TestClient(create_app(app))
+        resp = client.post(
+            "/api/environments",
+            json={
+                "env_id": "pub_http",
+                "name": "PubHTTP",
+                "base_url": "https://example.com/mcp",
+                "auth": {"type": "none", "value": ""},
+                "note": "公开服务",
+            },
+        )
+        assert resp.status_code == 200, resp.text
+        rows = {r["env_id"]: r for r in client.get("/api/environments").json()["environments"]}
+        assert rows["pub_http"]["auth"] == {"type": "none", "value": ""}
+    finally:
+        app.close()
