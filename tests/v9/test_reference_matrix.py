@@ -17,6 +17,7 @@ from jagent.pes.reference_path import (
     SchemaNode,
     ValueNode,
     find_references,
+    parse_reference,
     split_reference,
     walk,
 )
@@ -203,6 +204,51 @@ def test_reference_language_has_one_parser() -> None:
     assert [match.reference.step_id for match in matches] == ["t1", "t2"]
     assert [match.text for match in matches] == ["{{t1.data.0.x}}", "{{t2.y}}"]
     assert matches[0].start == 2 and matches[0].end == 2 + len("{{t1.data.0.x}}")
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        "t4.output_files['outputs/green-sketch-apis.md']",
+        't4.output_files["outputs/green-sketch-apis.md"]',
+        "t4.output_files.'outputs/green-sketch-apis.md'",
+    ],
+)
+def test_quoted_key_with_dot_is_one_literal_segment(raw: str) -> None:
+    ref = parse_reference("{{" + raw + "}}")
+    assert ref.step_id == "t4"
+    assert ref.segments == ("output_files", "outputs/green-sketch-apis.md")
+    assert parse_reference(ref.text) == ref
+
+
+def test_quoted_segment_escapes_and_surrounding_brackets() -> None:
+    ref = parse_reference("""t1.output_files["a'b.c\\\"d.md"]""")
+    assert ref.segments == ("output_files", "a'b.c\"d.md")
+    assert parse_reference(ref.text) == ref
+
+
+def test_find_references_keeps_quoted_placeholders_intact() -> None:
+    text = "doc={{t4.output_files['outputs/green-sketch-apis.md']}}; ok={{t9.value}}"
+    matches = find_references(text)
+    assert [(m.reference.step_id, m.reference.segments) for m in matches] == [
+        ("t4", ("output_files", "outputs/green-sketch-apis.md")),
+        ("t9", ("value",)),
+    ]
+    assert text[matches[0].start : matches[0].end] == "{{t4.output_files['outputs/green-sketch-apis.md']}}"
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        "t1.output_files['unterminated]",
+        't1.output_files["unterminated]',
+        "t1.output_files['ok'",
+        "t1.files[0",
+    ],
+)
+def test_malformed_quoted_segment_is_rejected(raw: str) -> None:
+    with pytest.raises(ReferencePathError):
+        parse_reference(raw)
 
 
 def test_binding_accepts_braced_reference() -> None:

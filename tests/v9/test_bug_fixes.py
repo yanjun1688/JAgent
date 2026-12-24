@@ -300,6 +300,23 @@ def test_binding_supports_negative_index() -> None:
     assert resolve("t2.data.item[0].date_ms", roots) == 1
 
 
+def test_binding_resolves_quoted_dotted_key() -> None:
+    """output_files 的键就是带点文件名；引号内必须整体当一个键。"""
+    from jagent.pes.harness.binding import resolve
+
+    roots = {
+        "t4": {
+            "output_files": {
+                "outputs/green-sketch-apis.md": "# APIs",
+                "outputs/result.json": "{}",
+            }
+        }
+    }
+    assert resolve("{{t4.output_files['outputs/green-sketch-apis.md']}}", roots) == "# APIs"
+    assert resolve('t4.output_files["outputs/green-sketch-apis.md"]', roots) == "# APIs"
+    assert resolve("t4.output_files.'outputs/green-sketch-apis.md'", roots) == "# APIs"
+
+
 def test_binding_drills_into_single_list_container() -> None:
     """B13：模型写 `data.0`、真实是 `data.item[0]` 时，唯一列表容器自动下钻。"""
     from jagent.pes.harness.binding import resolve

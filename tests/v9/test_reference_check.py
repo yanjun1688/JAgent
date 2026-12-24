@@ -402,6 +402,51 @@ def test_container_into_nullable_integer_is_rejected() -> None:
     assert issues and "需要" in issues[0] and "integer" in issues[0], issues
 
 
+def test_quoted_dotted_key_passes_structure_check_and_missing_variant_is_rejected() -> None:
+    """阶段一与阶段二共用引用段：带点文件名应作为一个完整键校验。"""
+    tool = "code_runner"
+    schema = {
+        "type": "object",
+        "properties": {
+            "output_files": {
+                "type": "object",
+                "properties": {"outputs/green-sketch-apis.md": {"type": "string"}},
+            }
+        },
+    }
+    good = _frozen(
+        Step(id="t1", tool=tool),
+        Step(
+            id="t2",
+            tool="fs.write",
+            args={"content": "{{t1.output_files['outputs/green-sketch-apis.md']}}"},
+            depends_on=("t1",),
+        ),
+    )
+    assert check_references(good, {tool: schema}, {}) == []
+
+    bad = _frozen(
+        Step(id="t1", tool=tool),
+        Step(
+            id="t2",
+            tool="fs.write",
+            args={"content": "{{t1.output_files['outputs/missing.md']}}"},
+            depends_on=("t1",),
+        ),
+    )
+    issues = check_references(bad, {tool: schema}, {})
+    assert issues and "outputs/missing.md" in issues[0], issues
+
+
+def test_malformed_quoted_reference_is_rejected_at_planning() -> None:
+    plan = _frozen(
+        Step(id="t1", tool="fs.read"),
+        Step(id="t2", tool="fs.write", args={"content": "{{t1.output_files['unterminated]}}"}, depends_on=("t1",)),
+    )
+    issues = check_references(plan, {}, {})
+    assert issues and "语法" in issues[0], issues
+
+
 def test_unknown_schema_passes() -> None:
     """没学到结构 → 放行，不能把合法计划拒掉。"""
     issues = _check(

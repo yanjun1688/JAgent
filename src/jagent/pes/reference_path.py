@@ -22,6 +22,7 @@
 
 from __future__ import annotations
 
+import json
 import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
@@ -31,9 +32,9 @@ from typing import Any, Iterator, Protocol, runtime_checkable
 #: 引用语法（唯一实现）；`{{step.path}}`，step 必须存在、path 至少一段。
 REFERENCE_PATTERN = re.compile(r"\{\{\s*([A-Za-z0-9_\-]+)\.([^{}]+?)\s*\}\}")
 
-#: 路径段：`name` 或 `[index]`（也接受 `.-1`）。
-_SEGMENT = re.compile(r"[^.\[\]]+|\[\s*(-?\d+)\s*\]")
+#: 路径段：裸名字、数字下标（也接受 `.-1`）、引号字符串键（如 `['a.b']`）。
 _INDEX = re.compile(r"-?\d+")
+_QUOTE_ESCAPES = {"n": "\n", "r": "\r", "t": "\t", "\\": "\\", "'": "'", '"': '"'}
 
 _STRUCTURAL = frozenset({"object", "array"})
 _SCALARS = frozenset({"string", "integer", "number", "boolean", "null"})
@@ -59,7 +60,7 @@ class Reference:
     @property
     def text(self) -> str:
         """规范文本（`{{step.path}}`），用于诊断消息。"""
-        return "{{" + self.step_id + "." + ".".join(self.segments) + "}}"
+        return "{{" + self.step_id + "." + "".join(_render_segment(item) for item in self.segments) + "}}"
 
 
 @dataclass(frozen=True)
@@ -108,11 +109,81 @@ class Policy(Enum):
 # --------------------------------------------------------------------------- #
 # 语法
 # --------------------------------------------------------------------------- #
+def _render_segment(segment: str) -> str:
+    """规范渲染：可裸写的保持点号段；带点/引号/括号等键使用 JSON 字符串下标。"""
+    if segment and segment == segment.strip() and not any(char in segment for char in ".[]'\""):
+        return f".{segment}"
+    return f"[{json.dumps(segment, ensure_ascii=False)}]"
+
+
+def _read_quoted(path: str, start: int) -> tuple[str, int]:
+    quote = path[start]
+    index = start + 1
+    chars: list[str] = []
+    while index < len(path):
+        char = path[index]
+        if char == quote:
+            return "".join(chars), index + 1
+        if char == "\\":
+            index += 1
+            if index >= len(path):
+                raise ReferencePathError("invalid_syntax", path)
+            chars.append(_QUOTE_ESCAPES.get(path[index], path[index]))
+            index += 1
+            continue
+        chars.append(char)
+        index += 1
+    raise ReferencePathError("invalid_syntax", path)
+
+
+def _read_bracket(path: str, start: int) -> tuple[str, int]:
+    index = start + 1
+    while index < len(path) and path[index].isspace():
+        index += 1
+    if index < len(path) and path[index] in ("'", '"'):
+        segment, index = _read_quoted(path, index)
+    else:
+        segment_start = index
+        while index < len(path) and path[index] != "]":
+            if path[index] in ("[", "'", '"'):
+                raise ReferencePathError("invalid_syntax", path)
+            index += 1
+        segment = path[segment_start:index].strip()
+        if not segment:
+            raise ReferencePathError("invalid_syntax", path)
+    while index < len(path) and path[index].isspace():
+        index += 1
+    if index >= len(path) or path[index] != "]":
+        raise ReferencePathError("invalid_syntax", path)
+    return segment, index + 1
+
+
+def _read_plain(path: str, start: int) -> tuple[str, int]:
+    index = start
+    while index < len(path) and path[index] not in ".[]'\"":
+        index += 1
+    return path[start:index].strip(), index
+
+
 def _segments(path: str) -> tuple[str, ...]:
     segments: list[str] = []
-    for match in _SEGMENT.finditer(path):
-        index = match.group(1)
-        segment = index if index is not None else match.group(0).strip()
+    index = 0
+    while index < len(path):
+        char = path[index]
+        if char.isspace() or char == ".":
+            index += 1
+            continue
+        if char == "]":
+            raise ReferencePathError("invalid_syntax", path)
+        if char == "[":
+            segment, index = _read_bracket(path, index)
+            segments.append(segment)
+            continue
+        if char in ("'", '"'):
+            segment, index = _read_quoted(path, index)
+            segments.append(segment)
+            continue
+        segment, index = _read_plain(path, index)
         if segment:
             segments.append(segment)
     return tuple(segments)
@@ -136,11 +207,15 @@ def split_reference(text: str) -> list[str]:
     return [reference.step_id, *reference.segments]
 
 
-def find_references(text: str) -> list[ReferenceMatch]:
-    """找出文本里所有引用（带 span）；语法只有 `REFERENCE_PATTERN` 一份。"""
+def _scan_references(text: str) -> tuple[list[ReferenceMatch], list[tuple[str, ReferencePathError]]]:
     matches: list[ReferenceMatch] = []
+    errors: list[tuple[str, ReferencePathError]] = []
     for match in REFERENCE_PATTERN.finditer(text or ""):
-        segments = _segments(match.group(2))
+        try:
+            segments = _segments(match.group(2))
+        except ReferencePathError as problem:
+            errors.append((match.group(0), problem))
+            continue
         if not segments:
             continue
         matches.append(
@@ -151,7 +226,12 @@ def find_references(text: str) -> list[ReferenceMatch]:
                 end=match.end(),
             )
         )
-    return matches
+    return matches, errors
+
+
+def find_references(text: str) -> list[ReferenceMatch]:
+    """找出文本里所有合法引用（带 span）；语法只有 `REFERENCE_PATTERN` 一份。"""
+    return _scan_references(text)[0]
 
 
 def referenced_keys(value: Any) -> set[str]:
@@ -176,6 +256,18 @@ def iter_references(value: Any) -> Iterator[Reference]:
     elif isinstance(value, (list, tuple)):
         for item in value:
             yield from iter_references(item)
+
+
+def iter_reference_errors(value: Any) -> Iterator[tuple[str, ReferencePathError]]:
+    """递归找出“长得像引用但语法非法”的占位符，供阶段一拒绝。"""
+    if isinstance(value, str):
+        yield from _scan_references(value)[1]
+    elif isinstance(value, Mapping):
+        for item in value.values():
+            yield from iter_reference_errors(item)
+    elif isinstance(value, (list, tuple)):
+        for item in value:
+            yield from iter_reference_errors(item)
 
 
 # --------------------------------------------------------------------------- #
@@ -484,6 +576,8 @@ def render_binding(problem: ReferencePathError) -> str:
     """阶段二口径：保留 `available` / `越界` 这些既有检索词。"""
     if problem.code == "empty_reference":
         return f"空引用: {problem.path!r}"
+    if problem.code == "invalid_syntax":
+        return f"引用语法非法（引号或方括号未闭合）: {problem.path!r}"
     if problem.code == "missing_key":
         available = ", ".join(problem.available) or "(空对象)"
         return f"{problem.path} not found; available: {available}"
@@ -501,6 +595,8 @@ def render_check(problem: ReferencePathError) -> str:
     """阶段一口径：以「的 …」开头，拼在 `step.arg: 引用 {{…}}` 之后。"""
     if problem.code == "empty_reference":
         return f"是空引用 {problem.path!r}"
+    if problem.code == "invalid_syntax":
+        return "的语法非法（引号或方括号未闭合）"
     if problem.code == "missing_key":
         available = ", ".join(problem.available) or "(空)"
         return f"的 {problem.path} 不存在；可用字段：{available}"

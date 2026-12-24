@@ -24,6 +24,7 @@ from .reference_path import (
     Reference,
     ReferencePathError,
     SchemaNode,
+    iter_reference_errors,
     iter_references,
     render_check,
     schema_type_names,
@@ -43,7 +44,7 @@ def check_references(
     specs: Mapping[str, ToolSpec],
 ) -> list[str]:
     """结构层 + 预测层的问题清单（空 = 通过）。`schemas` 是"工具名 → 输出结构"。"""
-    issues: list[str] = []
+    issues = _syntax_issues(plan)
     for step, arg_key, reference in _references_of(plan):
         problem, leaf = _walk_one(step, arg_key, reference, plan, schemas)
         if problem is not None:
@@ -51,6 +52,17 @@ def check_references(
             continue
         if leaf is not None:
             issues.extend(_prediction_issues(step, arg_key, reference, leaf, specs))
+    return issues
+
+
+def _syntax_issues(plan: FrozenPlan) -> list[str]:
+    issues: list[str] = []
+    for step in plan.steps:
+        if not isinstance(step.args, Mapping):
+            continue
+        for arg_key, value in step.args.items():
+            for raw, problem in iter_reference_errors(value):
+                issues.append(f"{step.id}.{arg_key}: 引用 {raw} {render_check(problem)}")
     return issues
 
 
