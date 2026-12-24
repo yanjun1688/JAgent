@@ -1,0 +1,16 @@
+services:
+  jagent:
+    build: .
+    container_name: jagent-pes
+    ports:
+      # 默认仅绑定本机回环地址，防止未鉴权服务暴露到公网
+      - "127.0.0.1:8021:8021"
+    env_file:
+      - .env
+    environment:
+      JAGENT_HOST: "0.0.0.0"
+      JAGENT_PORT: "8021"
+      JAGENT_PES_DATA_DIR: "/app/data/pes"
+    volumes:
+      - ./data:/app/data
+    restart: unless-stopped

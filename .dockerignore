@@ -1,0 +1,13 @@
+.git
+.venv
+.env
+data
+evals
+tests
+ui-admin/node_modules
+ui-admin/dist
+__pycache__
+*.pyc
+.pytest_cache
+.mypy_cache
+.ruff_cache

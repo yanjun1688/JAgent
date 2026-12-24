@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
-import { Pencil, Plus, Power, Search, Server, Trash2, Wrench } from 'lucide-react'
+import { Pencil, Plus, Power, Search, Server, Trash2, Wifi, Wrench } from 'lucide-react'
 import { toast } from 'sonner'
 import {
   api,
@@ -90,8 +90,10 @@ export function Environments() {
     [environments]
   )
 
-  const refresh = () =>
-    queryClient.invalidateQueries({ queryKey: ['environments'] })
+  const refresh = () => {
+    void queryClient.invalidateQueries({ queryKey: ['environments'] })
+    void queryClient.invalidateQueries({ queryKey: ['capabilities'] })
+  }
 
   const save = useMutation({
     mutationFn: async () => {
@@ -107,16 +109,48 @@ export function Environments() {
       setOpen(false)
       setEditing(null)
       setForm(EMPTY_FORM)
-      void refresh()
+      refresh()
     },
     onError: (error) => setFormError(errorText(error)),
+  })
+
+  const activate = useMutation({
+    mutationFn: (envId: string) => api.activateEnvironment(envId),
+    onSuccess: () => {
+      toast.success('已启用；能力矩阵已重建')
+      refresh()
+    },
+    onError: (error) => toast.error(errorText(error)),
+  })
+
+  const deactivateOne = useMutation({
+    mutationFn: (envId: string) => api.deactivateOneEnvironment(envId),
+    onSuccess: () => {
+      toast.success('已停用该服务；能力矩阵已重建')
+      refresh()
+    },
+    onError: (error) => toast.error(errorText(error)),
+  })
+
+  const ping = useMutation({
+    mutationFn: (envId: string) => api.pingEnvironment(envId),
+    onSuccess: (res) => {
+      if (res.ok) {
+        toast.success(
+          `连通成功（${res.tools_count} 个工具，${res.latency_ms}ms）`
+        )
+      } else {
+        toast.error(`连接失败：${res.error || '未知错误'}`)
+      }
+    },
+    onError: (error) => toast.error(errorText(error)),
   })
 
   const remove = useMutation({
     mutationFn: (envId: string) => api.deleteEnvironment(envId),
     onSuccess: () => {
       toast.success('已删除')
-      void refresh()
+      refresh()
     },
     onError: (error) => toast.error(errorText(error)),
   })
@@ -124,6 +158,20 @@ export function Environments() {
   function openCreate() {
     setEditing(null)
     setForm(EMPTY_FORM)
+    setFormError(null)
+    setOpen(true)
+  }
+
+  function openEdit(row: EnvironmentRow) {
+    setEditing(row)
+    setForm({
+      env_id: row.env_id,
+      name: row.name,
+      base_url: row.base_url,
+      auth_type: row.auth.type || 'none',
+      auth_value: '',
+      note: row.note,
+    })
     setFormError(null)
     setOpen(true)
   }
@@ -222,19 +270,39 @@ export function Environments() {
                           <Button
                             variant='ghost'
                             size='sm'
-                            disabled
-                            title='单服务独立启停待后端支持'
-                            className='cursor-not-allowed opacity-50'
+                            onClick={() => ping.mutate(row.env_id)}
+                            disabled={ping.isPending}
+                            title='测试 MCP 端点连通性'
                           >
-                            <Power className='size-4' />
-                            {isEnabled ? '已启用' : '激活'}
+                            <Wifi className='size-4' />
+                            测试
                           </Button>
+                          {isEnabled ? (
+                            <Button
+                              variant='ghost'
+                              size='sm'
+                              onClick={() => deactivateOne.mutate(row.env_id)}
+                              disabled={deactivateOne.isPending}
+                            >
+                              <Power className='size-4' />
+                              停用
+                            </Button>
+                          ) : (
+                            <Button
+                              variant='ghost'
+                              size='sm'
+                              onClick={() => activate.mutate(row.env_id)}
+                              disabled={activate.isPending}
+                            >
+                              <Power className='size-4' />
+                              启用
+                            </Button>
+                          )}
                           <Button
                             variant='ghost'
                             size='icon'
-                            disabled
-                            title='编辑服务待后端完善'
-                            className='cursor-not-allowed opacity-50'
+                            onClick={() => openEdit(row)}
+                            title='编辑服务配置'
                           >
                             <Pencil className='size-4' />
                           </Button>
