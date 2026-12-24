@@ -152,8 +152,8 @@ def _tool_specs() -> list[dict[str, Any]]:
                 "if (!String(e).includes('PageNavigationTimeoutError')) throw e; } "
                 "操作选择器仅支持非空字符串（无 page.locator()）：page.click('@152')、"
                 "page.click(\"loc=role:button[name='发送']\")、page.fill('@21', '文本')。"
-                "重型页面勿全量裸打 page.snapshot()（导航栏会占满观测窗口），"
-                "请用 JS 过滤关键行或用 page.snapshot({ scope: 'subtree', root: '@ref' }) 输出主区域。"
+                "重型页面首次请用 (await page.snapshot()).split('\\n').filter(...) 过滤关键行"
+                "（勿首次盲传 subtree；拿到真实 '@数字' ref 后才可用 scope:'subtree'）。"
                 "多步交互中途勿调 task.finish()，全部完成后再调 await task.finish({ keep: [] });"
             ),
             "sideEffect": "irreversible",

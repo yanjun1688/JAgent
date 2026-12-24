@@ -483,10 +483,17 @@ class PesPipeline:
 
         while outcome.replan_for is not None and revisions < self.deps.policy.max_revisions:
             revisions += 1
+            prev_steps = {s.id: (s.tool, digest_of(dict(s.args or {}))) for s in plan.steps}
             revised = self._replan(request_id, writer, plan, outcome, text=text, version=plan.version + 1)
             if revised is None:
                 break
             plan = revised
+            # H4 不变量：replan 若改写了已批准步骤的 tool 或 args，必须撤销该步旧批准并重新审批。
+            approved = frozenset(
+                s.id
+                for s in plan.steps
+                if s.id in approved and prev_steps.get(s.id) == (s.tool, digest_of(dict(s.args or {})))
+            )
             already = frozenset(self._view(request_id).passed_steps())
             outcome = self._execute(request_id, writer, plan, already=already, approved=approved)
             self._learn_observation_schemas(plan, outcome)
