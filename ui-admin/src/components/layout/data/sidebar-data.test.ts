@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest'
 import { navGroups } from './sidebar-data'
 
 /**
- * 信息架构回归：只剩 Agent 工作台入口，没有测试平台/产品面。
+ * 信息架构回归：只剩统一工作台入口（/），没有多轮任务独立菜单与测试平台概念。
  */
 
 const group = (title: string) => navGroups.find((item) => item.title === title)
@@ -11,22 +11,15 @@ const titlesOf = (title: string) =>
   group(title)?.items.map((item) => item.title) ?? []
 
 describe('sidebar information architecture', () => {
-  it('keeps four groups: conversation, runs, assets, system', () => {
-    expect(navGroups.map((item) => item.title)).toEqual([
-      '对话',
-      '运行',
-      '资产',
-      '系统',
-    ])
+  it('keeps two groups: core and system', () => {
+    expect(navGroups.map((item) => item.title)).toEqual(['核心', '系统'])
   })
 
-  it('opens on the conversation: the only entry', () => {
-    expect(titlesOf('对话')).toEqual(['对话', '历史'])
-    expect(group('对话')?.items[0].url).toBe('/')
-  })
-
-  it('keeps run observation as a first-class view', () => {
-    expect(titlesOf('运行')).toEqual(['运行'])
+  it('keeps unified workbench as the single task/chat entry', () => {
+    const core = titlesOf('核心')
+    expect(core).toEqual(['工作台', '执行记录', '观测与评测', '工具与 MCP'])
+    expect(group('核心')?.items[0].url).toBe('/')
+    expect(core).not.toContain('多轮任务')
   })
 
   it('drops every test-platform surface from navigation', () => {
@@ -49,7 +42,7 @@ describe('sidebar information architecture', () => {
     }
   })
 
-  it('keeps configuration in one place', () => {
-    expect(titlesOf('系统')).toEqual(['技能（规划中）', '日志', '设置'])
+  it('keeps system configuration and logs in one place', () => {
+    expect(titlesOf('系统')).toEqual(['运行日志', '设置'])
   })
 })

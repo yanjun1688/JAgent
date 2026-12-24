@@ -323,7 +323,7 @@ export function AnalyticsPage() {
     <>
       <AppHeader />
 
-      <Main className='space-y-4'>
+      <Main fluid className='space-y-4'>
         <div className='flex items-center justify-between'>
           <div>
             <h1 className='flex items-center gap-2 text-lg font-semibold'>

@@ -5,6 +5,7 @@ import { ArrowUpRight, ChevronDown, ChevronRight, FileText } from 'lucide-react'
 import {
   api,
   type ConsoleView,
+  type JobView,
   type RequestEvent,
   type RunView,
 } from '@/lib/jagent'
@@ -173,10 +174,14 @@ export function RunTracker({
   runId,
   runData,
   consoleData,
+  activeJob,
+  onSelectEpochRun,
 }: {
   runId: string
   runData?: RunView
   consoleData?: ConsoleView
+  activeJob?: JobView
+  onSelectEpochRun?: (runId: string) => void
 }) {
   const [expandedStep, setExpandedStep] = useState<string | null>(null)
 
@@ -221,6 +226,37 @@ export function RunTracker({
           </div>
         </CardHeader>
         <CardContent className='space-y-4 pt-4 text-sm'>
+          {activeJob ? (
+            <div className='space-y-2 rounded-lg border bg-muted/20 p-2.5'>
+              <div className='flex items-center justify-between gap-2'>
+                <span className='text-xs font-semibold'>
+                  多轮任务 · Epoch {activeJob.epochs_used}/{activeJob.max_epochs}
+                </span>
+                <StatusBadge status={activeJob.status} />
+              </div>
+              {activeJob.epochs.length > 0 ? (
+                <div className='flex flex-wrap gap-1'>
+                  {activeJob.epochs.map((ep) => {
+                    const selected = ep.epoch_run_id === runId
+                    return (
+                      <Button
+                        key={ep.epoch}
+                        type='button'
+                        size='sm'
+                        variant={selected ? 'default' : 'outline'}
+                        className='h-6 px-2 text-[11px]'
+                        onClick={() => onSelectEpochRun?.(ep.epoch_run_id)}
+                      >
+                        E{ep.epoch}
+                        {ep.decision ? `·${ep.decision}` : ''}
+                      </Button>
+                    )
+                  })}
+                </div>
+              ) : null}
+            </div>
+          ) : null}
+
           {!runId ? (
             <p className='text-xs text-muted-foreground'>
               发送指令后，这里会实时展示 P → E → S 阶段状态、步骤输出与子代理轨迹。
