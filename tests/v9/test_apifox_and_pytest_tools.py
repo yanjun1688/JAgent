@@ -8,6 +8,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 from jagent.pes.adapters.apifox_tools import build_apifox_export_bundle
+from jagent.pes.adapters.mcp import extract_mcp_result
 from jagent.pes.adapters.pytest_tool import build_pytest_runner_bundle
 from jagent.pes.auth import CredentialStore
 from jagent.pes.environments import EnvironmentStore
@@ -38,26 +39,29 @@ class _MockApifoxHandler(BaseHTTPRequestHandler):
             apifox_method = args.get("method")
             apifox_params = args.get("params") or {}
             if apifox_method == "listEndpointFolders":
-                payload: object = [
-                    {
-                        "id": 52001072,
-                        "name": "green-sketch",
-                        "parentId": 0,
-                        "children": ["apiDetailFolder.52451929", "apiDetailFolder.52373355"],
-                    },
-                    {
-                        "id": 52451929,
-                        "name": "CompanyProductController",
-                        "parentId": 52001072,
-                        "children": ["apiDetail.101", "apiDetail.102"],
-                    },
-                    {
-                        "id": 52373355,
-                        "name": "CompanyPaymentController",
-                        "parentId": 52001072,
-                        "children": ["apiDetail.201"],
-                    },
-                ]
+                payload: object = {
+                    "success": True,
+                    "data": [
+                        {
+                            "id": 52001072,
+                            "name": "green-sketch",
+                            "parentId": 0,
+                            "children": ["apiDetailFolder.52451929", "apiDetailFolder.52373355"],
+                        },
+                        {
+                            "id": 52451929,
+                            "name": "CompanyProductController",
+                            "parentId": 52001072,
+                            "children": ["apiDetail.101", "apiDetail.102"],
+                        },
+                        {
+                            "id": 52373355,
+                            "name": "CompanyPaymentController",
+                            "parentId": 52001072,
+                            "children": ["apiDetail.201"],
+                        },
+                    ],
+                }
             elif apifox_method == "listEndpoints":
                 fid = apifox_params.get("folderId")
                 if fid == 52451929:
@@ -141,6 +145,18 @@ def test_apifox_export_folder_recursively_exports_md_and_json(tmp_path: Path) ->
     finally:
         server.shutdown()
         server.server_close()
+
+
+def test_extract_mcp_result_handles_text_json_forms() -> None:
+    envelope = {"content": [{"type": "text", "text": json.dumps({"success": True, "data": [{"id": 1}]})}]}
+    assert extract_mcp_result(envelope) == (True, [{"id": 1}], None, "")
+
+    bare_list = {"content": [{"type": "text", "text": json.dumps([{"id": 2}])}]}
+    assert extract_mcp_result(bare_list) == (True, [{"id": 2}], None, "")
+
+    failed = {"content": [{"type": "text", "text": json.dumps({"success": False, "message": "bad token"})}]}
+    ok, data, code, message = extract_mcp_result(failed)
+    assert ok is False and data is None and code == "tool_exception" and "bad token" in message
 
 
 def test_run_pytest_parses_junit_xml_and_injects_credential_env(tmp_path: Path) -> None:

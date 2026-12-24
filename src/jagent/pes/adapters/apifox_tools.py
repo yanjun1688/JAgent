@@ -23,7 +23,7 @@ from ..contracts import (
 )
 from ..environments import EnvironmentStore
 from ..harness.registry import ToolBundle
-from .mcp import MCPClient, MCPError
+from .mcp import MCPClient, MCPError, extract_mcp_result
 
 APIFOX_EXPORT_TOOL = "apifox.export_folder"
 
@@ -104,19 +104,10 @@ def _find_apifox_server(environments: EnvironmentStore, env_id: str) -> Any:
 
 def _call_read_method(client: MCPClient, method: str, params: dict[str, Any], *, timeout: float) -> Any:
     raw = client.call("readMethod", {"method": method, "params": params}, timeout=timeout)
-    if isinstance(raw, dict):
-        if "structuredContent" in raw and isinstance(raw["structuredContent"], dict):
-            sc = raw["structuredContent"]
-            return sc.get("data", sc)
-        content = raw.get("content")
-        if isinstance(content, list) and content:
-            first = content[0]
-            if isinstance(first, dict) and isinstance(first.get("text"), str):
-                try:
-                    return json.loads(first["text"])
-                except json.JSONDecodeError:
-                    return first["text"]
-    return raw
+    ok, payload, error_code, error_message = extract_mcp_result(raw)
+    if not ok:
+        raise MCPError(error_message or f"MCP readMethod failed: {method}", error_code=error_code or "tool_exception")
+    return payload
 
 
 def _child_folder_ids(node: dict[str, Any] | None) -> list[int]:

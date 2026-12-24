@@ -215,7 +215,7 @@ def _first_text(result: Mapping[str, Any]) -> str:
     return ""
 
 
-def _extract(result: Mapping[str, Any]) -> tuple[bool, Any, str | None, str]:
+def extract_mcp_result(result: Mapping[str, Any]) -> tuple[bool, Any, str | None, str]:
     """MCP `tools/call` 结果 → `(ok, data, error_code, error_message)`。"""
     if result.get("isError"):
         return False, None, "tool_exception", _first_text(result) or "MCP tool returned an error"
@@ -237,19 +237,24 @@ def _extract(result: Mapping[str, Any]) -> tuple[bool, Any, str | None, str]:
         )
 
     for block in result.get("content") or []:
+        if not isinstance(block, Mapping):
+            continue
         text = str(block.get("text") or "")
-        if not text.startswith("{"):
+        if not text:
             continue
         try:
             parsed = json.loads(text)
         except ValueError:
             continue
-        if not isinstance(parsed, dict):
-            continue
-        code = parsed.get("code")
-        if code is not None and code != 0:
-            return False, None, "tool_exception", str(parsed.get("message") or f"MCP code {code}")
-        return True, parsed.get("data", parsed), None, ""
+        if isinstance(parsed, dict):
+            code = parsed.get("code")
+            if code is not None and code != 0:
+                return False, None, "tool_exception", str(parsed.get("message") or f"MCP code {code}")
+            if parsed.get("success") is False:
+                message = str(parsed.get("message") or parsed.get("error") or "MCP tool reported success=false")
+                return False, None, "tool_exception", message
+            return True, parsed.get("data", parsed), None, ""
+        return True, parsed, None, ""
 
     return True, dict(result), None, ""
 
@@ -386,7 +391,7 @@ def _build_tool(client: MCPClient, server_name: str, tool: Mapping[str, Any]) ->
             return ToolResult(ok=False, error_code=exc.error_code, error_message=str(exc))
         except Exception as exc:  # noqa: BLE001 - 外部服务，失败就是 ToolResult
             return ToolResult(ok=False, error_code="tool_exception", error_message=f"{type(exc).__name__}: {exc}")
-        ok, data, error_code, error_message = _extract(result)
+        ok, data, error_code, error_message = extract_mcp_result(result)
         if not ok:
             return ToolResult(ok=False, error_code=error_code, error_message=error_message)
         return ToolResult(ok=True, data={"data": data})
@@ -460,6 +465,7 @@ __all__ = [
     "MCPClient",
     "MCPError",
     "McpServer",
+    "extract_mcp_result",
     "mcp_servers_from_config",
     "discover_mcp_tools",
 ]
