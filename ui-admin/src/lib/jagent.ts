@@ -448,6 +448,7 @@ export interface EnvironmentRow {
   base_url: string
   auth: EnvironmentAuth
   headers?: Record<string, string>
+  credential_id?: string
   note: string
   status: string
   /** 仅 invalid 行携带原因。 */
@@ -466,7 +467,38 @@ export interface EnvironmentUpsert {
   base_url: string
   auth: EnvironmentAuth
   headers?: Record<string, string>
+  credential_id?: string
   note: string
+}
+
+export interface CredentialRow {
+  cred_id: string
+  name: string
+  scheme: string
+  env_ref: string
+  header_name: string
+  param_name: string
+  username: string
+  note: string
+  configured: boolean
+  secret_mask: string
+  used_by: string[]
+}
+
+export interface CredentialsPage {
+  credentials: CredentialRow[]
+}
+
+export interface CredentialUpsert {
+  cred_id: string
+  name: string
+  scheme: string
+  secret?: string
+  env_ref?: string
+  header_name?: string
+  param_name?: string
+  username?: string
+  note?: string
 }
 
 export interface RunExport {
@@ -575,6 +607,23 @@ export const api = {
     }>(`/api/environments/${encodeURIComponent(envId)}/ping`, {}),
   deactivateEnvironment: () =>
     post<{ status: string }>('/api/environments/deactivate', {}),
+
+  /** 共享 MCP 凭据库。 */
+  listCredentials: () => request<CredentialsPage>('/api/credentials'),
+  addCredential: (payload: CredentialUpsert) =>
+    post<{ status: string; credential: CredentialRow }>(
+      '/api/credentials',
+      payload
+    ),
+  updateCredential: (credId: string, payload: CredentialUpsert) =>
+    put<{ status: string; credential: CredentialRow }>(
+      `/api/credentials/${encodeURIComponent(credId)}`,
+      payload
+    ),
+  deleteCredential: (credId: string) =>
+    del<{ status: string }>(
+      `/api/credentials/${encodeURIComponent(credId)}`
+    ),
 
   /** 导出（M6/W4）：终态 run 的一页结论与证据包。 */
   runExport: (runId: string) =>

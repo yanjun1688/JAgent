@@ -1,10 +1,22 @@
 import { useMemo, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
-import { Pencil, Plus, Power, Search, Server, Trash2, Wifi, Wrench } from 'lucide-react'
+import {
+  KeyRound,
+  Pencil,
+  Plus,
+  Power,
+  Search,
+  Server,
+  Trash2,
+  Wifi,
+  Wrench,
+} from 'lucide-react'
 import { toast } from 'sonner'
 import {
   api,
+  type CredentialRow,
+  type CredentialUpsert,
   type EnvironmentRow,
   type EnvironmentUpsert,
   type PlannerCapability,
@@ -58,6 +70,7 @@ type FormState = {
   base_url: string
   auth_type: string
   auth_value: string
+  credential_id: string
   headers_text: string
   note: string
 }
@@ -68,6 +81,7 @@ const EMPTY_FORM: FormState = {
   base_url: '',
   auth_type: 'none',
   auth_value: '',
+  credential_id: '',
   headers_text: '',
   note: '',
 }
@@ -77,6 +91,10 @@ export function Environments() {
   const query = useQuery({
     queryKey: ['environments'],
     queryFn: () => api.listEnvironments(),
+  })
+  const credentialsQuery = useQuery({
+    queryKey: ['credentials'],
+    queryFn: () => api.listCredentials(),
   })
   const [open, setOpen] = useState(false)
   const [editing, setEditing] = useState<EnvironmentRow | null>(null)
@@ -94,6 +112,7 @@ export function Environments() {
 
   const refresh = () => {
     void queryClient.invalidateQueries({ queryKey: ['environments'] })
+    void queryClient.invalidateQueries({ queryKey: ['credentials'] })
     void queryClient.invalidateQueries({ queryKey: ['capabilities'] })
     void queryClient.invalidateQueries({ queryKey: ['planner-capabilities'] })
   }
@@ -173,6 +192,7 @@ export function Environments() {
       base_url: row.base_url,
       auth_type: row.auth.type || 'none',
       auth_value: '',
+      credential_id: row.credential_id || '',
       headers_text: Object.entries(row.headers ?? {})
         .map(([k, v]) => `${k}: ${v}`)
         .join('\n'),
@@ -206,6 +226,10 @@ export function Environments() {
             <TabsTrigger value='tools'>
               <Wrench className='size-4' />
               可用工具
+            </TabsTrigger>
+            <TabsTrigger value='credentials'>
+              <KeyRound className='size-4' />
+              凭据管理
             </TabsTrigger>
           </TabsList>
 
@@ -263,7 +287,13 @@ export function Environments() {
                         {row.base_url}
                       </TableCell>
                       <TableCell className='text-xs text-muted-foreground'>
-                        {row.auth.type}
+                        {row.credential_id ? (
+                          <Badge variant='outline' className='font-mono text-[11px]'>
+                            共享: {row.credential_id}
+                          </Badge>
+                        ) : (
+                          row.auth.type
+                        )}
                       </TableCell>
                       <TableCell>
                         <StatusBadge status={row.status} />
@@ -353,6 +383,10 @@ export function Environments() {
           <TabsContent value='tools'>
             <AvailableToolsPanel />
           </TabsContent>
+
+          <TabsContent value='credentials'>
+            <CredentialsPanel />
+          </TabsContent>
         </Tabs>
       </Main>
 
@@ -404,6 +438,35 @@ export function Environments() {
               />
             </Field>
 
+            <Field
+              label='引用共享凭据（可选）'
+              hint='选用「凭据管理」中的共享凭据，多个 MCP 服务可共用同一份密钥'
+            >
+              <Select
+                value={form.credential_id || '__none__'}
+                onValueChange={(value) =>
+                  setForm({
+                    ...form,
+                    credential_id: value === '__none__' ? '' : value,
+                  })
+                }
+              >
+                <SelectTrigger>
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value='__none__'>
+                    不使用共享凭据（独立配置）
+                  </SelectItem>
+                  {(credentialsQuery.data?.credentials ?? []).map((cred) => (
+                    <SelectItem key={cred.cred_id} value={cred.cred_id}>
+                      {cred.name} ({cred.cred_id} · {cred.scheme})
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </Field>
+
             <div className='grid grid-cols-2 gap-3'>
               <Field
                 label='凭据类型'
@@ -411,6 +474,7 @@ export function Environments() {
               >
                 <Select
                   value={form.auth_type}
+                  disabled={Boolean(form.credential_id)}
                   onValueChange={(value) =>
                     setForm({ ...form, auth_type: value })
                   }
@@ -429,11 +493,15 @@ export function Environments() {
                 <Input
                   type='password'
                   value={form.auth_value}
-                  disabled={form.auth_type === 'none'}
+                  disabled={
+                    Boolean(form.credential_id) || form.auth_type === 'none'
+                  }
                   placeholder={
-                    editing
-                      ? '留空则保留原凭据'
-                      : '服务端 token / key；留空用共享 key'
+                    form.credential_id
+                      ? `已绑定共享凭据 ${form.credential_id}`
+                      : editing
+                        ? '留空则保留原凭据'
+                        : '服务端 token / key；留空用共享 key'
                   }
                   onChange={(event) =>
                     setForm({ ...form, auth_value: event.target.value })
@@ -527,14 +595,23 @@ function parseHeaders(raw: string): Record<string, string> {
 }
 
 function toPayload(form: FormState, isEditing: boolean): EnvironmentUpsert {
-  if (form.auth_type !== 'none' && !isEditing && !form.auth_value.trim()) {
+  if (
+    !form.credential_id &&
+    form.auth_type !== 'none' &&
+    !isEditing &&
+    !form.auth_value.trim()
+  ) {
     throw new Error('认证类型不是 none 时必须填写凭据。')
   }
   return {
     env_id: form.env_id.trim(),
     name: form.name.trim(),
     base_url: form.base_url.trim(),
-    auth: { type: form.auth_type, value: form.auth_value },
+    auth: {
+      type: form.credential_id ? 'none' : form.auth_type,
+      value: form.credential_id ? '' : form.auth_value,
+    },
+    credential_id: form.credential_id,
     headers: parseHeaders(form.headers_text),
     note: form.note,
   }
@@ -675,6 +752,405 @@ function AvailableToolsPanel() {
           </Card>
         )
       })}
+    </div>
+  )
+}
+
+
+type CredFormState = {
+  cred_id: string
+  name: string
+  scheme: string
+  source: 'secret' | 'env'
+  secret: string
+  env_ref: string
+  header_name: string
+  param_name: string
+  username: string
+  note: string
+}
+
+const EMPTY_CRED_FORM: CredFormState = {
+  cred_id: '',
+  name: '',
+  scheme: 'bearer',
+  source: 'secret',
+  secret: '',
+  env_ref: '',
+  header_name: 'X-api-key',
+  param_name: 'key',
+  username: '',
+  note: '',
+}
+
+function CredentialsPanel() {
+  const queryClient = useQueryClient()
+  const query = useQuery({
+    queryKey: ['credentials'],
+    queryFn: () => api.listCredentials(),
+  })
+  const [open, setOpen] = useState(false)
+  const [editing, setEditing] = useState<CredentialRow | null>(null)
+  const [form, setForm] = useState<CredFormState>(EMPTY_CRED_FORM)
+  const [formError, setFormError] = useState<string | null>(null)
+
+  const refresh = () => {
+    void queryClient.invalidateQueries({ queryKey: ['credentials'] })
+    void queryClient.invalidateQueries({ queryKey: ['environments'] })
+    void queryClient.invalidateQueries({ queryKey: ['capabilities'] })
+    void queryClient.invalidateQueries({ queryKey: ['planner-capabilities'] })
+  }
+
+  const save = useMutation({
+    mutationFn: async () => {
+      const credId = form.cred_id.trim()
+      if (!credId) throw new Error('凭据 ID 不能为空')
+      const payload: CredentialUpsert = {
+        cred_id: credId,
+        name: form.name.trim() || credId,
+        scheme: form.scheme,
+        secret: form.source === 'secret' ? form.secret : '',
+        env_ref: form.source === 'env' ? form.env_ref.trim() : '',
+        header_name: form.scheme === 'header' ? form.header_name.trim() : '',
+        param_name: form.scheme === 'query' ? form.param_name.trim() : '',
+        username: form.scheme === 'basic' ? form.username.trim() : '',
+        note: form.note,
+      }
+      if (editing) {
+        await api.updateCredential(editing.cred_id, payload)
+      } else {
+        await api.addCredential(payload)
+      }
+    },
+    onSuccess: () => {
+      toast.success(editing ? '凭据已更新并热重载' : '凭据已创建')
+      setOpen(false)
+      setEditing(null)
+      setForm(EMPTY_CRED_FORM)
+      refresh()
+    },
+    onError: (error) => setFormError(errorText(error)),
+  })
+
+  const remove = useMutation({
+    mutationFn: (credId: string) => api.deleteCredential(credId),
+    onSuccess: () => {
+      toast.success('凭据已删除')
+      refresh()
+    },
+    onError: (error) => toast.error(errorText(error)),
+  })
+
+  function openCreate() {
+    setEditing(null)
+    setForm(EMPTY_CRED_FORM)
+    setFormError(null)
+    setOpen(true)
+  }
+
+  function openEdit(row: CredentialRow) {
+    setEditing(row)
+    setForm({
+      cred_id: row.cred_id,
+      name: row.name,
+      scheme: row.scheme || 'bearer',
+      source: row.env_ref ? 'env' : 'secret',
+      secret: '',
+      env_ref: row.env_ref || '',
+      header_name: row.header_name || 'X-api-key',
+      param_name: row.param_name || 'key',
+      username: row.username || '',
+      note: row.note,
+    })
+    setFormError(null)
+    setOpen(true)
+  }
+
+  const credentials = query.data?.credentials ?? []
+
+  return (
+    <div className='space-y-4'>
+      <div className='flex flex-wrap items-center justify-between gap-2'>
+        <p className='text-xs text-muted-foreground'>
+          统一管理 API Key / Token，支持 Bearer、自定义 Header、URL Query
+          参数与 .env 变量引用。修改凭据后自动热重载关联 MCP 服务。
+        </p>
+        <Button size='sm' onClick={openCreate}>
+          <Plus className='size-4' />
+          新建凭据
+        </Button>
+      </div>
+
+      {query.error ? (
+        <ErrorState
+          message={errorText(query.error)}
+          onRetry={() => {
+            void query.refetch()
+          }}
+        />
+      ) : query.isPending ? (
+        <p className='text-sm text-muted-foreground'>读取凭据库中…</p>
+      ) : credentials.length === 0 ? (
+        <EmptyState
+          title='暂无共享凭据'
+          description='先新建一条凭据，后续多个 MCP 服务可直接下拉复用。'
+          icon={KeyRound}
+          action={
+            <Button size='sm' onClick={openCreate}>
+              新建凭据
+            </Button>
+          }
+        />
+      ) : (
+        <div className='overflow-hidden rounded-xl border'>
+          <Table>
+            <TableHeader>
+              <TableRow>
+                <TableHead>凭据</TableHead>
+                <TableHead>鉴权方案</TableHead>
+                <TableHead>来源 / 状态</TableHead>
+                <TableHead>被引用服务</TableHead>
+                <TableHead>备注</TableHead>
+                <TableHead className='w-28 text-right'>操作</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {credentials.map((row) => (
+                <TableRow key={row.cred_id}>
+                  <TableCell>
+                    <div className='flex flex-col gap-0.5'>
+                      <span className='font-medium'>{row.name}</span>
+                      <span className='font-mono text-xs text-muted-foreground'>
+                        {row.cred_id}
+                      </span>
+                    </div>
+                  </TableCell>
+                  <TableCell className='font-mono text-xs'>
+                    {row.scheme}
+                    {row.header_name ? ` (${row.header_name})` : ''}
+                    {row.param_name ? ` (?${row.param_name}=)` : ''}
+                  </TableCell>
+                  <TableCell className='text-xs'>
+                    {row.env_ref ? (
+                      <Badge variant='outline' className='font-mono text-[11px]'>
+                        env:{row.env_ref}
+                      </Badge>
+                    ) : row.configured ? (
+                      <span className='font-mono text-muted-foreground'>
+                        {row.secret_mask}
+                      </span>
+                    ) : (
+                      <span className='text-amber-600'>未配置</span>
+                    )}
+                  </TableCell>
+                  <TableCell>
+                    {row.used_by.length > 0 ? (
+                      <div className='flex flex-wrap gap-1'>
+                        {row.used_by.map((svc) => (
+                          <Badge
+                            key={svc}
+                            variant='secondary'
+                            className='font-mono text-[10px]'
+                          >
+                            {svc}
+                          </Badge>
+                        ))}
+                      </div>
+                    ) : (
+                      <span className='text-xs text-muted-foreground'>—</span>
+                    )}
+                  </TableCell>
+                  <TableCell className='max-w-[200px] truncate text-xs text-muted-foreground'>
+                    {row.note || '—'}
+                  </TableCell>
+                  <TableCell>
+                    <div className='flex justify-end gap-1'>
+                      <Button
+                        variant='ghost'
+                        size='icon'
+                        onClick={() => openEdit(row)}
+                        title='编辑凭据'
+                      >
+                        <Pencil className='size-4' />
+                      </Button>
+                      <Button
+                        variant='ghost'
+                        size='icon'
+                        className='text-destructive'
+                        onClick={() => {
+                          if (
+                            window.confirm(
+                              `删除凭据 ${row.cred_id}？（若正被 MCP 引用会拒绝删除）`
+                            )
+                          ) {
+                            remove.mutate(row.cred_id)
+                          }
+                        }}
+                      >
+                        <Trash2 className='size-4' />
+                      </Button>
+                    </div>
+                  </TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+        </div>
+      )}
+
+      <Dialog open={open} onOpenChange={setOpen}>
+        <DialogContent className='max-h-[90vh] overflow-y-auto sm:max-w-lg'>
+          <DialogHeader>
+            <DialogTitle>{editing ? '编辑共享凭据' : '新建共享凭据'}</DialogTitle>
+            <DialogDescription>
+              凭据只保存在本地数据目录，接口永远返回脱敏掩码。
+            </DialogDescription>
+          </DialogHeader>
+
+          <div className='space-y-3'>
+            <div className='grid grid-cols-2 gap-3'>
+              <Field label='凭据 ID'>
+                <Input
+                  value={form.cred_id}
+                  disabled={Boolean(editing)}
+                  placeholder='apifox_personal'
+                  onChange={(e) =>
+                    setForm({ ...form, cred_id: e.target.value })
+                  }
+                />
+              </Field>
+              <Field label='显示名'>
+                <Input
+                  value={form.name}
+                  placeholder='Apifox 个人令牌'
+                  onChange={(e) => setForm({ ...form, name: e.target.value })}
+                />
+              </Field>
+            </div>
+
+            <div className='grid grid-cols-2 gap-3'>
+              <Field label='鉴权方案'>
+                <Select
+                  value={form.scheme}
+                  onValueChange={(value) => setForm({ ...form, scheme: value })}
+                >
+                  <SelectTrigger>
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value='bearer'>bearer (Authorization)</SelectItem>
+                    <SelectItem value='header'>header (自定义头)</SelectItem>
+                    <SelectItem value='query'>query (URL 参数)</SelectItem>
+                    <SelectItem value='basic'>basic (Basic Auth)</SelectItem>
+                  </SelectContent>
+                </Select>
+              </Field>
+              <Field label='密钥来源'>
+                <Select
+                  value={form.source}
+                  onValueChange={(value) =>
+                    setForm({
+                      ...form,
+                      source: value === 'env' ? 'env' : 'secret',
+                    })
+                  }
+                >
+                  <SelectTrigger>
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value='secret'>直接填写密钥</SelectItem>
+                    <SelectItem value='env'>引用 .env 环境变量</SelectItem>
+                  </SelectContent>
+                </Select>
+              </Field>
+            </div>
+
+            {form.scheme === 'header' ? (
+              <Field label='Header 名称'>
+                <Input
+                  value={form.header_name}
+                  placeholder='X-api-key'
+                  onChange={(e) =>
+                    setForm({ ...form, header_name: e.target.value })
+                  }
+                />
+              </Field>
+            ) : null}
+
+            {form.scheme === 'query' ? (
+              <Field label='Query 参数名'>
+                <Input
+                  value={form.param_name}
+                  placeholder='key'
+                  onChange={(e) =>
+                    setForm({ ...form, param_name: e.target.value })
+                  }
+                />
+              </Field>
+            ) : null}
+
+            {form.scheme === 'basic' ? (
+              <Field label='用户名'>
+                <Input
+                  value={form.username}
+                  onChange={(e) =>
+                    setForm({ ...form, username: e.target.value })
+                  }
+                />
+              </Field>
+            ) : null}
+
+            {form.source === 'env' ? (
+              <Field label='环境变量名' hint='例如 JAGENT_MCP_API_KEY'>
+                <Input
+                  value={form.env_ref}
+                  placeholder='JAGENT_MCP_API_KEY'
+                  onChange={(e) =>
+                    setForm({ ...form, env_ref: e.target.value })
+                  }
+                />
+              </Field>
+            ) : (
+              <Field label='密钥'>
+                <Input
+                  type='password'
+                  value={form.secret}
+                  placeholder={editing ? '留空则保留原密钥' : '输入 API Key / Token'}
+                  onChange={(e) => setForm({ ...form, secret: e.target.value })}
+                />
+              </Field>
+            )}
+
+            <Field label='备注'>
+              <Textarea
+                rows={2}
+                value={form.note}
+                onChange={(e) => setForm({ ...form, note: e.target.value })}
+              />
+            </Field>
+
+            {formError ? (
+              <p className='text-sm text-destructive'>{formError}</p>
+            ) : null}
+          </div>
+
+          <DialogFooter>
+            <Button variant='outline' onClick={() => setOpen(false)}>
+              取消
+            </Button>
+            <Button
+              onClick={() => {
+                setFormError(null)
+                save.mutate()
+              }}
+              disabled={save.isPending}
+            >
+              {save.isPending ? '保存中…' : '保存'}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   )
 }
