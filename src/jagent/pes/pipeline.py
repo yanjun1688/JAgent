@@ -557,7 +557,7 @@ class PesPipeline:
             auto_approve=frozenset(getattr(self.deps.config.budget, "auto_approve_tools", ()) or ()),
             cancel=cancel,
             plan_version=plan.version,
-            max_wall_s=float(getattr(self.deps.config.budget, "max_wall_s", 120.0)),
+            max_wall_s=float(self.deps.config.budget.max_wall_s),
         )
         initial_steps = int(self._view(request_id).budget.get("step", 0))
         return execution.run(request_id, plan, already_passed=already, approved=approved, initial_steps=initial_steps)

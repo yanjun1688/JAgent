@@ -453,3 +453,8 @@ def test_max_epochs_budget_defaults_and_is_strictly_validated() -> None:
         with pytest.raises(ValueError):
             Budget.from_mapping({**raw, "max_epochs": value})
     assert Budget.from_mapping({**raw, "max_epochs": 5}).max_epochs == 5
+
+
+def test_global_wall_budget_is_five_minutes() -> None:
+    assert Budget().max_wall_s == 300.0
+    assert load_config().budget.max_wall_s == 300.0

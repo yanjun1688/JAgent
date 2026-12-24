@@ -570,7 +570,7 @@ class RunStatus(StrEnum):
 @dataclass(frozen=True)
 class Budget:
     max_steps: int = 10
-    max_wall_s: float = 120.0
+    max_wall_s: float = 300.0
     transient_per_step: int = 3
     max_repairs: int = 2
     max_plan_attempts: int = 3
