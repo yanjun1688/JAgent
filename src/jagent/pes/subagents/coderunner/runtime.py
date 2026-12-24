@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -17,6 +17,7 @@ from ...model import ModelCallFailed
 from ...ports import ModelPort, ModelUnavailable
 from .contracts import CodeRunResult, CodeRunStatus, CodeRunTask, ExecObservation
 from .env import EnvError, ExecutionEnv, LocalEphemeralEnv, PathEscapedError
+from .workspace import is_reserved_sandbox_path
 
 EnvFactory = Callable[[], ExecutionEnv]
 
@@ -25,8 +26,9 @@ _SYSTEM_PROMPT = """你是 JAgent 的临时沙箱代码执行器（CodeRunner）
 
 工作区约定：
 1. 完整输入数据已放在相对路径 `inputs/inputs.json`，请用 Python 读取，不要凭空估算数字。
-2. 请把结构化最终结果写入 `outputs/result.json`（JSON 对象），其他文件产物也放在 `outputs/` 下。
-3. 只能输出一个 JSON 对象，支持两种动作：
+2. 会话工作区已有的可见文件会作为副本放进沙箱根目录，并在用户提示中列出相对路径；可直接读取。
+3. 请把结构化最终结果写入 `outputs/result.json`（JSON 对象），其他文件产物也放在 `outputs/` 下。
+4. 只能输出一个 JSON 对象，支持两种动作：
    - 执行脚本：{"action":"run","script_path":"main.py","code":"...","final":false,"answer":""}
      若你确信本次脚本成功即完成任务，可设 `"final":true` 并填 `"answer"`。
    - 显式收口：{"action":"finish","answer":"..."}
@@ -55,6 +57,7 @@ class _RunSession:
     last_obs: ExecObservation | None = None
     feedback: str = ""
     cancel: threading.Event | None = None
+    seeded_files: tuple[str, ...] = ()
     journal: list[dict[str, Any]] = field(default_factory=list)
 
     def record(self, kind: str, **fields: Any) -> None:
@@ -77,7 +80,13 @@ class CodeRunner:
         self._env_factory = env_factory
         self._clock = clock
 
-    def run(self, task: CodeRunTask, *, cancel: threading.Event | None = None) -> CodeRunResult:
+    def run(
+        self,
+        task: CodeRunTask,
+        *,
+        cancel: threading.Event | None = None,
+        seed_files: Mapping[str, bytes] | None = None,
+    ) -> CodeRunResult:
         task.validate()
         effective_cancel = cancel if cancel is not None else current_cancel_event()
         session = _RunSession(
@@ -94,6 +103,9 @@ class CodeRunner:
 
         try:
             env.write_file("inputs/inputs.json", canonical_json(task.inputs))
+            session.seeded_files = _seed_environment(env, seed_files or {})
+            if session.seeded_files:
+                session.record("workspace_seeded", files=list(session.seeded_files))
             return self._loop(env, session)
         except (ModelUnavailable, ModelCallFailed) as exc:
             session.record("model_error", error=str(exc))
@@ -168,7 +180,7 @@ class CodeRunner:
             session.record("invalid_run_args", reason="empty_code")
             session.feedback = "action='run' 必须提供非空字符串 code。"
             return None
-        if _is_reserved_dir(script_path):
+        if is_reserved_sandbox_path(script_path):
             session.record("path_rejected", script_path=script_path)
             session.feedback = f"禁止将脚本写入保留目录 {script_path!r}，请放在工作区根目录或 src/ 下。"
             return None
@@ -304,9 +316,16 @@ def _post_llm_budget_issue(session: _RunSession, now: float) -> str | None:
     return None
 
 
-def _is_reserved_dir(script_path: str) -> bool:
-    clean = script_path.lstrip("./")
-    return clean in ("inputs", "outputs") or clean.startswith(("inputs/", "outputs/"))
+def _seed_environment(env: ExecutionEnv, seed_files: Mapping[str, bytes]) -> tuple[str, ...]:
+    seeded: list[str] = []
+    for rel_path in sorted(seed_files):
+        if is_reserved_sandbox_path(rel_path):
+            raise EnvError(f"seed path is reserved in sandbox: {rel_path!r}")
+        content = seed_files[rel_path]
+        if not isinstance(content, (bytes, bytearray)):
+            raise EnvError(f"seed content for {rel_path!r} must be bytes")
+        seeded.append(env.write_file(rel_path, bytes(content)))
+    return tuple(seeded)
 
 
 def _build_prompt(session: _RunSession) -> str:
@@ -324,6 +343,16 @@ def _build_prompt(session: _RunSession) -> str:
             payload=preview,
         )
     )
+    if session.seeded_files:
+        manifest = "\n".join(session.seeded_files)
+        lines.extend(
+            untrusted_block(
+                "## 沙箱内已有工作区文件（会话工作区的只读快照副本）",
+                manifest.splitlines(),
+                tag="workspace-files",
+                payload=manifest,
+            )
+        )
     if session.feedback:
         lines.extend(
             untrusted_block(

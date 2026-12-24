@@ -20,6 +20,7 @@ from ...ports import ModelPort
 from .contracts import CodeRunResult, CodeRunStatus, CodeRunTask, TaskBudget
 from .env import LocalEphemeralEnv
 from .runtime import CodeRunner, EnvFactory, guess_mime
+from .workspace import collect_workspace_files
 
 CODE_RUNNER_TOOL = "subagent.code_runner"
 CODE_RUNNER_CAPABILITY = "code_runner"
@@ -233,7 +234,8 @@ def build_coderunner_bundle(
             task.validate()
         except ValueError as exc:
             return ToolResult(ok=False, error_code="invalid_args", error_message=str(exc))
-        run_result = runner.run(task, cancel=current_cancel_event())
+        seed_files = collect_workspace_files(_workspace)
+        run_result = runner.run(task, cancel=current_cancel_event(), seed_files=seed_files)
         synced = (
             _sync_outputs_to_workspace(artifacts, dict(run_result.output_files), _workspace)
             if run_result.output_files
