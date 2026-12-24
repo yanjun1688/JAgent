@@ -33,6 +33,16 @@ def _registry_with_extras(workspace: Path) -> Any:
         ),
         lambda args, _ws, _t: ToolResult(ok=True, data={"price": 1500, "code": args.get("code")}),
     )
+    apifox_read = ToolBundle(
+        ToolSpec(
+            name="Apifox.readMethod",
+            version="1",
+            args_schema={"type": "object", "properties": {}},
+            side_effect=SideEffect.NONE,
+            readonly=True,
+        ),
+        lambda _args, _ws, _t: ToolResult(ok=True),
+    )
     subagent_tool = ToolBundle(
         ToolSpec(
             name="subagent.code_runner",
@@ -53,7 +63,7 @@ def _registry_with_extras(workspace: Path) -> Any:
         ),
         lambda _args, _ws, _t: ToolResult(ok=True),
     )
-    return build_tool_registry(workspace, extra_bundles=(readonly_mcp, subagent_tool, nested_bounded))
+    return build_tool_registry(workspace, extra_bundles=(readonly_mcp, apifox_read, subagent_tool, nested_bounded))
 
 
 def test_readonly_cage_rejects_side_effects_and_nested_agents(tmp_path: Path) -> None:
@@ -68,6 +78,10 @@ def test_readonly_cage_rejects_side_effects_and_nested_agents(tmp_path: Path) ->
 
     mcp_specs = filter_readonly_tools(registry, namespaces=("a_share",))
     assert {s.name for s in mcp_specs} == {"a_share.get_snapshot"}
+
+    apifox_specs = filter_readonly_tools(registry, namespaces=("apifox",))
+    assert {s.name for s in apifox_specs} == {"Apifox.readMethod"}
+    assert {s.name for s in filter_readonly_tools(registry, namespaces=("LOCAL",))} == {"fs.list", "fs.read"}
 
 
 def test_bounded_explorer_multi_turn_dynamic_discovery(tmp_path: Path) -> None:

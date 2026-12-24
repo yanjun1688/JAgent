@@ -41,13 +41,14 @@ def is_readonly_tool(spec: ToolSpec) -> bool:
 def _matches_namespace(tool_name: str, namespaces: Sequence[str]) -> bool:
     if not namespaces:
         return True
+    folded_tool = tool_name.casefold()
     for raw_ns in namespaces:
-        ns = str(raw_ns).strip()
+        ns = str(raw_ns).strip().casefold()
         if not ns:
             continue
-        if ns == "local" and tool_name.startswith(("fs.", "shell.")):
+        if ns == "local" and folded_tool.startswith(("fs.", "shell.")):
             return True
-        if tool_name.startswith(f"{ns}."):
+        if folded_tool.startswith(f"{ns}."):
             return True
     return False
 
