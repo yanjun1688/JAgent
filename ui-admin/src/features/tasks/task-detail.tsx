@@ -4,7 +4,7 @@ import { Link } from '@tanstack/react-router'
 import { ArrowUpRight, Brain, MessageSquare, Send } from 'lucide-react'
 import { toast } from 'sonner'
 import { formatTime } from '@/lib/format'
-import { api, type ChatReply } from '@/lib/jagent'
+import { api, type ChatReply, type DeliveryDocumentView } from '@/lib/jagent'
 import { Button } from '@/components/ui/button'
 import {
   Card,
@@ -21,9 +21,11 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog'
 import { Textarea } from '@/components/ui/textarea'
+import { DeliveryDocuments } from '@/components/delivery-documents'
 import { ErrorState } from '@/components/error-state'
 import { AppHeader } from '@/components/layout/app-header'
 import { Main } from '@/components/layout/main'
+import { MarkdownContent } from '@/components/markdown-content'
 import { PageHeader } from '@/components/page-header'
 
 type UiMessage = {
@@ -31,6 +33,7 @@ type UiMessage = {
   role: 'you' | 'agent'
   text: string
   facts?: string
+  documents?: DeliveryDocumentView[]
   at: number
 }
 
@@ -73,6 +76,7 @@ export function TaskDetail({ sessionId }: { sessionId: string }) {
         role: message.role === 'user' ? 'you' : 'agent',
         text: message.text,
         facts: message.facts || undefined,
+        documents: message.documents?.length ? message.documents : undefined,
         at: message.at,
       }))
     )
@@ -133,7 +137,8 @@ export function TaskDetail({ sessionId }: { sessionId: string }) {
     const facts = reply.delivery?.facts?.trim()
     const text =
       reply.delivery?.interpretation?.trim() || reply.message?.trim() || ''
-    if (facts || text) {
+    const documents = reply.delivery?.documents
+    if (facts || text || documents?.length) {
       setMessages((current) => [
         ...current,
         {
@@ -141,6 +146,7 @@ export function TaskDetail({ sessionId }: { sessionId: string }) {
           role: 'agent',
           text: text || '本次只有事实块，模型没有给出解读。',
           facts: facts || undefined,
+          documents: documents?.length ? documents : undefined,
           at: Date.now() / 1000,
         },
       ])
@@ -238,9 +244,16 @@ export function TaskDetail({ sessionId }: { sessionId: string }) {
                         {message.facts}
                       </pre>
                     ) : null}
-                    <p className='text-sm leading-6 whitespace-pre-wrap'>
-                      {message.text}
-                    </p>
+                    {message.role === 'agent' ? (
+                      <MarkdownContent content={message.text} />
+                    ) : (
+                      <p className='text-sm leading-6 whitespace-pre-wrap'>
+                        {message.text}
+                      </p>
+                    )}
+                    {message.documents?.length ? (
+                      <DeliveryDocuments documents={message.documents} />
+                    ) : null}
                   </div>
                 ))
               )}

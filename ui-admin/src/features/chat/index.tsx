@@ -21,9 +21,16 @@ import {
   XCircle,
 } from 'lucide-react'
 import { toast } from 'sonner'
-import { api, type ChatReply, type JobView, type SessionSummary } from '@/lib/jagent'
+import {
+  api,
+  type ChatReply,
+  type DeliveryDocumentView,
+  type JobView,
+  type SessionSummary,
+} from '@/lib/jagent'
 import { formatTime } from '@/lib/format'
 import { cn } from '@/lib/utils'
+import { DeliveryDocuments } from '@/components/delivery-documents'
 import { AppHeader } from '@/components/layout/app-header'
 import { Main } from '@/components/layout/main'
 import { MarkdownContent } from '@/components/markdown-content'
@@ -47,6 +54,7 @@ type UiMessage = {
   role: 'you' | 'agent'
   text: string
   facts?: string
+  documents?: DeliveryDocumentView[]
   at: number
 }
 
@@ -307,6 +315,7 @@ export function ChatHome() {
           role: m.role === 'user' ? 'you' : 'agent',
           text: m.text || (m.facts ? '本次只有事实块，模型没有给出解读。' : ''),
           facts: m.facts || undefined,
+          documents: m.documents?.length ? m.documents : undefined,
           at: m.at,
         }))
       )
@@ -400,6 +409,7 @@ export function ChatHome() {
             role: m.role === 'user' ? 'you' : 'agent',
             text: m.text || (m.facts ? '本次只有事实块，模型没有给出解读。' : ''),
             facts: m.facts || undefined,
+            documents: m.documents?.length ? m.documents : undefined,
             at: m.at,
           }))
         )
@@ -416,7 +426,8 @@ export function ChatHome() {
     const facts = reply.delivery?.facts?.trim()
     const text =
       reply.delivery?.interpretation?.trim() || reply.message?.trim() || ''
-    if (facts || text) {
+    const documents = reply.delivery?.documents
+    if (facts || text || documents?.length) {
       setMessages((current) => [
         ...current,
         {
@@ -424,6 +435,7 @@ export function ChatHome() {
           role: 'agent',
           text: text || '本次只有事实块，模型没有给出解读。',
           facts: facts || undefined,
+          documents: documents?.length ? documents : undefined,
           at: Date.now() / 1000,
         },
       ])
@@ -1045,6 +1057,9 @@ export function ChatHome() {
                         ) : (
                           <>
                             <MarkdownContent content={message.text} />
+                            {message.documents?.length ? (
+                              <DeliveryDocuments documents={message.documents} />
+                            ) : null}
                             <div className='flex flex-wrap items-center justify-between gap-2 pt-0.5'>
                               <CopyMarkdownButton text={message.text} />
                             </div>

@@ -333,12 +333,18 @@ Job Epoch 现在关闭通用 session memory 的读写（`RequestSpec.use_session
 | 证据页 | `GET /api/runs/{id}/verify` | `compat.verify_view`（声称 vs 证据、一致性、问题清单） |
 | 导出 | `GET /api/runs/{id}/export` | `compat.export_view`（一页纸 + 事件清单） |
 | 任务列表 | `GET /api/sessions` | `compat.sessions_page`（`session_id` 聚合） |
-| 对话流 | `GET /api/sessions/{id}/messages` | `compat.messages_page`（用户原文 + 结论 + 事实块） |
+| 对话流 | `GET /api/sessions/{id}/messages` | `compat.messages_page`（用户原文 + 结论 + 事实块 + 文档正文） |
 | 日志 | `GET /api/logs`、`/api/logs/stream` | `pes/logs.py` 环形缓冲 + SSE |
 | 被测环境 | `GET/POST/PUT/DELETE /api/environments`、`/activate`、`/deactivate` | `pes/environments.py`：MCP 服务清单 + 凭据（`data/environments.json`），改完 `app.reload()` 重建能力矩阵 |
 | 知识档案 | `GET /api/knowledge`、`/api/knowledge/{env}/{chapter}`、`/api/knowledge/coverage` | `pes/knowledge.py`：能力清单 → 索引 markdown + 按 Provider 分章 + 覆盖度 |
 | 技能 | `GET/POST/DELETE /api/skills` | 空形状（PES 无此概念） |
 | 前端静态资源 | `/`、深链 | 托管 `ui-admin/dist`；`/runs/{id}` 按 `Accept` 区分 HTML 与 JSON |
+
+成功的 `fs.read` 不要求模型复述原文。PES 从完整 data artifact 取回正文，以
+`delivery.documents[{path, content, mime, language, bytes, truncated}]` 随 `/chat`
+回复返回，并在会话历史中保留。单文件与单次交付有大小上限；超过上限或 Planner
+指定 `max_lines` 时标记 `truncated=true`。工作台在回复内渲染 Markdown 表格，
+JSON 自动格式化，代码按等宽代码块展示，并提供预览/源文切换与下载。
 
 ## 八、目录结构
 

@@ -14,7 +14,7 @@ import threading
 import time
 import uuid
 from collections.abc import Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
@@ -31,6 +31,7 @@ from .conversation_memory import (
     project_conversation_turns,
     should_compress,
 )
+from .delivery import collect_delivery_documents
 from .execute import Execution, ExecutionOutcome
 from .harness.artifacts import ArtifactStore
 from .harness.contract_snapshot import snapshot as snapshot_tools
@@ -739,6 +740,9 @@ class PesPipeline:
             )
             self._model_called(writer, request_id, "summarizing", began, captured[0] if captured else None)
 
+        documents = collect_delivery_documents(plan, self.deps.store.read(run_id=request_id), self.deps.artifacts)
+        if documents:
+            summary = replace(summary, documents=documents)
         sourced, inferred = summary.counts()
         self._emit(
             writer,
@@ -754,6 +758,7 @@ class PesPipeline:
                 ],
                 "conclusion": summary.conclusion,
                 "reasons": [{"text": r.text, "kind": r.kind, "ref": r.ref} for r in summary.reasons],
+                "documents": [document.to_dict() for document in summary.documents],
                 "fallback_reason": summary.fallback_reason,
             },
             request_id,

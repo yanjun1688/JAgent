@@ -221,7 +221,7 @@ def _inline_read(args: dict[str, Any], workspace: Path, timeout: float) -> ToolR
     except UnicodeDecodeError as exc:
         raise _ToolError("invalid_args", f"{str(args.get('path'))!r} is not UTF-8 text: {exc}") from exc
     content = text if max_lines is None else "".join(text.splitlines(keepends=True)[:max_lines])
-    return ToolResult(ok=True, data={"content": content})
+    return ToolResult(ok=True, data={"path": _relative(workspace, path), "content": content})
 
 
 @_guarded

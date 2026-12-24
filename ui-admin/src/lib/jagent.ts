@@ -75,6 +75,17 @@ export interface DeliveryView {
   interpretation?: string
   /** 只表达"模型没给出话"这一类降级。 */
   fallback?: { bool?: boolean; reason?: string }
+  /** 成功 fs.read 的完整正文；不依赖模型复述。 */
+  documents?: DeliveryDocumentView[]
+}
+
+export interface DeliveryDocumentView {
+  path: string
+  content: string
+  mime: string
+  language: string
+  bytes: number
+  truncated?: boolean
 }
 
 export interface RunView {
@@ -292,6 +303,7 @@ export interface ConversationMessage {
   role: 'user' | 'agent'
   text: string
   facts: string
+  documents?: DeliveryDocumentView[]
   at: number
   seq: number
 }
@@ -621,9 +633,7 @@ export const api = {
       payload
     ),
   deleteCredential: (credId: string) =>
-    del<{ status: string }>(
-      `/api/credentials/${encodeURIComponent(credId)}`
-    ),
+    del<{ status: string }>(`/api/credentials/${encodeURIComponent(credId)}`),
 
   /** 导出（M6/W4）：终态 run 的一页结论与证据包。 */
   runExport: (runId: string) =>

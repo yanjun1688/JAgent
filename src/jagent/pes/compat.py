@@ -149,11 +149,15 @@ def chat_reply(events: list[Event], *, session_id: str) -> dict[str, Any]:
     approval = _approval(view)
     if approval:
         answer["approval"] = approval
-    answer["delivery"] = {
+    delivery: dict[str, Any] = {
         "facts": _facts_text(view),
         "interpretation": summary,
         "fallback": {"bool": (view.summary or {}).get("generated_by") == "template", "reason": ""},
     }
+    documents = _documents(view)
+    if documents:
+        delivery["documents"] = documents
+    answer["delivery"] = delivery
     answer["result"] = {
         "verdict": "completed" if view.status == "completed" else view.status,
         "summary": summary,
@@ -175,6 +179,30 @@ def _facts_text(view: RequestView) -> str:
             line += f" — {step.error_code}"
         lines.append(line)
     return "\n".join(lines)
+
+
+def _documents(view: RequestView) -> list[dict[str, Any]]:
+    raw = (view.summary or {}).get("documents")
+    if not isinstance(raw, list):
+        return []
+    documents: list[dict[str, Any]] = []
+    for item in raw:
+        if not isinstance(item, dict):
+            continue
+        path, content = item.get("path"), item.get("content")
+        if not isinstance(path, str) or not isinstance(content, str):
+            continue
+        documents.append(
+            {
+                "path": path,
+                "content": content,
+                "mime": str(item.get("mime") or "text/plain; charset=utf-8"),
+                "language": str(item.get("language") or "text"),
+                "bytes": item.get("bytes") if isinstance(item.get("bytes"), int) else len(content.encode("utf-8")),
+                "truncated": bool(item.get("truncated")),
+            }
+        )
+    return documents
 
 
 def runs_page(all_events: dict[str, list[Event]], limit: int = 50) -> dict[str, Any]:
@@ -248,15 +276,17 @@ def messages_page(all_events: dict[str, list[Event]], session_id: str, limit: in
         if view.status == "needs_input" and view.clarify:
             text = str(view.clarify.get("question") or "")
         if text:
-            messages.append(
-                {
-                    "role": "agent",
-                    "text": text,
-                    "facts": _facts_text(view),
-                    "at": events[-1].at,
-                    "seq": events[-1].seq,
-                }
-            )
+            message: dict[str, Any] = {
+                "role": "agent",
+                "text": text,
+                "facts": _facts_text(view),
+                "at": events[-1].at,
+                "seq": events[-1].seq,
+            }
+            documents = _documents(view)
+            if documents:
+                message["documents"] = documents
+            messages.append(message)
     return {"messages": messages[-limit:]}
 
 

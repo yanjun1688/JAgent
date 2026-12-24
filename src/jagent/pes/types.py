@@ -215,6 +215,28 @@ class Reason:
 
 
 @dataclass(frozen=True)
+class DeliveryDocument:
+    """随回复交付的文件正文；不交给模型复述，避免截断或改写原文。"""
+
+    path: str
+    content: str
+    mime: str = "text/plain; charset=utf-8"
+    language: str = "text"
+    bytes: int = 0
+    truncated: bool = False
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "path": self.path,
+            "content": self.content,
+            "mime": self.mime,
+            "language": self.language,
+            "bytes": self.bytes,
+            "truncated": self.truncated,
+        }
+
+
+@dataclass(frozen=True)
 class Summary:
     conclusion: str
     reasons: tuple[Reason, ...] = ()
@@ -222,6 +244,8 @@ class Summary:
     fallback_reason: str = ""
     #: Summary 的作用域。Job Epoch 用 epoch_delta 表示只描述本轮，不是累计进度。
     scope: str = "request"
+    #: 本次成功读取的完整文件正文（确定性交付，不经过模型复述）。
+    documents: tuple[DeliveryDocument, ...] = ()
 
     def counts(self) -> tuple[int, int]:
         sourced = sum(1 for r in self.reasons if r.kind == "sourced" and r.ref)
