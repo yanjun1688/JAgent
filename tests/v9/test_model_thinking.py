@@ -43,7 +43,7 @@ def test_from_env_selects_thinking_param_by_provider() -> None:
         }
     )
     assert effort is not None
-    assert effort.extra == {"reasoning_effort": "low"}
+    assert effort.extra == {"thinking": {"type": "enabled"}, "reasoning_effort": "low"}
 
 
 def test_complete_strips_rejected_thinking_param_on_400_and_retries() -> None:

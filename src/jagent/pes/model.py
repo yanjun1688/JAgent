@@ -261,6 +261,8 @@ def from_env(env: dict[str, str] | None = None) -> OpenAICompatibleModel | None:
     else:
         effort = _first_present(values, REASONING_EFFORT_ENVS)
         if effort:
+            if "api.deepseek.com" in base_url.lower():
+                extra["thinking"] = {"type": "enabled"}
             extra["reasoning_effort"] = effort
     return OpenAICompatibleModel(
         base_url=base_url,
