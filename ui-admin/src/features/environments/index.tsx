@@ -58,6 +58,7 @@ type FormState = {
   base_url: string
   auth_type: string
   auth_value: string
+  headers_text: string
   note: string
 }
 
@@ -67,6 +68,7 @@ const EMPTY_FORM: FormState = {
   base_url: '',
   auth_type: 'none',
   auth_value: '',
+  headers_text: '',
   note: '',
 }
 
@@ -93,11 +95,12 @@ export function Environments() {
   const refresh = () => {
     void queryClient.invalidateQueries({ queryKey: ['environments'] })
     void queryClient.invalidateQueries({ queryKey: ['capabilities'] })
+    void queryClient.invalidateQueries({ queryKey: ['planner-capabilities'] })
   }
 
   const save = useMutation({
     mutationFn: async () => {
-      const payload = toPayload(form)
+      const payload = toPayload(form, Boolean(editing))
       if (editing) {
         await api.updateEnvironment(editing.env_id, payload)
       } else {
@@ -170,6 +173,9 @@ export function Environments() {
       base_url: row.base_url,
       auth_type: row.auth.type || 'none',
       auth_value: '',
+      headers_text: Object.entries(row.headers ?? {})
+        .map(([k, v]) => `${k}: ${v}`)
+        .join('\n'),
       note: row.note,
     })
     setFormError(null)
@@ -399,7 +405,10 @@ export function Environments() {
             </Field>
 
             <div className='grid grid-cols-2 gap-3'>
-              <Field label='凭据类型' hint='PES 目前只发送 Bearer'>
+              <Field
+                label='凭据类型'
+                hint='bearer 发 Authorization；api_key 发 X-api-key'
+              >
                 <Select
                   value={form.auth_type}
                   onValueChange={(value) =>
@@ -410,8 +419,9 @@ export function Environments() {
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
-                    <SelectItem value='none'>none</SelectItem>
-                    <SelectItem value='bearer'>bearer</SelectItem>
+                    <SelectItem value='none'>none（无凭据）</SelectItem>
+                    <SelectItem value='bearer'>bearer（Bearer Token）</SelectItem>
+                    <SelectItem value='api_key'>api_key（X-api-key）</SelectItem>
                   </SelectContent>
                 </Select>
               </Field>
@@ -422,8 +432,8 @@ export function Environments() {
                   disabled={form.auth_type === 'none'}
                   placeholder={
                     editing
-                      ? '重新填写（不回显）'
-                      : '服务端 key；留空用共享 key'
+                      ? '留空则保留原凭据'
+                      : '服务端 token / key；留空用共享 key'
                   }
                   onChange={(event) =>
                     setForm({ ...form, auth_value: event.target.value })
@@ -431,6 +441,21 @@ export function Environments() {
                 />
               </Field>
             </div>
+
+            <Field
+              label='自定义请求头（可选）'
+              hint='每行一条 Key: Value，例如 X-Apifox-Api-Version: 2025-09-01'
+            >
+              <Textarea
+                rows={2}
+                value={form.headers_text}
+                placeholder='X-Apifox-Api-Version: 2025-09-01'
+                className='font-mono text-xs'
+                onChange={(event) =>
+                  setForm({ ...form, headers_text: event.target.value })
+                }
+              />
+            </Field>
 
             <Field label='备注'>
               <Textarea
@@ -485,15 +510,32 @@ function Field({
   )
 }
 
-function toPayload(form: FormState): EnvironmentUpsert {
-  if (form.auth_type !== 'none' && !form.auth_value.trim()) {
-    throw new Error('认证类型不是 none 时必须填写凭据；编辑时也要重新填写。')
+function parseHeaders(raw: string): Record<string, string> {
+  const out: Record<string, string> = {}
+  for (const line of raw.split('\n')) {
+    const trimmed = line.trim()
+    if (!trimmed) continue
+    const idx = trimmed.indexOf(':')
+    if (idx <= 0) {
+      throw new Error(`请求头格式应为 "Key: Value"，当前：${trimmed}`)
+    }
+    const k = trimmed.slice(0, idx).trim()
+    const v = trimmed.slice(idx + 1).trim()
+    if (k && v) out[k] = v
+  }
+  return out
+}
+
+function toPayload(form: FormState, isEditing: boolean): EnvironmentUpsert {
+  if (form.auth_type !== 'none' && !isEditing && !form.auth_value.trim()) {
+    throw new Error('认证类型不是 none 时必须填写凭据。')
   }
   return {
     env_id: form.env_id.trim(),
     name: form.name.trim(),
     base_url: form.base_url.trim(),
     auth: { type: form.auth_type, value: form.auth_value },
+    headers: parseHeaders(form.headers_text),
     note: form.note,
   }
 }
