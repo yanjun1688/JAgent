@@ -203,3 +203,35 @@ def test_replan_changing_irreversible_step_args_requires_fresh_approval(tmp_path
         assert not target.exists()
     finally:
         app.close()
+
+
+def test_fs_write_auto_serializes_dict_and_list_from_upstream_binding(tmp_path: Path) -> None:
+    """fs.write 应自动将上游绑定的 dict/list 序列化为格式化 JSON，并继续拒绝非字符串/非容器类型。"""
+    import json
+
+    app = build_pes(tmp_path, model=ScriptedModel([]), with_mcp=False)
+    try:
+        ws = tmp_path / "ws" / "direct"
+        ws.mkdir(parents=True, exist_ok=True)
+
+        r_obj = app.registry.call(
+            "fs.write",
+            {"path": "obj.json", "content": {"project": "OSW", "count": 2}},
+            workspace=ws,
+        )
+        assert r_obj.ok is True, r_obj
+        assert json.loads((ws / "obj.json").read_text(encoding="utf-8")) == {"project": "OSW", "count": 2}
+
+        r_arr = app.registry.call(
+            "fs.write",
+            {"path": "arr.json", "content": [{"id": 1}, {"id": 2}]},
+            workspace=ws,
+        )
+        assert r_arr.ok is True, r_arr
+        assert json.loads((ws / "arr.json").read_text(encoding="utf-8")) == [{"id": 1}, {"id": 2}]
+
+        r_bad = app.registry.call("fs.write", {"path": "bad.json", "content": 12345}, workspace=ws)
+        assert r_bad.ok is False
+        assert r_bad.error_code == "invalid_args"
+    finally:
+        app.close()

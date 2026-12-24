@@ -20,6 +20,7 @@
 
 from __future__ import annotations
 
+import json
 import logging
 import os
 import shutil
@@ -246,8 +247,10 @@ def _inline_list(args: dict[str, Any], workspace: Path, timeout: float) -> ToolR
 def _inline_write(args: dict[str, Any], workspace: Path, timeout: float) -> ToolResult:
     path = _resolve(workspace, args.get("path"))
     content = args.get("content")
-    if not isinstance(content, str):
-        raise _ToolError("invalid_args", "content must be a string")
+    if isinstance(content, (dict, list)):
+        content = json.dumps(content, ensure_ascii=False, indent=2)
+    elif not isinstance(content, str):
+        raise _ToolError("invalid_args", "content must be a string, object, or array")
     # 建目录是另一个副作用，不在 fs.write 的权限里：父目录不在就报 not_found。
     if not path.parent.exists():
         raise _ToolError("not_found", f"parent directory of {str(args.get('path'))!r} does not exist")
@@ -513,7 +516,10 @@ _FS_WRITE_SPEC = ToolSpec(
         "type": "object",
         "properties": {
             "path": {"type": "string", "description": "workspace-relative path"},
-            "content": {"type": "string"},
+            "content": {
+                "type": "string",
+                "description": "UTF-8 text, or JSON object/array (auto-serialized as JSON)",
+            },
         },
         "required": ["path", "content"],
     },
