@@ -4,6 +4,23 @@
 
 > 单用户、本地运行，默认只监听 `127.0.0.1`。没有鉴权，不要把服务直接暴露到公网。
 
+## 快速开始（本地自托管 v1.0）
+
+- **统一工作台**：单轮对话与多轮自主任务（Job）合一，支持 GFM Markdown 渲染、实时进度与 SSE 追踪、工作区连续追问、以及「工具与 MCP」单服务启停/编辑/连通性测试。
+- **Windows 一键启动**：
+  ```powershell
+  .\scripts\start_local.ps1          # 启动 PES 后端 (8021) + 前端工作台 (5273)
+  .\scripts\start_local.ps1 -WithEgo # 额外拉起 ego-mcp 浏览器工具 (8932)
+  ```
+- **macOS / Linux 一键启动**：
+  ```bash
+  ./scripts/start_local.sh
+  ```
+- **Docker Compose（仅本机回环访问）**：
+  ```bash
+  docker compose up -d --build       # 浏览器访问 http://127.0.0.1:8021
+  ```
+
 ---
 
 ## 一、为什么是 PES

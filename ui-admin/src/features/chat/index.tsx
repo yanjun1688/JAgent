@@ -8,6 +8,7 @@ import {
   Copy,
   FolderOpen,
   Layers,
+  Loader2,
   MessageSquare,
   PanelRightClose,
   PanelRightOpen,
@@ -203,6 +204,36 @@ function CopyMarkdownButton({ text }: { text: string }) {
         </>
       )}
     </button>
+  )
+}
+
+function PendingReplyCard() {
+  const [elapsed, setElapsed] = useState(0)
+
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      setElapsed((s) => s + 1)
+    }, 1000)
+    return () => window.clearInterval(timer)
+  }, [])
+
+  const stageHint =
+    elapsed < 3
+      ? '正在规划执行计划…'
+      : elapsed < 10
+        ? '正在调度工具与沙箱执行…'
+        : '正在整理事实与收口结论…'
+
+  return (
+    <div className='me-auto flex max-w-md items-center gap-3 rounded-xl border bg-muted/30 px-3.5 py-2.5 text-xs'>
+      <Loader2 className='size-4 shrink-0 animate-spin text-primary' />
+      <div className='space-y-0.5'>
+        <p className='font-medium text-foreground'>JAgent 执行中…</p>
+        <p className='text-[11px] text-muted-foreground'>
+          {stageHint}（已耗时 {elapsed}s）
+        </p>
+      </div>
+    </div>
   )
 }
 
@@ -1026,11 +1057,7 @@ export function ChatHome() {
                     ))
                   )}
 
-                  {busy ? (
-                    <p className='text-sm text-muted-foreground'>
-                      JAgent 执行中…
-                    </p>
-                  ) : null}
+                  {busy ? <PendingReplyCard /> : null}
                   <div ref={bottomRef} />
                 </div>
               </div>

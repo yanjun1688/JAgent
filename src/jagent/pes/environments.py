@@ -128,6 +128,25 @@ class EnvironmentStore:
             rows.append(row)
         return rows
 
+    def get(self, env_id: str) -> McpEntry | None:
+        with self._lock:
+            for entry in self._entries:
+                if entry.name == env_id:
+                    return entry
+        return None
+
+    def server_of(self, env_id: str) -> McpServer | None:
+        entry = self.get(env_id)
+        if entry is None:
+            return None
+        return McpServer(name=entry.name, url=entry.url, api_key=entry.api_key or self._default_key)
+
+    def row_of(self, env_id: str) -> dict[str, Any] | None:
+        for row in self.rows():
+            if row["env_id"] == env_id:
+                return row
+        return None
+
     def active(self) -> str | None:
         """前端只接受单个 active。
 
@@ -145,7 +164,7 @@ class EnvironmentStore:
         name: str,
         url: str,
         api_key: str | None = None,
-        note: str = "",
+        note: str | None = None,
         enabled: bool | None = None,
     ) -> None:
         key = (env_id or name).strip()
@@ -161,7 +180,7 @@ class EnvironmentStore:
                     # 空字符串 = 不改凭据；`***` = 前端回传的掩码，也不改。
                     api_key=(entry.api_key if api_key in (None, "", MASK) else api_key),
                     enabled=entry.enabled if enabled is None else enabled,
-                    note=note or entry.note,
+                    note=entry.note if note is None else note,
                 )
                 self._write()
                 return
@@ -171,7 +190,7 @@ class EnvironmentStore:
                     url=url.strip(),
                     api_key="" if api_key in (None, MASK) else api_key,
                     enabled=True if enabled is None else enabled,
-                    note=note,
+                    note=note or "",
                 )
             )
             self._write()

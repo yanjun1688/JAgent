@@ -558,6 +558,19 @@ export const api = {
       `/api/environments/${encodeURIComponent(envId)}/activate`,
       {}
     ),
+  deactivateOneEnvironment: (envId: string) =>
+    post<{ status: string; env_id: string; enabled: boolean }>(
+      `/api/environments/${encodeURIComponent(envId)}/deactivate`,
+      {}
+    ),
+  pingEnvironment: (envId: string) =>
+    post<{
+      ok: boolean
+      env_id: string
+      tools_count: number
+      latency_ms: number
+      error: string
+    }>(`/api/environments/${encodeURIComponent(envId)}/ping`, {}),
   deactivateEnvironment: () =>
     post<{ status: string }>('/api/environments/deactivate', {}),
 

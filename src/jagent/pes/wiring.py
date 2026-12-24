@@ -10,6 +10,7 @@ import json
 import os
 import re
 import threading
+import time
 import uuid
 from collections.abc import Iterator
 from dataclasses import dataclass, field, replace
@@ -20,7 +21,7 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, Response, StreamingResponse
 from pydantic import BaseModel
 
-from .adapters.mcp import discover_mcp_tools
+from .adapters.mcp import MCPClient, discover_mcp_tools
 from .analytics import query_activity, query_evals
 from .capability import CapabilityCatalog
 from .compat import (
@@ -792,7 +793,9 @@ def create_app(app: PesApp) -> FastAPI:  # noqa: C901 - 10 个端点集中注册
 
     @api.put("/api/environments/{env_id}")
     def environment_put(env_id: str, payload: EnvironmentIn) -> dict[str, Any]:
-        return _upsert_environment(env_id, payload)
+        _upsert_environment(env_id, payload)
+        key = (payload.env_id or env_id or payload.name).strip()
+        return {"status": "ok", "environment": app.environments.row_of(key)}
 
     @api.delete("/api/environments/{env_id}")
     def environment_delete(env_id: str) -> dict[str, Any]:
@@ -806,7 +809,50 @@ def create_app(app: PesApp) -> FastAPI:  # noqa: C901 - 10 个端点集中注册
         if not app.environments.set_enabled(env_id, True):
             raise HTTPException(status_code=404, detail="unknown environment")
         app.reload()
-        return {"status": "ok"}
+        return {"status": "ok", "env_id": env_id, "enabled": True}
+
+    @api.post("/api/environments/{env_id}/deactivate")
+    def environment_deactivate_one(env_id: str) -> dict[str, Any]:
+        if not app.environments.set_enabled(env_id, False):
+            raise HTTPException(status_code=404, detail="unknown environment")
+        app.reload()
+        return {"status": "ok", "env_id": env_id, "enabled": False}
+
+    @api.post("/api/environments/{env_id}/ping")
+    def environment_ping(env_id: str) -> dict[str, Any]:
+        server = app.environments.server_of(env_id)
+        if server is None:
+            raise HTTPException(status_code=404, detail="unknown environment")
+        if not server.url.startswith(("http://", "https://")):
+            return {
+                "ok": False,
+                "env_id": env_id,
+                "tools_count": 0,
+                "latency_ms": 0,
+                "error": "base_url 必须是 http(s):// 开头",
+            }
+        t0 = time.monotonic()
+        try:
+            client = MCPClient(server.url, server.api_key)
+            client.initialize(timeout=5.0)
+            tools = client.list_tools(timeout=5.0)
+            elapsed_ms = int((time.monotonic() - t0) * 1000)
+            return {
+                "ok": True,
+                "env_id": env_id,
+                "tools_count": len(tools),
+                "latency_ms": elapsed_ms,
+                "error": "",
+            }
+        except Exception as exc:  # noqa: BLE001
+            elapsed_ms = int((time.monotonic() - t0) * 1000)
+            return {
+                "ok": False,
+                "env_id": env_id,
+                "tools_count": 0,
+                "latency_ms": elapsed_ms,
+                "error": str(exc) or exc.__class__.__name__,
+            }
 
     @api.post("/api/environments/deactivate")
     def environment_deactivate() -> dict[str, Any]:
