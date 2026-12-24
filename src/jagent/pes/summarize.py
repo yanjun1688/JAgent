@@ -15,33 +15,14 @@ from .contracts import StepOutcome
 from .llm_text import clip, deterministic_nonce, dump, make_fence, parse_json_object, untrusted_block
 from .model import ModelCallFailed
 from .ports import ModelPort, ModelUnavailable
+from .prompts import default_prompts
 from .types import FrozenPlan, Reason, Summary
 
 SUMMARY_SCOPES = frozenset({"request", "epoch_delta"})
 
-_SYSTEM = """你是一个执行结果的收口器。结合用户目标与围栏里给出的执行事实，直接回应用户关心的结果。
-
-规则：
-1. 只能陈述围栏里给出的事实，不得新增数字、命令、结论。
-2. 至少一条理由必须引用已通过的步骤：ref 形如 "step:<key>"，kind 用 "sourced"。
-3. 其余理由如果只是你的推断，kind 用 "inferred"，不要填 ref。
-4. 失败时如实说明失败在哪，不得声称已修好。
-
-只输出 JSON：
-{"conclusion":"...","reasons":[{"text":"...","kind":"sourced","ref":"step:t1"}]}
-"""
-
-_EPOCH_DELTA_SYSTEM = """你是一个多 Epoch Job 中单个 Epoch 的执行结果收口器。
-
-本轮执行范围：
-1. 只报告本轮围栏事实中实际发生的事，不得对未在本轮事实中出现的文件、阶段或动作断言“不存在”或“未完成”。
-2. 全局进度由累计已验证动作维护。不要把本轮的缺席当成全局缺席。
-3. 至少一条理由引用本轮已通过步骤：ref 形如 "step:<key>"，kind 用 "sourced"。
-4. 只能陈述围栏事实，不得新增数字、命令、结论；失败时如实说明本轮失败。
-
-只输出 JSON：
-{"conclusion":"...","reasons":[{"text":"...","kind":"sourced","ref":"step:t1"}]}
-"""
+_PROMPTS = default_prompts()
+_SYSTEM = _PROMPTS.summarize_system
+_EPOCH_DELTA_SYSTEM = _PROMPTS.summarize_epoch_delta_system
 
 
 def _check_scope(scope: str) -> None:
