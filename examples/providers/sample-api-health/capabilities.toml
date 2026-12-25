@@ -1,0 +1,22 @@
+# 外置能力包示例（S1 / DirectoryProvider）
+# 用法：将本目录复制到 `data/pes/providers/<自定义包名>/capabilities.toml`，
+# 重启 PES 或在前端触发热重载，即可不写一行 Python 新增能力。
+
+[[capability]]
+name = "sample_api_health_probe"
+when_to_use = "对指定业务接口地址做只读 GET 探活与鉴权核验（示例外置能力包）"
+tools = ["http.probe"]
+paradigm = "flow"
+side_effect = "none"
+
+[capability.input_schema]
+type = "object"
+required = ["url"]
+
+[capability.input_schema.properties.url]
+type = "string"
+description = "待探活的 http(s):// 接口地址"
+
+[capability.input_schema.properties.credential_id]
+type = "string"
+description = "可选共享凭据 ID"

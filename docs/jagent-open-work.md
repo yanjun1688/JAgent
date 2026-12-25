@@ -43,7 +43,7 @@
 
 | # | 项 | 已有部分 | 打通什么 | 量 |
 |---|---|---|---|---|
-| **S1** | 外置能力包示例 | `DirectoryProvider` 已实现，`data/pes/providers/` 是空的 | 用户加能力不写 Python；可复制模板 | **0 行**（1 个 TOML） |
+| **S1** | 外置能力包示例 ✅ 已完成（2026-12-25） | `DirectoryProvider` 已实现；示例模板见 `examples/providers/sample-api-health/capabilities.toml` | 复制到 `data/pes/providers/` 即用 | **0 行**（1 个 TOML） |
 | **S2** | token 真实化 ✅ 已修（B8） | — | 成本可见；模型对比 | 完成 |
 | **S3** | 每步耗时进事件 ✅ 已修（B9） | — | 慢步定位 | 完成 |
 | S5 | ✅ 预算/成本展示（2026-12-13） | `compat.console_view` 已补 `cost`（budget / tokens_in / tokens_out / calls）；运行详情显示 Token 与预算 | 完成 | 纯前端 + compat |
@@ -496,3 +496,10 @@ run 数"，以及"`plan.degraded{reason:"llm_exhausted"}` 的 run 数 / 总 run 
 - **`irreversible` 工具超时重试与 MCP 超时对齐（✅ 已完成，2026-12-24）**：在 `commitment.py` / `execute.py` 中禁止 `irreversible` 副作用工具 `timeout` 原地盲目 `transient` 重试 3 次（直接交回 `replan`），并在 `adapters/mcp.py` 中将 HTTP 超时与入参 `timeout_s` 对齐（`test_irreversible_timeout.py`）。
 - **MCP 单服务独立启停接口（✅ 已完成，2026-12-24）**：新增 `POST /api/environments/{env_id}/deactivate`（与 `activate` 对称），并解除前端「工具与 MCP」页单服务开关置灰（`test_environments_api.py`）。
 - **MCP 编辑服务与连通性测试完善（✅ 已完成，2026-12-24）**：完善 `PUT /api/environments/{env_id}`（支持清空 `note`、返回更新后 `environment`），并补齐 `POST /api/environments/{env_id}/ping` 真实 MCP 握手连通性测试接口，前端已恢复编辑与「测试」按钮。
+
+## 二十六、v1.0 本地自托管收口（2026-12-25）
+
+- **共享 MCP 凭据库与统一鉴权注入器（✅ 已完成）**：新增 [auth.py](file:///D:/Project/JAgent/src/jagent/pes/auth.py)（`CredentialStore` + `apply_auth`）与 `/api/credentials` 增删改查接口，支持 `none` / `bearer` / `header` / `query` / `basic` 与 `.env` 引用，前端「工具与 MCP」新增「凭据管理」页签。
+- **接口测试与确定性工具链（✅ 已完成）**：新增 `apifox.export_folder`（递归子目录导出）、`test.run_pytest`（安全注入凭据 + JUnit XML 报告）、`http.probe`（只读 GET/HEAD 探活与脱敏），并打通 `code_runner` 与会话工作区双向同步。
+- **工作台实时 SSE 流式推送（✅ 已完成）**：新增 [chat_stream.py](file:///D:/Project/JAgent/src/jagent/pes/chat_stream.py) 与 `POST /chat/stream`，前端实时展示阶段/步骤进度与流式 Markdown 正文。
+- **本地一键启动、Docker 与 S1 示例（✅ 已完成）**：新增 `scripts/start_local.ps1` / `start_local.sh`、`Dockerfile` / `docker-compose.yml` 与 `examples/providers/sample-api-health/capabilities.toml`。

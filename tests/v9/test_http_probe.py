@@ -139,3 +139,13 @@ def test_http_probe_unreachable_returns_structured_false(tmp_path: Path) -> None
     assert res.data["status_code"] == 0
     assert res.data["ok_2xx"] is False
     assert res.data["error"]
+
+
+def test_example_directory_provider_loads_cleanly() -> None:
+    """S1 示例外置能力包必须能被 DirectoryProvider 正确解析加载。"""
+    from jagent.pes.providers import DirectoryProvider
+
+    root = Path(__file__).resolve().parents[2] / "examples" / "providers"
+    caps = DirectoryProvider(root).capabilities()
+    names = [cap.name for cap in caps]
+    assert "sample_api_health_probe" in names
