@@ -176,5 +176,6 @@ def compress_conversation(
         system=SYSTEM_PROMPT,
         prompt=build_compression_prompt(memory, turns),
         temperature=0.0,
+        thinking="disabled",
     )
     return parse_compression(str(getattr(reply, "text", "") or ""), through_seq=through_seq), reply

@@ -26,7 +26,7 @@ from typing import Any
 import httpx
 
 from .contracts import digest_of
-from .ports import ModelReply
+from .ports import VALID_THINKING_MODES, ModelReply, ThinkingMode
 
 #: 一次 HTTP 调用的默认超时。planner 的提示词带着全部工具描述，长请求在慢模型上
 #: 60s 会直接 ReadTimeout；默认放宽到 120s，并允许用 `LLM_TIMEOUT_S` 覆盖。
@@ -52,7 +52,57 @@ REASONING_EFFORT_ENVS: tuple[str, ...] = (
     "JAGENT_LLM_REASONING_EFFORT",
     "LLM_REASONING_EFFORT",
 )
+TIERED_THINKING_ENVS: tuple[str, ...] = (
+    "JAGENT_LLM_TIERED_THINKING",
+    "LLM_TIERED_THINKING",
+)
 _THINKING_KEYS: tuple[str, ...] = ("enable_thinking", "thinking", "reasoning_effort")
+
+
+def _is_deepseek_url(base_url: str) -> bool:
+    return "api.deepseek.com" in base_url.lower()
+
+
+def _is_thinking_globally_disabled(extra: Mapping[str, Any]) -> bool:
+    if extra.get("enable_thinking") is False:
+        return True
+    thinking = extra.get("thinking")
+    return isinstance(thinking, Mapping) and thinking.get("type") == "disabled"
+
+
+def resolve_thinking_payload(
+    base_url: str,
+    global_extra: Mapping[str, Any],
+    *,
+    thinking: ThinkingMode,
+    tiered_thinking: bool,
+    rejected_keys: set[str],
+) -> dict[str, Any]:
+    """根据全局配置与按次思考档位，确定性地解析出传给模型的参数。"""
+    if thinking not in VALID_THINKING_MODES:
+        raise ValueError(f"invalid thinking mode: {thinking!r}")
+    resolved = {k: v for k, v in global_extra.items() if k not in rejected_keys}
+    if _is_thinking_globally_disabled(global_extra):
+        resolved.pop("reasoning_effort", None)
+        return resolved
+    if not tiered_thinking or thinking == "inherit":
+        return resolved
+    if thinking == "disabled":
+        for key in _THINKING_KEYS:
+            resolved.pop(key, None)
+        if _is_deepseek_url(base_url):
+            if "thinking" not in rejected_keys:
+                resolved["thinking"] = {"type": "disabled"}
+        elif "enable_thinking" not in rejected_keys:
+            resolved["enable_thinking"] = False
+        return resolved
+    # thinking == "enabled"
+    if _is_deepseek_url(base_url):
+        if "thinking" not in rejected_keys:
+            resolved["thinking"] = {"type": "enabled"}
+    elif "enable_thinking" not in rejected_keys:
+        resolved["enable_thinking"] = True
+    return resolved
 
 
 class ModelCallFailed(RuntimeError):  # noqa: N818
@@ -134,6 +184,7 @@ class OpenAICompatibleModel:
         timeout_s: float = DEFAULT_TIMEOUT_S,
         max_tokens: int = DEFAULT_MAX_TOKENS,
         extra: Mapping[str, Any] | None = None,
+        tiered_thinking: bool = True,
         transport: httpx.BaseTransport | None = None,
     ) -> None:
         self.base_url = _normalize_base_url(base_url)
@@ -143,6 +194,8 @@ class OpenAICompatibleModel:
         self.max_tokens = max_tokens
         #: 额外的请求参数（部署配置驱动，例如 {"enable_thinking": False}）。
         self.extra: dict[str, Any] = dict(extra or {})
+        self.tiered_thinking = tiered_thinking
+        self._rejected_thinking_keys: set[str] = set()
         self.transport = transport
 
     def _post(self, client: httpx.Client, payload: dict[str, Any]) -> httpx.Response:
@@ -152,7 +205,14 @@ class OpenAICompatibleModel:
             headers={"Authorization": f"Bearer {self.api_key}"},
         )
 
-    def complete(self, *, system: str, prompt: str, temperature: float = 0.0) -> ModelReply:
+    def complete(
+        self,
+        *,
+        system: str,
+        prompt: str,
+        temperature: float = 0.0,
+        thinking: ThinkingMode = "inherit",
+    ) -> ModelReply:
         payload = {
             "model": self.model,
             "messages": [
@@ -164,16 +224,25 @@ class OpenAICompatibleModel:
         }
         if self.max_tokens > 0:
             payload["max_tokens"] = self.max_tokens
-        payload.update(self.extra)
+        payload.update(
+            resolve_thinking_payload(
+                self.base_url,
+                self.extra,
+                thinking=thinking,
+                tiered_thinking=self.tiered_thinking,
+                rejected_keys=self._rejected_thinking_keys,
+            )
+        )
         try:
             with httpx.Client(timeout=self.timeout_s, transport=self.transport) as client:
                 response = self._post(client, payload)
                 # 有些模型不支持关闭思考或不支持某种思考字段：
                 # 400 且点名相关参数时，去掉它重试一次，并记住不再带。
                 if response.status_code == 400:
-                    rejected = [k for k in _THINKING_KEYS if k in self.extra and k in response.text]
+                    rejected = [k for k in _THINKING_KEYS if k in payload and k in response.text]
                     if rejected:
                         for key in rejected:
+                            self._rejected_thinking_keys.add(key)
                             self.extra.pop(key, None)
                             payload.pop(key, None)
                         response = self._post(client, payload)
@@ -254,16 +323,18 @@ def from_env(env: dict[str, str] | None = None) -> OpenAICompatibleModel | None:
         max_tokens = DEFAULT_MAX_TOKENS
     extra: dict[str, Any] = {}
     if _first_present(values, DISABLE_THINKING_ENVS).lower() in {"1", "true", "yes", "on"}:
-        if "api.deepseek.com" in base_url.lower():
+        if _is_deepseek_url(base_url):
             extra["thinking"] = {"type": "disabled"}
         else:
             extra["enable_thinking"] = False
     else:
         effort = _first_present(values, REASONING_EFFORT_ENVS)
         if effort:
-            if "api.deepseek.com" in base_url.lower():
+            if _is_deepseek_url(base_url):
                 extra["thinking"] = {"type": "enabled"}
             extra["reasoning_effort"] = effort
+    raw_tiered = _first_present(values, TIERED_THINKING_ENVS).lower()
+    tiered_thinking = raw_tiered not in {"0", "false", "no", "off"}
     return OpenAICompatibleModel(
         base_url=base_url,
         api_key=api_key,
@@ -271,6 +342,7 @@ def from_env(env: dict[str, str] | None = None) -> OpenAICompatibleModel | None:
         timeout_s=timeout_s,
         max_tokens=max_tokens,
         extra=extra,
+        tiered_thinking=tiered_thinking,
     )
 
 
@@ -286,15 +358,27 @@ class ScriptedModel:
         self._replies = list(replies)
         #: 每次 complete 收到的 (system, prompt)，按调用顺序。
         self.calls: list[tuple[str, str]] = []
+        #: 每次 complete 收到的 thinking 档位，按调用顺序。
+        self.thinking_modes: list[ThinkingMode] = []
 
     @property
     def digests(self) -> list[str]:
         """每次调用的稳定指纹，便于重放对账。"""
         return [call_digest(system, prompt) for system, prompt in self.calls]
 
-    def complete(self, *, system: str, prompt: str, temperature: float = 0.0) -> ModelReply:
+    def complete(
+        self,
+        *,
+        system: str,
+        prompt: str,
+        temperature: float = 0.0,
+        thinking: ThinkingMode = "inherit",
+    ) -> ModelReply:
+        if thinking not in VALID_THINKING_MODES:
+            raise ValueError(f"invalid thinking mode: {thinking!r}")
         index = len(self.calls)
         self.calls.append((system, prompt))
+        self.thinking_modes.append(thinking)
         if index >= len(self._replies):
             raise ModelCallFailed(
                 f"scripted model exhausted: call #{index + 1} has no reply (scripted {len(self._replies)})"

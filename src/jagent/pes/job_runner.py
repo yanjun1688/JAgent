@@ -388,7 +388,12 @@ class JobRunner:
         began = time.perf_counter()
         reply: ModelReply | None = None
         try:
-            reply = self.model.complete(system=_DECIDER_SYSTEM, prompt=prompt, temperature=0.0)
+            reply = self.model.complete(
+                system=_DECIDER_SYSTEM,
+                prompt=prompt,
+                temperature=0.0,
+                thinking="disabled",
+            )
         except (ModelUnavailable, ModelCallFailed):
             reply = None
         self._emit_decision_call(job_id, began, reply)
@@ -427,6 +432,7 @@ class JobRunner:
                 system=ROLLUP_LLM_SYSTEM,
                 prompt=build_llm_prompt(view, sources, template["summary"]),
                 temperature=0.0,
+                thinking="disabled",
             )
         except (ModelUnavailable, ModelCallFailed):
             reply = None

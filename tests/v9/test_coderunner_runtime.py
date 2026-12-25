@@ -309,7 +309,14 @@ def test_coderunner_hard_errors_persist_journal_and_destroy_env(tmp_path: Path) 
 
     # ModelCallFailed
     class BrokenModel:
-        def complete(self, *, system: str, prompt: str, temperature: float = 0.0) -> ModelReply:
+        def complete(
+            self,
+            *,
+            system: str,
+            prompt: str,
+            temperature: float = 0.0,
+            thinking: str = "inherit",
+        ) -> ModelReply:
             raise ModelCallFailed("network down")
 
     res_model_err = CodeRunner(BrokenModel(), artifacts, env_factory=lambda: LocalEphemeralEnv(base_dir=sandboxes)).run(

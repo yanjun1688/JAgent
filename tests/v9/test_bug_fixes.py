@@ -178,7 +178,14 @@ class _BlockingPlanModel:
         self.release = threading.Event()
         self.calls = 0
 
-    def complete(self, *, system: str, prompt: str, temperature: float = 0.0) -> ModelReply:
+    def complete(
+        self,
+        *,
+        system: str,
+        prompt: str,
+        temperature: float = 0.0,
+        thinking: str = "inherit",
+    ) -> ModelReply:
         self.calls += 1
         if self.calls == 1:
             self.entered.set()

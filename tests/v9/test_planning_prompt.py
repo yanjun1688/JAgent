@@ -21,7 +21,14 @@ class _RecordingModel:
         self._replies = [json.dumps(r, ensure_ascii=False) for r in replies]
         self.systems: list[str] = []
 
-    def complete(self, *, system: str, prompt: str, temperature: float = 0.0) -> ModelReply:
+    def complete(
+        self,
+        *,
+        system: str,
+        prompt: str,
+        temperature: float = 0.0,
+        thinking: str = "inherit",
+    ) -> ModelReply:
         self.systems.append(system)
         text = self._replies.pop(0) if self._replies else "{}"
         return ModelReply(text=text, tokens_in=10, tokens_out=10)

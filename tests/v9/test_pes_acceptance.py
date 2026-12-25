@@ -186,7 +186,14 @@ def test_model_quota_failure_degrades_not_500(tmp_path: Path) -> None:
     """模型故障（配额/网络）必须降级成可解释的失败，不能 500。"""
 
     class _QuotaModel:
-        def complete(self, *, system: str = "", prompt: str = "", temperature: float = 0.0):  # noqa: ANN201
+        def complete(
+            self,
+            *,
+            system: str = "",
+            prompt: str = "",
+            temperature: float = 0.0,
+            thinking: str = "inherit",
+        ):  # noqa: ANN201
             raise ModelCallFailed("model endpoint returned an error (HTTP 403): quota exhausted")
 
     app = build_pes(tmp_path, model=_QuotaModel(), with_mcp=False)

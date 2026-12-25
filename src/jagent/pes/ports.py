@@ -7,7 +7,10 @@ OpenAI 兼容适配器实现它，双方互不知道对方存在。
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Any, Protocol
+from typing import Any, Literal, Protocol
+
+ThinkingMode = Literal["inherit", "enabled", "disabled"]
+VALID_THINKING_MODES: frozenset[str] = frozenset({"inherit", "enabled", "disabled"})
 
 
 @dataclass
@@ -25,11 +28,25 @@ class ModelUnavailable(RuntimeError):  # noqa: N818 - 名字按语义取，不�
 
 
 class ModelPort(Protocol):
-    def complete(self, *, system: str, prompt: str, temperature: float = 0.0) -> ModelReply: ...
+    def complete(
+        self,
+        *,
+        system: str,
+        prompt: str,
+        temperature: float = 0.0,
+        thinking: ThinkingMode = "inherit",
+    ) -> ModelReply: ...
 
 
 class NoModel:
     """没接模型：任何调用都立刻失败。默认装配就是它。"""
 
-    def complete(self, *, system: str = "", prompt: str = "", temperature: float = 0.0) -> ModelReply:
+    def complete(
+        self,
+        *,
+        system: str = "",
+        prompt: str = "",
+        temperature: float = 0.0,
+        thinking: ThinkingMode = "inherit",
+    ) -> ModelReply:
         raise ModelUnavailable("no model configured")

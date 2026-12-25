@@ -125,7 +125,7 @@ def llm_summary(
     prompt = "\n".join(parts)
     try:
         system = _EPOCH_DELTA_SYSTEM if scope == "epoch_delta" else _SYSTEM
-        reply = model.complete(system=system, prompt=prompt, temperature=0.0)
+        reply = model.complete(system=system, prompt=prompt, temperature=0.0, thinking="disabled")
         if on_reply is not None:
             on_reply(reply)
     except (ModelUnavailable, ModelCallFailed):

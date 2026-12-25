@@ -160,7 +160,12 @@ def select_capabilities(
         ]
     )
     try:
-        reply = model.complete(system=_SELECTOR_SYSTEM, prompt=prompt, temperature=0.0)
+        reply = model.complete(
+            system=_SELECTOR_SYSTEM,
+            prompt=prompt,
+            temperature=0.0,
+            thinking="disabled",
+        )
         if on_reply is not None:
             on_reply(reply)
     except (ModelUnavailable, ModelCallFailed):

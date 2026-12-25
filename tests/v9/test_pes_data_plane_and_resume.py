@@ -166,9 +166,16 @@ def test_replan_hint_includes_fenced_error_message(tmp_path: Path) -> None:
                 ]
             )
 
-        def complete(self, *, system: str = "", prompt: str = "", temperature: float = 0.0) -> ModelReply:
+        def complete(
+            self,
+            *,
+            system: str = "",
+            prompt: str = "",
+            temperature: float = 0.0,
+            thinking: str = "inherit",
+        ) -> ModelReply:
             prompts.append(prompt)
-            return self._inner.complete(system=system, prompt=prompt, temperature=temperature)
+            return self._inner.complete(system=system, prompt=prompt, temperature=temperature, thinking=thinking)  # type: ignore[arg-type]
 
     app = build_pes(tmp_path, model=_SpyModel(), with_mcp=False)
     try:
@@ -293,9 +300,16 @@ def test_summarize_receives_fenced_user_goal_across_approval_resume(tmp_path: Pa
                 ]
             )
 
-        def complete(self, *, system: str = "", prompt: str = "", temperature: float = 0.0) -> ModelReply:
+        def complete(
+            self,
+            *,
+            system: str = "",
+            prompt: str = "",
+            temperature: float = 0.0,
+            thinking: str = "inherit",
+        ) -> ModelReply:
             prompts.append(prompt)
-            return self._inner.complete(system=system, prompt=prompt, temperature=temperature)
+            return self._inner.complete(system=system, prompt=prompt, temperature=temperature, thinking=thinking)  # type: ignore[arg-type]
 
     app = build_pes(tmp_path, model=_SpyModel(), with_mcp=False)
     try:
