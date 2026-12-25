@@ -21,6 +21,7 @@ from __future__ import annotations
 import json
 import logging
 import re
+import threading
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, cast
@@ -97,6 +98,7 @@ class MCPClient:
         auth_type: str = "",
         headers: Mapping[str, str] | Sequence[tuple[str, str]] | None = None,
         resolved_auth: ResolvedAuth | None = None,
+        transport: httpx.BaseTransport | None = None,
     ) -> None:
         self.url = url
         self.api_key = api_key
@@ -104,8 +106,39 @@ class MCPClient:
         self.auth_type = auth_type.strip().lower()
         self.extra_headers = {str(k).strip(): str(v).strip() for k, v in (dict(headers).items() if headers else ())}
         self.resolved_auth = resolved_auth
+        self._transport = transport
+        self._lock = threading.Lock()
+        self._http: httpx.Client | None = None
         self.session: str | None = None
         self._id = 0
+
+    def _next_id(self) -> int:
+        with self._lock:
+            self._id += 1
+            return self._id
+
+    def _http_client(self, post_url: str) -> httpx.Client:
+        with self._lock:
+            if self._http is None:
+                self._http = httpx.Client(
+                    trust_env=not _is_loopback(post_url),
+                    transport=self._transport,
+                    limits=httpx.Limits(max_connections=16, max_keepalive_connections=8),
+                )
+            return self._http
+
+    def close(self) -> None:
+        with self._lock:
+            http = self._http
+            self._http = None
+        if http is not None:
+            http.close()
+
+    def __enter__(self) -> MCPClient:
+        return self
+
+    def __exit__(self, *args: object) -> None:
+        self.close()
 
     def _effective_auth(self) -> ResolvedAuth | None:
         if self.resolved_auth is not None:
@@ -129,19 +162,20 @@ class MCPClient:
             headers["Mcp-Session-Id"] = self.session
         try:
             # D-083：loopback 直连，外部端点尊重平台代理配置（env 变量 / 注册表）。
-            response = httpx.post(
+            response = self._http_client(post_url).post(
                 post_url,
                 json=payload,
                 headers=headers,
                 timeout=timeout or self.timeout,
-                trust_env=not _is_loopback(post_url),
             )
         except httpx.TimeoutException as exc:
             raise MCPError(f"timeout: {exc}", error_code="timeout") from exc
         except httpx.TransportError as exc:
             raise MCPError(f"transport: {exc}", error_code="connection_reset") from exc
 
-        self.session = response.headers.get("mcp-session-id", self.session)
+        session_id = response.headers.get("mcp-session-id")
+        if session_id:
+            self.session = session_id
         if response.status_code >= 400:
             if response.status_code in (401, 403):
                 code = "permission_denied"
@@ -163,11 +197,11 @@ class MCPClient:
         return cast(dict[str, Any], response.json())
 
     def initialize(self, *, timeout: float | None = None) -> dict[str, Any]:
-        self._id += 1
+        req_id = self._next_id()
         result = self._post(
             {
                 "jsonrpc": "2.0",
-                "id": self._id,
+                "id": req_id,
                 "method": "initialize",
                 "params": {
                     "protocolVersion": PROTOCOL_VERSION,
@@ -181,19 +215,19 @@ class MCPClient:
         return result
 
     def list_tools(self, *, timeout: float | None = None) -> list[dict[str, Any]]:
-        self._id += 1
+        req_id = self._next_id()
         result = self._post(
-            {"jsonrpc": "2.0", "id": self._id, "method": "tools/list", "params": {}},
+            {"jsonrpc": "2.0", "id": req_id, "method": "tools/list", "params": {}},
             timeout=timeout,
         )
         return list(result.get("result", {}).get("tools", []))
 
     def call(self, name: str, arguments: Mapping[str, Any], *, timeout: float | None = None) -> dict[str, Any]:
-        self._id += 1
+        req_id = self._next_id()
         result = self._post(
             {
                 "jsonrpc": "2.0",
-                "id": self._id,
+                "id": req_id,
                 "method": "tools/call",
                 "params": {"name": name, "arguments": dict(arguments)},
             },
@@ -413,6 +447,7 @@ def discover_mcp_tools(
     bundles: list[ToolBundle] = []
     allow = set(tool_allowlist) if tool_allowlist is not None else None
     for server in servers:
+        client: MCPClient | None = None
         try:
             client = MCPClient(
                 server.url,
@@ -424,6 +459,8 @@ def discover_mcp_tools(
             client.initialize(timeout=discover_timeout)
             tools = client.list_tools(timeout=discover_timeout)
         except Exception as exc:  # noqa: BLE001 - 发现失败不阻断启动
+            if client is not None:
+                client.close()
             logger.warning("MCP server %s discover failed: %r", server.name, exc)
             continue
         for tool in tools:

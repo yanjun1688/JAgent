@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 from collections import deque
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
@@ -26,6 +27,7 @@ from ..harness.registry import ToolBundle
 from .mcp import MCPClient, MCPError, extract_mcp_result
 
 APIFOX_EXPORT_TOOL = "apifox.export_folder"
+DEFAULT_SCAN_WORKERS = 6
 
 APIFOX_EXPORT_ARGS_SCHEMA: dict[str, Any] = {
     "type": "object",
@@ -200,6 +202,23 @@ def _brief_endpoint(ep: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _fetch_folder_items(
+    client: MCPClient,
+    *,
+    project_id: int,
+    folder_id: int,
+    timeout: float,
+) -> list[dict[str, Any]]:
+    page_data = _call_read_method(
+        client,
+        "listEndpoints",
+        {"projectId": project_id, "folderId": folder_id, "page": 1, "pageSize": 100},
+        timeout=timeout,
+    )
+    items = page_data.get("items", []) if isinstance(page_data, dict) else []
+    return [ep for ep in items if isinstance(ep, dict)]
+
+
 def _fetch_endpoints(
     client: MCPClient,
     *,
@@ -221,19 +240,22 @@ def _fetch_endpoints(
     raw_folders = _call_read_method(client, "listEndpointFolders", {"projectId": project_id}, timeout=timeout)
     folder_list = [f for f in raw_folders if isinstance(f, dict)] if isinstance(raw_folders, list) else []
     scan_ids, folder_names = _collect_target_folders(folder_list, folder_id, max_folders)
+    if len(scan_ids) <= 1:
+        batches = [
+            _fetch_folder_items(client, project_id=project_id, folder_id=fid, timeout=timeout) for fid in scan_ids
+        ]
+    else:
+        with ThreadPoolExecutor(max_workers=min(DEFAULT_SCAN_WORKERS, len(scan_ids))) as pool:
+            futures = [
+                pool.submit(_fetch_folder_items, client, project_id=project_id, folder_id=fid, timeout=timeout)
+                for fid in scan_ids
+            ]
+            batches = [future.result() for future in futures]
+
     endpoints: list[dict[str, Any]] = []
     seen_keys: set[str] = set()
-    for fid in scan_ids:
-        page_data = _call_read_method(
-            client,
-            "listEndpoints",
-            {"projectId": project_id, "folderId": fid, "page": 1, "pageSize": 100},
-            timeout=timeout,
-        )
-        items = page_data.get("items", []) if isinstance(page_data, dict) else []
+    for items in batches:
         for ep in items:
-            if not isinstance(ep, dict):
-                continue
             dedup = str(ep.get("id") or f"{ep.get('method')}:{ep.get('path')}")
             if dedup not in seen_keys:
                 seen_keys.add(dedup)
@@ -271,23 +293,23 @@ def _execute_export(
         return ToolResult(ok=False, error_code="not_found", error_message=str(exc))
 
     step_timeout = min(30.0, timeout) if timeout > 0 else 30.0
-    client = MCPClient(
-        server.url,
-        server.api_key,
-        timeout=step_timeout,
-        auth_type=server.auth_type,
-        headers=server.headers,
-        resolved_auth=server.resolved_auth,
-    )
     try:
-        client.initialize(timeout=step_timeout)
-        endpoints, scanned, folder_names = _fetch_endpoints(
-            client,
-            project_id=project_id,
-            folder_id=folder_id,
-            max_folders=max_folders,
+        with MCPClient(
+            server.url,
+            server.api_key,
             timeout=step_timeout,
-        )
+            auth_type=server.auth_type,
+            headers=server.headers,
+            resolved_auth=server.resolved_auth,
+        ) as client:
+            client.initialize(timeout=step_timeout)
+            endpoints, scanned, folder_names = _fetch_endpoints(
+                client,
+                project_id=project_id,
+                folder_id=folder_id,
+                max_folders=max_folders,
+                timeout=step_timeout,
+            )
     except MCPError as exc:
         return ToolResult(ok=False, error_code=exc.error_code, error_message=str(exc))
 
