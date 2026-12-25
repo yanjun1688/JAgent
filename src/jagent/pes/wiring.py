@@ -22,6 +22,7 @@ from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, Res
 from pydantic import BaseModel
 
 from .adapters.apifox_tools import build_apifox_export_bundle
+from .adapters.http_probe import build_http_probe_bundle
 from .adapters.mcp import MCPClient, discover_mcp_tools
 from .adapters.pytest_tool import build_pytest_runner_bundle
 from .analytics import query_activity, query_evals
@@ -126,6 +127,7 @@ def _build_registry_and_catalog(
         extra.append(build_apifox_export_bundle(environments))
     if credentials is not None:
         extra.append(build_pytest_runner_bundle(credentials))
+        extra.append(build_http_probe_bundle(credentials))
     registry = build_tool_registry(
         workspace,
         protect=protect,

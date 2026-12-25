@@ -89,6 +89,7 @@ _LOCAL_META: dict[str, str] = {
     "test.run_pytest": (
         "在工作区执行 pytest 测试文件并输出结构化逐条用例报告（支持注入 base_url 与共享凭据，不可逆需审批）"
     ),
+    "http.probe": "对目标 HTTP 接口做只读 GET/HEAD 探活与鉴权核验（支持引用共享凭据，只读免审批）",
 }
 
 
@@ -109,7 +110,7 @@ class LocalToolProvider:
                 spec = self._registry.get(tool)
             except KeyError:
                 continue
-            if not self._explicit_names and not tool.startswith(("fs.", "shell.", "test.", "apifox.")):
+            if not self._explicit_names and not tool.startswith(("fs.", "shell.", "test.", "apifox.", "http.")):
                 # 内置工具白名单：外部 MCP 与子代理工具有各自专属的 Provider。
                 continue
             when = _LOCAL_META.get(tool) or (spec.description or f"调用 {tool}")
