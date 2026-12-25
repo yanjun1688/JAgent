@@ -557,6 +557,109 @@ export const api = {
       answers: answers ?? null,
       session_id: sessionId ?? '',
     }),
+  chatStream: async (
+    text: string,
+    answers: Record<string, string> | undefined,
+    sessionId: string | undefined,
+    handlers: {
+      onStage?: (ev: { stage: string; run_id: string }) => void
+      onPlan?: (ev: {
+        version: number
+        steps: Array<{ id: string; tool: string }>
+        run_id: string
+      }) => void
+      onStep?: (ev: {
+        step_id: string
+        tool: string
+        status: string
+        error_code?: string | null
+        run_id: string
+      }) => void
+      onDelta?: (text: string) => void
+      onReply?: (reply: ChatReply) => void
+    }
+  ): Promise<ChatReply | null> => {
+    const res = await fetch(`${BASE}/chat/stream`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        text,
+        answers: answers ?? null,
+        session_id: sessionId ?? '',
+      }),
+    })
+    if (!res.ok || !res.body) {
+      throw new Error(`${res.status}: ${await res.text()}`)
+    }
+    const reader = res.body.getReader()
+    const decoder = new TextDecoder()
+    let buffer = ''
+    let finalReply: ChatReply | null = null
+
+    const processFrame = (block: string) => {
+      const trimmed = block.trim()
+      if (!trimmed) return
+      let eventName = 'message'
+      const dataLines: string[] = []
+      for (const line of trimmed.split('\n')) {
+        if (line.startsWith('event:')) {
+          eventName = line.slice(6).trim()
+        } else if (line.startsWith('data:')) {
+          dataLines.push(line.slice(5).trim())
+        }
+      }
+      if (dataLines.length === 0) return
+      const payload = JSON.parse(dataLines.join('\n')) as Record<
+        string,
+        unknown
+      >
+      if (eventName === 'stage') {
+        handlers.onStage?.(payload as { stage: string; run_id: string })
+      } else if (eventName === 'plan') {
+        handlers.onPlan?.(
+          payload as {
+            version: number
+            steps: Array<{ id: string; tool: string }>
+            run_id: string
+          }
+        )
+      } else if (eventName === 'step') {
+        handlers.onStep?.(
+          payload as {
+            step_id: string
+            tool: string
+            status: string
+            error_code?: string | null
+            run_id: string
+          }
+        )
+      } else if (eventName === 'delta') {
+        const chunk = typeof payload.text === 'string' ? payload.text : ''
+        if (chunk) handlers.onDelta?.(chunk)
+      } else if (eventName === 'reply') {
+        finalReply = payload as unknown as ChatReply
+        handlers.onReply?.(finalReply)
+      } else if (eventName === 'error') {
+        throw new Error(String(payload.detail ?? '流式执行失败'))
+      }
+    }
+
+    while (true) {
+      const { value, done } = await reader.read()
+      if (done) break
+      buffer += decoder.decode(value, { stream: true }).replace(/\r\n/g, '\n')
+      let sep = buffer.indexOf('\n\n')
+      while (sep !== -1) {
+        processFrame(buffer.slice(0, sep))
+        buffer = buffer.slice(sep + 2)
+        sep = buffer.indexOf('\n\n')
+      }
+    }
+    if (buffer.trim()) {
+      processFrame(buffer)
+    }
+    return finalReply
+  },
 
   /** Approve or reject the command the runtime is parked on. */
   decide: (runId: string, decision: Decision, comment = '') =>
