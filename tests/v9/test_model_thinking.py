@@ -290,3 +290,68 @@ def test_stage_callers_pass_expected_thinking_modes() -> None:
     )
     assert update is not None
     assert m_conv.thinking_modes == ["disabled"]
+
+
+def test_cached_tokens_parsed_for_deepseek_and_openai_usage() -> None:
+    usages: list[dict[str, Any]] = [
+        {"prompt_tokens": 1000, "completion_tokens": 20, "prompt_cache_hit_tokens": 850},
+        {"prompt_tokens": 1000, "completion_tokens": 20, "prompt_tokens_details": {"cached_tokens": 600}},
+        {"prompt_tokens": 1000, "completion_tokens": 20},
+    ]
+
+    def handler(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            json={"choices": [{"message": {"content": "ok"}}], "usage": usages.pop(0)},
+        )
+
+    model = OpenAICompatibleModel(
+        base_url="https://api.deepseek.com",
+        api_key="sk-test",
+        model="deepseek-flash",
+        transport=httpx.MockTransport(handler),
+    )
+    assert model.complete(system="sys", prompt="1").tokens_cached == 850
+    assert model.complete(system="sys", prompt="2").tokens_cached == 600
+    assert model.complete(system="sys", prompt="3").tokens_cached == 0
+
+
+def test_prompt_prefix_stability_for_tool_select_and_planning() -> None:
+    cap_a = Capability(
+        name="alpha",
+        provider="external",
+        description="alpha desc",
+        when_to_use="alpha tool",
+        tools=("ext.alpha",),
+        input_schema={"type": "object", "properties": {"q": {"type": "string"}}},
+    )
+    cap_b = Capability(
+        name="beta",
+        provider="external",
+        description="beta desc",
+        when_to_use="beta tool",
+        tools=("ext.beta",),
+        input_schema={"type": "object", "properties": {"id": {"type": "integer"}}},
+    )
+    cat_1 = CapabilityCatalog([cap_b, cap_a])
+    cat_2 = CapabilityCatalog([cap_a, cap_b])
+
+    m_sel_1 = ScriptedModel([{"kind": "select", "names": ["alpha"]}])
+    m_sel_2 = ScriptedModel([{"kind": "select", "names": ["beta"]}])
+    select_capabilities(m_sel_1, cat_1, "查茅台", max_selected=5, summary_chars=80)
+    select_capabilities(m_sel_2, cat_2, "查比亚迪", max_selected=5, summary_chars=80)
+
+    sys1, prompt1 = m_sel_1.calls[0]
+    sys2, prompt2 = m_sel_2.calls[0]
+    assert sys1 == sys2
+    assert prompt1.split("\n\n## 用户目标", 1)[0] == prompt2.split("\n\n## 用户目标", 1)[0]
+
+    m_plan_1 = ScriptedModel([{"kind": "plan", "rationale": "r1", "tasks": []}])
+    m_plan_2 = ScriptedModel([{"kind": "plan", "rationale": "r2", "tasks": []}])
+    llm_plan(m_plan_1, cat_1, "查茅台", max_steps=5)
+    llm_plan(m_plan_2, cat_2, "查比亚迪", max_steps=5, retry_issues=[{"code": "bad", "detail": "fix"}])
+
+    psys1, pprompt1 = m_plan_1.calls[0]
+    psys2, pprompt2 = m_plan_2.calls[0]
+    assert psys1 == psys2
+    assert pprompt1.split("任务数上限：5", 1)[0] == pprompt2.split("任务数上限：5", 1)[0]

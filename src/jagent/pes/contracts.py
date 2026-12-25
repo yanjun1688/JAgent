@@ -575,7 +575,7 @@ class Budget:
     max_repairs: int = 2
     max_plan_attempts: int = 3
     #: E5 渐进式工具披露：能力数 > 阈值才启用「索引 → 选择 → 按需展开」。
-    tool_disclosure_threshold: int = 50
+    tool_disclosure_threshold: int = 20
     #: 选择器额外展开的候选能力上限；固定核心能力不占该名额。
     tool_disclosure_max: int = 12
     #: 给选择器的每条 when_to_use 摘要字符上限。

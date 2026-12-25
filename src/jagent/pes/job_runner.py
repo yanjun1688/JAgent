@@ -461,6 +461,7 @@ class JobRunner:
                 "purpose": purpose,
                 "tokens_in": int(getattr(reply, "tokens_in", 0) or 0),
                 "tokens_out": int(getattr(reply, "tokens_out", 0) or 0),
+                "tokens_cached": int(getattr(reply, "tokens_cached", 0) or 0),
                 "duration_ms": int((time.perf_counter() - began) * 1000),
             },
         )

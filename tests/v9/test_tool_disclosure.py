@@ -155,7 +155,7 @@ def test_select_capabilities_invokes_on_reply_even_for_invalid_contract() -> Non
 
 def test_tool_disclosure_budget_loads_and_is_strictly_validated() -> None:
     budget = load_config().budget
-    assert budget.tool_disclosure_threshold == 50
+    assert budget.tool_disclosure_threshold == 20
     assert budget.tool_disclosure_max == 12
     assert budget.tool_disclosure_summary_chars == 160
     raw = asdict(Budget())
@@ -418,5 +418,24 @@ def test_replan_selector_failure_falls_back_only_to_core_and_old_plan(tmp_path: 
         selectors = [call for call in calls if call.payload["purpose"] == "tool_select"]
         assert len(selectors) == 2
         assert selectors[1].payload["disclosed"] == list(app.catalog.core_names())
+    finally:
+        app.close()
+
+
+def test_model_called_event_records_tokens_cached(tmp_path: Path) -> None:
+    model = ScriptedModel(
+        [
+            ModelReply(text=json.dumps(PLAN_LIST), tokens_in=1000, tokens_out=40, tokens_cached=800),
+            ModelReply(text=json.dumps(SUMMARY_LIST), tokens_in=500, tokens_out=30, tokens_cached=300),
+        ]
+    )
+    app = build_pes(tmp_path, model=model, with_mcp=False)
+    try:
+        outcome = app.pipeline.handle(RequestSpec(text="列出目录", session_id="s_cached_tokens"))
+        assert outcome.status == "completed", outcome
+        calls = _model_called(app.store.read(run_id=outcome.request_id))
+        assert len(calls) == 2
+        assert calls[0].payload["tokens_cached"] == 800
+        assert calls[1].payload["tokens_cached"] == 300
     finally:
         app.close()

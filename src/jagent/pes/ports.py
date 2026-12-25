@@ -20,6 +20,7 @@ class ModelReply:
     text: str
     tokens_in: int = 0
     tokens_out: int = 0
+    tokens_cached: int = 0
     raw: dict[str, Any] = field(default_factory=dict)
 
 

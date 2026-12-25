@@ -154,6 +154,16 @@ def _as_count(value: Any) -> int:
         return 0
 
 
+def _cached_tokens_of(usage: Mapping[str, Any]) -> int:
+    """提取 DeepSeek (`prompt_cache_hit_tokens`) 或 OpenAI (`prompt_tokens_details.cached_tokens`) 缓存命中数。"""
+    if usage.get("prompt_cache_hit_tokens") is not None:
+        return _as_count(usage.get("prompt_cache_hit_tokens"))
+    details = usage.get("prompt_tokens_details")
+    if isinstance(details, Mapping) and details.get("cached_tokens") is not None:
+        return _as_count(details.get("cached_tokens"))
+    return 0
+
+
 def _content_of(body: Mapping[str, Any]) -> str | None:
     """`choices[0].message.content`；结构不对返回 None。"""
     choices = body.get("choices")
@@ -288,6 +298,7 @@ class OpenAICompatibleModel:
             text=content,
             tokens_in=_as_count(usage.get("prompt_tokens")),
             tokens_out=completion,
+            tokens_cached=_cached_tokens_of(usage),
             raw=body,
         )
 

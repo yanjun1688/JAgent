@@ -305,7 +305,7 @@ class PesPipeline:
         """
         catalog = self.deps.catalog
         budget = self.deps.config.budget
-        threshold = int(getattr(budget, "tool_disclosure_threshold", 50))
+        threshold = int(getattr(budget, "tool_disclosure_threshold", 20))
         if len(catalog) <= threshold:
             return catalog, None
         began = time.perf_counter()
@@ -896,6 +896,7 @@ class PesPipeline:
             "purpose": purpose or stage,
             "tokens_in": int(getattr(reply, "tokens_in", 0) or 0),
             "tokens_out": int(getattr(reply, "tokens_out", 0) or 0),
+            "tokens_cached": int(getattr(reply, "tokens_cached", 0) or 0),
             "duration_ms": int((time.perf_counter() - began) * 1000),
         }
         if disclosed is not None:
