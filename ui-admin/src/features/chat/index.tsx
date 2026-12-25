@@ -215,7 +215,13 @@ function CopyMarkdownButton({ text }: { text: string }) {
   )
 }
 
-function PendingReplyCard() {
+function PendingReplyCard({
+  liveStage,
+  liveSteps,
+}: {
+  liveStage?: string
+  liveSteps?: Array<{ step_id: string; tool: string; status: string }>
+}) {
   const [elapsed, setElapsed] = useState(0)
 
   useEffect(() => {
@@ -226,21 +232,43 @@ function PendingReplyCard() {
   }, [])
 
   const stageHint =
-    elapsed < 3
+    liveStage === 'planning'
       ? '正在规划执行计划…'
-      : elapsed < 10
+      : liveStage === 'executing'
         ? '正在调度工具与沙箱执行…'
-        : '正在整理事实与收口结论…'
+        : liveStage === 'summarizing'
+          ? '正在整理事实与收口结论…'
+          : elapsed < 3
+            ? '正在规划执行计划…'
+            : elapsed < 10
+              ? '正在调度工具与沙箱执行…'
+              : '正在整理事实与收口结论…'
 
   return (
-    <div className='me-auto flex max-w-md items-center gap-3 rounded-xl border bg-muted/30 px-3.5 py-2.5 text-xs'>
-      <Loader2 className='size-4 shrink-0 animate-spin text-primary' />
-      <div className='space-y-0.5'>
-        <p className='font-medium text-foreground'>JAgent 执行中…</p>
-        <p className='text-[11px] text-muted-foreground'>
-          {stageHint}（已耗时 {elapsed}s）
-        </p>
+    <div className='me-auto flex max-w-xl flex-col gap-2 rounded-xl border bg-muted/30 px-3.5 py-2.5 text-xs'>
+      <div className='flex items-center gap-3'>
+        <Loader2 className='size-4 shrink-0 animate-spin text-primary' />
+        <div className='space-y-0.5'>
+          <p className='font-medium text-foreground'>JAgent 执行中…</p>
+          <p className='text-[11px] text-muted-foreground'>
+            {stageHint}（已耗时 {elapsed}s）
+          </p>
+        </div>
       </div>
+      {liveSteps && liveSteps.length > 0 ? (
+        <div className='flex flex-wrap gap-1.5 border-t pt-2'>
+          {liveSteps.map((s) => (
+            <Badge
+              key={s.step_id}
+              variant={s.status === 'failed' ? 'destructive' : 'secondary'}
+              className='font-mono text-[10px]'
+            >
+              {s.status === 'running' ? '⟳' : s.status === 'ok' ? '✓' : '✗'}{' '}
+              {s.step_id} {s.tool}
+            </Badge>
+          ))}
+        </div>
+      ) : null}
     </div>
   )
 }
@@ -271,6 +299,11 @@ export function ChatHome() {
   const [gate, setGate] = useState<{ runId: string; what: string } | null>(null)
   const [lastRunId, setLastRunId] = useState('')
   const [jobClarify, setJobClarify] = useState('')
+  const [liveStage, setLiveStage] = useState('')
+  const [liveSteps, setLiveSteps] = useState<
+    Array<{ step_id: string; tool: string; status: string }>
+  >([])
+  const [streamingText, setStreamingText] = useState('')
   const [liveEvent, setLiveEvent] = useState<{
     jobId: string
     label: string
@@ -496,6 +529,9 @@ export function ChatHome() {
 
     setBusy(true)
     setPending(null)
+    setLiveStage('')
+    setLiveSteps([])
+    setStreamingText('')
     setMessages((current) => [
       ...current,
       {
@@ -515,12 +551,46 @@ export function ChatHome() {
         setSessionId(sid)
         writeSessionToUrl(sid)
       }
-      applyReply(await api.chat(text, answers, sid))
+      let replied = false
+      await api.chatStream(text, answers, sid, {
+        onStage: (ev) => {
+          setLiveStage(ev.stage)
+          if (ev.run_id) setLastRunId(ev.run_id)
+        },
+        onStep: (ev) => {
+          if (ev.run_id) setLastRunId(ev.run_id)
+          setLiveSteps((prev) => {
+            const next = prev.filter((item) => item.step_id !== ev.step_id)
+            next.push({
+              step_id: ev.step_id,
+              tool: ev.tool,
+              status: ev.status,
+            })
+            return next
+          })
+        },
+        onDelta: (chunk) => {
+          setStreamingText((prev) => prev + chunk)
+        },
+        onReply: (reply) => {
+          replied = true
+          setStreamingText('')
+          setLiveStage('')
+          setLiveSteps([])
+          applyReply(reply)
+        },
+      })
+      if (!replied) {
+        setStreamingText('')
+      }
       void queryClient.invalidateQueries({ queryKey: ['sessions'] })
     } catch (error) {
       toast.error(String(error))
     } finally {
       setBusy(false)
+      setLiveStage('')
+      setLiveSteps([])
+      setStreamingText('')
     }
   }
 
@@ -1072,7 +1142,18 @@ export function ChatHome() {
                     ))
                   )}
 
-                  {busy ? <PendingReplyCard /> : null}
+                  {streamingText ? (
+                    <div className='me-auto w-full max-w-[95%] space-y-2'>
+                      <MarkdownContent content={streamingText} />
+                    </div>
+                  ) : null}
+
+                  {busy && !streamingText ? (
+                    <PendingReplyCard
+                      liveStage={liveStage}
+                      liveSteps={liveSteps}
+                    />
+                  ) : null}
                   <div ref={bottomRef} />
                 </div>
               </div>

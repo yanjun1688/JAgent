@@ -28,6 +28,7 @@ from .adapters.pytest_tool import build_pytest_runner_bundle
 from .analytics import query_activity, query_evals
 from .auth import CredentialStore
 from .capability import CapabilityCatalog
+from .chat_stream import iter_chat_sse
 from .compat import (
     chat_reply,
     console_view,
@@ -658,6 +659,26 @@ def create_app(app: PesApp) -> FastAPI:  # noqa: C901 - 10 个端点集中注册
                 )
             )
         return chat_reply(app.store.read(run_id=outcome.request_id), session_id=payload.session_id)
+
+    @api.post("/chat/stream")
+    async def chat_stream(payload: ChatIn, request: Request) -> StreamingResponse:
+        """工作台单轮对话实时 SSE 流式入口。"""
+        text = (payload.text or "").strip()
+        if payload.answers:
+            text = (text + " " + "；".join(f"{k}: {v}" for k, v in payload.answers.items())).strip()
+        if not text:
+            raise HTTPException(status_code=400, detail="text is required")
+
+        pending = _pending_request_of_session(payload.session_id)
+        stream = iter_chat_sse(
+            app,
+            text=text,
+            session_id=payload.session_id,
+            workspace_rel=_chat_workspace_rel(payload.session_id),
+            pending_request_id=pending,
+            is_disconnected=request.is_disconnected,
+        )
+        return StreamingResponse(stream, media_type="text/event-stream")
 
     @api.post("/runs/{run_id}/decision")
     def run_decision(run_id: str, payload: DecisionIn) -> dict[str, Any]:
