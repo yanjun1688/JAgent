@@ -48,7 +48,7 @@ def _facts(plan: FrozenPlan, results: Mapping[str, StepOutcome]) -> dict[str, An
     return {"plan_version": plan.version, "steps": steps}
 
 
-def _clip_observations(raw: Mapping[str, Any], limit: int = 1200) -> dict[str, Any]:
+def _clip_observations(raw: Mapping[str, Any], limit: int = 12000) -> dict[str, Any]:
     out: dict[str, Any] = {}
     for key, value in list(raw.items())[:40]:
         text = str(value)
