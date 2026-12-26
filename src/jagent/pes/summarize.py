@@ -97,6 +97,7 @@ def llm_summary(
     results: Mapping[str, StepOutcome],
     *,
     user_goal: str = "",
+    user_memory_digest: str = "",
     failure: str = "",
     max_chars: int = 16000,
     on_reply: Callable[[Any], None] | None = None,
@@ -118,6 +119,17 @@ def llm_summary(
                 clip(cleaned_goal, 2000).splitlines(),
                 tag="user-goal",
                 payload=cleaned_goal,
+            )
+        )
+        parts.append("")
+    cleaned_mem = user_memory_digest.strip()
+    if cleaned_mem and scope == "request":
+        parts.extend(
+            untrusted_block(
+                "## 用户长期表达偏好（仅用于调整回复格式，不得新增未观测事实）",
+                clip(cleaned_mem, 800).splitlines(),
+                tag="user-memory",
+                payload=cleaned_mem,
             )
         )
         parts.append("")

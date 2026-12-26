@@ -70,6 +70,7 @@ from .state import PesState
 from .subagents.bounded import build_explore_bundle, explore_capability_entry
 from .subagents.coderunner import build_coderunner_bundle, coderunner_capability_entry
 from .types import CommitmentPolicy
+from .user_memory import UserMemoryStore
 
 #: 产物正文内联查看的上限；超过拒绝内联（413），避免一次 GET 把内存/浏览器拖死。
 _ARTIFACT_INLINE_MAX_BYTES = 5 * 1024 * 1024
@@ -169,6 +170,7 @@ class PesApp:
     credentials: Any = None
     artifacts: Any = None
     observed_schemas: Any = None
+    user_memory: UserMemoryStore | None = None
     jobs: JobRunner | None = None
     job_executor: JobExecutor | None = None
     _lock: Any = field(default_factory=threading.Lock, repr=False)
@@ -233,6 +235,7 @@ def build_pes(
 
     # 从真实调用学到的输出结构：装配期给"没声明结构"的工具补上（W1）。
     observed_schemas = ObservedSchemaStore(root / "observed_schemas.json")
+    user_memory = UserMemoryStore(root / "user_memory.json")
 
     # 环境 = MCP 服务 + 凭据：清单落 data/environments.json，首次从 config/mcp.toml 播种。
     credentials = CredentialStore(root / "credentials.json", env=env_map)
@@ -278,6 +281,7 @@ def build_pes(
         observed_schemas=observed_schemas,
         model_name=model_name,
         tool_cache=ReadOnlyToolCache.from_env(),
+        user_memory=user_memory,
     )
     pipeline = PesPipeline(deps=deps)
     jobs = JobRunner(pipeline=pipeline, store=store, model=model, root=root, config=config)
@@ -298,6 +302,7 @@ def build_pes(
         credentials=credentials,
         artifacts=artifacts,
         observed_schemas=observed_schemas,
+        user_memory=user_memory,
         jobs=jobs,
         job_executor=job_executor,
     )
@@ -832,6 +837,101 @@ def create_app(app: PesApp) -> FastAPI:  # noqa: C901 - 10 个端点集中注册
             raise HTTPException(status_code=409, detail=str(exc)) from exc
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @api.get("/api/memory")
+    def list_user_memory(user_id: str = "default", status: str = "all") -> dict[str, Any]:
+        store_um = app.user_memory
+        if store_um is None:
+            return {"items": [], "pending_count": 0, "settings": {"auto_extract": True, "auto_approve": False}}
+        items = store_um.list_items(user_id=user_id, status=status)
+        pending_count = len(store_um.list_items(user_id=user_id, status="pending"))
+        return {
+            "items": [item.to_dict() for item in items],
+            "pending_count": pending_count,
+            "settings": store_um.get_settings(user_id).to_dict(),
+        }
+
+    @api.post("/api/memory", status_code=201)
+    def create_user_memory(payload: dict[str, Any]) -> dict[str, Any]:
+        store_um = app.user_memory
+        if store_um is None:
+            raise HTTPException(status_code=503, detail="user memory not initialized")
+        raw_tags = payload.get("tags") or ()
+        tags = [str(t) for t in raw_tags] if isinstance(raw_tags, (list, tuple)) else []
+        try:
+            item = store_um.add(
+                str(payload.get("content") or ""),
+                user_id=str(payload.get("user_id") or "default"),
+                kind=str(payload.get("kind") or "semantic"),
+                tags=tags,
+                source="manual",
+                status=str(payload.get("status") or "active"),
+            )
+            return item.to_dict()
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @api.put("/api/memory/settings")
+    def update_user_memory_settings(payload: dict[str, Any]) -> dict[str, Any]:
+        store_um = app.user_memory
+        if store_um is None:
+            raise HTTPException(status_code=503, detail="user memory not initialized")
+        uid = str(payload.get("user_id") or "default")
+        auto_extract = payload.get("auto_extract")
+        auto_approve = payload.get("auto_approve")
+        nxt = store_um.update_settings(
+            uid,
+            auto_extract=bool(auto_extract) if auto_extract is not None else None,
+            auto_approve=bool(auto_approve) if auto_approve is not None else None,
+        )
+        return nxt.to_dict()
+
+    @api.put("/api/memory/{mem_id}")
+    def update_user_memory(mem_id: str, payload: dict[str, Any]) -> dict[str, Any]:
+        store_um = app.user_memory
+        if store_um is None:
+            raise HTTPException(status_code=503, detail="user memory not initialized")
+        raw_tags = payload.get("tags")
+        tags = [str(t) for t in raw_tags] if isinstance(raw_tags, (list, tuple)) else None
+        try:
+            item = store_um.update(
+                mem_id,
+                content=str(payload["content"]) if "content" in payload and payload["content"] is not None else None,
+                kind=str(payload["kind"]) if "kind" in payload and payload["kind"] is not None else None,
+                tags=tags,
+                status=str(payload["status"]) if "status" in payload and payload["status"] is not None else None,
+            )
+            return item.to_dict()
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail="memory not found") from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @api.post("/api/memory/{mem_id}/approve")
+    def approve_user_memory(mem_id: str) -> dict[str, Any]:
+        if app.user_memory is None:
+            raise HTTPException(status_code=503, detail="user memory not initialized")
+        try:
+            return app.user_memory.approve(mem_id).to_dict()
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail="memory not found") from exc
+
+    @api.post("/api/memory/{mem_id}/dismiss")
+    def dismiss_user_memory(mem_id: str) -> dict[str, Any]:
+        if app.user_memory is None:
+            raise HTTPException(status_code=503, detail="user memory not initialized")
+        try:
+            return app.user_memory.dismiss(mem_id).to_dict()
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail="memory not found") from exc
+
+    @api.delete("/api/memory/{mem_id}")
+    def delete_user_memory(mem_id: str) -> dict[str, Any]:
+        if app.user_memory is None:
+            raise HTTPException(status_code=503, detail="user memory not initialized")
+        if not app.user_memory.delete(mem_id):
+            raise HTTPException(status_code=404, detail="memory not found")
+        return {"deleted": True, "id": mem_id}
 
     @api.get("/api/runs/{run_id}/console")
     def run_console(run_id: str) -> dict[str, Any]:

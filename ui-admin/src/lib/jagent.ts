@@ -916,6 +916,37 @@ export const api = {
     expected_status?: string
     must_use_tools?: string[]
   }) => post<Record<string, unknown>>('/api/analytics/evals/promote', payload),
+  listMemory: (userId = 'default', status = 'all') => {
+    const qs = new URLSearchParams({ user_id: userId, status })
+    return request<MemoryListResponse>(`/api/memory?${qs.toString()}`)
+  },
+  createMemory: (payload: {
+    content: string
+    user_id?: string
+    kind?: 'semantic' | 'episodic'
+    tags?: string[]
+    status?: 'active' | 'pending'
+  }) => post<UserMemoryItem>('/api/memory', payload),
+  updateMemory: (
+    memId: string,
+    payload: {
+      content?: string
+      kind?: 'semantic' | 'episodic'
+      tags?: string[]
+      status?: 'active' | 'pending' | 'dismissed'
+    }
+  ) => put<UserMemoryItem>(`/api/memory/${encodeURIComponent(memId)}`, payload),
+  approveMemory: (memId: string) =>
+    post<UserMemoryItem>(`/api/memory/${encodeURIComponent(memId)}/approve`, {}),
+  dismissMemory: (memId: string) =>
+    post<UserMemoryItem>(`/api/memory/${encodeURIComponent(memId)}/dismiss`, {}),
+  deleteMemory: (memId: string) =>
+    del<{ deleted: boolean; id: string }>(`/api/memory/${encodeURIComponent(memId)}`),
+  updateMemorySettings: (payload: {
+    user_id?: string
+    auto_extract?: boolean
+    auto_approve?: boolean
+  }) => put<MemorySettings>('/api/memory/settings', payload),
 }
 
 export interface JobCheckpointStep {
@@ -1089,6 +1120,29 @@ export interface EvalRunHistoryItem {
   total_tokens_out: number
   total_tokens_cached?: number
   cache_hit_rate?: number
+}
+
+export interface UserMemoryItem {
+  id: string
+  user_id: string
+  kind: 'semantic' | 'episodic'
+  content: string
+  tags: string[]
+  source: 'manual' | 'explicit_chat' | 'auto_extracted'
+  status: 'active' | 'pending' | 'dismissed'
+  created_at: string
+  updated_at: string
+}
+
+export interface MemorySettings {
+  auto_extract: boolean
+  auto_approve: boolean
+}
+
+export interface MemoryListResponse {
+  items: UserMemoryItem[]
+  pending_count: number
+  settings: MemorySettings
 }
 
 export interface EvalDiffResponse {

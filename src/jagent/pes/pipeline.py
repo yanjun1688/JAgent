@@ -10,6 +10,7 @@
 
 from __future__ import annotations
 
+import os
 import threading
 import time
 import uuid
@@ -43,7 +44,7 @@ from .harness.store import EventStore
 from .harness.verify import Verifier
 from .harness.writer import Writer
 from .llm_text import clip
-from .model import ModelCallFailed
+from .model import ModelCallFailed, OpenAICompatibleModel
 from .planning import check_draft, freeze, llm_plan, rule_plan, select_capabilities
 from .ports import ModelPort, ModelReply, ModelUnavailable
 from .projection import RequestView, frozen_from_payload, project
@@ -51,6 +52,7 @@ from .reference_check import REFERENCE_POLICY, reference_issues
 from .state import PesState
 from .summarize import SUMMARY_SCOPES, llm_summary, template_summary
 from .types import CommitmentPolicy, FrozenPlan, PlanDraft, PlanningResult, Summary
+from .user_memory import UserMemoryStore, detect_explicit_memory, extract_memory_candidates
 
 
 @dataclass(frozen=True)
@@ -68,6 +70,8 @@ class RequestSpec:
     use_session_memory: bool = True
     #: "request"=面向用户的普通结果；"epoch_delta"=Job 单轮局部事实，不代表累计进度。
     summary_scope: str = "request"
+    #: 跨会话用户长期记忆隔离键（默认 "default"，预留多用户）。
+    user_id: str = "default"
 
 
 @dataclass
@@ -101,6 +105,8 @@ class PipelineDeps:
     model_name: str = ""
     #: 进程级只读工具 TTL 缓存（跨步/重规划复用外部只读查询）。
     tool_cache: ReadOnlyToolCache | None = None
+    #: 跨会话用户长期记忆存储（按 user_id 隔离）。
+    user_memory: UserMemoryStore | None = None
 
 
 class PesPipeline:
@@ -148,7 +154,19 @@ class PesPipeline:
                 context_payload["use_session_memory"] = False
             if spec.summary_scope != "request":
                 context_payload["summary_scope"] = spec.summary_scope
+            if spec.user_id and spec.user_id != "default":
+                context_payload["user_id"] = spec.user_id
             self._emit(writer, EventType.CONTEXT_CREATED, context_payload, request_id)
+            if self.deps.user_memory is not None:
+                explicit = detect_explicit_memory(spec.text)
+                if explicit:
+                    self.deps.user_memory.add(
+                        explicit,
+                        user_id=spec.user_id,
+                        kind="semantic",
+                        source="explicit_chat",
+                        status="active",
+                    )
 
             plan = self._planning_phase(request_id, writer, spec.text)
             if plan is None:
@@ -386,6 +404,7 @@ class PesPipeline:
                 text,
                 max_steps=max_steps,
                 memory_digest=self._memory_digest(request_id),
+                user_memory_digest=self._user_memory_digest(request_id, text),
                 retry_issues=retry_issues,
                 output_schemas=self.deps.observed_schemas.describe(),
                 checkpoint_context=self._request_context(request_id),
@@ -740,6 +759,7 @@ class PesPipeline:
                 plan,
                 results,
                 user_goal=user_goal,
+                user_memory_digest=self._user_memory_digest(request_id, user_goal) if scope == "request" else "",
                 on_reply=captured.append,
                 scope=scope,
             )
@@ -778,6 +798,8 @@ class PesPipeline:
                 {"last_conclusion": summary.conclusion[:400], "last_request": request_id},
             )
             self._compact_conversation(request_id, writer, session_id)
+            if scope == "request":
+                self._maybe_extract_user_memory_async(request_id, summary.conclusion)
 
         if plan.has_side_effect():
             payload = {
@@ -987,6 +1009,52 @@ class PesPipeline:
 
     def _tool_specs(self) -> dict[str, Any]:
         return {spec.name: spec for spec in self.deps.registry.specs()}
+
+    def _request_user_id(self, request_id: str) -> str:
+        for ev in self.deps.store.read(run_id=request_id):
+            if ev.type is EventType.CONTEXT_CREATED:
+                raw = str(ev.payload.get("user_id") or "").strip()
+                if raw:
+                    return raw
+        return "default"
+
+    def _user_memory_digest(self, request_id: str, query: str) -> str:
+        if self.deps.user_memory is None:
+            return ""
+        return self.deps.user_memory.retrieve_for_prompt(user_id=self._request_user_id(request_id), query=query)
+
+    def _maybe_extract_user_memory_async(self, request_id: str, conclusion: str) -> None:
+        store = self.deps.user_memory
+        if store is None or not isinstance(self.deps.model, OpenAICompatibleModel):
+            return
+        if os.environ.get("JAGENT_AUTO_MEMORY", "1").strip().lower() in {"0", "false", "off", "no"}:
+            return
+        user_id = self._request_user_id(request_id)
+        settings = store.get_settings(user_id)
+        if not settings.auto_extract:
+            return
+        events = self.deps.store.read(run_id=request_id)
+        user_text = _request_text(events)
+        if detect_explicit_memory(user_text) is not None:
+            return
+        status = "active" if settings.auto_approve else "pending"
+        model = self.deps.model
+
+        def _worker() -> None:
+            for item in extract_memory_candidates(model, user_text, conclusion):
+                try:
+                    store.add(
+                        item["content"],
+                        user_id=user_id,
+                        kind=item["kind"],
+                        tags=item["tags"],
+                        source="auto_extracted",
+                        status=status,
+                    )
+                except ValueError:
+                    continue
+
+        threading.Thread(target=_worker, daemon=True).start()
 
     def _memory_digest(self, request_id: str) -> str:
         events = self.deps.store.read(run_id=request_id)
