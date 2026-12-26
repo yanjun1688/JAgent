@@ -9,6 +9,7 @@ import {
 import { RouterProvider, createHashHistory, createRouter } from '@tanstack/react-router'
 import { toast } from 'sonner'
 import { handleServerError } from '@/lib/handle-server-error'
+import { DeveloperModeProvider } from './context/developer-mode-provider'
 import { DirectionProvider } from './context/direction-provider'
 import { FontProvider } from './context/font-provider'
 import { ThemeProvider } from './context/theme-provider'
@@ -95,7 +96,9 @@ if (!rootElement.innerHTML) {
         <ThemeProvider>
           <FontProvider>
             <DirectionProvider>
-              <RouterProvider router={router} />
+              <DeveloperModeProvider>
+                <RouterProvider router={router} />
+              </DeveloperModeProvider>
             </DirectionProvider>
           </FontProvider>
         </ThemeProvider>

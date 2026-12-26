@@ -4,6 +4,7 @@ import { useQuery } from '@tanstack/react-query'
 import { ListFilter, PlayCircle, RefreshCw } from 'lucide-react'
 import { api } from '@/lib/jagent'
 import { statusLabel } from '@/lib/format'
+import { useDeveloperMode } from '@/context/developer-mode-provider'
 import { AppHeader } from '@/components/layout/app-header'
 import { Main } from '@/components/layout/main'
 import { PageHeader } from '@/components/page-header'
@@ -30,6 +31,7 @@ import {
 const STATUSES = ['all', 'completed', 'failed', 'running', 'waiting_human', 'cancelled']
 
 export function Runs() {
+  const { devMode } = useDeveloperMode()
   const [status, setStatus] = useState('all')
   const query = useQuery({
     queryKey: ['runs', 50],
@@ -96,32 +98,35 @@ export function Runs() {
             <Table>
               <TableHeader>
                 <TableRow>
-                  <TableHead>运行</TableHead>
+                  <TableHead>执行内容 / 摘要</TableHead>
                   <TableHead>状态</TableHead>
-                  <TableHead>摘要</TableHead>
-                  <TableHead className='text-right'>最后事件</TableHead>
+                  <TableHead className='text-right'>
+                    {devMode ? '追踪序号' : '步骤事件'}
+                  </TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
                 {rows.map((row) => (
                   <TableRow key={row.run_id}>
-                    <TableCell className='font-mono text-xs'>
+                    <TableCell className='max-w-[560px]'>
                       <Link
                         to='/runs/$runId'
                         params={{ runId: row.run_id }}
-                        className='hover:underline'
+                        className='block truncate text-sm font-medium hover:underline'
                       >
-                        {row.run_id}
+                        {row.summary || '查看本次执行详情'}
                       </Link>
+                      {devMode ? (
+                        <span className='font-mono text-[11px] text-muted-foreground'>
+                          {row.run_id}
+                        </span>
+                      ) : null}
                     </TableCell>
                     <TableCell>
                       <StatusBadge status={row.status} />
                     </TableCell>
-                    <TableCell className='max-w-[520px] truncate text-sm text-muted-foreground'>
-                      {row.summary || '—'}
-                    </TableCell>
-                    <TableCell className='text-right font-mono text-xs text-muted-foreground'>
-                      #{row.updated_seq}
+                    <TableCell className='text-right text-xs text-muted-foreground'>
+                      {devMode ? `#${row.updated_seq}` : `${row.updated_seq} 步事件`}
                     </TableCell>
                   </TableRow>
                 ))}

@@ -30,6 +30,7 @@ import {
 } from '@/lib/jagent'
 import { formatTime } from '@/lib/format'
 import { cn } from '@/lib/utils'
+import { useDeveloperMode } from '@/context/developer-mode-provider'
 import { DeliveryDocuments } from '@/components/delivery-documents'
 import { AppHeader } from '@/components/layout/app-header'
 import { Main } from '@/components/layout/main'
@@ -213,6 +214,7 @@ function PendingReplyCard({
   liveStage?: string
   liveSteps?: Array<{ step_id: string; tool: string; status: string }>
 }) {
+  const { devMode } = useDeveloperMode()
   const [elapsed, setElapsed] = useState(0)
 
   useEffect(() => {
@@ -248,14 +250,14 @@ function PendingReplyCard({
       </div>
       {liveSteps && liveSteps.length > 0 ? (
         <div className='flex flex-wrap gap-1.5 border-t pt-2'>
-          {liveSteps.map((s) => (
+          {liveSteps.map((s, idx) => (
             <Badge
               key={s.step_id}
               variant={s.status === 'failed' ? 'destructive' : 'secondary'}
               className='font-mono text-[10px]'
             >
               {s.status === 'running' ? '⟳' : s.status === 'ok' ? '✓' : '✗'}{' '}
-              {s.step_id} {s.tool}
+              {devMode ? s.step_id : `第${idx + 1}步`} {s.tool}
             </Badge>
           ))}
         </div>
@@ -520,8 +522,8 @@ export function ChatHome() {
         answers,
         sid,
         {
-          onJobStarted: (ev) => {
-            setLiveStage(`阶段推进 · ${ev.job_id}`)
+          onJobStarted: () => {
+            setLiveStage('正在分阶段推进多轮任务…')
             void queryClient.invalidateQueries({ queryKey: ['jobs'] })
           },
           onEpoch: (ev) => {
@@ -733,7 +735,13 @@ export function ChatHome() {
     runQuery.data?.status === 'running' ||
     Boolean(activeJob && !activeJob.terminal)
   const approvalMeta = gate ? describeApproval(gate.what) : null
+  const { devMode } = useDeveloperMode()
   const wsHint = activeJob?.workspace_rel || workspaceHintOf(sessionId)
+  const currentSessionTitle = useMemo(() => {
+    if (activeJob?.goal) return activeJob.goal
+    const matched = mergedSessions.find((s) => s.session_id === sessionId)
+    return matched?.title || ''
+  }, [activeJob, mergedSessions, sessionId])
 
   return (
     <>
@@ -827,7 +835,7 @@ export function ChatHome() {
                             <MessageSquare className='size-3.5 shrink-0 text-muted-foreground' />
                           )}
                           <span className='truncate text-xs font-medium'>
-                            {s.title || s.session_id}
+                            {s.title || (isJob ? '多轮任务' : '未命名对话')}
                           </span>
                         </div>
                         {jobInfo ? (
@@ -862,13 +870,15 @@ export function ChatHome() {
           <Card className='flex min-h-0 flex-col'>
             <CardHeader className='shrink-0 flex-row items-center justify-between gap-2 border-b py-3'>
               <div className='flex min-w-0 flex-wrap items-center gap-2'>
-                <CardTitle className='text-base'>工作台</CardTitle>
-                {sessionId ? (
+                <CardTitle className='truncate text-base'>
+                  {currentSessionTitle || '工作台'}
+                </CardTitle>
+                {devMode && sessionId ? (
                   <Badge variant='outline' className='font-mono text-[11px]'>
                     {sessionId}
                   </Badge>
                 ) : null}
-                {wsHint ? (
+                {devMode && wsHint ? (
                   <button
                     type='button'
                     onClick={() => {
@@ -884,6 +894,28 @@ export function ChatHome() {
                 ) : null}
               </div>
               <div className='flex items-center gap-1'>
+                {sessionId ? (
+                  <Button
+                    variant='ghost'
+                    size='sm'
+                    className='h-7 gap-1 px-2 text-xs text-muted-foreground'
+                    title='复制内部追踪 ID 与工作区路径，便于开发者排障'
+                    onClick={() => {
+                      const info = [
+                        `session_id: ${sessionId}`,
+                        activeRunId ? `run_id: ${activeRunId}` : '',
+                        wsHint ? `workspace: ${wsHint}` : '',
+                      ]
+                        .filter(Boolean)
+                        .join('\n')
+                      void navigator.clipboard.writeText(info)
+                      toast.success('已复制调试追踪信息')
+                    }}
+                  >
+                    <Copy className='size-3.5' />
+                    <span className='hidden xl:inline'>调试ID</span>
+                  </Button>
+                ) : null}
                 <Button
                   variant='ghost'
                   size='sm'

@@ -10,6 +10,8 @@ import {
   type RunView,
 } from '@/lib/jagent'
 import { statusLabel } from '@/lib/format'
+import { useDeveloperMode } from '@/context/developer-mode-provider'
+import { DebugInfoBox } from '@/components/debug-info-box'
 import { StatusBadge } from '@/components/status-badge'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -183,6 +185,7 @@ export function RunTracker({
   activeJob?: JobView
   onSelectEpochRun?: (runId: string) => void
 }) {
+  const { devMode } = useDeveloperMode()
   const [expandedStep, setExpandedStep] = useState<string | null>(null)
 
   const eventsQuery = useQuery({
@@ -238,6 +241,14 @@ export function RunTracker({
                 <div className='flex flex-wrap gap-1'>
                   {activeJob.epochs.map((ep) => {
                     const selected = ep.epoch_run_id === runId
+                    const decisionZh =
+                      ep.decision === 'done'
+                        ? '完成'
+                        : ep.decision === 'continue'
+                          ? '继续'
+                          : ep.decision === 'blocked'
+                            ? '受阻'
+                            : ep.decision || ''
                     return (
                       <Button
                         key={ep.epoch}
@@ -247,8 +258,9 @@ export function RunTracker({
                         className='h-6 px-2 text-[11px]'
                         onClick={() => onSelectEpochRun?.(ep.epoch_run_id)}
                       >
-                        E{ep.epoch}
-                        {ep.decision ? `·${ep.decision}` : ''}
+                        {devMode
+                          ? `E${ep.epoch}${ep.decision ? `·${ep.decision}` : ''}`
+                          : `第 ${ep.epoch} 轮${decisionZh ? `·${decisionZh}` : ''}`}
                       </Button>
                     )
                   })}
@@ -264,8 +276,12 @@ export function RunTracker({
           ) : (
             <>
               <div className='flex items-center justify-between gap-2'>
-                <span className='truncate font-mono text-xs text-muted-foreground'>
-                  {runId}
+                <span className='truncate text-xs text-muted-foreground'>
+                  {devMode ? (
+                    <span className='font-mono'>{runId}</span>
+                  ) : (
+                    '当前执行状态'
+                  )}
                 </span>
                 {runData ? (
                   <StatusBadge status={runData.status} />
@@ -319,7 +335,7 @@ export function RunTracker({
                     执行步骤（点击展开，共 {consoleSteps.length} 步）
                   </p>
                   <div className='space-y-1.5'>
-                    {consoleSteps.map((step) => {
+                    {consoleSteps.map((step, idx) => {
                       const isOpen = expandedStep === step.id
                       return (
                         <div
@@ -341,10 +357,10 @@ export function RunTracker({
                               )}
                               <div className='min-w-0'>
                                 <p className='truncate font-mono font-medium'>
-                                  {step.tool || step.id}
+                                  {step.tool || `第 ${idx + 1} 步`}
                                 </p>
-                                <p className='truncate font-mono text-[10px] text-muted-foreground'>
-                                  {step.id}
+                                <p className='truncate text-[10px] text-muted-foreground'>
+                                  {devMode ? step.id : `第 ${idx + 1} 步`}
                                 </p>
                               </div>
                             </div>
@@ -364,12 +380,14 @@ export function RunTracker({
                     执行步骤（{steps.length}）
                   </p>
                   <div className='space-y-1.5'>
-                    {steps.map((step) => (
+                    {steps.map((step, idx) => (
                       <div
                         key={step.id}
                         className='flex items-center justify-between gap-2 rounded-md border px-2.5 py-1.5 text-xs'
                       >
-                        <span className='truncate font-mono'>{step.id}</span>
+                        <span className='truncate font-mono'>
+                          {devMode ? step.id : `第 ${idx + 1} 步`}
+                        </span>
                         <StatusBadge status={step.status} />
                       </div>
                     ))}
@@ -388,6 +406,12 @@ export function RunTracker({
                   <Link to='/logs'>运行日志</Link>
                 </Button>
               </div>
+              <DebugInfoBox
+                items={[
+                  { label: '任务 ID (job_id)', value: activeJob?.job_id },
+                  { label: '执行 ID (run_id)', value: runId },
+                ]}
+              />
             </>
           )}
         </CardContent>

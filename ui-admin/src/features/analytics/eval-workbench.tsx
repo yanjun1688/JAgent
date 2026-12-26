@@ -15,7 +15,10 @@ import {
   api,
   type AnalyticsEvalsResponse,
   type EvalCaseRow,
+  type EvalRunHistoryItem,
 } from '@/lib/jagent'
+import { useDeveloperMode } from '@/context/developer-mode-provider'
+import { DebugInfoBox } from '@/components/debug-info-box'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
@@ -66,6 +69,15 @@ function statusLabel(status: EvalCaseRow['baseline_status']): string {
   return '未运行'
 }
 
+function formatRunLabel(h: EvalRunHistoryItem, devMode: boolean): string {
+  const modeZh = h.mode === 'online' ? '在线评测' : '离线评测'
+  const ts = h.timestamp
+    ? h.timestamp.slice(5, 16).replace('T', ' ')
+    : '历史快照'
+  const base = `${ts} · ${modeZh} · ${(h.pass_rate * 100).toFixed(1)}%`
+  return devMode ? `${base} (${h.run_id})` : base
+}
+
 interface EvalWorkbenchProps {
   ev: AnalyticsEvalsResponse | undefined
   evalQ: string
@@ -109,6 +121,7 @@ export function EvalWorkbench({
   isRunningMutation,
   onRunEval,
 }: EvalWorkbenchProps) {
+  const { devMode } = useDeveloperMode()
   const [selectedCase, setSelectedCase] = useState<EvalCaseRow | null>(null)
   const history = ev?.history ?? []
   const [diffBaseSel, setDiffBaseSel] = useState<string>('')
@@ -142,7 +155,9 @@ export function EvalWorkbench({
         <div className='flex flex-wrap items-center gap-2 text-xs text-muted-foreground'>
           {ev?.active_run ? (
             <Badge variant='secondary' className='animate-pulse'>
-              正在运行 {ev.active_run.mode} 评测 ({ev.active_run.run_id})…
+              正在后台运行{ev.active_run.mode === 'online' ? '在线' : '离线'}
+              评测…
+              {devMode ? ` (${ev.active_run.run_id})` : ''}
             </Badge>
           ) : (
             <span>查看快照：</span>
@@ -158,10 +173,10 @@ export function EvalWorkbench({
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
-              <SelectItem value='baseline'>当前基线 (eval_baseline.json)</SelectItem>
+              <SelectItem value='baseline'>当前基线（最新结果）</SelectItem>
               {history.map((h) => (
                 <SelectItem key={h.run_id} value={h.run_id}>
-                  {h.run_id} · {h.mode} · {fmtPct(h.pass_rate)}
+                  {formatRunLabel(h, devMode)}
                 </SelectItem>
               ))}
             </SelectContent>
@@ -296,10 +311,10 @@ export function EvalWorkbench({
                     <SelectValue placeholder='选择基准运行' />
                   </SelectTrigger>
                   <SelectContent>
-                    <SelectItem value='baseline'>baseline (当前基线)</SelectItem>
+                    <SelectItem value='baseline'>当前基线</SelectItem>
                     {history.map((h) => (
                       <SelectItem key={h.run_id} value={h.run_id}>
-                        {h.run_id} ({fmtPct(h.pass_rate)})
+                        {formatRunLabel(h, devMode)}
                       </SelectItem>
                     ))}
                   </SelectContent>
@@ -311,10 +326,10 @@ export function EvalWorkbench({
                     <SelectValue placeholder='选择目标运行' />
                   </SelectTrigger>
                   <SelectContent>
-                    <SelectItem value='baseline'>baseline (当前基线)</SelectItem>
+                    <SelectItem value='baseline'>当前基线</SelectItem>
                     {history.map((h) => (
                       <SelectItem key={h.run_id} value={h.run_id}>
-                        {h.run_id} ({fmtPct(h.pass_rate)})
+                        {formatRunLabel(h, devMode)}
                       </SelectItem>
                     ))}
                   </SelectContent>
@@ -498,8 +513,8 @@ export function EvalWorkbench({
             <TableHeader>
               <TableRow>
                 <TableHead>结果</TableHead>
-                <TableHead>用例 ID / 分类</TableHead>
-                <TableHead>Prompt</TableHead>
+                <TableHead>测试内容 (Prompt)</TableHead>
+                <TableHead>分类 / 模式</TableHead>
                 <TableHead>分项断言</TableHead>
                 <TableHead>状态 (实际 / 期望)</TableHead>
                 <TableHead>耗时 / Token</TableHead>
@@ -530,16 +545,23 @@ export function EvalWorkbench({
                         {statusLabel(item.baseline_status)}
                       </Badge>
                     </TableCell>
-                    <TableCell>
-                      <div className='font-mono text-xs font-medium'>
-                        {item.id}
+                    <TableCell className='max-w-sm text-xs'>
+                      <div className='line-clamp-2 font-medium'>
+                        {item.prompt}
                       </div>
-                      <div className='mt-0.5 text-[11px] text-muted-foreground'>
-                        {item.category} · {item.mode}
-                      </div>
+                      {devMode ? (
+                        <div className='mt-0.5 font-mono text-[10px] text-muted-foreground'>
+                          {item.id}
+                        </div>
+                      ) : null}
                     </TableCell>
-                    <TableCell className='max-w-xs truncate text-xs'>
-                      {item.prompt}
+                    <TableCell>
+                      <Badge variant='outline' className='text-[11px]'>
+                        {item.category}
+                      </Badge>
+                      <div className='mt-0.5 text-[11px] text-muted-foreground'>
+                        {item.mode === 'online' ? '在线' : '离线'}
+                      </div>
                     </TableCell>
                     <TableCell className='text-xs'>
                       {checks.length > 0 ? (
@@ -671,8 +693,10 @@ export function EvalWorkbench({
           {selectedCase && (
             <>
               <SheetHeader>
-                <SheetTitle className='flex items-center gap-2 font-mono text-sm'>
-                  {selectedCase.id}
+                <SheetTitle className='flex items-center gap-2 text-sm'>
+                  <span className='line-clamp-2'>
+                    {devMode ? selectedCase.id : selectedCase.prompt}
+                  </span>
                   <Badge
                     variant={
                       selectedCase.baseline_status === 'passed'
@@ -772,13 +796,14 @@ export function EvalWorkbench({
                   {selectedCase.trace_steps &&
                   selectedCase.trace_steps.length > 0 ? (
                     <div className='space-y-1'>
-                      {selectedCase.trace_steps.map((st) => (
+                      {selectedCase.trace_steps.map((st, idx) => (
                         <div
-                          key={st.step_id}
+                          key={`${st.step_id}-${idx}`}
                           className='flex items-center justify-between rounded border px-2.5 py-1.5 font-mono text-[11px]'
                         >
                           <span>
-                            {st.step_id} · <strong>{st.tool}</strong>
+                            {devMode ? st.step_id : `第 ${idx + 1} 步`} ·{' '}
+                            <strong>{st.tool}</strong>
                           </span>
                           <span className='flex items-center gap-2'>
                             <Badge
@@ -812,6 +837,13 @@ export function EvalWorkbench({
                     </p>
                   )}
                 </div>
+
+                <DebugInfoBox
+                  items={[
+                    { label: '用例 ID', value: selectedCase.id },
+                    { label: '所属套件', value: selectedCase.suite },
+                  ]}
+                />
               </div>
             </>
           )}

@@ -13,6 +13,8 @@ import {
 import { toast } from 'sonner'
 import { api, type JobView } from '@/lib/jagent'
 import { cn } from '@/lib/utils'
+import { useDeveloperMode } from '@/context/developer-mode-provider'
+import { DebugInfoBox } from '@/components/debug-info-box'
 import { AppHeader } from '@/components/layout/app-header'
 import { Main } from '@/components/layout/main'
 import { StatusBadge } from '@/components/status-badge'
@@ -51,6 +53,7 @@ const STREAM_EVENT_TYPES = [
 ]
 
 export function JobsPanel() {
+  const { devMode } = useDeveloperMode()
   const queryClient = useQueryClient()
   const [goal, setGoal] = useState('')
   const [maxEpochs, setMaxEpochs] = useState('5')
@@ -125,7 +128,9 @@ export function JobsPanel() {
       setGoal('')
       setSelectedId(created.job_id)
       void queryClient.invalidateQueries({ queryKey: ['jobs'] })
-      toast.success(`已后台启动 ${created.job_id}`)
+      toast.success(
+        devMode ? `已后台启动 ${created.job_id}` : '已在后台启动多轮任务'
+      )
     },
     onError: (err) => toast.error(String(err)),
   })
@@ -249,17 +254,23 @@ export function JobsPanel() {
                         )}
                       >
                         <div className='flex items-center justify-between gap-2'>
-                          <span className='truncate font-mono text-[11px] text-muted-foreground'>
-                            {job.job_id}
+                          <span className='text-[11px] text-muted-foreground'>
+                            {devMode ? (
+                              <span className='font-mono'>{job.job_id}</span>
+                            ) : (
+                              `第 ${job.epochs_used}/${job.max_epochs} 轮`
+                            )}
                           </span>
                           <StatusBadge status={job.status} />
                         </div>
                         <p className='line-clamp-2 text-xs font-medium'>
                           {job.goal}
                         </p>
-                        <span className='text-[11px] text-muted-foreground'>
-                          Epoch {job.epochs_used}/{job.max_epochs}
-                        </span>
+                        {devMode ? (
+                          <span className='text-[11px] text-muted-foreground'>
+                            Epoch {job.epochs_used}/{job.max_epochs}
+                          </span>
+                        ) : null}
                       </button>
                     )
                   })
@@ -280,12 +291,14 @@ export function JobsPanel() {
                   <div className='flex flex-wrap items-start justify-between gap-3'>
                     <div className='space-y-1'>
                       <div className='flex items-center gap-2'>
-                        <span className='font-mono text-xs text-muted-foreground'>
-                          {activeJob.job_id}
-                        </span>
+                        {devMode ? (
+                          <span className='font-mono text-xs text-muted-foreground'>
+                            {activeJob.job_id}
+                          </span>
+                        ) : null}
                         <StatusBadge status={activeJob.status} />
                         <Badge variant='outline' className='text-[11px]'>
-                          Epoch {activeJob.epochs_used}/{activeJob.max_epochs}
+                          第 {activeJob.epochs_used}/{activeJob.max_epochs} 轮
                         </Badge>
                       </div>
                       <CardTitle className='text-base leading-6'>
@@ -398,10 +411,18 @@ export function JobsPanel() {
                           <CardHeader className='flex-row items-center justify-between border-b py-2.5'>
                             <div className='flex items-center gap-2'>
                               <Badge variant='secondary'>
-                                Epoch {ep.epoch}
+                                第 {ep.epoch} 轮
                               </Badge>
                               {ep.decision ? (
-                                <Badge variant='outline'>{ep.decision}</Badge>
+                                <Badge variant='outline'>
+                                  {ep.decision === 'done'
+                                    ? '完成'
+                                    : ep.decision === 'continue'
+                                      ? '继续'
+                                      : ep.decision === 'blocked'
+                                        ? '受阻'
+                                        : ep.decision}
+                                </Badge>
                               ) : null}
                             </div>
                             <Button
@@ -414,7 +435,7 @@ export function JobsPanel() {
                                 to='/runs/$runId'
                                 params={{ runId: ep.epoch_run_id }}
                               >
-                                {ep.epoch_run_id}
+                                {devMode ? ep.epoch_run_id : '查看本轮详情'}
                                 <ArrowUpRight className='size-3.5' />
                               </Link>
                             </Button>
@@ -461,6 +482,12 @@ export function JobsPanel() {
                       </pre>
                     </details>
                   ) : null}
+                  <DebugInfoBox
+                    items={[
+                      { label: '任务 ID (job_id)', value: activeJob.job_id },
+                      { label: '工作区路径', value: activeJob.workspace_rel },
+                    ]}
+                  />
                 </CardContent>
               </>
             )}

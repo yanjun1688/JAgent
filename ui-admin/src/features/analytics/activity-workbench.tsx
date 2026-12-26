@@ -27,6 +27,8 @@ import {
   type ActivityRow,
   type AnalyticsActivityResponse,
 } from '@/lib/jagent'
+import { useDeveloperMode } from '@/context/developer-mode-provider'
+import { DebugInfoBox } from '@/components/debug-info-box'
 import { StatusBadge } from '@/components/status-badge'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -117,6 +119,7 @@ export function ActivityWorkbench({
   setActSize,
   onNavigateDetail,
 }: ActivityWorkbenchProps) {
+  const { devMode } = useDeveloperMode()
   const queryClient = useQueryClient()
   const [trendMetric, setTrendMetric] = useState<'duration_ms' | 'tokens'>(
     'duration_ms'
@@ -412,7 +415,7 @@ export function ActivityWorkbench({
             <TableHeader>
               <TableRow>
                 <TableHead>状态</TableHead>
-                <TableHead>类型 / ID</TableHead>
+                <TableHead>类型 / 时间</TableHead>
                 <TableHead>任务目标</TableHead>
                 <TableHead>耗时 / Token</TableHead>
                 <TableHead>输出或失败摘要</TableHead>
@@ -434,8 +437,12 @@ export function ActivityWorkbench({
                         ? `多轮 ${row.epochs_used}/${row.max_epochs}`
                         : '单次对话'}
                     </Badge>
-                    <div className='mt-0.5 font-mono text-[11px] text-muted-foreground'>
-                      {row.id}
+                    <div className='mt-0.5 text-[11px] text-muted-foreground'>
+                      {devMode ? (
+                        <span className='font-mono'>{row.id}</span>
+                      ) : (
+                        row.created_at.replace('T', ' ').replace('Z', '') || '-'
+                      )}
                     </div>
                   </TableCell>
                   <TableCell className='max-w-sm truncate text-xs font-medium'>
@@ -506,8 +513,10 @@ export function ActivityWorkbench({
           {selectedRow && (
             <>
               <SheetHeader>
-                <SheetTitle className='flex items-center gap-2 font-mono text-sm'>
-                  {selectedRow.id}
+                <SheetTitle className='flex items-center gap-2 text-sm'>
+                  <span className='line-clamp-2'>
+                    {devMode ? selectedRow.id : selectedRow.title}
+                  </span>
                   <StatusBadge status={selectedRow.status} />
                 </SheetTitle>
                 <SheetDescription className='text-xs'>
@@ -553,7 +562,8 @@ export function ActivityWorkbench({
                           className='flex items-center justify-between rounded border px-2.5 py-1.5 font-mono text-[11px]'
                         >
                           <span>
-                            {st.step_id} · <strong>{st.tool}</strong>
+                            {devMode ? st.step_id : `第 ${idx + 1} 步`} ·{' '}
+                            <strong>{st.tool}</strong>
                           </span>
                           <span className='flex items-center gap-2'>
                             <Badge
@@ -630,6 +640,13 @@ export function ActivityWorkbench({
                     </Button>
                   </div>
                 </div>
+
+                <DebugInfoBox
+                  items={[
+                    { label: '记录类型', value: selectedRow.kind },
+                    { label: '追踪 ID', value: selectedRow.id },
+                  ]}
+                />
               </div>
             </>
           )}
