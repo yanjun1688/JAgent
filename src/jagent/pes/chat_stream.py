@@ -1,14 +1,13 @@
-"""工作台统一对话与多轮任务实时 SSE 流式推送（POST /chat/stream）。
+"""工作台统一对话实时 SSE 流式推送（POST /chat/stream）。
 
-只读投影 EventStore 中的增量事件（job_started / epoch / decision / stage / plan / step），
-并在收口完成后流式分片推送结论正文（delta）与完整响应（reply）。
+由 Planner 在 PlanDraft 中自主声明 `needs_more_epochs` 决定是否自动升级为多阶段推进，
+用户无需感知单轮/多轮概念；只读投影 EventStore 增量事件并流式推送。
 """
 
 from __future__ import annotations
 
 import asyncio
 import json
-import re
 import threading
 from collections.abc import AsyncIterator, Awaitable, Callable
 from typing import Any
@@ -17,28 +16,7 @@ from .compat import chat_reply
 from .contracts import Event, EventType
 from .job_runner import JobSpec
 from .jobs import JobView
-from .pipeline import RequestSpec
-
-_VALID_CHAT_MODES = frozenset({"auto", "single", "multi"})
-_MULTI_KEYWORDS = ("多轮", "分阶段", "按阶段")
-_NUMBERED_STEP_RE = re.compile(r"(?:^|\n)\s*[1-9][\.、\)]\s*")
-
-
-def should_use_multi_epoch(text: str, *, mode: str = "auto", has_pending: bool = False) -> bool:
-    """确定性路由：判断本次对话应走单轮 PES 还是多轮 JobRunner。"""
-    if has_pending:
-        return False
-    norm = (mode or "auto").strip().lower()
-    if norm not in _VALID_CHAT_MODES:
-        norm = "auto"
-    if norm == "single":
-        return False
-    if norm == "multi":
-        return True
-    cleaned = (text or "").strip()
-    if any(kw in cleaned for kw in _MULTI_KEYWORDS):
-        return True
-    return len(cleaned) >= 40 and len(_NUMBERED_STEP_RE.findall(cleaned)) >= 3
+from .pipeline import PesOutcome, RequestSpec
 
 
 def job_chat_reply(app: Any, view: JobView, *, session_id: str) -> dict[str, Any]:
@@ -156,7 +134,7 @@ def _drain_session_events(
     return cursor, frames
 
 
-def _start_pipeline_worker(
+def _start_stage1_worker(
     app: Any,
     *,
     text: str,
@@ -175,10 +153,7 @@ def _start_pipeline_worker(
                 result_box["reply"] = job_chat_reply(app, final_view, session_id=session_id)
             elif pending_request_id:
                 outcome = app.pipeline.answer(pending_request_id, text=text)
-                events = app.store.read(run_id=outcome.request_id)
-                reply = chat_reply(events, session_id=session_id)
-                reply["mode"] = "single"
-                result_box["reply"] = reply
+                result_box["outcome"] = outcome
             else:
                 outcome = app.pipeline.handle(
                     RequestSpec(
@@ -187,10 +162,7 @@ def _start_pipeline_worker(
                         workspace_rel=workspace_rel,
                     )
                 )
-                events = app.store.read(run_id=outcome.request_id)
-                reply = chat_reply(events, session_id=session_id)
-                reply["mode"] = "single"
-                result_box["reply"] = reply
+                result_box["outcome"] = outcome
         except Exception as exc:  # noqa: BLE001
             result_box["error"] = str(exc) or exc.__class__.__name__
         finally:
@@ -198,6 +170,131 @@ def _start_pipeline_worker(
 
     threading.Thread(target=_worker, daemon=True).start()
     return result_box, done
+
+
+def _start_job_worker(app: Any, *, job_id: str, session_id: str) -> tuple[dict[str, Any], threading.Event]:
+    result_box: dict[str, Any] = {}
+    done = threading.Event()
+
+    def _worker() -> None:
+        try:
+            final_view = app.jobs.run(job_id)
+            result_box["reply"] = job_chat_reply(app, final_view, session_id=session_id)
+        except Exception as exc:  # noqa: BLE001
+            result_box["error"] = str(exc) or exc.__class__.__name__
+        finally:
+            done.set()
+
+    threading.Thread(target=_worker, daemon=True).start()
+    return result_box, done
+
+
+async def _pump_until_done(
+    app: Any,
+    done: threading.Event,
+    *,
+    cursor: int,
+    session_id: str,
+    pending_request_id: str,
+    job_id: str,
+    is_disconnected: Callable[[], Awaitable[bool]],
+) -> tuple[int, list[str], bool]:
+    """轮询增量事件并写入缓冲区（供单阶段与自动升级多阶段共用）。"""
+    out: list[str] = []
+    while not done.is_set():
+        if await is_disconnected():
+            return cursor, out, True
+        cursor, frames = _drain_session_events(
+            app.store,
+            cursor=cursor,
+            session_id=session_id,
+            pending_request_id=pending_request_id,
+            job_id=job_id,
+        )
+        out.extend(frames)
+        if frames:
+            return cursor, out, False
+        await asyncio.sleep(0.05)
+    cursor, tail = _drain_session_events(
+        app.store,
+        cursor=cursor,
+        session_id=session_id,
+        pending_request_id=pending_request_id,
+        job_id=job_id,
+    )
+    out.extend(tail)
+    return cursor, out, False
+
+
+async def _stream_worker(
+    app: Any,
+    done: threading.Event,
+    *,
+    cursor: int,
+    session_id: str,
+    pending_request_id: str,
+    job_id: str,
+    is_disconnected: Callable[[], Awaitable[bool]],
+    out_cursor: list[int],
+) -> AsyncIterator[str]:
+    while True:
+        cursor, frames, aborted = await _pump_until_done(
+            app,
+            done,
+            cursor=cursor,
+            session_id=session_id,
+            pending_request_id=pending_request_id,
+            job_id=job_id,
+            is_disconnected=is_disconnected,
+        )
+        out_cursor[0] = cursor
+        if aborted:
+            return
+        for frame in frames:
+            yield frame
+        if done.is_set() and not frames:
+            return
+
+
+async def _run_adopted_job_sse(
+    app: Any,
+    *,
+    text: str,
+    first_run_id: str,
+    session_id: str,
+    workspace_rel: str,
+    max_epochs: int | None,
+    cursor_ref: list[int],
+    is_disconnected: Callable[[], Awaitable[bool]],
+    out_reply: dict[str, Any],
+) -> AsyncIterator[str]:
+    adopted = app.jobs.adopt_first_epoch(
+        goal=text,
+        first_run_id=first_run_id,
+        session_id=session_id,
+        workspace_rel=workspace_rel,
+        max_epochs=max_epochs,
+    )
+    yield format_sse(
+        "job_started",
+        {"job_id": adopted.job_id, "max_epochs": adopted.max_epochs, "session_id": session_id},
+    )
+    jbox, jdone = _start_job_worker(app, job_id=adopted.job_id, session_id=session_id)
+    async for frame in _stream_worker(
+        app,
+        jdone,
+        cursor=cursor_ref[0],
+        session_id=session_id,
+        pending_request_id="",
+        job_id=adopted.job_id,
+        is_disconnected=is_disconnected,
+        out_cursor=cursor_ref,
+    ):
+        yield frame
+    if "error" in jbox:
+        out_reply["error"] = jbox["error"]
+    else:
+        out_reply["reply"] = jbox["reply"]
 
 
 async def iter_chat_sse(
@@ -212,18 +309,14 @@ async def iter_chat_sse(
     max_epochs: int | None = None,
     chunk_size: int = 24,
 ) -> AsyncIterator[str]:
-    """在后台线程运行统一单轮/多轮 PES 管线，并按全局 seq 实时推送 SSE 事件流。"""
+    """实时推送统一对话 SSE：先跑阶段 1，若 Planner 声明 `needs_more_epochs=True` 则自动无缝升级。"""
     all_existing = app.store.read()
-    cursor = all_existing[-1].seq if all_existing else 0
+    cursor_ref = [all_existing[-1].seq if all_existing else 0]
+    norm_mode = (mode or "auto").strip().lower()
     job_id = ""
-    if should_use_multi_epoch(text, mode=mode, has_pending=bool(pending_request_id)):
+    if norm_mode == "multi" and not pending_request_id:
         created = app.jobs.create(
-            JobSpec(
-                goal=text,
-                max_epochs=max_epochs,
-                session_id=session_id,
-                workspace_rel=workspace_rel,
-            )
+            JobSpec(goal=text, max_epochs=max_epochs, session_id=session_id, workspace_rel=workspace_rel)
         )
         job_id = created.job_id
         yield format_sse(
@@ -231,7 +324,7 @@ async def iter_chat_sse(
             {"job_id": created.job_id, "max_epochs": created.max_epochs, "session_id": session_id},
         )
 
-    result_box, done = _start_pipeline_worker(
+    box, done = _start_stage1_worker(
         app,
         text=text,
         session_id=session_id,
@@ -239,36 +332,63 @@ async def iter_chat_sse(
         pending_request_id=pending_request_id,
         job_id=job_id,
     )
-
-    while not done.is_set():
-        if await is_disconnected():
-            return
-        cursor, frames = _drain_session_events(
-            app.store, cursor=cursor, session_id=session_id, pending_request_id=pending_request_id, job_id=job_id
-        )
-        for frame in frames:
-            yield frame
-        await asyncio.sleep(0.05)
-
-    cursor, tail_frames = _drain_session_events(
-        app.store, cursor=cursor, session_id=session_id, pending_request_id=pending_request_id, job_id=job_id
-    )
-    for frame in tail_frames:
+    async for frame in _stream_worker(
+        app,
+        done,
+        cursor=cursor_ref[0],
+        session_id=session_id,
+        pending_request_id=pending_request_id,
+        job_id=job_id,
+        is_disconnected=is_disconnected,
+        out_cursor=cursor_ref,
+    ):
         yield frame
-
-    if "error" in result_box:
-        yield format_sse("error", {"detail": result_box["error"]})
+    if await is_disconnected():
+        return
+    if "error" in box:
+        yield format_sse("error", {"detail": box["error"]})
         return
 
-    reply = result_box["reply"]
-    delivery = reply.get("delivery") if isinstance(reply.get("delivery"), dict) else {}
-    full_text = str(delivery.get("interpretation") or reply.get("message") or "")
-    if full_text:
-        step = max(1, int(chunk_size))
-        for idx in range(0, len(full_text), step):
+    if "reply" in box:
+        reply = box["reply"]
+    else:
+        outcome: PesOutcome = box["outcome"]
+        if (
+            norm_mode == "auto"
+            and not pending_request_id
+            and outcome.status == "completed"
+            and outcome.needs_more_epochs
+        ):
+            adopted_box: dict[str, Any] = {}
+            async for frame in _run_adopted_job_sse(
+                app,
+                text=text,
+                first_run_id=outcome.request_id,
+                session_id=session_id,
+                workspace_rel=workspace_rel,
+                max_epochs=max_epochs,
+                cursor_ref=cursor_ref,
+                is_disconnected=is_disconnected,
+                out_reply=adopted_box,
+            ):
+                yield frame
             if await is_disconnected():
                 return
-            yield format_sse("delta", {"text": full_text[idx : idx + step]})
+            if "error" in adopted_box:
+                yield format_sse("error", {"detail": adopted_box["error"]})
+                return
+            reply = adopted_box["reply"]
+        else:
+            reply = chat_reply(app.store.read(run_id=outcome.request_id), session_id=session_id)
+            reply["mode"] = "single"
+
+    delivery = reply.get("delivery") if isinstance(reply.get("delivery"), dict) else {}
+    full_text = str(delivery.get("interpretation") or reply.get("message") or "")
+    step = max(1, int(chunk_size))
+    for idx in range(0, len(full_text), step):
+        if await is_disconnected():
+            return
+        yield format_sse("delta", {"text": full_text[idx : idx + step]})
 
     yield format_sse("reply", reply)
     yield format_sse("done", {"ok": True})

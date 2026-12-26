@@ -108,6 +108,7 @@ class PlanDraft:
     tasks: tuple[TaskDraft, ...]
     rationale: str = ""
     degraded: bool = False
+    needs_more_epochs: bool = False
 
 
 @dataclass(frozen=True)

@@ -86,6 +86,30 @@ class JobRunner:
         view = self.create(spec)
         return self.run(view.job_id)
 
+    def adopt_first_epoch(
+        self,
+        *,
+        goal: str,
+        first_run_id: str,
+        session_id: str = "",
+        workspace_rel: str = "",
+        max_epochs: int | None = None,
+    ) -> JobView:
+        """将已完成的单轮 Run 收编为多阶段 Job 的 Epoch 1，随后由 `run()` 接管后续阶段。"""
+        created = self.create(
+            JobSpec(
+                goal=goal,
+                max_epochs=max_epochs,
+                session_id=session_id,
+                workspace_rel=workspace_rel,
+            )
+        )
+        Writer(self.store, f"job:{created.job_id}").emit(
+            EventType.JOB_EPOCH_STARTED,
+            {"job_id": created.job_id, "epoch": 1, "epoch_run_id": first_run_id},
+        )
+        return self.view(created.job_id)
+
     def list_jobs(self, *, limit: int = 50) -> list[JobView]:
         """按最新创建顺序返回最近的 Job 视图列表。"""
         capped = max(1, min(int(limit), 200))

@@ -39,13 +39,6 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select'
 import { Textarea } from '@/components/ui/textarea'
 import { RunTracker } from './run-tracker'
 
@@ -59,8 +52,6 @@ type UiMessage = {
 }
 
 type SessionKindFilter = 'all' | 'chat' | 'job'
-type ExecMode = 'auto' | 'single' | 'multi'
-
 const CHAT_EXAMPLES = [
   '列出当前工作区文件并总结目录结构',
   '用 explore 排查目录中的线索并汇总发现',
@@ -287,8 +278,6 @@ export function ChatHome() {
   const [sessionId, setSessionId] = useState(() => readSessionFromUrl())
   const [sessionFilter, setSessionFilter] = useState('')
   const [kindFilter, setKindFilter] = useState<SessionKindFilter>('all')
-  const [execMode, setExecMode] = useState<ExecMode>('auto')
-  const [maxEpochs, setMaxEpochs] = useState('5')
   const [trackerOpen, setTrackerOpen] = useState(true)
   const [messages, setMessages] = useState<UiMessage[]>([])
   const [input, setInput] = useState('')
@@ -489,19 +478,16 @@ export function ChatHome() {
     setPending(null)
     setGate(null)
     setLastRunId(session.last_run_id ?? '')
-    setExecMode('auto')
     await loadSessionMessages(session.session_id)
   }
 
   async function send(
     raw: string,
     answers?: Record<string, string>,
-    label?: string,
-    overrideMode?: ExecMode
+    label?: string
   ) {
     const text = raw.trim()
     if (!text || busy) return
-    const mode = overrideMode ?? execMode
 
     setBusy(true)
     setPending(null)
@@ -534,11 +520,11 @@ export function ChatHome() {
         sid,
         {
           onJobStarted: (ev) => {
-            setLiveStage(`multi · ${ev.job_id}`)
+            setLiveStage(`阶段推进 · ${ev.job_id}`)
             void queryClient.invalidateQueries({ queryKey: ['jobs'] })
           },
           onEpoch: (ev) => {
-            setLiveStage(`Epoch ${ev.epoch}`)
+            setLiveStage(`第 ${ev.epoch} 阶段推进中`)
             if (ev.run_id) setLastRunId(ev.run_id)
           },
           onStage: (ev) => {
@@ -572,8 +558,7 @@ export function ChatHome() {
         },
       },
       {
-        mode: answers ? 'single' : mode,
-        maxEpochs: mode === 'multi' ? Number(maxEpochs) || 5 : undefined,
+        mode: answers ? 'single' : 'auto',
       })
       if (!replied) {
         setStreamingText('')
@@ -1069,9 +1054,7 @@ export function ChatHome() {
                                 variant='outline'
                                 size='sm'
                                 className='h-auto w-full justify-start py-2 text-left whitespace-normal'
-                                onClick={() =>
-                                  void send(example, undefined, undefined, 'single')
-                                }
+                                onClick={() => void send(example)}
                                 disabled={busy}
                               >
                                 <Sparkles className='size-3.5 shrink-0' />
@@ -1092,9 +1075,7 @@ export function ChatHome() {
                                 variant='outline'
                                 size='sm'
                                 className='h-auto w-full justify-start py-2 text-left whitespace-normal'
-                                onClick={() =>
-                                  void send(example, undefined, undefined, 'multi')
-                                }
+                                onClick={() => void send(example)}
                                 disabled={busy}
                               >
                                 <Layers className='size-3.5 shrink-0 text-primary' />
@@ -1213,83 +1194,17 @@ export function ChatHome() {
               ) : null}
 
               <div className='mx-auto w-full max-w-4xl shrink-0 space-y-2 border-t pt-3'>
-                <div className='flex flex-wrap items-center justify-between gap-2'>
-                  <div className='inline-flex items-center gap-1 rounded-lg bg-muted/60 p-0.5'>
-                    <button
-                      type='button'
-                      onClick={() => setExecMode('auto')}
-                      className={cn(
-                        'inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium transition-colors',
-                        execMode === 'auto'
-                          ? 'bg-background text-foreground shadow-xs'
-                          : 'text-muted-foreground hover:text-foreground'
-                      )}
-                    >
-                      <MessageSquare className='size-3.5' />
-                      自动
-                    </button>
-                    <button
-                      type='button'
-                      onClick={() => setExecMode('single')}
-                      className={cn(
-                        'inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium transition-colors',
-                        execMode === 'single'
-                          ? 'bg-background text-foreground shadow-xs'
-                          : 'text-muted-foreground hover:text-foreground'
-                      )}
-                    >
-                      单轮
-                    </button>
-                    <button
-                      type='button'
-                      onClick={() => setExecMode('multi')}
-                      className={cn(
-                        'inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium transition-colors',
-                        execMode === 'multi'
-                          ? 'bg-background text-foreground shadow-xs'
-                          : 'text-muted-foreground hover:text-foreground'
-                      )}
-                    >
-                      <Layers className='size-3.5' />
-                      多轮
-                    </button>
+                {sessionId.startsWith('job:') ? (
+                  <div className='text-[11px] text-muted-foreground'>
+                    当前在任务工作区续聊，可直接读取该任务产物
                   </div>
-
-                  {execMode === 'multi' ? (
-                    <div className='flex items-center gap-2 text-xs text-muted-foreground'>
-                      <span>最多轮次</span>
-                      <Select value={maxEpochs} onValueChange={setMaxEpochs}>
-                        <SelectTrigger className='h-7 w-24 text-xs'>
-                          <SelectValue />
-                        </SelectTrigger>
-                        <SelectContent>
-                          <SelectItem value='3'>3 轮</SelectItem>
-                          <SelectItem value='5'>5 轮</SelectItem>
-                          <SelectItem value='8'>8 轮</SelectItem>
-                          <SelectItem value='10'>10 轮</SelectItem>
-                        </SelectContent>
-                      </Select>
-                    </div>
-                  ) : sessionId.startsWith('job:') ? (
-                    <span className='text-[11px] text-muted-foreground'>
-                      当前在多轮任务工作区续聊，可直接读取该任务产物
-                    </span>
-                  ) : (
-                    <span className='text-[11px] text-muted-foreground'>
-                      同一会话自动判断单轮直答或分阶段多轮推进
-                    </span>
-                  )}
-                </div>
+                ) : null}
 
                 <div className='flex items-end gap-2'>
                   <Textarea
                     rows={2}
                     value={input}
-                    placeholder={
-                      execMode === 'multi'
-                        ? '输入多轮复杂目标：Agent 将在同一会话工作区内按 Epoch 自主推进…（Enter 启动）'
-                        : '输入指令：探索线索、调用 MCP、追问或复杂多步任务…（Enter 发送，Shift+Enter 换行）'
-                    }
+                    placeholder='输入你的目标或问题：系统会自动判断单步直答或分阶段推进…（Enter 发送，Shift+Enter 换行）'
                     onChange={(event) => setInput(event.target.value)}
                     onKeyDown={(event) => {
                       if (
@@ -1317,7 +1232,7 @@ export function ChatHome() {
                     disabled={busy || !input.trim()}
                   >
                     <Send className='size-4' />
-                    {execMode === 'multi' ? '启动任务' : '发送'}
+                    发送
                   </Button>
                 </div>
               </div>

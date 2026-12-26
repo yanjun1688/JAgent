@@ -287,7 +287,11 @@ def _build_result(data: dict[str, Any], catalog: CapabilityCatalog) -> PlanningR
         )
     return PlanningResult(
         kind="plan",
-        plan=PlanDraft(tasks=tuple(tasks), rationale=str(data.get("rationale") or "")),
+        plan=PlanDraft(
+            tasks=tuple(tasks),
+            rationale=str(data.get("rationale") or ""),
+            needs_more_epochs=bool(data.get("needs_more_epochs") is True),
+        ),
     )
 
 

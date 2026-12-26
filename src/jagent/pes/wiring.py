@@ -28,7 +28,7 @@ from .adapters.pytest_tool import build_pytest_runner_bundle
 from .analytics import query_activity, query_evals
 from .auth import CredentialStore
 from .capability import CapabilityCatalog
-from .chat_stream import iter_chat_sse, job_chat_reply, should_use_multi_epoch
+from .chat_stream import iter_chat_sse, job_chat_reply
 from .compat import (
     chat_reply,
     console_view,
@@ -657,23 +657,29 @@ def create_app(app: PesApp) -> FastAPI:  # noqa: C901 - 10 个端点集中注册
             reply = chat_reply(app.store.read(run_id=outcome.request_id), session_id=payload.session_id)
             reply["mode"] = "single"
             return reply
-        if should_use_multi_epoch(text, mode=payload.mode, has_pending=False):
+        norm_mode = (payload.mode or "auto").strip().lower()
+        ws_rel = _chat_workspace_rel(payload.session_id)
+        if norm_mode == "multi":
             view = jobs.submit(
                 JobSpec(
                     goal=text,
                     max_epochs=payload.max_epochs,
                     session_id=payload.session_id,
-                    workspace_rel=_chat_workspace_rel(payload.session_id),
+                    workspace_rel=ws_rel,
                 )
             )
             return job_chat_reply(app, view, session_id=payload.session_id)
-        outcome = app.pipeline.handle(
-            RequestSpec(
-                text=text,
+        outcome = app.pipeline.handle(RequestSpec(text=text, session_id=payload.session_id, workspace_rel=ws_rel))
+        if norm_mode == "auto" and outcome.status == "completed" and outcome.needs_more_epochs:
+            adopted = jobs.adopt_first_epoch(
+                goal=text,
+                first_run_id=outcome.request_id,
                 session_id=payload.session_id,
-                workspace_rel=_chat_workspace_rel(payload.session_id),
+                workspace_rel=ws_rel,
+                max_epochs=payload.max_epochs,
             )
-        )
+            final_view = jobs.run(adopted.job_id)
+            return job_chat_reply(app, final_view, session_id=payload.session_id)
         reply = chat_reply(app.store.read(run_id=outcome.request_id), session_id=payload.session_id)
         reply["mode"] = "single"
         return reply

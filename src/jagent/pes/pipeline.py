@@ -78,6 +78,7 @@ class PesOutcome:
     approval_id: str = ""
     question: str = ""
     reasons: tuple[str, ...] = ()
+    needs_more_epochs: bool = False
 
 
 @dataclass
@@ -813,7 +814,12 @@ class PesPipeline:
             },
             request_id,
         )
-        return PesOutcome(request_id=request_id, status="completed", view=self._view(request_id))
+        return PesOutcome(
+            request_id=request_id,
+            status="completed",
+            view=self._view(request_id),
+            needs_more_epochs=bool(plan.draft.needs_more_epochs),
+        )
 
     # =============================================================== helpers ==
     def _freeze(self, draft: PlanDraft, *, version: int) -> FrozenPlan:
