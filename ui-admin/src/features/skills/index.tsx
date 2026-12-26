@@ -17,7 +17,6 @@ import { useDeveloperMode } from '@/context/developer-mode-provider'
 import { AppHeader } from '@/components/layout/app-header'
 import { Main } from '@/components/layout/main'
 import { PageHeader } from '@/components/page-header'
-import { EmptyState } from '@/components/empty-state'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
@@ -32,6 +31,7 @@ import {
 import { Switch } from '@/components/ui/switch'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Textarea } from '@/components/ui/textarea'
+import { SkillsTab } from './skills-tab'
 
 const SOURCE_ZH: Record<UserMemoryItem['source'], string> = {
   manual: '手动添加',
@@ -171,7 +171,7 @@ export function Skills() {
             </TabsTrigger>
             <TabsTrigger value='skills' className='gap-1.5'>
               <Puzzle className='size-3.5' />
-              可复用技能（Wave 2）
+              可复用技能
             </TabsTrigger>
           </TabsList>
 
@@ -443,11 +443,7 @@ export function Skills() {
 
           {/* ======================== Tab 2: 可复用技能 (Wave 2) ======================== */}
           <TabsContent value='skills'>
-            <EmptyState
-              title='可复用技能 SOP（Wave 2 即将启用）'
-              description='长期记忆已率先上线。下一步将在此页补齐程序性技能包（如 Apifox 接口自动化测试、双股行情快报 SOP）与一键带入工作台执行。'
-              icon={Puzzle}
-            />
+            <SkillsTab />
           </TabsContent>
         </Tabs>
       </Main>

@@ -282,7 +282,18 @@ export function ChatHome() {
   const [kindFilter, setKindFilter] = useState<SessionKindFilter>('all')
   const [trackerOpen, setTrackerOpen] = useState(true)
   const [messages, setMessages] = useState<UiMessage[]>([])
-  const [input, setInput] = useState('')
+  const [input, setInput] = useState(() => {
+    try {
+      const prefill = window.sessionStorage.getItem('jagent_prefill_prompt')
+      if (prefill) {
+        window.sessionStorage.removeItem('jagent_prefill_prompt')
+        return prefill
+      }
+    } catch {
+      // ignore storage errors
+    }
+    return ''
+  })
   const [busy, setBusy] = useState(false)
   const [cancelling, setCancelling] = useState(false)
   const [decidingJobId, setDecidingJobId] = useState('')

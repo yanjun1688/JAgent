@@ -49,6 +49,7 @@ from .planning import check_draft, freeze, llm_plan, rule_plan, select_capabilit
 from .ports import ModelPort, ModelReply, ModelUnavailable
 from .projection import RequestView, frozen_from_payload, project
 from .reference_check import REFERENCE_POLICY, reference_issues
+from .skills import SkillStore
 from .state import PesState
 from .summarize import SUMMARY_SCOPES, llm_summary, template_summary
 from .types import CommitmentPolicy, FrozenPlan, PlanDraft, PlanningResult, Summary
@@ -107,6 +108,8 @@ class PipelineDeps:
     tool_cache: ReadOnlyToolCache | None = None
     #: 跨会话用户长期记忆存储（按 user_id 隔离）。
     user_memory: UserMemoryStore | None = None
+    #: 程序性记忆：可复用技能 SOP 存储。
+    skills: SkillStore | None = None
 
 
 class PesPipeline:
@@ -386,6 +389,7 @@ class PesPipeline:
         attempts = int(getattr(self.deps.config.budget, "max_plan_attempts", 3))
         disclosure: tuple[CapabilityCatalog, tuple[str, ...] | None] | None = None
         retry_issues: list[dict[str, Any]] = []
+        skills_digest, skill_caps = self._match_skills(request_id, text)
         for attempt in range(1, attempts + 1):
             if disclosure is None:
                 disclosed_catalog, disclosed_names = self._disclose(writer, request_id, text)
@@ -394,6 +398,9 @@ class PesPipeline:
                     return None
                 if disclosed_catalog is None:
                     continue
+                disclosed_catalog, disclosed_names = self._promote_skill_capabilities(
+                    disclosed_catalog, disclosed_names, skill_caps
+                )
                 disclosure = disclosed_catalog, disclosed_names
             visible_catalog, visible_names = disclosure
             began = time.perf_counter()
@@ -405,6 +412,7 @@ class PesPipeline:
                 max_steps=max_steps,
                 memory_digest=self._memory_digest(request_id),
                 user_memory_digest=self._user_memory_digest(request_id, text),
+                skills_digest=skills_digest,
                 retry_issues=retry_issues,
                 output_schemas=self.deps.observed_schemas.describe(),
                 checkpoint_context=self._request_context(request_id),
@@ -1022,6 +1030,29 @@ class PesPipeline:
         if self.deps.user_memory is None:
             return ""
         return self.deps.user_memory.retrieve_for_prompt(user_id=self._request_user_id(request_id), query=query)
+
+    def _promote_skill_capabilities(
+        self,
+        catalog: CapabilityCatalog,
+        names: tuple[str, ...] | None,
+        skill_caps: tuple[str, ...],
+    ) -> tuple[CapabilityCatalog, tuple[str, ...] | None]:
+        if names is None or not skill_caps:
+            return catalog, names
+        extra = tuple(
+            self.deps.catalog.canonical_name(cap)
+            for cap in skill_caps
+            if self.deps.catalog.canonical_name(cap) in self.deps.catalog
+        )
+        merged = tuple(sorted(set(names) | set(extra)))
+        if merged == names:
+            return catalog, names
+        return self.deps.catalog.subset(merged), merged
+
+    def _match_skills(self, request_id: str, query: str) -> tuple[str, tuple[str, ...]]:
+        if self.deps.skills is None:
+            return "", ()
+        return self.deps.skills.match_for_query(user_id=self._request_user_id(request_id), query=query)
 
     def _maybe_extract_user_memory_async(self, request_id: str, conclusion: str) -> None:
         store = self.deps.user_memory

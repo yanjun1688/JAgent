@@ -122,8 +122,8 @@ def test_sessions_and_messages(client: TestClient) -> None:
 def test_logs_and_skills(client: TestClient) -> None:
     body = client.get("/api/logs").json()
     assert set(body) == {"logs", "next"}
-    # 技能在 PES 里没有对应概念，保持空形状。
-    assert client.get("/api/skills").json() == {"skills": []}
+    skills_body = client.get("/api/skills").json()
+    assert isinstance(skills_body.get("items"), list) and len(skills_body["items"]) >= 2
 
 
 def test_environments_are_mcp_servers(client: TestClient) -> None:

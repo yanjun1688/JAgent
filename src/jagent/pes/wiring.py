@@ -66,6 +66,7 @@ from .providers import (
     McpToolProvider,
     SubAgentProvider,
 )
+from .skills import SkillStore
 from .state import PesState
 from .subagents.bounded import build_explore_bundle, explore_capability_entry
 from .subagents.coderunner import build_coderunner_bundle, coderunner_capability_entry
@@ -171,6 +172,7 @@ class PesApp:
     artifacts: Any = None
     observed_schemas: Any = None
     user_memory: UserMemoryStore | None = None
+    skills: SkillStore | None = None
     jobs: JobRunner | None = None
     job_executor: JobExecutor | None = None
     _lock: Any = field(default_factory=threading.Lock, repr=False)
@@ -236,6 +238,7 @@ def build_pes(
     # 从真实调用学到的输出结构：装配期给"没声明结构"的工具补上（W1）。
     observed_schemas = ObservedSchemaStore(root / "observed_schemas.json")
     user_memory = UserMemoryStore(root / "user_memory.json")
+    skills = SkillStore(root / "skills.json")
 
     # 环境 = MCP 服务 + 凭据：清单落 data/environments.json，首次从 config/mcp.toml 播种。
     credentials = CredentialStore(root / "credentials.json", env=env_map)
@@ -282,6 +285,7 @@ def build_pes(
         model_name=model_name,
         tool_cache=ReadOnlyToolCache.from_env(),
         user_memory=user_memory,
+        skills=skills,
     )
     pipeline = PesPipeline(deps=deps)
     jobs = JobRunner(pipeline=pipeline, store=store, model=model, root=root, config=config)
@@ -303,6 +307,7 @@ def build_pes(
         artifacts=artifacts,
         observed_schemas=observed_schemas,
         user_memory=user_memory,
+        skills=skills,
         jobs=jobs,
         job_executor=job_executor,
     )
@@ -932,6 +937,83 @@ def create_app(app: PesApp) -> FastAPI:  # noqa: C901 - 10 个端点集中注册
         if not app.user_memory.delete(mem_id):
             raise HTTPException(status_code=404, detail="memory not found")
         return {"deleted": True, "id": mem_id}
+
+    @api.get("/api/skills")
+    def list_skills(user_id: str = "default") -> dict[str, Any]:
+        if app.skills is None:
+            return {"items": []}
+        return {"items": [s.to_dict() for s in app.skills.list_skills(user_id=user_id)]}
+
+    @api.post("/api/skills", status_code=201)
+    def create_skill(payload: dict[str, Any]) -> dict[str, Any]:
+        if app.skills is None:
+            raise HTTPException(status_code=503, detail="skills store not initialized")
+        raw_triggers = payload.get("triggers") or ()
+        triggers = [str(t) for t in raw_triggers] if isinstance(raw_triggers, (list, tuple)) else []
+        raw_caps = payload.get("recommended_capabilities") or ()
+        caps = [str(c) for c in raw_caps] if isinstance(raw_caps, (list, tuple)) else []
+        try:
+            item = app.skills.create(
+                name=str(payload.get("name") or ""),
+                description=str(payload.get("description") or ""),
+                triggers=triggers,
+                instructions=str(payload.get("instructions") or ""),
+                recommended_capabilities=caps,
+                prompt_template=str(payload.get("prompt_template") or ""),
+                user_id=str(payload.get("user_id") or "default"),
+            )
+            return item.to_dict()
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @api.put("/api/skills/{skill_id}")
+    def update_skill(skill_id: str, payload: dict[str, Any]) -> dict[str, Any]:
+        if app.skills is None:
+            raise HTTPException(status_code=503, detail="skills store not initialized")
+        raw_triggers = payload.get("triggers")
+        triggers = [str(t) for t in raw_triggers] if isinstance(raw_triggers, (list, tuple)) else None
+        raw_caps = payload.get("recommended_capabilities")
+        caps = [str(c) for c in raw_caps] if isinstance(raw_caps, (list, tuple)) else None
+        try:
+            item = app.skills.update(
+                skill_id,
+                user_id=str(payload.get("user_id") or "default"),
+                enabled=bool(payload["enabled"]) if "enabled" in payload and payload["enabled"] is not None else None,
+                name=str(payload["name"]) if "name" in payload and payload["name"] is not None else None,
+                description=(
+                    str(payload["description"])
+                    if "description" in payload and payload["description"] is not None
+                    else None
+                ),
+                triggers=triggers,
+                instructions=(
+                    str(payload["instructions"])
+                    if "instructions" in payload and payload["instructions"] is not None
+                    else None
+                ),
+                recommended_capabilities=caps,
+                prompt_template=(
+                    str(payload["prompt_template"])
+                    if "prompt_template" in payload and payload["prompt_template"] is not None
+                    else None
+                ),
+            )
+            return item.to_dict()
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail="skill not found") from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @api.delete("/api/skills/{skill_id}")
+    def delete_skill(skill_id: str, user_id: str = "default") -> dict[str, Any]:
+        if app.skills is None:
+            raise HTTPException(status_code=503, detail="skills store not initialized")
+        try:
+            if not app.skills.delete(skill_id, user_id=user_id):
+                raise HTTPException(status_code=404, detail="skill not found")
+            return {"deleted": True, "id": skill_id}
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     @api.get("/api/runs/{run_id}/console")
     def run_console(run_id: str) -> dict[str, Any]:

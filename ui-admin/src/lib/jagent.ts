@@ -817,7 +817,6 @@ export const api = {
   logStreamUrl: () => `${BASE}/api/logs/stream`,
 
   /** Skills (D-084): install/remove takes effect next turn; no restart. */
-  listSkills: () => request<SkillsPage>('/api/skills'),
   addSkill: (repo: string, skill: string) =>
     post<{
       status: string
@@ -947,6 +946,38 @@ export const api = {
     auto_extract?: boolean
     auto_approve?: boolean
   }) => put<MemorySettings>('/api/memory/settings', payload),
+  listSkills: (userId = 'default') => {
+    const qs = new URLSearchParams({ user_id: userId })
+    return request<SkillListResponse>(`/api/skills?${qs.toString()}`)
+  },
+  createSkill: (payload: {
+    name: string
+    description: string
+    triggers: string[]
+    instructions: string
+    recommended_capabilities?: string[]
+    prompt_template?: string
+    user_id?: string
+  }) => post<SkillItem>('/api/skills', payload),
+  updateSkill: (
+    skillId: string,
+    payload: {
+      user_id?: string
+      enabled?: boolean
+      name?: string
+      description?: string
+      triggers?: string[]
+      instructions?: string
+      recommended_capabilities?: string[]
+      prompt_template?: string
+    }
+  ) => put<SkillItem>(`/api/skills/${encodeURIComponent(skillId)}`, payload),
+  deleteSkill: (skillId: string, userId = 'default') => {
+    const qs = new URLSearchParams({ user_id: userId })
+    return del<{ deleted: boolean; id: string }>(
+      `/api/skills/${encodeURIComponent(skillId)}?${qs.toString()}`
+    )
+  },
 }
 
 export interface JobCheckpointStep {
@@ -1143,6 +1174,24 @@ export interface MemoryListResponse {
   items: UserMemoryItem[]
   pending_count: number
   settings: MemorySettings
+}
+
+export interface SkillItem {
+  id: string
+  owner_user_id: string
+  name: string
+  description: string
+  triggers: string[]
+  instructions: string
+  recommended_capabilities: string[]
+  prompt_template: string
+  enabled: boolean
+  builtin: boolean
+  updated_at: string
+}
+
+export interface SkillListResponse {
+  items: SkillItem[]
 }
 
 export interface EvalDiffResponse {
