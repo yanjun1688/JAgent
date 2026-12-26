@@ -34,6 +34,7 @@ from .conversation_memory import (
 from .delivery import collect_delivery_documents
 from .execute import Execution, ExecutionOutcome
 from .harness.artifacts import ArtifactStore
+from .harness.cache import ReadOnlyToolCache
 from .harness.contract_snapshot import snapshot as snapshot_tools
 from .harness.executor import Executor
 from .harness.observed_schemas import ObservedSchemaStore
@@ -97,6 +98,8 @@ class PipelineDeps:
     observed_schemas: ObservedSchemaStore = field(default_factory=lambda: ObservedSchemaStore("observed_schemas.json"))
     #: 装配时的模型名（`run.started.env.model`）：按模型统计误拒率/AB 对比要用。
     model_name: str = ""
+    #: 进程级只读工具 TTL 缓存（跨步/重规划复用外部只读查询）。
+    tool_cache: ReadOnlyToolCache | None = None
 
 
 class PesPipeline:
@@ -548,6 +551,7 @@ class PesPipeline:
             budget=self.deps.config.budget,
             cancel=cancel,
             redact_rules=self.deps.config.redact,
+            tool_cache=self.deps.tool_cache,
         )
         execution = Execution(
             executor=executor,

@@ -43,6 +43,7 @@ from .config import Config, load_config, load_mcp_servers
 from .contracts import EventType
 from .environments import EnvironmentStore
 from .harness.artifacts import ArtifactIntegrityError, ArtifactStore
+from .harness.cache import ReadOnlyToolCache
 from .harness.observed_schemas import ObservedSchemaStore
 from .harness.registry import build_tool_registry
 from .harness.store import EventStore
@@ -275,6 +276,7 @@ def build_pes(
         rules=tuple(getattr(config, "pes_rules", ()) or ()),
         observed_schemas=observed_schemas,
         model_name=model_name,
+        tool_cache=ReadOnlyToolCache.from_env(),
     )
     pipeline = PesPipeline(deps=deps)
     jobs = JobRunner(pipeline=pipeline, store=store, model=model, root=root, config=config)

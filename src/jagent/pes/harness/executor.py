@@ -44,6 +44,7 @@ from ..evidence import evidence_from_args
 from ..reference_path import Reference, find_references
 from .artifacts import ArtifactIntegrityError, ArtifactStore
 from .binding import BindingError, coerce_to_schema, resolve_reference
+from .cache import ReadOnlyToolCache
 from .cancellation import bind_cancel_event
 from .contract_snapshot import verify as verify_contract
 from .registry import ToolRegistry
@@ -269,6 +270,7 @@ class Executor:
         budget: Budget | None = None,
         cancel: threading.Event | None = None,
         redact_rules: RedactRules | None = None,
+        tool_cache: ReadOnlyToolCache | None = None,
     ) -> None:
         self.registry = registry
         self.artifacts = artifacts
@@ -277,6 +279,7 @@ class Executor:
         self.budget = budget or Budget()
         self.cancel = cancel
         self.redact_rules = redact_rules
+        self.tool_cache = tool_cache
 
     # ------------------------------------------------------------------ api --
     def run_step(self, run_id: str, step: Step, attempt: int = 1) -> StepOutcome:
@@ -439,8 +442,16 @@ class Executor:
     def _invoke(self, run_id: str, step: Step, args: dict[str, Any]) -> ToolResult:
         try:
             spec = self.registry.get(step.tool)
+            cacheable = self.tool_cache is not None and spec.readonly and not step.tool.startswith("fs.")
+            if cacheable and self.tool_cache is not None:
+                cached = self.tool_cache.get(step.tool, spec.version, args)
+                if cached is not None:
+                    return cached
             with bind_cancel_event(self.cancel):
-                return self.registry.call(step.tool, args, workspace=self.workspace, timeout=spec.timeout_s)
+                result = self.registry.call(step.tool, args, workspace=self.workspace, timeout=spec.timeout_s)
+            if cacheable and self.tool_cache is not None and result.ok:
+                self.tool_cache.put(step.tool, spec.version, args, result)
+            return result
         except Exception as exc:  # 工具抛异常 = 一次可记录的工具失败，不是进程失败
             # 日志带完整堆栈：异常文本往往不进 observations（如 MCP 工具把
             # stderr 吞掉），这里是"为什么失败"的第一现场（D-039）。
