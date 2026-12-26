@@ -6,11 +6,21 @@ OpenAI 兼容适配器实现它，双方互不知道对方存在。
 
 from __future__ import annotations
 
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
-from typing import Any, Literal, Protocol
+from typing import Any, Literal, Protocol, runtime_checkable
 
 ThinkingMode = Literal["inherit", "enabled", "disabled"]
 VALID_THINKING_MODES: frozenset[str] = frozenset({"inherit", "enabled", "disabled"})
+
+
+@dataclass(frozen=True)
+class ToolCall:
+    """一次原生 Function Calling 工具调用请求。"""
+
+    id: str
+    name: str
+    arguments: str
 
 
 @dataclass
@@ -21,6 +31,8 @@ class ModelReply:
     tokens_in: int = 0
     tokens_out: int = 0
     tokens_cached: int = 0
+    tool_calls: tuple[ToolCall, ...] = ()
+    reasoning_content: str = ""
     raw: dict[str, Any] = field(default_factory=dict)
 
 
@@ -34,6 +46,18 @@ class ModelPort(Protocol):
         *,
         system: str,
         prompt: str,
+        temperature: float = 0.0,
+        thinking: ThinkingMode = "inherit",
+    ) -> ModelReply: ...
+
+
+@runtime_checkable
+class ToolCallingModelPort(Protocol):
+    def complete_messages(
+        self,
+        *,
+        messages: Sequence[Mapping[str, Any]],
+        tools: Sequence[Mapping[str, Any]] | None = None,
         temperature: float = 0.0,
         thinking: ThinkingMode = "inherit",
     ) -> ModelReply: ...

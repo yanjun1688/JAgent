@@ -14,9 +14,10 @@ from ...harness.artifacts import ArtifactStore
 from ...harness.cancellation import current_cancel_event, is_cancelled
 from ...llm_text import clip, dump, parse_json_object, untrusted_block
 from ...model import ModelCallFailed
-from ...ports import ModelPort, ModelUnavailable
+from ...ports import ModelPort, ModelReply, ModelUnavailable, ToolCall, ToolCallingModelPort
 from .contracts import CodeRunResult, CodeRunStatus, CodeRunTask, ExecObservation
 from .env import EnvError, ExecutionEnv, LocalEphemeralEnv, PathEscapedError
+from .tools import CODERUNNER_TOOLS
 from .workspace import is_reserved_sandbox_path
 
 EnvFactory = Callable[[], ExecutionEnv]
@@ -25,14 +26,11 @@ _SYSTEM_PROMPT = """你是 JAgent 的临时沙箱代码执行器（CodeRunner）
 你的职责是编写 Python 脚本完成任务，并利用沙箱执行反馈自我修复直到得到可靠结果。
 
 工作区约定：
-1. 完整输入数据已放在相对路径 `inputs/inputs.json`，请用 Python 读取，不要凭空估算数字。
+1. 完整输入数据已放在相对路径 `inputs/inputs.json`，请用 Python 或 `read_file` 读取，不要凭空估算数字。
 2. 会话工作区已有的可见文件会作为副本放进沙箱根目录，并在用户提示中列出相对路径；可直接读取。
 3. 请把结构化最终结果写入 `outputs/result.json`（JSON 对象），其他文件产物也放在 `outputs/` 下。
-4. 只能输出一个 JSON 对象，支持两种动作：
-   - 执行脚本：{"action":"run","script_path":"main.py","code":"...","final":false,"answer":""}
-     若你确信本次脚本成功即完成任务，可设 `"final":true` 并填 `"answer"`。
-   - 显式收口：{"action":"finish","answer":"..."}
-     仅在最近一次脚本已成功（exit_code=0）后才能使用。
+4. 优先使用原生工具（`list_files` / `read_file` / `write_file` / `run_python` / `finish`）完成任务；
+   仅在模型不支持工具调用时，才回退输出 `{"action":"run"|"finish",...}` JSON。
 """
 
 _MIME_MAP = {
@@ -58,6 +56,7 @@ class _RunSession:
     feedback: str = ""
     cancel: threading.Event | None = None
     seeded_files: tuple[str, ...] = ()
+    messages: list[dict[str, Any]] = field(default_factory=list)
     journal: list[dict[str, Any]] = field(default_factory=list)
 
     def record(self, kind: str, **fields: Any) -> None:
@@ -106,6 +105,10 @@ class CodeRunner:
             session.seeded_files = _seed_environment(env, seed_files or {})
             if session.seeded_files:
                 session.record("workspace_seeded", files=list(session.seeded_files))
+            session.messages = [
+                {"role": "system", "content": _SYSTEM_PROMPT},
+                {"role": "user", "content": _build_prompt(session)},
+            ]
             return self._loop(env, session)
         except (ModelUnavailable, ModelCallFailed) as exc:
             session.record("model_error", error=str(exc))
@@ -126,7 +129,7 @@ class CodeRunner:
                 return self._build_result(session, CodeRunStatus.UNRESOLVED, unresolved=(budget_issue,))
 
             session.turns += 1
-            reply = self._model.complete(system=_SYSTEM_PROMPT, prompt=_build_prompt(session), temperature=0.0)
+            reply = self._call_model(session)
             session.tokens_in += max(0, int(getattr(reply, "tokens_in", 0) or 0))
             session.tokens_out += max(0, int(getattr(reply, "tokens_out", 0) or 0))
             session.record("turn", turn=session.turns, tokens_in=session.tokens_in, tokens_out=session.tokens_out)
@@ -138,9 +141,155 @@ class CodeRunner:
                 session.record("budget_exhausted", reason=post_issue)
                 return self._build_result(session, CodeRunStatus.UNRESOLVED, unresolved=(post_issue,))
 
-            outcome = self._dispatch_reply(env, session, str(getattr(reply, "text", "") or ""))
+            tool_calls = tuple(getattr(reply, "tool_calls", ()) or ())
+            if tool_calls:
+                outcome = self._handle_tool_calls(env, session, reply, tool_calls)
+            else:
+                outcome = self._dispatch_reply(env, session, str(getattr(reply, "text", "") or ""))
+                if outcome is None:
+                    session.messages.append({"role": "assistant", "content": str(getattr(reply, "text", "") or "")})
+                    session.messages.append({"role": "user", "content": session.feedback})
             if outcome is not None:
                 return outcome
+
+    def _call_model(self, session: _RunSession) -> ModelReply:
+        if isinstance(self._model, ToolCallingModelPort):
+            return self._model.complete_messages(
+                messages=session.messages,
+                tools=CODERUNNER_TOOLS,
+                temperature=0.0,
+            )
+        return self._model.complete(system=_SYSTEM_PROMPT, prompt=_build_prompt(session), temperature=0.0)
+
+    def _handle_tool_calls(
+        self,
+        env: ExecutionEnv,
+        session: _RunSession,
+        reply: ModelReply,
+        tool_calls: tuple[ToolCall, ...],
+    ) -> CodeRunResult | None:
+        assistant_msg: dict[str, Any] = {
+            "role": "assistant",
+            "content": str(getattr(reply, "text", "") or ""),
+            "tool_calls": [
+                {
+                    "id": tc.id,
+                    "type": "function",
+                    "function": {"name": tc.name, "arguments": tc.arguments},
+                }
+                for tc in tool_calls
+            ],
+        }
+        reasoning = str(getattr(reply, "reasoning_content", "") or "")
+        if reasoning:
+            assistant_msg["reasoning_content"] = reasoning
+        session.messages.append(assistant_msg)
+
+        for tc in tool_calls:
+            tool_msg, terminal = self._dispatch_one_tool_call(env, session, tc)
+            session.messages.append({"role": "tool", "tool_call_id": tc.id, "content": tool_msg})
+            if terminal is not None:
+                return terminal
+        return None
+
+    def _dispatch_one_tool_call(
+        self,
+        env: ExecutionEnv,
+        session: _RunSession,
+        tc: ToolCall,
+    ) -> tuple[str, CodeRunResult | None]:
+        try:
+            args = json.loads(tc.arguments or "{}")
+        except ValueError as exc:
+            session.record("invalid_tool_args", tool=tc.name, error=str(exc))
+            return f"参数不是合法 JSON：{exc}", None
+        if not isinstance(args, dict):
+            return "工具参数必须是 JSON 对象。", None
+
+        if tc.name == "list_files":
+            return json.dumps(list(env.list_files()), ensure_ascii=False), None
+        if tc.name == "read_file":
+            return self._tool_read_file(env, session, args), None
+        if tc.name == "write_file":
+            return self._tool_write_file(env, session, args), None
+        if tc.name == "run_python":
+            return self._tool_run_python(env, session, args)
+        if tc.name == "finish":
+            terminal = self._handle_finish(env, session, args)
+            if terminal is not None:
+                return "ok", terminal
+            return session.feedback, None
+        return f"未知工具 {tc.name!r}，只支持 list_files / read_file / write_file / run_python / finish。", None
+
+    def _tool_read_file(self, env: ExecutionEnv, session: _RunSession, args: dict[str, Any]) -> str:
+        rel_path = str(args.get("path") or "").replace("\\", "/").strip()
+        if not rel_path:
+            return "path 不能为空。"
+        try:
+            raw = env.read_output(rel_path, max_bytes=min(32_000, session.task.budget.max_output_bytes))
+        except EnvError as exc:
+            return f"读取失败：{exc}"
+        return clip(raw.decode("utf-8", errors="replace"), 8_000)
+
+    def _tool_write_file(self, env: ExecutionEnv, session: _RunSession, args: dict[str, Any]) -> str:
+        rel_path = str(args.get("path") or "").replace("\\", "/").strip()
+        content = args.get("content")
+        if not rel_path or not isinstance(content, str):
+            return "write_file 需要非空 path 与字符串 content。"
+        if is_reserved_sandbox_path(rel_path):
+            session.record("path_rejected", script_path=rel_path)
+            return f"禁止写入保留目录 {rel_path!r}，请放在工作区根目录或 src/ 下。"
+        try:
+            written = env.write_file(rel_path, content)
+        except EnvError as exc:
+            session.record("path_rejected", script_path=rel_path, error=str(exc))
+            return f"写入失败：{exc}"
+        return f"已写入 {written}（{len(content.encode('utf-8'))} bytes）"
+
+    def _tool_run_python(
+        self,
+        env: ExecutionEnv,
+        session: _RunSession,
+        args: dict[str, Any],
+    ) -> tuple[str, CodeRunResult | None]:
+        script_path = str(args.get("script_path") or "main.py").replace("\\", "/").strip()
+        code = args.get("code")
+        if isinstance(code, str) and code.strip():
+            terminal = self._handle_run(env, session, args)
+            return ("ok" if terminal is not None else session.feedback), terminal
+        if not script_path:
+            return "script_path 不能为空。", None
+        if is_reserved_sandbox_path(script_path):
+            return f"禁止执行保留目录脚本 {script_path!r}。", None
+        if session.execs >= session.task.budget.max_execs:
+            reason = "budget_exhausted:max_execs"
+            session.record("budget_exhausted", reason=reason)
+            return reason, self._build_result(session, CodeRunStatus.UNRESOLVED, unresolved=(reason,))
+        remaining_s = session.deadline - self._clock()
+        if remaining_s <= 0.0:
+            session.record("budget_exhausted", reason="budget_exhausted:max_wall_s")
+            return "timeout", self._build_result(
+                session, CodeRunStatus.UNRESOLVED, unresolved=("budget_exhausted:max_wall_s",)
+            )
+        raw_args = args.get("args")
+        cli_args = [str(x) for x in raw_args] if isinstance(raw_args, list) else []
+        try:
+            obs = env.run_python(
+                script_path,
+                args=cli_args,
+                timeout_s=min(float(session.task.budget.exec_timeout_s), remaining_s),
+                cancel=session.cancel,
+            )
+        except EnvError as exc:
+            return f"执行失败：{exc}", None
+        session.execs += 1
+        session.last_obs = obs
+        session.record("exec", **obs.to_dict())
+        if is_cancelled(session.cancel):
+            return "cancelled", self._cancelled_result(session)
+        if args.get("final") is True and obs.exit_code == 0 and not obs.timed_out:
+            return "ok", self._finalize_completed(env, session, str(args.get("answer") or "").strip())
+        return _format_obs_feedback(obs), None
 
     def _dispatch_reply(self, env: ExecutionEnv, session: _RunSession, raw_text: str) -> CodeRunResult | None:
         data = parse_json_object(raw_text, prefer_keys=("action",))

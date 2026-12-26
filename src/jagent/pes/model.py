@@ -26,7 +26,7 @@ from typing import Any
 import httpx
 
 from .contracts import digest_of
-from .ports import VALID_THINKING_MODES, ModelReply, ThinkingMode
+from .ports import VALID_THINKING_MODES, ModelReply, ThinkingMode, ToolCall
 
 #: 一次 HTTP 调用的默认超时。planner 的提示词带着全部工具描述，长请求在慢模型上
 #: 60s 会直接 ReadTimeout；默认放宽到 120s，并允许用 `LLM_TIMEOUT_S` 覆盖。
@@ -164,8 +164,8 @@ def _cached_tokens_of(usage: Mapping[str, Any]) -> int:
     return 0
 
 
-def _content_of(body: Mapping[str, Any]) -> str | None:
-    """`choices[0].message.content`；结构不对返回 None。"""
+def _extract_message(body: Mapping[str, Any]) -> Mapping[str, Any] | None:
+    """`choices[0].message`；结构不对返回 None。"""
     choices = body.get("choices")
     if not isinstance(choices, list) or not choices:
         return None
@@ -173,7 +173,34 @@ def _content_of(body: Mapping[str, Any]) -> str | None:
     if not isinstance(first, Mapping):
         return None
     message = first.get("message")
-    if not isinstance(message, Mapping):
+    return message if isinstance(message, Mapping) else None
+
+
+def _extract_tool_calls(message: Mapping[str, Any]) -> tuple[ToolCall, ...]:
+    raw_calls = message.get("tool_calls")
+    if not isinstance(raw_calls, list):
+        return ()
+    parsed: list[ToolCall] = []
+    for idx, item in enumerate(raw_calls):
+        if not isinstance(item, Mapping):
+            continue
+        fn = item.get("function")
+        if not isinstance(fn, Mapping):
+            continue
+        name = str(fn.get("name") or "").strip()
+        if not name:
+            continue
+        call_id = str(item.get("id") or f"call_{idx + 1}")
+        raw_args = fn.get("arguments")
+        args_str = raw_args if isinstance(raw_args, str) else json.dumps(raw_args or {}, ensure_ascii=False)
+        parsed.append(ToolCall(id=call_id, name=name, arguments=args_str))
+    return tuple(parsed)
+
+
+def _content_of(body: Mapping[str, Any]) -> str | None:
+    """`choices[0].message.content`；结构不对返回 None。"""
+    message = _extract_message(body)
+    if message is None:
         return None
     content = message.get("content")
     return content if isinstance(content, str) else None
@@ -223,17 +250,33 @@ class OpenAICompatibleModel:
         temperature: float = 0.0,
         thinking: ThinkingMode = "inherit",
     ) -> ModelReply:
-        payload = {
-            "model": self.model,
-            "messages": [
+        return self.complete_messages(
+            messages=[
                 {"role": "system", "content": system},
                 {"role": "user", "content": prompt},
             ],
+            temperature=temperature,
+            thinking=thinking,
+        )
+
+    def complete_messages(
+        self,
+        *,
+        messages: Sequence[Mapping[str, Any]],
+        tools: Sequence[Mapping[str, Any]] | None = None,
+        temperature: float = 0.0,
+        thinking: ThinkingMode = "inherit",
+    ) -> ModelReply:
+        payload: dict[str, Any] = {
+            "model": self.model,
+            "messages": [dict(msg) for msg in messages],
             "temperature": temperature,
             "stream": False,
         }
         if self.max_tokens > 0:
             payload["max_tokens"] = self.max_tokens
+        if tools:
+            payload["tools"] = [dict(tool) for tool in tools]
         payload.update(
             resolve_thinking_payload(
                 self.base_url,
@@ -243,6 +286,9 @@ class OpenAICompatibleModel:
                 rejected_keys=self._rejected_thinking_keys,
             )
         )
+        return self._execute_chat(payload)
+
+    def _execute_chat(self, payload: dict[str, Any]) -> ModelReply:
         try:
             with httpx.Client(timeout=self.timeout_s, transport=self.transport) as client:
                 response = self._post(client, payload)
@@ -265,7 +311,9 @@ class OpenAICompatibleModel:
                 status_code=response.status_code,
                 body=response.text,
             )
+        return self._parse_chat_response(response)
 
+    def _parse_chat_response(self, response: httpx.Response) -> ModelReply:
         try:
             body = response.json()
         except ValueError as exc:
@@ -281,13 +329,17 @@ class OpenAICompatibleModel:
                 body=response.text,
             )
 
-        content = _content_of(body)
+        message = _extract_message(body)
+        raw_content = message.get("content") if message is not None else None
+        content = raw_content if isinstance(raw_content, str) else None
+        tool_calls = _extract_tool_calls(message) if message is not None else ()
+        raw_reasoning = message.get("reasoning_content") if message is not None else None
+        reasoning = raw_reasoning if isinstance(raw_reasoning, str) else ""
         usage = body.get("usage")
         usage = usage if isinstance(usage, dict) else {}
         completion = _as_count(usage.get("completion_tokens"))
-        # 空正文 + 有 token 消耗 = 预算被推理过程吃光（推理型模型常见）。
-        # 这种响应不能当「模型给了空计划」处理，要当调用失败，让上层说人话。
-        if content is None or (not content.strip() and completion > 0):
+        # 空正文 + 无 tool_calls + 有 token 消耗 = 预算被推理过程吃光（推理型模型常见）。
+        if not tool_calls and (content is None or (not content.strip() and completion > 0)):
             raise ModelCallFailed(
                 "model returned empty content" + (" (max_tokens exhausted by reasoning)" if completion > 0 else ""),
                 status_code=response.status_code,
@@ -295,10 +347,12 @@ class OpenAICompatibleModel:
             )
 
         return ModelReply(
-            text=content,
+            text=content or "",
             tokens_in=_as_count(usage.get("prompt_tokens")),
             tokens_out=completion,
             tokens_cached=_cached_tokens_of(usage),
+            tool_calls=tool_calls,
+            reasoning_content=reasoning,
             raw=body,
         )
 
@@ -369,6 +423,8 @@ class ScriptedModel:
         self._replies = list(replies)
         #: 每次 complete 收到的 (system, prompt)，按调用顺序。
         self.calls: list[tuple[str, str]] = []
+        #: 每次 complete_messages 收到的 (messages, tools)，按调用顺序。
+        self.message_calls: list[tuple[list[dict[str, Any]], list[dict[str, Any]] | None]] = []
         #: 每次 complete 收到的 thinking 档位，按调用顺序。
         self.thinking_modes: list[ThinkingMode] = []
 
@@ -376,6 +432,20 @@ class ScriptedModel:
     def digests(self) -> list[str]:
         """每次调用的稳定指纹，便于重放对账。"""
         return [call_digest(system, prompt) for system, prompt in self.calls]
+
+    def _next_reply(self, index: int) -> ModelReply:
+        if index >= len(self._replies):
+            raise ModelCallFailed(
+                f"scripted model exhausted: call #{index + 1} has no reply (scripted {len(self._replies)})"
+            )
+        reply = self._replies[index]
+        if isinstance(reply, ModelReply):
+            return reply
+        if isinstance(reply, str):
+            return ModelReply(text=reply)
+        if isinstance(reply, dict):
+            return ModelReply(text=json.dumps(reply, ensure_ascii=False), raw=reply)
+        raise ModelCallFailed(f"scripted reply #{index + 1} has unsupported type {type(reply).__name__}")
 
     def complete(
         self,
@@ -390,15 +460,24 @@ class ScriptedModel:
         index = len(self.calls)
         self.calls.append((system, prompt))
         self.thinking_modes.append(thinking)
-        if index >= len(self._replies):
-            raise ModelCallFailed(
-                f"scripted model exhausted: call #{index + 1} has no reply (scripted {len(self._replies)})"
-            )
-        reply = self._replies[index]
-        if isinstance(reply, ModelReply):
-            return reply
-        if isinstance(reply, str):
-            return ModelReply(text=reply)
-        if isinstance(reply, dict):
-            return ModelReply(text=json.dumps(reply, ensure_ascii=False), raw=reply)
-        raise ModelCallFailed(f"scripted reply #{index + 1} has unsupported type {type(reply).__name__}")
+        return self._next_reply(index)
+
+    def complete_messages(
+        self,
+        *,
+        messages: Sequence[Mapping[str, Any]],
+        tools: Sequence[Mapping[str, Any]] | None = None,
+        temperature: float = 0.0,
+        thinking: ThinkingMode = "inherit",
+    ) -> ModelReply:
+        if thinking not in VALID_THINKING_MODES:
+            raise ValueError(f"invalid thinking mode: {thinking!r}")
+        msg_list = [dict(msg) for msg in messages]
+        tool_list = [dict(tool) for tool in tools] if tools is not None else None
+        self.message_calls.append((msg_list, tool_list))
+        system = "\n".join(str(m.get("content") or "") for m in msg_list if m.get("role") == "system")
+        prompt = "\n".join(str(m.get("content") or "") for m in msg_list if m.get("role") != "system")
+        index = len(self.calls)
+        self.calls.append((system, prompt))
+        self.thinking_modes.append(thinking)
+        return self._next_reply(index)
