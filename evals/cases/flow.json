@@ -180,7 +180,7 @@
     "id": "flow_07_replan_retry_on_bad_draft",
     "category": "flow",
     "tags": ["core", "replan"],
-    "prompt": "读取目标配置文件（若缺失则自动改读 fallback.txt）并汇报内容。",
+    "prompt": "读取 missing.txt（若缺失则自动改读 fallback.txt）并汇报内容。",
     "setup_files": {"fallback.txt": "REPLAN_RECOVERED_OK"},
     "approval_mode": "auto_approve",
     "expected": {

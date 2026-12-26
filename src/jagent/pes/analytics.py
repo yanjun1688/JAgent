@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Any
 
 from .contracts import EventType, payload_job_id, payload_run_id
-from .eval_service import load_eval_history
+from .eval_service import load_eval_history, validate_eval_run_id
 from .harness.store import EventStore
 from .job_runner import JobRunner
 from .jobs import JobView
@@ -233,8 +233,17 @@ def query_activity(
     return {**agg, "items": cleaned_items, **page_meta}
 
 
-def _load_baseline(repo_root: Path) -> tuple[dict[str, Any] | None, dict[str, dict[str, Any]]]:
-    path = repo_root / "data" / "eval_baseline.json"
+def _load_baseline(
+    repo_root: Path,
+    eval_runs_dir: Path | None = None,
+    run_id: str = "",
+) -> tuple[dict[str, Any] | None, dict[str, dict[str, Any]]]:
+    cleaned = run_id.strip()
+    if cleaned and cleaned != "baseline" and eval_runs_dir is not None:
+        safe_id = validate_eval_run_id(cleaned)
+        path = eval_runs_dir / f"{safe_id}.json"
+    else:
+        path = repo_root / "data" / "eval_baseline.json"
     if not path.is_file():
         return None, {}
     try:
@@ -248,6 +257,7 @@ def _load_baseline(repo_root: Path) -> tuple[dict[str, Any] | None, dict[str, di
     raw_summary = raw.get("summary")
     summary_raw: dict[str, Any] = raw_summary if isinstance(raw_summary, dict) else {}
     baseline_meta = {
+        "run_id": cleaned or "baseline",
         "model": str(meta_raw.get("model") or ""),
         "mode": str(meta_raw.get("mode") or ""),
         "timestamp": str(meta_raw.get("timestamp") or ""),
@@ -257,6 +267,8 @@ def _load_baseline(repo_root: Path) -> tuple[dict[str, Any] | None, dict[str, di
         "p95_ms": int(summary_raw.get("p95_ms") or 0),
         "total_tokens_in": int(summary_raw.get("total_tokens_in") or 0),
         "total_tokens_out": int(summary_raw.get("total_tokens_out") or 0),
+        "total_tokens_cached": int(summary_raw.get("total_tokens_cached") or 0),
+        "cache_hit_rate": float(summary_raw.get("cache_hit_rate") or 0.0),
     }
     by_id: dict[str, dict[str, Any]] = {}
     for entry in raw.get("cases") or ():
@@ -277,21 +289,34 @@ def _eval_row(
 ) -> dict[str, Any]:
     mode = "online" if "online" in tags else "offline"
     if baseline_entry is None:
-        b_status = "unrun"
-        duration_ms = 0
-        tokens_in = 0
-        tokens_out = 0
-        revisions = 0
-        first_try = None
-        reasons: list[str] = []
-    else:
-        b_status = "passed" if baseline_entry.get("passed") else "failed"
-        duration_ms = int(baseline_entry.get("duration_ms") or 0)
-        tokens_in = int(baseline_entry.get("tokens_in") or 0)
-        tokens_out = int(baseline_entry.get("tokens_out") or 0)
-        revisions = int(baseline_entry.get("revisions") or 0)
-        first_try = bool(baseline_entry.get("first_try_plan_ok"))
-        reasons = [str(r) for r in (baseline_entry.get("reasons") or ())]
+        return {
+            "id": case_id,
+            "suite": suite,
+            "category": category,
+            "mode": mode,
+            "prompt": prompt,
+            "tags": list(tags),
+            "expected_status": expected_status,
+            "actual_status": "",
+            "baseline_status": "unrun",
+            "duration_ms": 0,
+            "tokens_in": 0,
+            "tokens_out": 0,
+            "tokens_cached": 0,
+            "revisions": 0,
+            "first_try_plan_ok": None,
+            "tools_used": [],
+            "reasons": [],
+            "checks": [],
+            "actual_output": "",
+            "trace_steps": [],
+            "trials": 1,
+            "passed_trials": 0,
+        }
+    passed = bool(baseline_entry.get("passed"))
+    b_status = "passed" if passed else "failed"
+    raw_pt = baseline_entry.get("passed_trials")
+    passed_trials = int(raw_pt) if isinstance(raw_pt, int) and not isinstance(raw_pt, bool) else (1 if passed else 0)
     return {
         "id": case_id,
         "suite": suite,
@@ -300,13 +325,21 @@ def _eval_row(
         "prompt": prompt,
         "tags": list(tags),
         "expected_status": expected_status,
+        "actual_status": str(baseline_entry.get("status") or ""),
         "baseline_status": b_status,
-        "duration_ms": duration_ms,
-        "tokens_in": tokens_in,
-        "tokens_out": tokens_out,
-        "revisions": revisions,
-        "first_try_plan_ok": first_try,
-        "reasons": reasons,
+        "duration_ms": int(baseline_entry.get("duration_ms") or 0),
+        "tokens_in": int(baseline_entry.get("tokens_in") or 0),
+        "tokens_out": int(baseline_entry.get("tokens_out") or 0),
+        "tokens_cached": int(baseline_entry.get("tokens_cached") or 0),
+        "revisions": int(baseline_entry.get("revisions") or 0),
+        "first_try_plan_ok": bool(baseline_entry.get("first_try_plan_ok")),
+        "tools_used": [str(t) for t in (baseline_entry.get("tools_used") or ())],
+        "reasons": [str(r) for r in (baseline_entry.get("reasons") or ())],
+        "checks": [dict(c) for c in (baseline_entry.get("checks") or ()) if isinstance(c, dict)],
+        "actual_output": str(baseline_entry.get("actual_output") or ""),
+        "trace_steps": [dict(s) for s in (baseline_entry.get("trace_steps") or ()) if isinstance(s, dict)],
+        "trials": max(1, int(baseline_entry.get("trials") or 1)),
+        "passed_trials": passed_trials,
     }
 
 
@@ -327,6 +360,50 @@ def _matches_eval(item: dict[str, Any], *, q: str, category: str, mode: str, sta
     return True
 
 
+_FAILURE_GROUP_LABELS = {
+    "over_clarify": "过度反问 (clarify)",
+    "status_mismatch": "终态不符",
+    "output_missing": "输出缺失关键内容",
+    "tool_missing": "必用工具未命中",
+    "tool_forbidden": "误用禁用工具",
+    "file_check": "产物文件校验失败",
+    "sourced_reasons": "缺少可信证据引用",
+    "other": "其他失败",
+}
+
+
+_CHECK_TO_FAILURE_KEY = {
+    "output_contains": "output_missing",
+    "must_use_tool": "tool_missing",
+    "any_of_tools": "tool_missing",
+    "must_not_use_tool": "tool_forbidden",
+    "file_check": "file_check",
+    "sourced_reasons": "sourced_reasons",
+}
+
+
+def _classify_failure(item: dict[str, Any]) -> str:
+    for chk in item.get("checks") or ():
+        if not isinstance(chk, dict) or chk.get("passed", True):
+            continue
+        name = str(chk.get("name") or "")
+        if name == "status_match":
+            actual = str(chk.get("actual") or item.get("actual_status") or "")
+            return "over_clarify" if actual == "needs_input" else "status_mismatch"
+        return _CHECK_TO_FAILURE_KEY.get(name, "other")
+    joined = " ".join(str(r) for r in (item.get("reasons") or ())).lower()
+    for needle, key in (
+        ("needs_input", "over_clarify"),
+        ("status mismatch", "status_mismatch"),
+        ("output missing", "output_missing"),
+        ("missing required tool", "tool_missing"),
+        ("missing any of tools", "tool_missing"),
+    ):
+        if needle in joined:
+            return key
+    return "other"
+
+
 def _aggregate_evals(filtered: list[dict[str, Any]]) -> dict[str, Any]:
     total = len(filtered)
     offline = sum(1 for item in filtered if item["mode"] == "offline")
@@ -337,10 +414,13 @@ def _aggregate_evals(filtered: list[dict[str, Any]]) -> dict[str, Any]:
     evaluated = passed + failed
 
     cat_buckets: dict[str, dict[str, int]] = {}
+    fail_counts: Counter[str] = Counter()
     for item in filtered:
         bucket = cat_buckets.setdefault(str(item["category"]), {"total": 0, "passed": 0, "failed": 0, "unrun": 0})
         bucket["total"] += 1
         bucket[str(item["baseline_status"])] += 1
+        if item["baseline_status"] == "failed":
+            fail_counts[_classify_failure(item)] += 1
 
     by_category = [
         {
@@ -351,6 +431,10 @@ def _aggregate_evals(filtered: list[dict[str, Any]]) -> dict[str, Any]:
             else 0.0,
         }
         for cat, counts in sorted(cat_buckets.items())
+    ]
+    failure_groups = [
+        {"key": key, "label": _FAILURE_GROUP_LABELS.get(key, key), "count": cnt}
+        for key, cnt in fail_counts.most_common()
     ]
 
     return {
@@ -364,6 +448,7 @@ def _aggregate_evals(filtered: list[dict[str, Any]]) -> dict[str, Any]:
             "baseline_pass_rate": round(passed / evaluated, 4) if evaluated else 0.0,
         },
         "by_category": by_category,
+        "failure_groups": failure_groups,
         "status_distribution": [
             {"status": "passed", "count": passed},
             {"status": "failed", "count": failed},
@@ -379,16 +464,17 @@ def query_evals(
     category: str = "",
     mode: str = "all",
     status: str = "all",
+    run_id: str = "",
     page: int = 1,
     page_size: int = 20,
     eval_runs_dir: Path | None = None,
     active_run: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """聚合查询 Eval 用例库（常规 / MCP / JobMemory）与基线结果，支持分页与分类统计。"""
+    """聚合查询 Eval 用例库（常规 / MCP / JobMemory）与基线/指定历史结果，支持失败优先排序与分页。"""
     from .eval.contracts import load_cases
     from .eval.job_memory import load_job_memory_cases
 
-    baseline_meta, baseline_by_id = _load_baseline(repo_root)
+    baseline_meta, baseline_by_id = _load_baseline(repo_root, eval_runs_dir=eval_runs_dir, run_id=run_id)
     rows: list[dict[str, Any]] = []
 
     cases_dir = repo_root / "evals" / "cases"
@@ -425,6 +511,8 @@ def query_evals(
     filtered = [
         item for item in rows if _matches_eval(item, q=q.strip(), category=category.strip(), mode=mode, status=status)
     ]
+    status_rank = {"failed": 0, "passed": 1, "unrun": 2}
+    filtered.sort(key=lambda item: (status_rank.get(str(item["baseline_status"]), 3), str(item["id"])))
     agg = _aggregate_evals(filtered)
     page_items, page_meta = _paginate(filtered, page, page_size)
     return {

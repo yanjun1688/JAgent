@@ -5,6 +5,7 @@ from __future__ import annotations
 from .contracts import (
     EvalCase,
     EvalCaseResult,
+    EvalCheck,
     EvalDiff,
     EvalExpectation,
     EvalReport,
@@ -26,6 +27,7 @@ from .runner import run_case, run_suite
 __all__ = [
     "EvalCase",
     "EvalCaseResult",
+    "EvalCheck",
     "EvalDiff",
     "EvalExpectation",
     "EvalReport",

@@ -42,7 +42,7 @@ from .compat import (
 from .config import Config, load_config, load_mcp_servers
 from .contracts import EventType
 from .environments import EnvironmentStore
-from .eval_service import EvalAlreadyRunningError, EvalRunManager
+from .eval_service import EvalAlreadyRunningError, EvalRunManager, diff_eval_runs
 from .harness.artifacts import ArtifactIntegrityError, ArtifactStore
 from .harness.cache import ReadOnlyToolCache
 from .harness.observed_schemas import ObservedSchemaStore
@@ -770,20 +770,35 @@ def create_app(app: PesApp) -> FastAPI:  # noqa: C901 - 10 个端点集中注册
         category: str = "",
         mode: str = "all",
         status: str = "all",
+        run_id: str = "",
         page: int = 1,
         page_size: int = 20,
     ) -> dict[str, Any]:
-        return query_evals(
-            repo_root,
-            q=q,
-            category=category,
-            mode=mode,
-            status=status,
-            page=page,
-            page_size=page_size,
-            eval_runs_dir=eval_manager.runs_dir,
-            active_run=eval_manager.status()["active_run"],
-        )
+        try:
+            return query_evals(
+                repo_root,
+                q=q,
+                category=category,
+                mode=mode,
+                status=status,
+                run_id=run_id,
+                page=page,
+                page_size=page_size,
+                eval_runs_dir=eval_manager.runs_dir,
+                active_run=eval_manager.status()["active_run"],
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @api.get("/api/analytics/evals/diff")
+    def analytics_evals_diff(base: str, target: str) -> dict[str, Any]:
+        try:
+            result = diff_eval_runs(eval_manager.runs_dir, eval_manager.baseline_path, base, target)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        if result is None:
+            raise HTTPException(status_code=404, detail="eval run not found")
+        return result
 
     @api.post("/api/analytics/evals/run", status_code=202)
     def run_analytics_eval(payload: dict[str, Any] | None = None) -> dict[str, Any]:

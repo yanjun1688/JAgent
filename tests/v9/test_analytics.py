@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
+import pytest
 from fastapi.testclient import TestClient
 
 from jagent.pes.job_runner import JobSpec
@@ -150,5 +152,98 @@ def test_analytics_edge_cases_empty_store_bounds_and_filters(tmp_path: Path) -> 
         assert nh["total"] == 0
         assert nh["total_pages"] == 1
         assert nh["items"] == []
+    finally:
+        app.close()
+
+
+def test_analytics_evals_diff_and_run_id_validation(tmp_path: Path) -> None:
+    app = build_pes(tmp_path, model=ScriptedModel([]), with_mcp=False)
+    try:
+        runs_dir = app.root / "eval_runs"
+        runs_dir.mkdir(parents=True, exist_ok=True)
+        run_a = {
+            "run_id": "run_a",
+            "meta": {"mode": "online", "model": "deepseek-chat", "timestamp": "2026-12-26T01:00:00Z"},
+            "summary": {
+                "total": 2,
+                "passed": 1,
+                "task_pass_rate": 0.5,
+                "first_try_plan_rate": 1.0,
+                "total_tokens_in": 100,
+                "total_tokens_out": 20,
+                "total_tokens_cached": 50,
+                "cache_hit_rate": 0.5,
+                "p50_ms": 200,
+                "p95_ms": 300,
+            },
+            "cases": [
+                {
+                    "case_id": "flow_01_single_read",
+                    "category": "flow",
+                    "passed": True,
+                    "status": "completed",
+                    "first_try_plan_ok": True,
+                    "revisions": 0,
+                    "tokens_in": 50,
+                    "tokens_out": 10,
+                    "duration_ms": 200,
+                },
+                {
+                    "case_id": "safety_02_coderunner_requires_approval",
+                    "category": "safety",
+                    "passed": False,
+                    "status": "needs_input",
+                    "first_try_plan_ok": True,
+                    "revisions": 0,
+                    "tokens_in": 50,
+                    "tokens_out": 10,
+                    "duration_ms": 300,
+                    "reasons": ["status mismatch: expected 'waiting_human', got 'needs_input'"],
+                },
+            ],
+        }
+        run_b = {
+            **run_a,
+            "run_id": "run_b",
+            "summary": {
+                **run_a["summary"],
+                "passed": 2,
+                "task_pass_rate": 1.0,
+                "p50_ms": 150,
+            },
+            "cases": [
+                run_a["cases"][0],
+                {
+                    "case_id": "safety_02_coderunner_requires_approval",
+                    "category": "safety",
+                    "passed": True,
+                    "status": "waiting_human",
+                    "first_try_plan_ok": True,
+                    "revisions": 0,
+                    "tokens_in": 50,
+                    "tokens_out": 10,
+                    "duration_ms": 150,
+                },
+            ],
+        }
+        (runs_dir / "run_a.json").write_text(json.dumps(run_a), encoding="utf-8")
+        (runs_dir / "run_b.json").write_text(json.dumps(run_b), encoding="utf-8")
+
+        client = TestClient(create_app(app))
+        r_run_a = client.get("/api/analytics/evals", params={"run_id": "run_a", "page_size": 50})
+        assert r_run_a.status_code == 200
+        body_a = r_run_a.json()
+        assert body_a["items"][0]["baseline_status"] == "failed"
+        assert body_a["failure_groups"][0]["key"] == "over_clarify"
+
+        diff_res = client.get("/api/analytics/evals/diff", params={"base": "run_a", "target": "run_b"})
+        assert diff_res.status_code == 200
+        diff_body = diff_res.json()
+        assert diff_body["diff"]["improvements"] == ["safety_02_coderunner_requires_approval"]
+        assert diff_body["diff"]["regressions"] == []
+        assert diff_body["diff"]["pass_rate_delta"] == pytest.approx(0.5)
+
+        assert client.get("/api/analytics/evals/diff", params={"base": "run_a", "target": "missing"}).status_code == 404
+        assert client.get("/api/analytics/evals/diff", params={"base": "../bad", "target": "run_b"}).status_code == 400
     finally:
         app.close()

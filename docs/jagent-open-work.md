@@ -504,3 +504,11 @@ run 数"，以及"`plan.degraded{reason:"llm_exhausted"}` 的 run 数 / 总 run 
 - **接口测试与确定性工具链（✅ 已完成）**：新增 `apifox.export_folder`（递归子目录导出）、`test.run_pytest`（安全注入凭据 + JUnit XML 报告）、`http.probe`（只读 GET/HEAD 探活与脱敏），并打通 `code_runner` 与会话工作区双向同步。
 - **工作台实时 SSE 流式推送（✅ 已完成）**：新增 [chat_stream.py](file:///D:/Project/JAgent/src/jagent/pes/chat_stream.py) 与 `POST /chat/stream`，前端实时展示阶段/步骤进度与流式 Markdown 正文。
 - **本地一键启动、Docker 与 S1 示例（✅ 已完成）**：新增 `scripts/start_local.ps1` / `start_local.sh`、`Dockerfile` / `docker-compose.yml` 与 `examples/providers/sample-api-health/capabilities.toml`。
+
+## 二十七、Eval 评测体系演进路线（方案 B → 方案 C）
+
+当前已按**方案 B**完成结构化现场采集（`EvalCheck`、`actual_output`、`trace_steps`、`tokens_cached`）、A/B Diff 接口与四层可读工作台，并在契约与 UI 中预留了平滑演进到**方案 C**的扩展点：
+
+1. **`LLM-as-Judge` 语义打分器（待实施）**：复用 `EvalCheck(grader_type="model", score=0.0~1.0)` 与 `EvalExpectation` 扩展，为开放式总结/分析类任务提供语义一致性评分，与确定性 `code` 打分器并排展示。
+2. **`pass^k` / `pass@k` 多次采样稳定性评测（待实施）**：复用 `EvalCaseResult.trials / passed_trials` 与 `EvalReport.meta["trials"]`，支持对不稳定在线用例跑 `k=3~5` 次并统计稳定通过率（`pass^k`）与峰值能力（`pass@k`）。
+3. **线上失败会话一键转为 Eval 用例（待实施）**：复用 `EvalCase.source="promoted_from_run"|"promoted_from_job"` 与 `source_id`，在观测中心「运行活动」或工作台失败卡片上增加 `POST /api/analytics/evals/promote` 一键沉淀回归用例。

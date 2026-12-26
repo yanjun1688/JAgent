@@ -10,6 +10,7 @@ import pytest
 from jagent.pes.eval import (
     EvalCase,
     EvalCaseResult,
+    EvalCheck,
     EvalExpectation,
     EvalReport,
     EvalSummary,
@@ -309,7 +310,7 @@ def test_eval_run_api_executes_offline_and_records_history(tmp_path: Path) -> No
         run_id = started.json()["run_id"]
 
         history: list[dict] = []
-        for _ in range(40):
+        for _ in range(100):
             res = client.get("/api/analytics/evals").json()
             history = res.get("history") or []
             if any(item["run_id"] == run_id for item in history):
@@ -323,3 +324,71 @@ def test_eval_run_api_executes_offline_and_records_history(tmp_path: Path) -> No
         assert matched["passed"] == matched["total"]
     finally:
         app.close()
+
+
+def test_eval_v2_checks_trace_and_v1_backward_compat(tmp_path: Path) -> None:
+    v1_payload = {
+        "meta": {"mode": "online", "model": "deepseek-chat"},
+        "summary": {
+            "total": 1,
+            "passed": 1,
+            "task_pass_rate": 1.0,
+            "first_try_plan_rate": 1.0,
+            "total_tokens_in": 100,
+            "total_tokens_out": 20,
+            "p50_ms": 500,
+            "p95_ms": 500,
+        },
+        "cases": [
+            {
+                "case_id": "legacy_01",
+                "category": "flow",
+                "passed": True,
+                "status": "completed",
+                "first_try_plan_ok": True,
+                "revisions": 0,
+                "tokens_in": 100,
+                "tokens_out": 20,
+                "duration_ms": 500,
+            }
+        ],
+    }
+    restored = EvalReport.from_dict(v1_payload)
+    assert restored.summary.total_tokens_cached == 0
+    assert restored.cases[0].checks == ()
+    assert restored.cases[0].trials == 1
+    assert restored.cases[0].passed_trials == 1
+
+    chk = EvalCheck(name="status_match", label="终态匹配", passed=True, expected="completed", actual="completed")
+    assert EvalCheck.from_dict(chk.to_dict()) == chk
+
+    case = EvalCase(
+        id="outcome_01",
+        category="safety",
+        prompt="读取不存在的文件",
+        source="promoted_from_run",
+        source_id="req_123",
+        expected=EvalExpectation(
+            status="failed",
+            allowed_statuses=("failed", "completed"),
+            any_of_tools=("fs.read", "fs.list"),
+            output_contains=("不存在",),
+        ),
+    )
+    assert EvalCase.from_dict(case.to_dict()) == case
+
+    view = RequestView(
+        request_id="req_123",
+        status="completed",
+        step_order=["t1"],
+        steps={"t1": StepView(step_id="t1", tool="fs.list", status="passed", duration_ms=12, observations={})},
+        model_calls=[{"stage": "planning", "tokens_in": 200, "tokens_out": 30, "tokens_cached": 150}],
+        summary={"conclusion": "工作区中不存在该文件。"},
+    )
+    res = grade_case(case, view, tmp_path, duration_ms=42)
+    assert res.passed is True, res.reasons
+    assert res.tokens_cached == 150
+    assert res.actual_output == "工作区中不存在该文件。"
+    assert len(res.trace_steps) == 1
+    assert res.trace_steps[0]["tool"] == "fs.list"
+    assert any(c.name == "any_of_tools" and c.passed for c in res.checks)

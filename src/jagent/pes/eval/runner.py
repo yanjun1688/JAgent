@@ -46,13 +46,19 @@ def summarize_results(results: Sequence[EvalCaseResult]) -> EvalSummary:
             bucket["passed"] += 1
     for bucket in by_cat.values():
         bucket["pass_rate"] = bucket["passed"] / bucket["total"] if bucket["total"] else 0.0
+    tokens_in = sum(r.tokens_in for r in results)
+    tokens_out = sum(r.tokens_out for r in results)
+    tokens_cached = sum(r.tokens_cached for r in results)
+    cache_hit_rate = round(tokens_cached / tokens_in, 4) if tokens_in > 0 else 0.0
     return EvalSummary(
         total=total,
         passed=passed,
         task_pass_rate=passed / total if total else 0.0,
         first_try_plan_rate=first_try / total if total else 0.0,
-        total_tokens_in=sum(r.tokens_in for r in results),
-        total_tokens_out=sum(r.tokens_out for r in results),
+        total_tokens_in=tokens_in,
+        total_tokens_out=tokens_out,
+        total_tokens_cached=tokens_cached,
+        cache_hit_rate=cache_hit_rate,
         p50_ms=_percentile(durations, 0.5),
         p95_ms=_percentile(durations, 0.95),
         by_category=by_cat,
@@ -109,6 +115,8 @@ def run_suite(
     results = tuple(run_case(case, mode=mode, model=model, with_mcp=with_mcp) for case in cases)
     cfg = load_config()
     meta = {
+        "schema_version": 2,
+        "trials": 1,
         "mode": mode,
         "model": model_name or mode,
         "config_hash": cfg.hash,

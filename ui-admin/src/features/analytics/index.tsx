@@ -6,7 +6,6 @@ import {
   BarChart3,
   ChevronLeft,
   ChevronRight,
-  Play,
   RefreshCw,
   Search,
 } from 'lucide-react'
@@ -49,6 +48,7 @@ import {
   TableRow,
 } from '@/components/ui/table'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import { EvalWorkbench } from './eval-workbench'
 
 const STATUS_COLORS: Record<string, string> = {
   completed: '#10b981',
@@ -270,8 +270,10 @@ export function AnalyticsPage() {
   const [evalCategory, setEvalCategory] = useState('all')
   const [evalMode, setEvalMode] = useState('all')
   const [evalStatus, setEvalStatus] = useState('all')
+  const [evalRunId, setEvalRunId] = useState('')
   const [evalPage, setEvalPage] = useState(1)
-  const [evalSize, setEvalSize] = useState(20)
+  const [evalSize, setEvalSize] = useState(50)
+  const [hideUnrun, setHideUnrun] = useState(true)
 
   const activityQuery = useQuery({
     queryKey: [
@@ -300,6 +302,7 @@ export function AnalyticsPage() {
       evalCategory,
       evalMode,
       evalStatus,
+      evalRunId,
       evalPage,
       evalSize,
     ],
@@ -309,6 +312,7 @@ export function AnalyticsPage() {
         category: evalCategory === 'all' ? '' : evalCategory,
         mode: evalMode,
         status: evalStatus,
+        run_id: evalRunId,
         page: evalPage,
         page_size: evalSize,
       }),
@@ -702,370 +706,28 @@ export function AnalyticsPage() {
           </TabsContent>
 
           {/* ======================== Tab 2: 评测体系 ======================== */}
-          <TabsContent value='evals' className='space-y-4 pt-2'>
-            <div className='flex flex-wrap items-center justify-between gap-2 rounded-lg border bg-card px-4 py-2.5'>
-              <div className='flex items-center gap-2 text-xs text-muted-foreground'>
-                {ev?.active_run ? (
-                  <Badge variant='secondary' className='animate-pulse'>
-                    正在运行 {ev.active_run.mode} 评测 ({ev.active_run.run_id})…
-                  </Badge>
-                ) : (
-                  <span>
-                    支持一键触发离线回归（零消耗）或在线真实 LLM 评测并刷新基线
-                  </span>
-                )}
-              </div>
-              <div className='flex items-center gap-2'>
-                <Button
-                  size='sm'
-                  variant='outline'
-                  disabled={Boolean(ev?.active_run) || runEvalMutation.isPending}
-                  onClick={() => runEvalMutation.mutate('offline')}
-                >
-                  <Play className='size-3.5' />
-                  运行离线评测
-                </Button>
-                <Button
-                  size='sm'
-                  disabled={Boolean(ev?.active_run) || runEvalMutation.isPending}
-                  onClick={() => runEvalMutation.mutate('online')}
-                >
-                  <Play className='size-3.5' />
-                  运行在线评测
-                </Button>
-              </div>
-            </div>
-
-            <div className='grid gap-3 sm:grid-cols-2 lg:grid-cols-4'>
-              <Card>
-                <CardHeader className='pb-1'>
-                  <CardTitle className='text-xs text-muted-foreground'>
-                    Eval 用例总数
-                  </CardTitle>
-                </CardHeader>
-                <CardContent className='text-2xl font-bold'>
-                  {ev?.summary.total_cases ?? 0}
-                </CardContent>
-              </Card>
-              <Card>
-                <CardHeader className='pb-1'>
-                  <CardTitle className='text-xs text-muted-foreground'>
-                    离线 / 在线用例
-                  </CardTitle>
-                </CardHeader>
-                <CardContent className='text-2xl font-bold'>
-                  {ev
-                    ? `${ev.summary.offline_cases} / ${ev.summary.online_cases}`
-                    : '0 / 0'}
-                </CardContent>
-              </Card>
-              <Card>
-                <CardHeader className='pb-1'>
-                  <CardTitle className='text-xs text-muted-foreground'>
-                    基线通过率（已跑基线）
-                  </CardTitle>
-                </CardHeader>
-                <CardContent className='text-2xl font-bold'>
-                  {ev
-                    ? `${(ev.summary.baseline_pass_rate * 100).toFixed(1)}%`
-                    : '0%'}
-                </CardContent>
-              </Card>
-              <Card>
-                <CardHeader className='pb-1'>
-                  <CardTitle className='text-xs text-muted-foreground'>
-                    基线模型 · P95 耗时
-                  </CardTitle>
-                </CardHeader>
-                <CardContent className='truncate text-base font-semibold'>
-                  {ev?.baseline_meta
-                    ? `${ev.baseline_meta.model} · ${fmtDuration(ev.baseline_meta.p95_ms)}`
-                    : '暂无基线文件'}
-                </CardContent>
-              </Card>
-            </div>
-
-            <div className='grid gap-4 lg:grid-cols-3'>
-              <Card className='lg:col-span-2'>
-                <CardHeader className='pb-2'>
-                  <CardTitle className='text-sm'>
-                    Eval 分类覆盖与基线通过情况
-                  </CardTitle>
-                </CardHeader>
-                <CardContent className='h-60'>
-                  <ResponsiveContainer width='100%' height='100%'>
-                    <BarChart data={ev?.by_category ?? []}>
-                      <CartesianGrid strokeDasharray='3 3' opacity={0.2} />
-                      <XAxis dataKey='category' fontSize={11} />
-                      <YAxis allowDecimals={false} fontSize={11} />
-                      <Tooltip />
-                      <Legend wrapperStyle={{ fontSize: 11 }} />
-                      <Bar
-                        dataKey='passed'
-                        name='通过'
-                        stackId='a'
-                        fill='#10b981'
-                      />
-                      <Bar
-                        dataKey='failed'
-                        name='失败'
-                        stackId='a'
-                        fill='#ef4444'
-                      />
-                      <Bar
-                        dataKey='unrun'
-                        name='新增待基线'
-                        stackId='a'
-                        fill='#94a3b8'
-                      />
-                    </BarChart>
-                  </ResponsiveContainer>
-                </CardContent>
-              </Card>
-
-              <Card>
-                <CardHeader className='pb-2'>
-                  <CardTitle className='text-sm'>基线状态分布</CardTitle>
-                </CardHeader>
-                <CardContent className='h-60'>
-                  <ResponsiveContainer width='100%' height='100%'>
-                    <PieChart>
-                      <Pie
-                        data={ev?.status_distribution ?? []}
-                        dataKey='count'
-                        nameKey='status'
-                        innerRadius={45}
-                        outerRadius={75}
-                        paddingAngle={3}
-                      >
-                        {(ev?.status_distribution ?? []).map((entry) => (
-                          <Cell
-                            key={entry.status}
-                            fill={STATUS_COLORS[entry.status] ?? '#64748b'}
-                          />
-                        ))}
-                      </Pie>
-                      <Tooltip />
-                      <Legend wrapperStyle={{ fontSize: 11 }} />
-                    </PieChart>
-                  </ResponsiveContainer>
-                </CardContent>
-              </Card>
-            </div>
-
-            {ev?.history && ev.history.length > 0 ? (
-              <Card>
-                <CardHeader className='pb-2'>
-                  <CardTitle className='text-sm'>
-                    评测历史趋势对比（最近 {ev.history.length} 次）
-                  </CardTitle>
-                </CardHeader>
-                <CardContent>
-                  <Table>
-                    <TableHeader>
-                      <TableRow>
-                        <TableHead>运行 ID</TableHead>
-                        <TableHead>模式</TableHead>
-                        <TableHead>模型</TableHead>
-                        <TableHead>通过率</TableHead>
-                        <TableHead>P50 / P95</TableHead>
-                        <TableHead>总 Token</TableHead>
-                        <TableHead>时间</TableHead>
-                      </TableRow>
-                    </TableHeader>
-                    <TableBody>
-                      {ev.history.map((item) => (
-                        <TableRow key={item.run_id}>
-                          <TableCell className='font-mono text-xs'>
-                            {item.run_id}
-                          </TableCell>
-                          <TableCell className='text-xs'>{item.mode}</TableCell>
-                          <TableCell className='text-xs'>
-                            {item.model}
-                          </TableCell>
-                          <TableCell className='text-xs font-medium'>
-                            {item.passed}/{item.total} (
-                            {(item.pass_rate * 100).toFixed(1)}%)
-                          </TableCell>
-                          <TableCell className='text-xs'>
-                            {fmtDuration(item.p50_ms)} /{' '}
-                            {fmtDuration(item.p95_ms)}
-                          </TableCell>
-                          <TableCell className='text-xs'>
-                            {item.total_tokens_in + item.total_tokens_out}
-                          </TableCell>
-                          <TableCell className='text-xs text-muted-foreground'>
-                            {item.timestamp || '-'}
-                          </TableCell>
-                        </TableRow>
-                      ))}
-                    </TableBody>
-                  </Table>
-                </CardContent>
-              </Card>
-            ) : null}
-
-            <Card>
-              <CardHeader className='pb-3'>
-                <div className='flex flex-wrap items-center gap-2'>
-                  <div className='relative min-w-56 flex-1'>
-                    <Search className='absolute top-2.5 left-2.5 size-4 text-muted-foreground' />
-                    <Input
-                      className='pl-8'
-                      placeholder='搜索用例 ID、Prompt 或标签...'
-                      value={evalQ}
-                      onChange={(e) => {
-                        setEvalQ(e.target.value)
-                        setEvalPage(1)
-                      }}
-                    />
-                  </div>
-                  <Select
-                    value={evalCategory}
-                    onValueChange={(v) => {
-                      setEvalCategory(v)
-                      setEvalPage(1)
-                    }}
-                  >
-                    <SelectTrigger className='w-36'>
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value='all'>全部分类</SelectItem>
-                      {(ev?.categories ?? []).map((cat) => (
-                        <SelectItem key={cat} value={cat}>
-                          {cat}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                  <Select
-                    value={evalMode}
-                    onValueChange={(v) => {
-                      setEvalMode(v)
-                      setEvalPage(1)
-                    }}
-                  >
-                    <SelectTrigger className='w-28'>
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value='all'>全部模式</SelectItem>
-                      <SelectItem value='offline'>offline</SelectItem>
-                      <SelectItem value='online'>online</SelectItem>
-                    </SelectContent>
-                  </Select>
-                  <Select
-                    value={evalStatus}
-                    onValueChange={(v) => {
-                      setEvalStatus(v)
-                      setEvalPage(1)
-                    }}
-                  >
-                    <SelectTrigger className='w-32'>
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value='all'>全部基线</SelectItem>
-                      <SelectItem value='passed'>passed</SelectItem>
-                      <SelectItem value='failed'>failed</SelectItem>
-                      <SelectItem value='unrun'>unrun</SelectItem>
-                    </SelectContent>
-                  </Select>
-                  <Select
-                    value={String(evalSize)}
-                    onValueChange={(v) => {
-                      setEvalSize(Number(v))
-                      setEvalPage(1)
-                    }}
-                  >
-                    <SelectTrigger className='w-28'>
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value='10'>10 条/页</SelectItem>
-                      <SelectItem value='20'>20 条/页</SelectItem>
-                      <SelectItem value='50'>50 条/页</SelectItem>
-                    </SelectContent>
-                  </Select>
-                </div>
-              </CardHeader>
-              <CardContent>
-                <Table>
-                  <TableHeader>
-                    <TableRow>
-                      <TableHead>用例 ID</TableHead>
-                      <TableHead>分类</TableHead>
-                      <TableHead>模式</TableHead>
-                      <TableHead>Prompt</TableHead>
-                      <TableHead>基线</TableHead>
-                      <TableHead>耗时</TableHead>
-                      <TableHead>Token</TableHead>
-                      <TableHead>标签</TableHead>
-                    </TableRow>
-                  </TableHeader>
-                  <TableBody>
-                    {(ev?.items ?? []).map((item) => (
-                      <TableRow key={`${item.suite}-${item.id}`}>
-                        <TableCell className='font-mono text-xs'>
-                          {item.id}
-                        </TableCell>
-                        <TableCell>
-                          <Badge variant='outline' className='text-[11px]'>
-                            {item.category}
-                          </Badge>
-                        </TableCell>
-                        <TableCell className='text-xs'>{item.mode}</TableCell>
-                        <TableCell className='max-w-sm truncate text-xs'>
-                          {item.prompt}
-                        </TableCell>
-                        <TableCell>
-                          <Badge
-                            variant={
-                              item.baseline_status === 'passed'
-                                ? 'default'
-                                : item.baseline_status === 'failed'
-                                  ? 'destructive'
-                                  : 'secondary'
-                            }
-                            className='text-[11px]'
-                          >
-                            {item.baseline_status}
-                          </Badge>
-                        </TableCell>
-                        <TableCell className='text-xs'>
-                          {item.duration_ms ? fmtDuration(item.duration_ms) : '-'}
-                        </TableCell>
-                        <TableCell className='text-xs'>
-                          {item.tokens_in + item.tokens_out > 0
-                            ? fmtTokens(item.tokens_in + item.tokens_out)
-                            : '-'}
-                        </TableCell>
-                        <TableCell className='max-w-44 truncate text-xs text-muted-foreground'>
-                          {item.tags.join(', ')}
-                        </TableCell>
-                      </TableRow>
-                    ))}
-                    {ev && ev.items.length === 0 && (
-                      <TableRow>
-                        <TableCell
-                          colSpan={8}
-                          className='py-8 text-center text-xs text-muted-foreground'
-                        >
-                          暂无匹配的 Eval 用例
-                        </TableCell>
-                      </TableRow>
-                    )}
-                  </TableBody>
-                </Table>
-                <PaginationBar
-                  page={ev?.page ?? 1}
-                  totalPages={ev?.total_pages ?? 1}
-                  total={ev?.total ?? 0}
-                  onPageChange={setEvalPage}
-                />
-              </CardContent>
-            </Card>
+          <TabsContent value='evals'>
+            <EvalWorkbench
+              ev={ev}
+              evalQ={evalQ}
+              setEvalQ={setEvalQ}
+              evalCategory={evalCategory}
+              setEvalCategory={setEvalCategory}
+              evalMode={evalMode}
+              setEvalMode={setEvalMode}
+              evalStatus={evalStatus}
+              setEvalStatus={setEvalStatus}
+              evalRunId={evalRunId}
+              setEvalRunId={setEvalRunId}
+              evalPage={evalPage}
+              setEvalPage={setEvalPage}
+              evalSize={evalSize}
+              setEvalSize={setEvalSize}
+              hideUnrun={hideUnrun}
+              setHideUnrun={setHideUnrun}
+              isRunningMutation={runEvalMutation.isPending}
+              onRunEval={(mode) => runEvalMutation.mutate(mode)}
+            />
           </TabsContent>
         </Tabs>
       </Main>

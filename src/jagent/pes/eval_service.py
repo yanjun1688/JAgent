@@ -14,10 +14,13 @@ import threading
 import uuid
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from .model import from_env
 from .ports import ModelPort
+
+if TYPE_CHECKING:
+    from .eval.contracts import EvalReport
 
 
 class EvalAlreadyRunningError(RuntimeError):
@@ -26,6 +29,83 @@ class EvalAlreadyRunningError(RuntimeError):
 
 def _utc_now() -> str:
     return datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def validate_eval_run_id(run_id: str) -> str:
+    cleaned = (run_id or "").strip()
+    if not cleaned or "/" in cleaned or "\\" in cleaned or ".." in cleaned:
+        raise ValueError(f"invalid eval run_id: {run_id!r}")
+    return cleaned
+
+
+def load_eval_report(eval_runs_dir: Path | None, baseline_path: Path, run_id: str) -> EvalReport | None:
+    from .eval.contracts import EvalReport
+
+    cleaned = validate_eval_run_id(run_id)
+    if cleaned == "baseline":
+        target = baseline_path
+    elif eval_runs_dir is not None:
+        target = eval_runs_dir / f"{cleaned}.json"
+    else:
+        return None
+    if not target.is_file():
+        return None
+    try:
+        raw = json.loads(target.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(raw, dict) or "summary" not in raw:
+        return None
+    return EvalReport.from_dict(raw)
+
+
+def diff_eval_runs(
+    eval_runs_dir: Path | None,
+    baseline_path: Path,
+    base_id: str,
+    target_id: str,
+) -> dict[str, Any] | None:
+    from .eval.contracts import compare_reports
+
+    base_report = load_eval_report(eval_runs_dir, baseline_path, base_id)
+    target_report = load_eval_report(eval_runs_dir, baseline_path, target_id)
+    if base_report is None or target_report is None:
+        return None
+    diff = compare_reports(base_report, target_report)
+    base_by_id = {c.case_id: c for c in base_report.cases}
+    target_by_id = {c.case_id: c for c in target_report.cases}
+    changed_ids: list[tuple[str, str]] = [
+        *((cid, "regression") for cid in diff.regressions),
+        *((cid, "improvement") for cid in diff.improvements),
+        *((cid, "added") for cid in diff.added_cases),
+        *((cid, "removed") for cid in diff.removed_cases),
+    ]
+    changed_cases: list[dict[str, Any]] = []
+    for cid, kind in changed_ids:
+        b = base_by_id.get(cid)
+        t = target_by_id.get(cid)
+        changed_cases.append(
+            {
+                "case_id": cid,
+                "category": (t.category if t else b.category if b else ""),
+                "change_type": kind,
+                "base_status": b.status if b else "",
+                "target_status": t.status if t else "",
+                "base_passed": b.passed if b else None,
+                "target_passed": t.passed if t else None,
+                "target_reasons": list(t.reasons) if t else [],
+            }
+        )
+    return {
+        "base_id": base_id,
+        "target_id": target_id,
+        "base_meta": dict(base_report.meta),
+        "target_meta": dict(target_report.meta),
+        "base_summary": base_report.summary.to_dict(),
+        "target_summary": target_report.summary.to_dict(),
+        "diff": diff.to_dict(),
+        "changed_cases": changed_cases,
+    }
 
 
 def load_eval_history(eval_runs_dir: Path | None, *, limit: int = 20) -> list[dict[str, Any]]:
@@ -58,6 +138,8 @@ def load_eval_history(eval_runs_dir: Path | None, *, limit: int = 20) -> list[di
                 "p95_ms": int(summary.get("p95_ms") or 0),
                 "total_tokens_in": int(summary.get("total_tokens_in") or 0),
                 "total_tokens_out": int(summary.get("total_tokens_out") or 0),
+                "total_tokens_cached": int(summary.get("total_tokens_cached") or 0),
+                "cache_hit_rate": float(summary.get("cache_hit_rate") or 0.0),
             }
         )
     rows.sort(key=lambda item: str(item.get("timestamp") or ""), reverse=True)

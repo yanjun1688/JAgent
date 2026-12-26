@@ -883,6 +883,7 @@ export const api = {
     category?: string
     mode?: string
     status?: string
+    run_id?: string
     page?: number
     page_size?: number
   }) => {
@@ -891,11 +892,16 @@ export const api = {
     if (params.category) qs.set('category', params.category)
     if (params.mode) qs.set('mode', params.mode)
     if (params.status) qs.set('status', params.status)
+    if (params.run_id) qs.set('run_id', params.run_id)
     if (params.page) qs.set('page', String(params.page))
     if (params.page_size) qs.set('page_size', String(params.page_size))
     return request<AnalyticsEvalsResponse>(
       `/api/analytics/evals?${qs.toString()}`
     )
+  },
+  analyticsEvalsDiff: (base: string, target: string) => {
+    const qs = new URLSearchParams({ base, target })
+    return request<EvalDiffResponse>(`/api/analytics/evals/diff?${qs.toString()}`)
   },
   runEval: (mode: 'offline' | 'online', updateBaseline = true) =>
     post<{ run_id: string; mode: string; status: string; started_at: string }>(
@@ -1009,6 +1015,25 @@ export interface AnalyticsActivityResponse {
   } | null
 }
 
+export interface EvalCheckItem {
+  name: string
+  label: string
+  passed: boolean
+  expected: string
+  actual: string
+  reason: string
+  grader_type?: 'code' | 'model' | 'human'
+  score?: number
+}
+
+export interface EvalTraceStep {
+  step_id: string
+  tool: string
+  status: string
+  duration_ms: number
+  error_code?: string
+}
+
 export interface EvalCaseRow {
   id: string
   suite: string
@@ -1017,13 +1042,21 @@ export interface EvalCaseRow {
   prompt: string
   tags: string[]
   expected_status: string
+  actual_status?: string
   baseline_status: 'passed' | 'failed' | 'unrun'
   duration_ms: number
   tokens_in: number
   tokens_out: number
+  tokens_cached?: number
   revisions: number
   first_try_plan_ok: boolean | null
+  tools_used?: string[]
   reasons: string[]
+  checks?: EvalCheckItem[]
+  actual_output?: string
+  trace_steps?: EvalTraceStep[]
+  trials?: number
+  passed_trials?: number
 }
 
 export interface EvalRunHistoryItem {
@@ -1038,10 +1071,41 @@ export interface EvalRunHistoryItem {
   p95_ms: number
   total_tokens_in: number
   total_tokens_out: number
+  total_tokens_cached?: number
+  cache_hit_rate?: number
+}
+
+export interface EvalDiffResponse {
+  base_id: string
+  target_id: string
+  base_meta: Record<string, unknown>
+  target_meta: Record<string, unknown>
+  diff: {
+    pass_rate_delta: number
+    first_try_plan_rate_delta: number
+    tokens_delta: number
+    p50_ms_delta: number
+    cache_hit_rate_delta: number
+    regressions: string[]
+    improvements: string[]
+    added_cases: string[]
+    removed_cases: string[]
+  }
+  changed_cases: Array<{
+    case_id: string
+    category: string
+    change_type: 'regression' | 'improvement' | 'added' | 'removed'
+    base_status: string
+    target_status: string
+    base_passed: boolean | null
+    target_passed: boolean | null
+    target_reasons: string[]
+  }>
 }
 
 export interface AnalyticsEvalsResponse {
   baseline_meta: {
+    run_id?: string
     model: string
     mode: string
     timestamp: string
@@ -1051,6 +1115,8 @@ export interface AnalyticsEvalsResponse {
     p95_ms: number
     total_tokens_in: number
     total_tokens_out: number
+    total_tokens_cached?: number
+    cache_hit_rate?: number
   } | null
   categories: string[]
   summary: {
@@ -1069,6 +1135,11 @@ export interface AnalyticsEvalsResponse {
     failed: number
     unrun: number
     pass_rate: number
+  }>
+  failure_groups?: Array<{
+    key: string
+    label: string
+    count: number
   }>
   status_distribution: Array<{ status: string; count: number }>
   items: EvalCaseRow[]
