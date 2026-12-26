@@ -512,3 +512,12 @@ run 数"，以及"`plan.degraded{reason:"llm_exhausted"}` 的 run 数 / 总 run 
 1. **`LLM-as-Judge` 语义打分器（待实施）**：复用 `EvalCheck(grader_type="model", score=0.0~1.0)` 与 `EvalExpectation` 扩展，为开放式总结/分析类任务提供语义一致性评分，与确定性 `code` 打分器并排展示。
 2. **`pass^k` / `pass@k` 多次采样稳定性评测（待实施）**：复用 `EvalCaseResult.trials / passed_trials` 与 `EvalReport.meta["trials"]`，支持对不稳定在线用例跑 `k=3~5` 次并统计稳定通过率（`pass^k`）与峰值能力（`pass@k`）。
 3. **线上失败会话一键转为 Eval 用例（待实施）**：复用 `EvalCase.source="promoted_from_run"|"promoted_from_job"` 与 `source_id`，在观测中心「运行活动」或工作台失败卡片上增加 `POST /api/analytics/evals/promote` 一键沉淀回归用例。
+
+
+## 二十八、架构演进路线：Workflow（PES）与闭环探索融合（2026-12-26）
+
+> 架构共识：控制流底层由 Loop / DAG / Tree 与 Append-Only EventStore 构成。受控内部业务与确定性流水线适合强契约 PES（可审计、硬审批、预算可控）；面向不可控外部世界（公网检索、第三方脏接口、开放探索）需要快闭环 ReAct 与强上下文工程。当前 JAgent 已具备「外层 PES + 内层有界子代理（`BoundedExplorer` / `CodeRunner`）」雏形，后续按真实场景撞墙再分步演进：
+
+1. **近期 · 场景沉淀（待实施）**：将高频确定性工作流（如 Apifox 接口回归、固定数据巡检、业务报表）封装为标准 `SKILL.md` 技能包与配套 Eval 用例，优先把现有强契约 PES 底座用穿、用稳。
+2. **中期 · `BoundedExplorer` 升级为「全只读闭环探索器」（待实施）**：不推翻外层 PES，放开 `BoundedExplorer` 调用全部已标记 `readonly` 的外部 MCP（如高德、Exa、Context7、DeepWiki），使开放式/脏数据查询在有界快闭环内自主纠偏（例如发现地名歧义立刻换词重查），再将干净结构化结论交回外层工作流。
+3. **远期 · 控制平面下双 Worker 共存（Agent OS，待按需评估）**：若未来存在大量纯自由对话或交互式编程需求，在现有 `EventStore`、审批门禁（含 30s 超时）、`ToolExecutor` 与技能/记忆底座之下并列接入受控 `ReActWorker`（支持 `SKILL.md` 声明 `engine: pes` 直通确定性流，默认开放探索走闭环）。
