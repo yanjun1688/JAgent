@@ -300,6 +300,7 @@ export function ChatHome() {
   const [lastInput, setLastInput] = useState('')
   const [pending, setPending] = useState<ChatReply | null>(null)
   const [gate, setGate] = useState<{ runId: string; what: string } | null>(null)
+  const [decidingRunId, setDecidingRunId] = useState('')
   const [lastRunId, setLastRunId] = useState('')
   const [jobClarify, setJobClarify] = useState('')
   const [liveStage, setLiveStage] = useState('')
@@ -626,16 +627,26 @@ export function ChatHome() {
   }
 
   function decide(value: 'approve' | 'reject') {
-    if (!gate) return
+    if (!effectiveGate) return
+    const targetRunId = effectiveGate.runId
+    setDecidingRunId(targetRunId)
+    setGate(null)
     setBusy(true)
+    toast.info(value === 'approve' ? '已批准，正在继续执行…' : '已提交拒绝…')
+    window.setTimeout(() => {
+      void queryClient.invalidateQueries({ queryKey: ['chat-run', targetRunId] })
+      void queryClient.invalidateQueries({ queryKey: ['chat-console', targetRunId] })
+    }, 600)
     api
-      .decide(gate.runId, value)
+      .decide(targetRunId, value)
       .then((reply) => {
-        setGate(null)
         applyReply(reply)
       })
       .catch((error) => toast.error(String(error)))
-      .finally(() => setBusy(false))
+      .finally(() => {
+        setBusy(false)
+        setDecidingRunId('')
+      })
   }
 
   async function submitJobDecision(decision: 'approve' | 'reject') {
@@ -745,7 +756,20 @@ export function ChatHome() {
     busy ||
     runQuery.data?.status === 'running' ||
     Boolean(activeJob && !activeJob.terminal)
-  const approvalMeta = gate ? describeApproval(gate.what) : null
+  const effectiveGate =
+    gate && gate.runId !== decidingRunId
+      ? gate
+      : !activeJob &&
+          runQuery.data?.status === 'waiting_human' &&
+          runQuery.data.approval &&
+          activeRunId &&
+          activeRunId !== decidingRunId
+        ? {
+            runId: activeRunId,
+            what: runQuery.data.approval.what || '需确认后继续执行',
+          }
+        : null
+  const approvalMeta = effectiveGate ? describeApproval(effectiveGate.what) : null
   const { devMode } = useDeveloperMode()
   const wsHint = activeJob?.workspace_rel || workspaceHintOf(sessionId)
   const currentSessionTitle = useMemo(() => {
@@ -1215,7 +1239,7 @@ export function ChatHome() {
                 </div>
               ) : null}
 
-              {gate && approvalMeta ? (
+              {effectiveGate && approvalMeta ? (
                 <div className='mx-auto w-full max-w-4xl shrink-0 space-y-2 rounded-lg border border-amber-300 bg-amber-50/60 p-3 dark:border-amber-900 dark:bg-amber-950/30'>
                   <div className='flex items-center justify-between gap-2'>
                     <div className='flex items-center gap-1.5 text-sm font-semibold'>
@@ -1230,7 +1254,7 @@ export function ChatHome() {
                     {approvalMeta.risk}
                   </p>
                   <pre className='max-h-36 overflow-auto rounded-md border bg-background/80 p-2 font-mono text-xs whitespace-pre-wrap'>
-                    {gate.what}
+                    {effectiveGate.what}
                   </pre>
                   <div className='flex gap-2'>
                     <Button

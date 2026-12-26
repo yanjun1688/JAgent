@@ -112,9 +112,15 @@ export function RunDetail({ runId }: { runId: string }) {
 
   const decision = useMutation({
     mutationFn: (value: 'approve' | 'reject') => api.decide(runId, value),
-    onSuccess: () => {
-      toast.success('已提交决定')
+    onMutate: (value) => {
       setApprovalOpen(false)
+      toast.info(value === 'approve' ? '已提交决定，正在继续执行…' : '已提交拒绝…')
+      window.setTimeout(() => {
+        void queryClient.invalidateQueries({ queryKey: ['run', runId] })
+        void queryClient.invalidateQueries({ queryKey: ['console', runId] })
+      }, 600)
+    },
+    onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ['run', runId] })
       void queryClient.invalidateQueries({ queryKey: ['console', runId] })
     },
@@ -590,7 +596,7 @@ export function RunDetail({ runId }: { runId: string }) {
         </Tabs>
       </Main>
 
-      <Dialog open={approvalOpen} onOpenChange={setApprovalOpen}>
+      <Dialog open={approvalOpen && Boolean(run?.approval)} onOpenChange={setApprovalOpen}>
         <DialogContent className='sm:max-w-xl'>
           <DialogHeader>
             <DialogTitle>这一步需要你确认</DialogTitle>

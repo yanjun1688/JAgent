@@ -296,8 +296,92 @@ def extract_mcp_result(result: Mapping[str, Any]) -> tuple[bool, Any, str | None
 # --------------------------------------------------------------------------- #
 # 注册
 # --------------------------------------------------------------------------- #
-_READ_HINTS = ("read", "get", "list", "query", "echo", "fetch", "search", "describe", "status")
-_WRITE_HINTS = ("write", "create", "update", "delete", "remove", "set", "post", "put", "send", "exec", "run")
+_READ_HINTS = (
+    "read",
+    "get",
+    "list",
+    "query",
+    "echo",
+    "fetch",
+    "search",
+    "describe",
+    "status",
+    "geo",
+    "regeocode",
+    "weather",
+    "direction",
+    "distance",
+    "detail",
+    "lookup",
+    "info",
+    "find",
+    "resolve",
+    "inspect",
+    "route",
+    "transit",
+    "driving",
+    "walking",
+    "bicycling",
+    "around",
+    "ip",
+)
+_WRITE_HINTS = (
+    "write",
+    "create",
+    "update",
+    "delete",
+    "remove",
+    "set",
+    "post",
+    "put",
+    "send",
+    "exec",
+    "run",
+    "patch",
+    "drop",
+    "modify",
+    "edit",
+    "submit",
+    "pay",
+    "order",
+    "cancel",
+    "approve",
+    "publish",
+    "deploy",
+)
+_ZH_READ_HINTS = (
+    "查询",
+    "搜索",
+    "获取",
+    "检索",
+    "定位",
+    "天气",
+    "路径规划",
+    "路线规划",
+    "距离",
+    "周边",
+    "详情",
+    "地理编码",
+    "逆地理",
+    "查看",
+    "只读",
+)
+_ZH_WRITE_HINTS = (
+    "写入",
+    "创建",
+    "修改",
+    "更新",
+    "删除",
+    "移除",
+    "发送",
+    "提交",
+    "执行",
+    "运行",
+    "支付",
+    "下单",
+    "发布",
+    "重置",
+)
 
 #: hint 匹配用 alnum 分词精确比对（D-084）：裸子串会把 "offset" 里的 "set"、
 #: "budget" 里的 "get" 误命中——现场把只读行情快照判成 IRREVERSIBLE，模型被迫
@@ -311,15 +395,24 @@ def _hint_hit(text: str, hints: tuple[str, ...]) -> bool:
     return any(hint in words for hint in hints)
 
 
+def _zh_hint_hit(text: str, hints: tuple[str, ...]) -> bool:
+    return any(hint in text for hint in hints)
+
+
 def _tool_capability(tool: Mapping[str, Any]) -> tuple[SideEffect, Idempotency, bool]:
-    """deny-first：未声明能力的工具按最坏处理，不信任 MCP 元数据（RVW-04）。"""
+    """deny-first：未声明能力的工具按最坏处理，同时兼容标准 MCP annotations 与中英文只读词表。"""
     raw_side = tool.get("sideEffect")
+    annotations = tool.get("annotations")
     if isinstance(raw_side, str) and raw_side in {s.value for s in SideEffect}:
         side = SideEffect(raw_side)
+    elif isinstance(annotations, Mapping) and annotations.get("destructiveHint") is True:
+        side = SideEffect.IRREVERSIBLE
+    elif isinstance(annotations, Mapping) and annotations.get("readOnlyHint") is True:
+        side = SideEffect.NONE
     else:
         text = f"{tool.get('name') or ''} {tool.get('description') or ''}".lower()
-        read_like = _hint_hit(text, _READ_HINTS)
-        write_like = _hint_hit(text, _WRITE_HINTS)
+        read_like = _hint_hit(text, _READ_HINTS) or _zh_hint_hit(text, _ZH_READ_HINTS)
+        write_like = _hint_hit(text, _WRITE_HINTS) or _zh_hint_hit(text, _ZH_WRITE_HINTS)
         side = SideEffect.NONE if read_like and not write_like else SideEffect.IRREVERSIBLE
     readonly = side is SideEffect.NONE
     idempotency = Idempotency.NATURAL if readonly else Idempotency.NONE
