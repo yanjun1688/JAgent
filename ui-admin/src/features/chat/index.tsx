@@ -757,18 +757,18 @@ export function ChatHome() {
   return (
     <>
       <AppHeader />
-      <Main fixed fluid className='flex min-h-0 flex-1 flex-col gap-3'>
+      <Main fixed fluid className='flex min-h-0 flex-1 flex-col gap-2 px-3 py-2'>
         <div
           className={cn(
-            'grid min-h-0 flex-1 gap-3',
+            'grid min-h-0 flex-1 gap-1.5',
             trackerOpen
-              ? 'lg:grid-cols-[260px_minmax(0,1fr)_360px] xl:grid-cols-[280px_minmax(0,1fr)_400px]'
-              : 'lg:grid-cols-[260px_minmax(0,1fr)] xl:grid-cols-[280px_minmax(0,1fr)]'
+              ? 'lg:grid-cols-[216px_minmax(0,1fr)_300px] xl:grid-cols-[224px_minmax(0,1fr)_320px]'
+              : 'lg:grid-cols-[216px_minmax(0,1fr)] xl:grid-cols-[224px_minmax(0,1fr)]'
           )}
         >
           {/* 左栏：会话与多轮任务列表 */}
-          <Card className='hidden min-h-0 flex-col lg:flex'>
-            <CardHeader className='shrink-0 flex-row items-center justify-between border-b py-3'>
+          <Card className='hidden min-h-0 flex-col py-0 lg:flex'>
+            <CardHeader className='flex! shrink-0 flex-row items-center justify-between border-b px-3 py-2.5'>
               <CardTitle className='text-sm font-semibold'>会话</CardTitle>
               <Button
                 variant='ghost'
@@ -960,7 +960,7 @@ export function ChatHome() {
 
             <CardContent className='flex min-h-0 flex-1 flex-col gap-3 pt-4'>
               <div className='min-h-0 flex-1 overflow-y-auto pe-1'>
-                <div className='mx-auto w-full max-w-4xl space-y-4'>
+                <div className='w-full space-y-4 px-1'>
                   {activeJob ? (
                     <div className='space-y-3 rounded-xl border bg-muted/20 p-4'>
                       <div className='flex flex-wrap items-start justify-between gap-2'>

@@ -1,5 +1,5 @@
 import { Link } from '@tanstack/react-router'
-import { Code2, Plus } from 'lucide-react'
+import { Code2 } from 'lucide-react'
 import { toast } from 'sonner'
 import { useDeveloperMode } from '@/context/developer-mode-provider'
 import { Header } from '@/components/layout/header'
@@ -47,13 +47,6 @@ export function AppHeader() {
       </Button>
       <ThemeSwitch />
       <ConfigDrawer />
-
-      <Button size='sm' asChild>
-        <Link to='/'>
-          <Plus className='size-4' />
-          <span className='hidden sm:inline'>新对话</span>
-        </Link>
-      </Button>
     </Header>
   )
 }

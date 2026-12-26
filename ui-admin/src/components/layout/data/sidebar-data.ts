@@ -1,7 +1,9 @@
 ﻿import {
   Activity,
   BarChart3,
+  Brain,
   MessageSquare,
+  Puzzle,
   ScrollText,
   Server,
   Settings,
@@ -10,13 +12,15 @@
 import { type NavGroup, type SidebarData } from '../types'
 
 /**
- * 导航收敛为 4 个核心心智：工作台 / 执行记录 / 工具与 MCP / 系统。
+ * 导航收敛为核心能力区与系统区：工作台 / 技能 / 长期记忆 / 执行记录 / 观测与评测 / 工具与 MCP。
  */
 export const navGroups: NavGroup[] = [
   {
     title: '核心',
     items: [
       { title: '工作台', url: '/', icon: MessageSquare },
+      { title: '技能', url: '/skills', icon: Puzzle },
+      { title: '长期记忆', url: '/memory', icon: Brain },
       { title: '执行记录', url: '/runs', icon: Activity },
       { title: '观测与评测', url: '/analytics', icon: BarChart3 },
       { title: '工具与 MCP', url: '/environments', icon: Server },

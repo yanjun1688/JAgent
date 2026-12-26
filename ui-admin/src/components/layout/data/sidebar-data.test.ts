@@ -17,7 +17,14 @@ describe('sidebar information architecture', () => {
 
   it('keeps unified workbench as the single task/chat entry', () => {
     const core = titlesOf('核心')
-    expect(core).toEqual(['工作台', '执行记录', '观测与评测', '工具与 MCP'])
+    expect(core).toEqual([
+      '工作台',
+      '技能',
+      '长期记忆',
+      '执行记录',
+      '观测与评测',
+      '工具与 MCP',
+    ])
     expect(group('核心')?.items[0].url).toBe('/')
     expect(core).not.toContain('多轮任务')
   })
