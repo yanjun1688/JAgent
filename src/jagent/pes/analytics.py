@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any
 
 from .contracts import EventType, payload_job_id, payload_run_id
+from .eval_service import load_eval_history
 from .harness.store import EventStore
 from .job_runner import JobRunner
 from .jobs import JobView
@@ -380,6 +381,8 @@ def query_evals(
     status: str = "all",
     page: int = 1,
     page_size: int = 20,
+    eval_runs_dir: Path | None = None,
+    active_run: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """聚合查询 Eval 用例库（常规 / MCP / JobMemory）与基线结果，支持分页与分类统计。"""
     from .eval.contracts import load_cases
@@ -430,4 +433,6 @@ def query_evals(
         **agg,
         "items": page_items,
         **page_meta,
+        "history": load_eval_history(eval_runs_dir),
+        "active_run": active_run,
     }

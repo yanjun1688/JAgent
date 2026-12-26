@@ -897,6 +897,11 @@ export const api = {
       `/api/analytics/evals?${qs.toString()}`
     )
   },
+  runEval: (mode: 'offline' | 'online', updateBaseline = true) =>
+    post<{ run_id: string; mode: string; status: string; started_at: string }>(
+      '/api/analytics/evals/run',
+      { mode, update_baseline: updateBaseline }
+    ),
 }
 
 export interface JobCheckpointStep {
@@ -995,6 +1000,13 @@ export interface AnalyticsActivityResponse {
   page_size: number
   total: number
   total_pages: number
+  history?: EvalRunHistoryItem[]
+  active_run?: {
+    run_id: string
+    mode: string
+    model?: string
+    started_at: string
+  } | null
 }
 
 export interface EvalCaseRow {
@@ -1012,6 +1024,20 @@ export interface EvalCaseRow {
   revisions: number
   first_try_plan_ok: boolean | null
   reasons: string[]
+}
+
+export interface EvalRunHistoryItem {
+  run_id: string
+  mode: string
+  model: string
+  timestamp: string
+  total: number
+  passed: number
+  pass_rate: number
+  p50_ms: number
+  p95_ms: number
+  total_tokens_in: number
+  total_tokens_out: number
 }
 
 export interface AnalyticsEvalsResponse {
@@ -1050,4 +1076,11 @@ export interface AnalyticsEvalsResponse {
   page_size: number
   total: number
   total_pages: number
+  history?: EvalRunHistoryItem[]
+  active_run?: {
+    run_id: string
+    mode: string
+    model?: string
+    started_at: string
+  } | null
 }

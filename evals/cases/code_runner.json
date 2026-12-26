@@ -165,5 +165,37 @@
         "reasons": [{"text": "code_runner 排序结果", "kind": "sourced", "ref": "step:t1"}]
       }
     ]
+  },
+  {
+    "id": "coderunner_06_multi_file_helper",
+    "category": "code_runner",
+    "tags": ["core"],
+    "prompt": "使用 code_runner 写一个 helper.py 模块和一个 main.py 主脚本，计算 [4, 8, 12] 的总和与均值并输出。",
+    "setup_files": {},
+    "approval_mode": "auto_approve",
+    "expected": {
+      "status": "completed",
+      "must_use_tools": ["subagent.code_runner"],
+      "output_contains": ["24", "8"],
+      "require_sourced_reasons": true
+    },
+    "scripted_replies": [
+      {
+        "kind": "plan",
+        "rationale": "用 code_runner 编写模块与主脚本计算总和与均值",
+        "tasks": [{"key": "t1", "capability": "code_runner", "args": {"goal": "写 helper.py 与 main.py 计算总和与均值", "inputs": {"nums": [4, 8, 12]}}, "depends_on": []}]
+      },
+      {
+        "action": "run",
+        "script_path": "main.py",
+        "code": "import json\nfrom pathlib import Path\nnums = json.loads(Path('inputs/inputs.json').read_text(encoding='utf-8'))['nums']\nPath('outputs').mkdir(exist_ok=True)\nPath('outputs/result.json').write_text(json.dumps({'sum': sum(nums), 'mean': sum(nums)/len(nums)}), encoding='utf-8')\n",
+        "final": true,
+        "answer": "总和为 24，均值为 8.0"
+      },
+      {
+        "conclusion": "计算完成：总和为 24，均值为 8.0。",
+        "reasons": [{"text": "code_runner 执行结果", "kind": "sourced", "ref": "step:t1"}]
+      }
+    ]
   }
 ]

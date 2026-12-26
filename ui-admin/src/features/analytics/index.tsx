@@ -1,10 +1,12 @@
 import { useMemo, useState } from 'react'
 import { useNavigate } from '@tanstack/react-router'
-import { useQuery } from '@tanstack/react-query'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { toast } from 'sonner'
 import {
   BarChart3,
   ChevronLeft,
   ChevronRight,
+  Play,
   RefreshCw,
   Search,
 } from 'lucide-react'
@@ -290,6 +292,7 @@ export function AnalyticsPage() {
       }),
   })
 
+  const queryClient = useQueryClient()
   const evalsQuery = useQuery({
     queryKey: [
       'analytics-evals',
@@ -309,6 +312,21 @@ export function AnalyticsPage() {
         page: evalPage,
         page_size: evalSize,
       }),
+    refetchInterval: (query) => (query.state.data?.active_run ? 2000 : false),
+  })
+
+  const runEvalMutation = useMutation({
+    mutationFn: (mode: 'offline' | 'online') =>
+      api.runEval(mode, mode === 'online'),
+    onSuccess: (res) => {
+      toast.success(
+        `已启动${res.mode === 'online' ? '在线' : '离线'}评测 (${res.run_id})`
+      )
+      void queryClient.invalidateQueries({ queryKey: ['analytics-evals'] })
+    },
+    onError: (err) => {
+      toast.error(String(err))
+    },
   })
 
   const act = activityQuery.data
@@ -685,6 +703,39 @@ export function AnalyticsPage() {
 
           {/* ======================== Tab 2: 评测体系 ======================== */}
           <TabsContent value='evals' className='space-y-4 pt-2'>
+            <div className='flex flex-wrap items-center justify-between gap-2 rounded-lg border bg-card px-4 py-2.5'>
+              <div className='flex items-center gap-2 text-xs text-muted-foreground'>
+                {ev?.active_run ? (
+                  <Badge variant='secondary' className='animate-pulse'>
+                    正在运行 {ev.active_run.mode} 评测 ({ev.active_run.run_id})…
+                  </Badge>
+                ) : (
+                  <span>
+                    支持一键触发离线回归（零消耗）或在线真实 LLM 评测并刷新基线
+                  </span>
+                )}
+              </div>
+              <div className='flex items-center gap-2'>
+                <Button
+                  size='sm'
+                  variant='outline'
+                  disabled={Boolean(ev?.active_run) || runEvalMutation.isPending}
+                  onClick={() => runEvalMutation.mutate('offline')}
+                >
+                  <Play className='size-3.5' />
+                  运行离线评测
+                </Button>
+                <Button
+                  size='sm'
+                  disabled={Boolean(ev?.active_run) || runEvalMutation.isPending}
+                  onClick={() => runEvalMutation.mutate('online')}
+                >
+                  <Play className='size-3.5' />
+                  运行在线评测
+                </Button>
+              </div>
+            </div>
+
             <div className='grid gap-3 sm:grid-cols-2 lg:grid-cols-4'>
               <Card>
                 <CardHeader className='pb-1'>
@@ -801,6 +852,58 @@ export function AnalyticsPage() {
                 </CardContent>
               </Card>
             </div>
+
+            {ev?.history && ev.history.length > 0 ? (
+              <Card>
+                <CardHeader className='pb-2'>
+                  <CardTitle className='text-sm'>
+                    评测历史趋势对比（最近 {ev.history.length} 次）
+                  </CardTitle>
+                </CardHeader>
+                <CardContent>
+                  <Table>
+                    <TableHeader>
+                      <TableRow>
+                        <TableHead>运行 ID</TableHead>
+                        <TableHead>模式</TableHead>
+                        <TableHead>模型</TableHead>
+                        <TableHead>通过率</TableHead>
+                        <TableHead>P50 / P95</TableHead>
+                        <TableHead>总 Token</TableHead>
+                        <TableHead>时间</TableHead>
+                      </TableRow>
+                    </TableHeader>
+                    <TableBody>
+                      {ev.history.map((item) => (
+                        <TableRow key={item.run_id}>
+                          <TableCell className='font-mono text-xs'>
+                            {item.run_id}
+                          </TableCell>
+                          <TableCell className='text-xs'>{item.mode}</TableCell>
+                          <TableCell className='text-xs'>
+                            {item.model}
+                          </TableCell>
+                          <TableCell className='text-xs font-medium'>
+                            {item.passed}/{item.total} (
+                            {(item.pass_rate * 100).toFixed(1)}%)
+                          </TableCell>
+                          <TableCell className='text-xs'>
+                            {fmtDuration(item.p50_ms)} /{' '}
+                            {fmtDuration(item.p95_ms)}
+                          </TableCell>
+                          <TableCell className='text-xs'>
+                            {item.total_tokens_in + item.total_tokens_out}
+                          </TableCell>
+                          <TableCell className='text-xs text-muted-foreground'>
+                            {item.timestamp || '-'}
+                          </TableCell>
+                        </TableRow>
+                      ))}
+                    </TableBody>
+                  </Table>
+                </CardContent>
+              </Card>
+            ) : null}
 
             <Card>
               <CardHeader className='pb-3'>

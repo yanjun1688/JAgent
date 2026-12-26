@@ -42,6 +42,7 @@ from .compat import (
 from .config import Config, load_config, load_mcp_servers
 from .contracts import EventType
 from .environments import EnvironmentStore
+from .eval_service import EvalAlreadyRunningError, EvalRunManager
 from .harness.artifacts import ArtifactIntegrityError, ArtifactStore
 from .harness.cache import ReadOnlyToolCache
 from .harness.observed_schemas import ObservedSchemaStore
@@ -756,6 +757,13 @@ def create_app(app: PesApp) -> FastAPI:  # noqa: C901 - 10 个端点集中注册
     ) -> dict[str, Any]:
         return query_activity(app.store, jobs, q=q, kind=kind, status=status, page=page, page_size=page_size)
 
+    repo_root = Path(__file__).resolve().parents[3]
+    eval_manager = EvalRunManager(
+        root=app.root,
+        cases_dir=repo_root / "evals" / "cases",
+        baseline_path=repo_root / "data" / "eval_baseline.json",
+    )
+
     @api.get("/api/analytics/evals")
     def analytics_evals(
         q: str = "",
@@ -765,7 +773,29 @@ def create_app(app: PesApp) -> FastAPI:  # noqa: C901 - 10 个端点集中注册
         page: int = 1,
         page_size: int = 20,
     ) -> dict[str, Any]:
-        return query_evals(repo_root, q=q, category=category, mode=mode, status=status, page=page, page_size=page_size)
+        return query_evals(
+            repo_root,
+            q=q,
+            category=category,
+            mode=mode,
+            status=status,
+            page=page,
+            page_size=page_size,
+            eval_runs_dir=eval_manager.runs_dir,
+            active_run=eval_manager.status()["active_run"],
+        )
+
+    @api.post("/api/analytics/evals/run", status_code=202)
+    def run_analytics_eval(payload: dict[str, Any] | None = None) -> dict[str, Any]:
+        body = payload or {}
+        mode = str(body.get("mode") or "offline")
+        update_baseline = bool(body.get("update_baseline", mode == "online"))
+        try:
+            return eval_manager.start(mode, update_baseline=update_baseline)
+        except EvalAlreadyRunningError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     @api.get("/api/runs/{run_id}/console")
     def run_console(run_id: str) -> dict[str, Any]:

@@ -148,5 +148,39 @@
         "reasons": [{"text": "explore 查验结果", "kind": "sourced", "ref": "step:t2"}]
       }
     ]
+  },
+  {
+    "id": "hybrid_05_read_and_summarize_two_files",
+    "category": "hybrid",
+    "tags": ["core"],
+    "prompt": "读取 alpha.txt 和 beta.txt 两个文件并汇总它们各自的键值。",
+    "setup_files": {
+      "alpha.txt": "ALPHA_VAL=101",
+      "beta.txt": "BETA_VAL=202"
+    },
+    "approval_mode": "auto_approve",
+    "expected": {
+      "status": "completed",
+      "must_use_tools": ["fs.read"],
+      "output_contains": ["101", "202"],
+      "require_sourced_reasons": true
+    },
+    "scripted_replies": [
+      {
+        "kind": "plan",
+        "rationale": "并行读取两个文件并汇总",
+        "tasks": [
+          {"key": "t1", "capability": "fs_read", "args": {"path": "alpha.txt"}, "depends_on": []},
+          {"key": "t2", "capability": "fs_read", "args": {"path": "beta.txt"}, "depends_on": []}
+        ]
+      },
+      {
+        "conclusion": "汇总完成：alpha.txt 为 ALPHA_VAL=101，beta.txt 为 BETA_VAL=202。",
+        "reasons": [
+          {"text": "读取 alpha.txt", "kind": "sourced", "ref": "step:t1"},
+          {"text": "读取 beta.txt", "kind": "sourced", "ref": "step:t2"}
+        ]
+      }
+    ]
   }
 ]

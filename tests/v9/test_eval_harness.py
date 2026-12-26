@@ -286,11 +286,40 @@ def test_core_eval_dataset_loads_and_passes_offline() -> None:
     dataset_dir = Path(__file__).resolve().parents[2] / "evals" / "cases"
     core_cases = load_cases(dataset_dir, include_mcp=False)
     all_cases = load_cases(dataset_dir, include_mcp=True)
-    assert len(core_cases) == 25
-    assert len(all_cases) == 32
+    assert len(core_cases) == 28
+    assert len(all_cases) == 35
 
     report = run_suite(core_cases, mode="offline", model_name="offline-ci")
-    assert report.summary.total == 25
-    assert report.summary.passed == 25, [(r.case_id, r.reasons) for r in report.cases if not r.passed]
+    assert report.summary.total == 28
+    assert report.summary.passed == 28, [(r.case_id, r.reasons) for r in report.cases if not r.passed]
     assert report.summary.task_pass_rate == 1.0
     assert report.summary.first_try_plan_rate == 1.0
+
+
+def test_eval_run_api_executes_offline_and_records_history(tmp_path: Path) -> None:
+    import time
+    from fastapi.testclient import TestClient
+    from jagent.pes.wiring import build_pes, create_app
+
+    app = build_pes(tmp_path, with_mcp=False)
+    try:
+        client = TestClient(create_app(app))
+        started = client.post("/api/analytics/evals/run", json={"mode": "offline", "update_baseline": False})
+        assert started.status_code == 202, started.text
+        run_id = started.json()["run_id"]
+
+        history: list[dict] = []
+        for _ in range(40):
+            res = client.get("/api/analytics/evals").json()
+            history = res.get("history") or []
+            if any(item["run_id"] == run_id for item in history):
+                break
+            time.sleep(0.1)
+
+        matched = next((item for item in history if item["run_id"] == run_id), None)
+        assert matched is not None
+        assert matched["mode"] == "offline"
+        assert matched["total"] >= 28
+        assert matched["passed"] == matched["total"]
+    finally:
+        app.close()
