@@ -60,6 +60,7 @@ class JobView:
     epochs_used: int = 0
     terminal: bool = False
     events: int = 0
+    workspace_rel: str = ""
     model_calls: list[dict[str, Any]] = field(default_factory=list)
 
     @property
@@ -170,6 +171,7 @@ def project_job(events: Sequence[Event]) -> JobView:  # noqa: C901 - 事件投�
             view.session_scope = event.session_id
             view.goal = str(payload.get("goal") or "")
             view.max_epochs = int(payload.get("max_epochs") or 0)
+            view.workspace_rel = str(payload.get("workspace_rel") or "")
         elif kind is EventType.JOB_EPOCH_STARTED:
             view.epochs.append(
                 JobEpochView(epoch=int(payload.get("epoch") or 0), epoch_run_id=str(payload.get("epoch_run_id") or ""))

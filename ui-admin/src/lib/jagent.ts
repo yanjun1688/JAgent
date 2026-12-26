@@ -936,6 +936,7 @@ export interface JobView {
   epochs_used: number
   terminal: boolean
   events: number
+  workspace_rel?: string
   epochs: JobEpochView[]
   rollups: Record<string, unknown>[]
   decisions: Record<string, unknown>[]

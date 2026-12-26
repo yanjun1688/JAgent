@@ -283,6 +283,7 @@ export function ChatHome() {
   const [input, setInput] = useState('')
   const [busy, setBusy] = useState(false)
   const [cancelling, setCancelling] = useState(false)
+  const [decidingJobId, setDecidingJobId] = useState('')
   const [lastInput, setLastInput] = useState('')
   const [pending, setPending] = useState<ChatReply | null>(null)
   const [gate, setGate] = useState<{ runId: string; what: string } | null>(null)
@@ -626,15 +627,29 @@ export function ChatHome() {
 
   async function submitJobDecision(decision: 'approve' | 'reject') {
     if (!activeJob) return
+    const targetJobId = activeJob.job_id
     setBusy(true)
+    setDecidingJobId(targetJobId)
     try {
-      await api.decideJob(activeJob.job_id, decision)
-      void queryClient.invalidateQueries({ queryKey: ['job', activeJob.job_id] })
+      await api.decideJob(targetJobId, decision)
       toast.success(decision === 'approve' ? '已批准并继续' : '已拒绝')
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['job', targetJobId] }),
+        queryClient.invalidateQueries({ queryKey: ['jobs'] }),
+        queryClient.invalidateQueries({ queryKey: ['chat-run', activeRunId] }),
+        queryClient.invalidateQueries({ queryKey: ['chat-console', activeRunId] }),
+      ])
+      window.setTimeout(() => {
+        void queryClient.invalidateQueries({ queryKey: ['job', targetJobId] })
+        void queryClient.invalidateQueries({ queryKey: ['jobs'] })
+        void queryClient.invalidateQueries({ queryKey: ['chat-run', activeRunId] })
+        void queryClient.invalidateQueries({ queryKey: ['chat-console', activeRunId] })
+      }, 600)
     } catch (error) {
       toast.error(String(error))
     } finally {
       setBusy(false)
+      setDecidingJobId('')
     }
   }
 
@@ -718,7 +733,7 @@ export function ChatHome() {
     runQuery.data?.status === 'running' ||
     Boolean(activeJob && !activeJob.terminal)
   const approvalMeta = gate ? describeApproval(gate.what) : null
-  const wsHint = workspaceHintOf(sessionId)
+  const wsHint = activeJob?.workspace_rel || workspaceHintOf(sessionId)
 
   return (
     <>
@@ -986,7 +1001,8 @@ export function ChatHome() {
                         </div>
                       ) : null}
 
-                      {activeJob.status === 'waiting_human' ? (
+                      {activeJob.status === 'waiting_human' &&
+                      decidingJobId !== activeJob.job_id ? (
                         <div className='flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-300 bg-amber-50/70 p-2.5 dark:border-amber-900 dark:bg-amber-950/30'>
                           <span className='text-xs font-medium'>
                             当前 Epoch 包含不可逆操作，等待人工审批后继续推进
