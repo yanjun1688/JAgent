@@ -46,6 +46,8 @@ class JobSpec:
     goal: str
     max_epochs: int | None = None
     job_id: str = ""
+    session_id: str = ""
+    workspace_rel: str = ""
 
 
 class JobRunner:
@@ -72,10 +74,12 @@ class JobRunner:
         if self.store.read(job_id=job_id):
             raise ValueError(f"job already exists: {job_id}")
         writer = Writer(self.store, f"job:{job_id}")
-        writer.emit(
-            EventType.JOB_STARTED,
-            {"job_id": job_id, "goal": spec.goal, "max_epochs": requested},
-        )
+        payload: dict[str, Any] = {"job_id": job_id, "goal": spec.goal, "max_epochs": requested}
+        if spec.session_id.strip():
+            payload["parent_session_id"] = spec.session_id.strip()
+        if spec.workspace_rel.strip():
+            payload["workspace_rel"] = spec.workspace_rel.strip()
+        writer.emit(EventType.JOB_STARTED, payload)
         return self.view(job_id)
 
     def submit(self, spec: JobSpec) -> JobView:
@@ -337,6 +341,15 @@ class JobRunner:
             )
         self._execute_epoch(job_id, view, epoch, run_id, context)
 
+    def _workspace_rel_of(self, job_id: str) -> str:
+        for ev in self.store.read(job_id=job_id):
+            if ev.type is EventType.JOB_STARTED:
+                ws_rel = str((ev.payload or {}).get("workspace_rel") or "").strip()
+                if ws_rel:
+                    return ws_rel
+                break
+        return f"jobs/{job_id}/ws"
+
     def _execute_epoch(self, job_id: str, view: JobView, epoch: int, run_id: str, context: str) -> None:
         """Drive one ordinary PES Run. waiting_human/needs_input return from handle and are left for API."""
         if epoch < 1:  # internal misuse guard
@@ -346,7 +359,7 @@ class JobRunner:
             session_id=f"job:{job_id}",
             request_id=run_id,
             context=context,
-            workspace_rel=f"jobs/{job_id}/ws",
+            workspace_rel=self._workspace_rel_of(job_id),
             use_session_memory=False,
             summary_scope="epoch_delta",
         )

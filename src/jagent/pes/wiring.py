@@ -28,7 +28,7 @@ from .adapters.pytest_tool import build_pytest_runner_bundle
 from .analytics import query_activity, query_evals
 from .auth import CredentialStore
 from .capability import CapabilityCatalog
-from .chat_stream import iter_chat_sse
+from .chat_stream import iter_chat_sse, job_chat_reply, should_use_multi_epoch
 from .compat import (
     chat_reply,
     console_view,
@@ -333,6 +333,8 @@ class ChatIn(BaseModel):
     text: str = ""
     answers: dict[str, str] | None = None
     session_id: str = "s_main"
+    mode: str = "auto"
+    max_epochs: int | None = None
 
 
 class CancelIn(BaseModel):
@@ -652,15 +654,29 @@ def create_app(app: PesApp) -> FastAPI:  # noqa: C901 - 10 个端点集中注册
         pending = _pending_request_of_session(payload.session_id)
         if pending:
             outcome = app.pipeline.answer(pending, text=text)
-        else:
-            outcome = app.pipeline.handle(
-                RequestSpec(
-                    text=text,
+            reply = chat_reply(app.store.read(run_id=outcome.request_id), session_id=payload.session_id)
+            reply["mode"] = "single"
+            return reply
+        if should_use_multi_epoch(text, mode=payload.mode, has_pending=False):
+            view = jobs.submit(
+                JobSpec(
+                    goal=text,
+                    max_epochs=payload.max_epochs,
                     session_id=payload.session_id,
                     workspace_rel=_chat_workspace_rel(payload.session_id),
                 )
             )
-        return chat_reply(app.store.read(run_id=outcome.request_id), session_id=payload.session_id)
+            return job_chat_reply(app, view, session_id=payload.session_id)
+        outcome = app.pipeline.handle(
+            RequestSpec(
+                text=text,
+                session_id=payload.session_id,
+                workspace_rel=_chat_workspace_rel(payload.session_id),
+            )
+        )
+        reply = chat_reply(app.store.read(run_id=outcome.request_id), session_id=payload.session_id)
+        reply["mode"] = "single"
+        return reply
 
     @api.post("/chat/stream")
     async def chat_stream(payload: ChatIn, request: Request) -> StreamingResponse:
@@ -679,6 +695,8 @@ def create_app(app: PesApp) -> FastAPI:  # noqa: C901 - 10 个端点集中注册
             workspace_rel=_chat_workspace_rel(payload.session_id),
             pending_request_id=pending,
             is_disconnected=request.is_disconnected,
+            mode=payload.mode,
+            max_epochs=payload.max_epochs,
         )
         return StreamingResponse(stream, media_type="text/event-stream")
 

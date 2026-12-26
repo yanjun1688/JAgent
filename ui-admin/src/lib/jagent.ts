@@ -66,6 +66,9 @@ export interface ChatReply {
   /** 本次回答：事实块 + 解读 + 降级原因（D-060）。 */
   delivery?: DeliveryView
   approval?: ApprovalView
+  mode?: 'single' | 'multi'
+  job_id?: string
+  job?: JobView
 }
 
 export interface DeliveryView {
@@ -562,6 +565,8 @@ export const api = {
     answers: Record<string, string> | undefined,
     sessionId: string | undefined,
     handlers: {
+      onJobStarted?: (ev: { job_id: string; max_epochs: number }) => void
+      onEpoch?: (ev: { job_id: string; epoch: number; run_id: string }) => void
       onStage?: (ev: { stage: string; run_id: string }) => void
       onPlan?: (ev: {
         version: number
@@ -577,6 +582,10 @@ export const api = {
       }) => void
       onDelta?: (text: string) => void
       onReply?: (reply: ChatReply) => void
+    },
+    options?: {
+      mode?: 'auto' | 'single' | 'multi'
+      maxEpochs?: number
     }
   ): Promise<ChatReply | null> => {
     const res = await fetch(`${BASE}/chat/stream`, {
@@ -586,6 +595,8 @@ export const api = {
         text,
         answers: answers ?? null,
         session_id: sessionId ?? '',
+        mode: options?.mode ?? 'auto',
+        max_epochs: options?.maxEpochs ?? null,
       }),
     })
     if (!res.ok || !res.body) {
@@ -613,7 +624,13 @@ export const api = {
         string,
         unknown
       >
-      if (eventName === 'stage') {
+      if (eventName === 'job_started') {
+        handlers.onJobStarted?.(payload as { job_id: string; max_epochs: number })
+      } else if (eventName === 'epoch') {
+        handlers.onEpoch?.(
+          payload as { job_id: string; epoch: number; run_id: string }
+        )
+      } else if (eventName === 'stage') {
         handlers.onStage?.(payload as { stage: string; run_id: string })
       } else if (eventName === 'plan') {
         handlers.onPlan?.(
