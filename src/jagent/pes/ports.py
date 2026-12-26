@@ -58,6 +58,7 @@ class ToolCallingModelPort(Protocol):
         *,
         messages: Sequence[Mapping[str, Any]],
         tools: Sequence[Mapping[str, Any]] | None = None,
+        tool_choice: str | Mapping[str, Any] | None = None,
         temperature: float = 0.0,
         thinking: ThinkingMode = "inherit",
     ) -> ModelReply: ...

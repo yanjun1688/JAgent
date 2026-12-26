@@ -11,6 +11,8 @@
 
 from __future__ import annotations
 
+import json
+import os
 import re
 import time
 from collections.abc import Callable, Mapping, Sequence
@@ -20,7 +22,7 @@ from .capability import CapabilityCatalog
 from .contracts import Step, Verify
 from .llm_text import clip, dump, parse_json_object, untrusted_block
 from .model import ModelCallFailed
-from .ports import ModelPort, ModelUnavailable
+from .ports import ModelPort, ModelReply, ModelUnavailable, ToolCallingModelPort
 from .prompts import default_prompts
 from .reference_path import referenced_keys
 from .types import (
@@ -252,6 +254,83 @@ def replan_hint_block(context: Mapping[str, Any]) -> str:
     return _hint_block("## 上一版计划的失败（必须据此修正）", lines, tag="replan")
 
 
+PLANNING_TOOLS: tuple[dict[str, Any], ...] = (
+    {
+        "type": "function",
+        "function": {
+            "name": "submit_plan",
+            "description": "提交可执行的分步任务计划。当用户目标明确或可通过工具链完成时调用此工具。",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "rationale": {"type": "string", "description": "一句简明的规划理由"},
+                    "needs_more_epochs": {
+                        "type": "boolean",
+                        "description": "若当前计划无法一次完成、需查看本轮结果后再规划下一阶段则设为 true，否则 false",
+                    },
+                    "tasks": {
+                        "type": "array",
+                        "minItems": 1,
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "key": {"type": "string", "description": "步骤标识，如 t1, t2"},
+                                "capability": {"type": "string", "description": "必须与能力列表中的 name 逐字一致"},
+                                "args": {"type": "object", "description": "能力输入参数（字面量或 {{t1.path}} 引用）"},
+                                "depends_on": {"type": "array", "items": {"type": "string"}},
+                                "note": {"type": "string"},
+                            },
+                            "required": ["key", "capability", "args"],
+                        },
+                    },
+                },
+                "required": ["rationale", "tasks"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "ask_clarify",
+            "description": "仅当缺少关键用户输入（如缺少文件名、目标对象或标的代码）时调用此工具向用户追问。",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "question": {"type": "string", "description": "一句话清晰提问"},
+                    "options": {"type": "array", "items": {"type": "string"}},
+                },
+                "required": ["question"],
+            },
+        },
+    },
+)
+
+
+def _structured_planning_enabled() -> bool:
+    flag = os.environ.get("JAGENT_PLANNING_STRUCTURED", "1").strip().lower()
+    return flag not in {"0", "false", "off", "no"}
+
+
+def _extract_plan_payload(reply: ModelReply | Any) -> dict[str, Any] | None:
+    tool_calls = getattr(reply, "tool_calls", ()) or ()
+    for tc in tool_calls:
+        name = str(getattr(tc, "name", "") or "")
+        raw_args = str(getattr(tc, "arguments", "") or "").strip()
+        if not raw_args:
+            continue
+        try:
+            parsed = json.loads(raw_args)
+        except ValueError:
+            parsed = parse_json_object(raw_args)
+        if not isinstance(parsed, dict):
+            continue
+        if name == "submit_plan":
+            return {**parsed, "kind": "plan"}
+        if name == "ask_clarify":
+            return {**parsed, "kind": "clarify"}
+    return _parse(str(getattr(reply, "text", "") or ""))
+
+
 def _parse(text: str) -> dict[str, Any] | None:
     return parse_json_object(text, prefer_keys=("kind", "tasks", "question"))
 
@@ -338,15 +417,27 @@ def llm_plan(
         head.extend(["", replan_hint])
     head.extend(["", "## 用户目标", text])
     system = f"{_SYSTEM}\n{_MULTI_EPOCH_SYSTEM_SUFFIX}" if multi_epoch else _SYSTEM
+    prompt_text = "\n".join(head)
     try:
-        reply = model.complete(system=system, prompt="\n".join(head), temperature=0.0)
+        if _structured_planning_enabled() and isinstance(model, ToolCallingModelPort):
+            reply = model.complete_messages(
+                messages=[
+                    {"role": "system", "content": system},
+                    {"role": "user", "content": prompt_text},
+                ],
+                tools=PLANNING_TOOLS,
+                tool_choice="required",
+                temperature=0.0,
+            )
+        else:
+            reply = model.complete(system=system, prompt=prompt_text, temperature=0.0)
         if on_reply is not None:
             on_reply(reply)
     except (ModelUnavailable, ModelCallFailed):
         # 没有模型 / 配额耗尽 / 网络失败：都按"这一跳拿不到计划"处理，
         # 由调用方降级到 rule_planner。模型故障不该变成 500。
         return None
-    data = _parse(str(getattr(reply, "text", "") or ""))
+    data = _extract_plan_payload(reply)
     if data is None:
         return None
     return _build_result(data, catalog)

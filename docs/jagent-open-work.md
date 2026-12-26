@@ -47,7 +47,7 @@
 | **S2** | token 真实化 ✅ 已修（B8） | — | 成本可见；模型对比 | 完成 |
 | **S3** | 每步耗时进事件 ✅ 已修（B9） | — | 慢步定位 | 完成 |
 | S5 | ✅ 预算/成本展示（2026-12-13） | `compat.console_view` 已补 `cost`（budget / tokens_in / tokens_out / calls）；运行详情显示 Token 与预算 | 完成 | 纯前端 + compat |
-| **S6** | Planning 结构化输出约束（Structured Outputs / `submit_plan`） | 外层 PES 仍以声明式 DAG 为核心；Planning 目前靠正文抠 JSON | 探索使用厂商 `response_format: json_schema` 或单工具 `submit_plan` 进一步把 Planning JSON 语法错误率压到 0 | 小 |
+| **S6** | ✅ Planning 结构化输出约束（`submit_plan` / `ask_clarify`） | 已完成：外层 `llm_plan` 在 `ToolCallingModelPort` 下默认通过 `PLANNING_TOOLS` + `tool_choice="required"` 提交计划/澄清，并支持 400 自动剥离降级、纯文本 JSON 兜底及 `JAGENT_PLANNING_STRUCTURED=0` 逃生开关（`test_structured_planning.py`） | 完成 | 小 |
 
 **建议先做 S3 → S2 → S1**（合计 ~28 行 + 1 文件），一次提交补齐控制面与成本可见。
 

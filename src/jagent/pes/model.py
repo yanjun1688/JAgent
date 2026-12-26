@@ -233,6 +233,7 @@ class OpenAICompatibleModel:
         self.extra: dict[str, Any] = dict(extra or {})
         self.tiered_thinking = tiered_thinking
         self._rejected_thinking_keys: set[str] = set()
+        self._rejected_tool_choice: bool = False
         self.transport = transport
 
     def _post(self, client: httpx.Client, payload: dict[str, Any]) -> httpx.Response:
@@ -264,6 +265,7 @@ class OpenAICompatibleModel:
         *,
         messages: Sequence[Mapping[str, Any]],
         tools: Sequence[Mapping[str, Any]] | None = None,
+        tool_choice: str | Mapping[str, Any] | None = None,
         temperature: float = 0.0,
         thinking: ThinkingMode = "inherit",
     ) -> ModelReply:
@@ -277,6 +279,8 @@ class OpenAICompatibleModel:
             payload["max_tokens"] = self.max_tokens
         if tools:
             payload["tools"] = [dict(tool) for tool in tools]
+            if tool_choice is not None and not self._rejected_tool_choice:
+                payload["tool_choice"] = tool_choice
         payload.update(
             resolve_thinking_payload(
                 self.base_url,
@@ -295,12 +299,19 @@ class OpenAICompatibleModel:
                 # 有些模型不支持关闭思考或不支持某种思考字段：
                 # 400 且点名相关参数时，去掉它重试一次，并记住不再带。
                 if response.status_code == 400:
+                    stripped = False
                     rejected = [k for k in _THINKING_KEYS if k in payload and k in response.text]
                     if rejected:
                         for key in rejected:
                             self._rejected_thinking_keys.add(key)
                             self.extra.pop(key, None)
                             payload.pop(key, None)
+                        stripped = True
+                    if "tool_choice" in payload and "tool_choice" in response.text.lower():
+                        self._rejected_tool_choice = True
+                        payload.pop("tool_choice", None)
+                        stripped = True
+                    if stripped:
                         response = self._post(client, payload)
         except httpx.HTTPError as exc:
             raise ModelCallFailed(f"model request failed: {type(exc).__name__}: {exc}") from exc
@@ -467,9 +478,11 @@ class ScriptedModel:
         *,
         messages: Sequence[Mapping[str, Any]],
         tools: Sequence[Mapping[str, Any]] | None = None,
+        tool_choice: str | Mapping[str, Any] | None = None,
         temperature: float = 0.0,
         thinking: ThinkingMode = "inherit",
     ) -> ModelReply:
+        _ = tool_choice
         if thinking not in VALID_THINKING_MODES:
             raise ValueError(f"invalid thinking mode: {thinking!r}")
         msg_list = [dict(msg) for msg in messages]
