@@ -96,7 +96,11 @@ def test_analytics_evals_loads_all_suites_and_paginates(tmp_path: Path) -> None:
         assert body["total"] >= 41
         assert body["total_pages"] >= 5
         assert len(body["items"]) == 10
-        assert body["baseline_meta"] is not None
+        baseline_file = Path(__file__).resolve().parents[2] / "data" / "eval_baseline.json"
+        if baseline_file.is_file():
+            assert isinstance(body["baseline_meta"], dict)
+        else:
+            assert body["baseline_meta"] is None
         cats = {c["category"] for c in body["by_category"]}
         assert {"flow", "mcp", "job_memory"}.issubset(cats)
 

@@ -280,9 +280,7 @@ def test_pes_e2e_coderunner_budget_exhaustion_fails_cleanly_with_journal_artifac
         assert journal_resp.status_code == 200
         assert "budget_exhausted" in journal_resp.text
         # 验证产物事件确已登记该 journal_id
-        artifact_ids = [
-            e.payload.get("artifact_id") for e in events if e.type is EventType.ARTIFACT_WRITTEN
-        ]
+        artifact_ids = [e.payload.get("artifact_id") for e in events if e.type is EventType.ARTIFACT_WRITTEN]
         assert journal_id in artifact_ids
         assert json.loads(journal_resp.text.splitlines()[0])["kind"] == "task_started"
     finally:

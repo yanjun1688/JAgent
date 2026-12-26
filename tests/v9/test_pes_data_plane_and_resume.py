@@ -109,9 +109,7 @@ def test_binding_fails_closed_on_tampered_data_artifact(tmp_path: Path) -> None:
     executor, artifacts, store = _make_big_and_consumer_executor(tmp_path)
     try:
         executor.run_step("r_dp", Step(id="t1", tool="big.source"))
-        finished = [
-            e for e in store.read(run_id="r_dp") if e.type is EventType.STEP_FINISHED and e.step_id == "t1"
-        ][-1]
+        finished = [e for e in store.read(run_id="r_dp") if e.type is EventType.STEP_FINISHED and e.step_id == "t1"][-1]
         data_aid = finished.payload.get("data_artifact_id")
         assert isinstance(data_aid, str) and data_aid, "STEP_FINISHED 必须携带 data_artifact_id"
         (artifacts.root / data_aid[:2] / data_aid).write_bytes(b'{"tampered": true}')
@@ -237,8 +235,12 @@ def test_executing_stage_duration_excludes_suspended_wait_time(tmp_path: Path, m
         # 构造一段挂起 10 秒再恢复的事件
         store.append(
             [
-                EventDraft(type=EventType.RUN_SUSPENDED, payload={"run_id": "r_wait", "at_step": "t1"}, session_id="s_wait"),
-                EventDraft(type=EventType.RUN_RESUMED, payload={"run_id": "r_wait", "from_seq": 2}, session_id="s_wait"),
+                EventDraft(
+                    type=EventType.RUN_SUSPENDED, payload={"run_id": "r_wait", "at_step": "t1"}, session_id="s_wait"
+                ),
+                EventDraft(
+                    type=EventType.RUN_RESUMED, payload={"run_id": "r_wait", "from_seq": 2}, session_id="s_wait"
+                ),
             ]
         )
         events = store.read(run_id="r_wait")
@@ -289,7 +291,12 @@ def test_summarize_receives_fenced_user_goal_across_approval_resume(tmp_path: Pa
                         "kind": "plan",
                         "rationale": "写后删",
                         "tasks": [
-                            {"key": "t1", "capability": "fs_write", "args": {"path": "a.txt", "content": "hi"}, "depends_on": []},
+                            {
+                                "key": "t1",
+                                "capability": "fs_write",
+                                "args": {"path": "a.txt", "content": "hi"},
+                                "depends_on": [],
+                            },
                             {"key": "t2", "capability": "fs_delete", "args": {"path": "a.txt"}, "depends_on": ["t1"]},
                         ],
                     },

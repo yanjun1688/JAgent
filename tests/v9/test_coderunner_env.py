@@ -23,7 +23,9 @@ from jagent.pes.subagents.coderunner import (
 def test_env_protocol_utf8_run_and_read_output(tmp_path: Path) -> None:
     with LocalEphemeralEnv(base_dir=tmp_path) as env:
         assert isinstance(env, ExecutionEnv)
-        env.write_file("inputs/data.json", json.dumps({"label": "测试中文", "values": [10, 20, 30]}, ensure_ascii=False))
+        env.write_file(
+            "inputs/data.json", json.dumps({"label": "测试中文", "values": [10, 20, 30]}, ensure_ascii=False)
+        )
         env.write_file(
             "run.py",
             (

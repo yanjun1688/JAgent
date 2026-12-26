@@ -1,4 +1,4 @@
-﻿"""Fuyao MCP 连通性自检（原始 MCP + 适配器/registry 两条路径）。
+"""Fuyao MCP 连通性自检（原始 MCP + 适配器/registry 两条路径）。
 
     python scripts/mcp_check.py
 

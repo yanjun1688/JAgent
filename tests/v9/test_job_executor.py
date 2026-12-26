@@ -86,7 +86,13 @@ def test_event_store_wait_for_new_wakes_on_append_and_close_waiters(tmp_path: Pa
 
         t = threading.Thread(target=_waiter, daemon=True)
         t.start()
-        store.append([EventDraft(type=EventType.JOB_STARTED, payload={"job_id": "j1", "goal": "g", "max_epochs": 1}, session_id="s1")])
+        store.append(
+            [
+                EventDraft(
+                    type=EventType.JOB_STARTED, payload={"job_id": "j1", "goal": "g", "max_epochs": 1}, session_id="s1"
+                )
+            ]
+        )
         t.join(timeout=3.0)
         assert not t.is_alive()
         assert woken["seq"] >= 1
@@ -179,6 +185,7 @@ def test_job_executor_guarded_run_never_swallows_unexpected_exception(
     app = build_pes(tmp_path, model=ScriptedModel([PLAN_WRITE, SUMMARY_OK, DECIDE_DONE]), with_mcp=False)
     executor = JobExecutor(app.jobs, max_workers=1, max_queued=2)
     try:
+
         def _boom(_job_id: str) -> Any:
             raise RuntimeError("boom")
 

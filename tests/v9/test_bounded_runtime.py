@@ -166,7 +166,9 @@ def test_bounded_explorer_circuit_breakers(tmp_path: Path) -> None:
 
     # 2. max_tool_calls 熔断
     res_calls = explorer.run(
-        BoundedTask(goal="列出目录", allowed_tools=("fs.list",), budget=BoundedBudget(max_iterations=5, max_tool_calls=1))
+        BoundedTask(
+            goal="列出目录", allowed_tools=("fs.list",), budget=BoundedBudget(max_iterations=5, max_tool_calls=1)
+        )
     )
     assert res_calls.status is BoundedStatus.UNRESOLVED
     assert res_calls.unresolved == ("budget_exhausted:max_tool_calls",)

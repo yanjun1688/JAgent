@@ -294,7 +294,9 @@ def test_local_tool_provider_uses_whitelist_and_ignores_custom_mcp() -> None:
     from jagent.pes.providers import LocalToolProvider, McpToolProvider
 
     fs_spec = ToolSpec(name="fs.read", version="1", args_schema={"type": "object", "properties": {}})
-    pw_spec = ToolSpec(name="playwright.browser_navigate", version="1", args_schema={"type": "object", "properties": {}})
+    pw_spec = ToolSpec(
+        name="playwright.browser_navigate", version="1", args_schema={"type": "object", "properties": {}}
+    )
     registry = ToolRegistry(
         [
             ToolBundle(fs_spec, lambda **kw: None),

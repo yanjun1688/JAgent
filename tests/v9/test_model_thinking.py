@@ -265,7 +265,9 @@ def test_stage_callers_pass_expected_thinking_modes() -> None:
     assert m_plan.thinking_modes == ["disabled", "inherit"]
 
     # 3. summarizing -> disabled
-    m_sum = ScriptedModel([{"conclusion": "已读取", "reasons": [{"text": "t1 成功", "kind": "sourced", "ref": "step:t1"}]}])
+    m_sum = ScriptedModel(
+        [{"conclusion": "已读取", "reasons": [{"text": "t1 成功", "kind": "sourced", "ref": "step:t1"}]}]
+    )
     frozen = FrozenPlan(
         draft=PlanDraft(tasks=(TaskDraft(key="t1", capability="fs.read", args={"path": "a.txt"}),)),
         steps=(Step(id="t1", tool="fs.read", args={"path": "a.txt"}),),
