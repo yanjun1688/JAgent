@@ -42,7 +42,7 @@ from .compat import (
 from .config import Config, load_config, load_mcp_servers
 from .contracts import EventType
 from .environments import EnvironmentStore
-from .eval_service import EvalAlreadyRunningError, EvalRunManager, diff_eval_runs
+from .eval_service import EvalAlreadyRunningError, EvalRunManager, diff_eval_runs, promote_to_eval_case
 from .harness.artifacts import ArtifactIntegrityError, ArtifactStore
 from .harness.cache import ReadOnlyToolCache
 from .harness.observed_schemas import ObservedSchemaStore
@@ -785,6 +785,7 @@ def create_app(app: PesApp) -> FastAPI:  # noqa: C901 - 10 个端点集中注册
                 page=page,
                 page_size=page_size,
                 eval_runs_dir=eval_manager.runs_dir,
+                eval_promoted_dir=eval_manager.promoted_dir,
                 active_run=eval_manager.status()["active_run"],
             )
         except ValueError as exc:
@@ -799,6 +800,26 @@ def create_app(app: PesApp) -> FastAPI:  # noqa: C901 - 10 个端点集中注册
         if result is None:
             raise HTTPException(status_code=404, detail="eval run not found")
         return result
+
+    @api.post("/api/analytics/evals/promote", status_code=201)
+    def promote_analytics_eval(payload: dict[str, Any]) -> dict[str, Any]:
+        tools_raw = payload.get("must_use_tools") or ()
+        tools = [str(t) for t in tools_raw] if isinstance(tools_raw, (list, tuple)) else []
+        try:
+            case = promote_to_eval_case(
+                eval_manager.promoted_dir,
+                source_kind=str(payload.get("source_kind") or ""),
+                source_id=str(payload.get("source_id") or ""),
+                prompt=str(payload.get("prompt") or ""),
+                category=str(payload.get("category") or "flow"),
+                expected_status=str(payload.get("expected_status") or "completed"),
+                must_use_tools=tools,
+            )
+            return case.to_dict()
+        except FileExistsError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     @api.post("/api/analytics/evals/run", status_code=202)
     def run_analytics_eval(payload: dict[str, Any] | None = None) -> dict[str, Any]:

@@ -908,6 +908,14 @@ export const api = {
       '/api/analytics/evals/run',
       { mode, update_baseline: updateBaseline }
     ),
+  promoteEvalCase: (payload: {
+    source_kind: 'run' | 'job'
+    source_id: string
+    prompt: string
+    category?: string
+    expected_status?: string
+    must_use_tools?: string[]
+  }) => post<Record<string, unknown>>('/api/analytics/evals/promote', payload),
 }
 
 export interface JobCheckpointStep {
@@ -966,10 +974,13 @@ export interface ActivityRow {
   duration_ms: number
   tokens_in: number
   tokens_out: number
+  tokens_cached?: number
   epochs_used: number
   max_epochs: number
   replans: number
   failure_reason: string
+  summary_text?: string
+  steps?: EvalTraceStep[]
   tools: string[]
   detail_path: string
 }
@@ -986,6 +997,8 @@ export interface AnalyticsActivityResponse {
     pass_rate: number
     total_tokens_in: number
     total_tokens_out: number
+    total_tokens_cached?: number
+    cache_hit_rate?: number
     avg_duration_ms: number
     total_replans: number
   }
@@ -994,6 +1007,8 @@ export interface AnalyticsActivityResponse {
     label: string
     id: string
     kind: string
+    title?: string
+    created_at?: string
     duration_ms: number
     tokens: number
     tokens_in: number
@@ -1001,6 +1016,7 @@ export interface AnalyticsActivityResponse {
     status: string
   }>
   failure_reasons: Array<{ reason: string; count: number }>
+  failure_groups?: Array<{ key: string; label: string; count: number }>
   items: ActivityRow[]
   page: number
   page_size: number

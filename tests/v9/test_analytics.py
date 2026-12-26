@@ -247,3 +247,65 @@ def test_analytics_evals_diff_and_run_id_validation(tmp_path: Path) -> None:
         assert client.get("/api/analytics/evals/diff", params={"base": "../bad", "target": "run_b"}).status_code == 400
     finally:
         app.close()
+
+
+def test_activity_details_failure_groups_and_promote_eval_case(tmp_path: Path) -> None:
+    app = build_pes(
+        tmp_path,
+        model=ScriptedModel(
+            [
+                {
+                    "kind": "plan",
+                    "rationale": "读取不存在文件",
+                    "tasks": [
+                        {"key": "t1", "capability": "fs_read", "args": {"path": "missing.txt"}, "depends_on": []}
+                    ],
+                },
+                {"kind": "cannot_fulfill", "reason": "missing.txt 不存在"},
+            ]
+        ),
+        with_mcp=False,
+    )
+    try:
+        app.pipeline.handle(RequestSpec(text="帮我读取 missing.txt", session_id="s_p", request_id="req_fail_promote"))
+        client = TestClient(create_app(app))
+
+        act = client.get("/api/analytics/activity").json()
+        assert act["summary"]["failed"] == 1
+        assert act["failure_groups"]
+        assert act["failure_groups"][0]["key"] in {"not_found", "plan_blocked"}
+        row = act["items"][0]
+        assert "steps" in row and len(row["steps"]) >= 1
+        assert row["steps"][0]["tool"] == "fs.read"
+        assert "summary_text" in row
+
+        promoted = client.post(
+            "/api/analytics/evals/promote",
+            json={
+                "source_kind": "run",
+                "source_id": "req_fail_promote",
+                "prompt": "帮我读取 missing.txt",
+                "category": "safety",
+                "expected_status": "failed",
+                "must_use_tools": ["fs.read"],
+            },
+        )
+        assert promoted.status_code == 201, promoted.text
+        case_body = promoted.json()
+        assert case_body["source"] == "promoted_from_run"
+        assert case_body["source_id"] == "req_fail_promote"
+
+        dup = client.post(
+            "/api/analytics/evals/promote",
+            json={
+                "source_kind": "run",
+                "source_id": "req_fail_promote",
+                "prompt": "帮我读取 missing.txt",
+            },
+        )
+        assert dup.status_code == 409
+
+        evals_res = client.get("/api/analytics/evals", params={"q": "promoted_run_", "page_size": 50}).json()
+        assert any(item["id"] == case_body["id"] and item["suite"] == "promoted" for item in evals_res["items"])
+    finally:
+        app.close()

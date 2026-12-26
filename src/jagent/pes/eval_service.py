@@ -10,8 +10,10 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import threading
 import uuid
+from collections.abc import Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -20,7 +22,7 @@ from .model import from_env
 from .ports import ModelPort
 
 if TYPE_CHECKING:
-    from .eval.contracts import EvalReport
+    from .eval.contracts import EvalCase, EvalReport
 
 
 class EvalAlreadyRunningError(RuntimeError):
@@ -146,12 +148,79 @@ def load_eval_history(eval_runs_dir: Path | None, *, limit: int = 20) -> list[di
     return rows
 
 
+def load_promoted_cases(promoted_dir: Path | None) -> tuple[EvalCase, ...]:
+    """读取从真实运行沉淀出的 Eval 用例列表。"""
+    from .eval.contracts import EvalCase
+
+    if promoted_dir is None:
+        return ()
+    target = Path(promoted_dir) / "cases.json"
+    if not target.is_file():
+        return ()
+    try:
+        raw = json.loads(target.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return ()
+    if not isinstance(raw, list):
+        return ()
+    return tuple(EvalCase.from_dict(item) for item in raw if isinstance(item, dict))
+
+
+def promote_to_eval_case(
+    promoted_dir: Path,
+    *,
+    source_kind: str,
+    source_id: str,
+    prompt: str,
+    category: str = "flow",
+    expected_status: str = "completed",
+    must_use_tools: Sequence[str] = (),
+) -> EvalCase:
+    """将真实运行记录（Run / Job）一键沉淀为 Eval 回归用例。"""
+    from .eval.contracts import EvalCase, EvalExpectation
+
+    kind = (source_kind or "").strip().lower()
+    if kind not in {"run", "job"}:
+        raise ValueError(f"unsupported source_kind: {source_kind!r}")
+    sid = (source_id or "").strip()
+    if not sid:
+        raise ValueError("source_id is required")
+    clean_prompt = (prompt or "").strip()
+    if not clean_prompt:
+        raise ValueError("prompt is required")
+
+    slug = re.sub(r"[^a-zA-Z0-9_]", "_", sid)[-12:]
+    case_id = f"promoted_{kind}_{slug}"
+    existing = list(load_promoted_cases(promoted_dir))
+    if any(c.id == case_id or c.source_id == sid for c in existing):
+        raise FileExistsError(f"eval case already promoted for {sid}")
+
+    case = EvalCase(
+        id=case_id,
+        category=category or "flow",
+        prompt=clean_prompt,
+        tags=("promoted", "online"),
+        expected=EvalExpectation(
+            status=expected_status or "completed",
+            must_use_tools=tuple(str(t) for t in must_use_tools if str(t).strip()),
+        ),
+        source=f"promoted_from_{kind}",
+        source_id=sid,
+    )
+    case.validate()
+    promoted_dir.mkdir(parents=True, exist_ok=True)
+    payload = [c.to_dict() for c in [*existing, case]]
+    (promoted_dir / "cases.json").write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+    return case
+
+
 class EvalRunManager:
     """单进程后台评测运行器（一次只跑一个，防重入）。"""
 
     def __init__(self, root: Path, *, cases_dir: Path, baseline_path: Path) -> None:
         self.root = Path(root)
         self.runs_dir = self.root / "eval_runs"
+        self.promoted_dir = self.root / "eval_promoted"
         self.cases_dir = Path(cases_dir)
         self.baseline_path = Path(baseline_path)
         self._lock = threading.Lock()

@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Any
 
 from .contracts import EventType, payload_job_id, payload_run_id
-from .eval_service import load_eval_history, validate_eval_run_id
+from .eval_service import load_eval_history, load_promoted_cases, validate_eval_run_id
 from .harness.store import EventStore
 from .job_runner import JobRunner
 from .jobs import JobView
@@ -59,6 +59,39 @@ def _job_timestamps(store: EventStore) -> dict[str, tuple[float, float]]:
     return bounds
 
 
+def _run_summary_text(rv: RequestView) -> str:
+    if isinstance(rv.summary, dict):
+        conclusion = str(rv.summary.get("conclusion") or "").strip()
+        if conclusion:
+            return conclusion[:1200]
+    if isinstance(rv.clarify, dict):
+        question = str(rv.clarify.get("question") or "").strip()
+        if question:
+            return f"[反问] {question}"[:1200]
+    return (rv.failure_reason or "").strip()[:1200]
+
+
+def _run_step_trace(rv: RequestView, *, prefix: str = "") -> list[dict[str, Any]]:
+    ordered = rv.step_order or list(rv.steps.keys())
+    rows: list[dict[str, Any]] = []
+    for sid in ordered:
+        step = rv.steps.get(sid)
+        if step is None:
+            continue
+        rows.append(
+            {
+                "step_id": f"{prefix}{sid}",
+                "tool": step.tool,
+                "status": step.status,
+                "duration_ms": int(step.duration_ms or 0),
+                "error_code": step.error_code or "",
+            }
+        )
+        if len(rows) >= 20:
+            break
+    return rows
+
+
 def _build_run_row(rid: str, evs: list[Any], rv: RequestView) -> dict[str, Any]:
     title = rid
     for ev in evs:
@@ -69,6 +102,7 @@ def _build_run_row(rid: str, evs: list[Any], rv: RequestView) -> dict[str, Any]:
             break
     tokens_in = sum(int(m.get("tokens_in") or 0) for m in rv.model_calls)
     tokens_out = sum(int(m.get("tokens_out") or 0) for m in rv.model_calls)
+    tokens_cached = sum(int(m.get("tokens_cached") or 0) for m in rv.model_calls)
     step_ms = sum(int(s.duration_ms or 0) for s in rv.steps.values())
     wall_ms = int(max(0.0, evs[-1].at - evs[0].at) * 1000) if len(evs) >= 2 else 0
     tools = sorted({s.tool for s in rv.steps.values() if s.tool})
@@ -82,10 +116,13 @@ def _build_run_row(rid: str, evs: list[Any], rv: RequestView) -> dict[str, Any]:
         "duration_ms": step_ms or wall_ms,
         "tokens_in": tokens_in,
         "tokens_out": tokens_out,
+        "tokens_cached": tokens_cached,
         "epochs_used": 0,
         "max_epochs": 0,
         "replans": len(rv.revised),
         "failure_reason": rv.failure_reason or "",
+        "summary_text": _run_summary_text(rv),
+        "steps": _run_step_trace(rv),
         "tools": tools,
         "detail_path": f"/runs/{rid}",
     }
@@ -99,17 +136,26 @@ def _build_job_row(
     first_at, last_at = ts_bounds.get(job.job_id, (0.0, 0.0))
     tokens_in = sum(int(m.get("tokens_in") or 0) for m in job.model_calls)
     tokens_out = sum(int(m.get("tokens_out") or 0) for m in job.model_calls)
+    tokens_cached = sum(int(m.get("tokens_cached") or 0) for m in job.model_calls)
     duration_ms = sum(int(m.get("duration_ms") or 0) for m in job.model_calls)
     replans = 0
     tools_set: set[str] = set()
+    steps: list[dict[str, Any]] = []
+    last_summary = ""
     for ep in job.epochs:
         rv = run_views.get(ep.epoch_run_id)
         if rv is None:
             continue
         tokens_in += sum(int(m.get("tokens_in") or 0) for m in rv.model_calls)
         tokens_out += sum(int(m.get("tokens_out") or 0) for m in rv.model_calls)
+        tokens_cached += sum(int(m.get("tokens_cached") or 0) for m in rv.model_calls)
         replans += len(rv.revised)
         tools_set.update(s.tool for s in rv.steps.values() if s.tool)
+        if len(steps) < 20:
+            steps.extend(_run_step_trace(rv, prefix=f"E{ep.epoch}:")[: 20 - len(steps)])
+        ep_sum = _run_summary_text(rv)
+        if ep_sum:
+            last_summary = ep_sum
     wall_ms = int(max(0.0, last_at - first_at) * 1000) if last_at > first_at else duration_ms
     failure_reason = job.reason if job.status in ("failed", "blocked", "cancelled") else ""
     return {
@@ -122,10 +168,13 @@ def _build_job_row(
         "duration_ms": wall_ms,
         "tokens_in": tokens_in,
         "tokens_out": tokens_out,
+        "tokens_cached": tokens_cached,
         "epochs_used": job.epochs_used,
         "max_epochs": job.max_epochs,
         "replans": replans,
         "failure_reason": failure_reason,
+        "summary_text": last_summary or (job.reason or ""),
+        "steps": steps,
         "tools": sorted(tools_set),
         "detail_path": "/jobs",
     }
@@ -151,22 +200,47 @@ def _matches_activity(item: dict[str, Any], *, q: str, kind: str, status: str) -
     return True
 
 
+_ACTIVITY_FAILURE_RULES: tuple[tuple[tuple[str, ...], str, str], ...] = (
+    (("sandbox_denied", "越界", "protected"), "sandbox", "沙箱 / 路径拦截"),
+    (("not_found", "不存在", "missing"), "not_found", "文件 / 目标不存在"),
+    (("timeout", "timed out", "连接", "connection"), "timeout", "超时或网络异常"),
+    (("replan_unavailable", "invalid_args", "contract"), "plan_blocked", "规划或参数受阻"),
+    (("needs_input", "clarify"), "clarify", "缺少输入（反问）"),
+    (("cancelled", "取消"), "cancelled", "人工取消"),
+)
+
+
+def _classify_activity_failure(item: dict[str, Any]) -> tuple[str, str]:
+    status = str(item.get("status") or "")
+    reason = str(item.get("failure_reason") or "").lower()
+    step_errs = " ".join(str(s.get("error_code") or "") for s in (item.get("steps") or ()))
+    text = f"{status} {reason} {step_errs}".lower()
+    for needles, key, label in _ACTIVITY_FAILURE_RULES:
+        if any(n in text for n in needles):
+            return key, label
+    return "other", "其他失败"
+
+
 def _aggregate_activity(filtered: list[dict[str, Any]]) -> dict[str, Any]:
     counts: Counter[str] = Counter(str(item["status"]) for item in filtered)
     total = len(filtered)
     completed = counts.get("completed", 0)
     tokens_in = sum(int(item["tokens_in"]) for item in filtered)
     tokens_out = sum(int(item["tokens_out"]) for item in filtered)
+    tokens_cached = sum(int(item.get("tokens_cached") or 0) for item in filtered)
     avg_ms = int(sum(int(item["duration_ms"]) for item in filtered) / total) if total else 0
     total_replans = sum(int(item["replans"]) for item in filtered)
 
     reason_counts: Counter[str] = Counter()
+    group_counts: Counter[tuple[str, str]] = Counter()
     for item in filtered:
         reason = str(item["failure_reason"] or "").strip()
         if reason:
             reason_counts[reason[:60]] += 1
         elif int(item["replans"]) > 0:
             reason_counts["replan_triggered"] += int(item["replans"])
+        if item["status"] in ("failed", "blocked", "needs_input"):
+            group_counts[_classify_activity_failure(item)] += 1
 
     trend_src = list(reversed(filtered[:30]))
     trend = [
@@ -174,6 +248,8 @@ def _aggregate_activity(filtered: list[dict[str, Any]]) -> dict[str, Any]:
             "label": str(item["id"])[-6:],
             "id": item["id"],
             "kind": item["kind"],
+            "title": str(item["title"])[:36],
+            "created_at": str(item.get("created_at") or ""),
             "duration_ms": int(item["duration_ms"]),
             "tokens": int(item["tokens_in"]) + int(item["tokens_out"]),
             "tokens_in": int(item["tokens_in"]),
@@ -195,12 +271,15 @@ def _aggregate_activity(filtered: list[dict[str, Any]]) -> dict[str, Any]:
             "pass_rate": round(completed / total, 4) if total else 0.0,
             "total_tokens_in": tokens_in,
             "total_tokens_out": tokens_out,
+            "total_tokens_cached": tokens_cached,
+            "cache_hit_rate": round(tokens_cached / tokens_in, 4) if tokens_in else 0.0,
             "avg_duration_ms": avg_ms,
             "total_replans": total_replans,
         },
         "status_distribution": [{"status": k, "count": v} for k, v in counts.most_common()],
         "trend": trend,
         "failure_reasons": [{"reason": r, "count": c} for r, c in reason_counts.most_common(8)],
+        "failure_groups": [{"key": k, "label": label, "count": cnt} for (k, label), cnt in group_counts.most_common()],
     }
 
 
@@ -468,6 +547,7 @@ def query_evals(
     page: int = 1,
     page_size: int = 20,
     eval_runs_dir: Path | None = None,
+    eval_promoted_dir: Path | None = None,
     active_run: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """聚合查询 Eval 用例库（常规 / MCP / JobMemory）与基线/指定历史结果，支持失败优先排序与分页。"""
@@ -506,6 +586,19 @@ def query_evals(
                     baseline_entry=baseline_by_id.get(jm_case.id),
                 )
             )
+
+    for promoted in load_promoted_cases(eval_promoted_dir):
+        rows.append(
+            _eval_row(
+                case_id=promoted.id,
+                suite="promoted",
+                category=promoted.category,
+                prompt=promoted.prompt,
+                tags=promoted.tags,
+                expected_status=promoted.expected.status,
+                baseline_entry=baseline_by_id.get(promoted.id),
+            )
+        )
 
     categories = sorted({str(item["category"]) for item in rows})
     filtered = [
