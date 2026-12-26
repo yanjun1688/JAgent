@@ -6,6 +6,7 @@ import {
   type UseQueryResult,
 } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
+import { ApprovalCountdown } from '@/components/approval-countdown'
 import {
   AlertTriangle,
   ArrowLeft,
@@ -599,7 +600,17 @@ export function RunDetail({ runId }: { runId: string }) {
       <Dialog open={approvalOpen && Boolean(run?.approval)} onOpenChange={setApprovalOpen}>
         <DialogContent className='sm:max-w-xl'>
           <DialogHeader>
-            <DialogTitle>这一步需要你确认</DialogTitle>
+            <DialogTitle className='flex items-center justify-between gap-2 pr-6'>
+              <span>这一步需要你确认</span>
+              <ApprovalCountdown
+                expiresAt={run?.approval?.expires_at}
+                onExpire={() => {
+                  setApprovalOpen(false)
+                  void queryClient.invalidateQueries({ queryKey: ['run', runId] })
+                  void queryClient.invalidateQueries({ queryKey: ['console', runId] })
+                }}
+              />
+            </DialogTitle>
             <DialogDescription>
               批准后运行时才会继续。请确认命令与参数就是你要执行的。
             </DialogDescription>

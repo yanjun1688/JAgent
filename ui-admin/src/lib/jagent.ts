@@ -47,6 +47,7 @@ export interface ResultView {
 export interface ApprovalView {
   step_id: string
   what: string
+  expires_at?: number
 }
 
 export interface PendingQuestion {

@@ -357,3 +357,66 @@ def test_prompt_prefix_stability_for_tool_select_and_planning() -> None:
     psys2, pprompt2 = m_plan_2.calls[0]
     assert psys1 == psys2
     assert pprompt1.split("任务数上限：5", 1)[0] == pprompt2.split("任务数上限：5", 1)[0]
+
+
+def test_thinking_enabled_raises_max_tokens_and_retries_on_reasoning_exhaustion() -> None:
+    import httpx
+
+    from jagent.pes.model import THINKING_MIN_MAX_TOKENS, OpenAICompatibleModel
+
+    captured_payloads: list[dict[str, object]] = []
+
+    def _handler(request: httpx.Request) -> httpx.Response:
+        import json
+
+        body = json.loads(request.content.decode("utf-8"))
+        captured_payloads.append(body)
+        if len(captured_payloads) == 1:
+            return httpx.Response(
+                200,
+                json={
+                    "choices": [{"message": {"role": "assistant", "content": "", "reasoning_content": "too long..."}}],
+                    "usage": {"prompt_tokens": 100, "completion_tokens": 8192},
+                },
+            )
+        return httpx.Response(
+            200,
+            json={
+                "choices": [{"message": {"role": "assistant", "content": "recovered answer"}}],
+                "usage": {"prompt_tokens": 100, "completion_tokens": 20},
+            },
+        )
+
+    model = OpenAICompatibleModel(
+        base_url="https://api.deepseek.com/v1",
+        api_key="sk-test",
+        model="deepseek-chat",
+        max_tokens=2048,
+        transport=httpx.MockTransport(_handler),
+    )
+    reply = model.complete_messages(messages=[{"role": "user", "content": "hi"}], thinking="enabled")
+    assert reply.text == "recovered answer"
+    assert len(captured_payloads) == 2
+    assert int(captured_payloads[0]["max_tokens"]) >= THINKING_MIN_MAX_TOKENS  # type: ignore[arg-type]
+    assert captured_payloads[0].get("thinking") == {"type": "enabled"}
+    assert captured_payloads[1].get("thinking") == {"type": "disabled"}
+
+
+def test_llm_summary_accepts_free_long_markdown() -> None:
+    long_md = "# 蒙自 5 日行程与预算\n\n" + ("- 行程明细：南湖公园散步与高铁换乘方案。\n" * 60)
+    assert len(long_md) > 1000
+    m = ScriptedModel([long_md])
+    frozen = FrozenPlan(
+        draft=PlanDraft(tasks=(TaskDraft(key="t1", capability="amap.maps_weather", args={"city": "蒙自"}),)),
+        steps=(Step(id="t1", tool="amap.maps_weather", args={"city": "蒙自"}),),
+        capability_snapshot={},
+        tool_snapshot=(),
+        tool_snapshot_hash="h1",
+        version=1,
+        digest="d1" * 16,
+        frozen_at=0.0,
+    )
+    summary = llm_summary(m, frozen, {"t1": StepOutcome(ok=True, observations={"ok": True})})
+    assert summary.generated_by == "llm"
+    assert len(summary.conclusion) > 1000
+    assert any(r.kind == "sourced" and r.ref == "step:t1" for r in summary.reasons)

@@ -99,7 +99,7 @@ def llm_summary(
     user_goal: str = "",
     user_memory_digest: str = "",
     failure: str = "",
-    max_chars: int = 16000,
+    max_chars: int = 48000,
     on_reply: Callable[[Any], None] | None = None,
     scope: str = "request",
 ) -> Summary:
@@ -147,6 +147,21 @@ def llm_summary(
     return summary if summary is not None else template_summary(plan, results, failure=failure, scope=scope)
 
 
+def _auto_reasons(
+    plan: FrozenPlan,
+    results: Mapping[str, StepOutcome],
+    *,
+    failure: str = "",
+) -> tuple[Reason, ...]:
+    reasons: list[Reason] = [
+        Reason(text=f"步骤 {key} 执行并通过校验", kind="sourced", ref=f"step:{key}")
+        for key in passed_keys(plan, results)[:6]
+    ]
+    if failure:
+        reasons.append(Reason(text=f"执行受阻：{failure}", kind="inferred"))
+    return tuple(reasons)
+
+
 def _parse(
     raw: str,
     plan: FrozenPlan,
@@ -156,9 +171,17 @@ def _parse(
     scope: str = "request",
 ) -> Summary | None:
     _check_scope(scope)
-    data = parse_json_object(raw or "", prefer_keys=("conclusion", "reasons"))
-    if data is None:
+    cleaned = (raw or "").strip()
+    if not cleaned:
         return None
+    data = parse_json_object(cleaned, prefer_keys=("conclusion", "reasons"))
+    if data is None:
+        return Summary(
+            conclusion=clip(cleaned, 16000),
+            reasons=_auto_reasons(plan, results, failure=failure),
+            generated_by="llm",
+            scope=scope,
+        )
     conclusion = str(data.get("conclusion") or "").strip()
     if not conclusion:
         return None
@@ -183,8 +206,6 @@ def _parse(
             kind, ref_text = "inferred", None
         reasons.append(Reason(text=text, kind=kind, ref=ref_text))
 
-    sourced = sum(1 for r in reasons if r.kind == "sourced")
-    if sourced == 0:
-        # 模型没给出可采信的证据 → 不装作有，退回模板（模板构造上满足 I9）。
-        return None
-    return Summary(conclusion=clip(conclusion, 800), reasons=tuple(reasons[:8]), generated_by="llm", scope=scope)
+    if sum(1 for r in reasons if r.kind == "sourced") == 0:
+        reasons = list(_auto_reasons(plan, results, failure=failure))
+    return Summary(conclusion=clip(conclusion, 16000), reasons=tuple(reasons[:8]), generated_by="llm", scope=scope)

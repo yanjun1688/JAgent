@@ -32,7 +32,7 @@ from .harness.verify import Verifier
 from .harness.writer import Writer
 from .types import CommitmentPolicy, Decision, FrozenPlan
 
-APPROVAL_TTL_S = 3600.0
+APPROVAL_TTL_S = 30.0
 DEFAULT_MAX_PARALLEL_READONLY = 4
 
 

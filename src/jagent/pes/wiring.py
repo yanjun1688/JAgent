@@ -391,6 +391,7 @@ def create_app(app: PesApp) -> FastAPI:  # noqa: C901 - 10 个端点集中注册
     jobs = app.jobs
     if jobs is None:
         raise RuntimeError("JobRunner is not configured for this app")
+    app.pipeline.expire_all_stale_approvals()
 
     @api.get("/healthz")
     def healthz() -> dict[str, Any]:
@@ -749,6 +750,7 @@ def create_app(app: PesApp) -> FastAPI:  # noqa: C901 - 10 个端点集中注册
             index = _spa_index()
             if index is not None:
                 return FileResponse(index)
+        app.pipeline.expire_stale_approval(run_id)
         return run_view(_events_of(run_id))
 
     @api.get("/api/runs")

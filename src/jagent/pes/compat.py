@@ -104,6 +104,7 @@ def _approval(view: RequestView) -> dict[str, Any] | None:
         return {
             "step_id": str(approval.get("step_id") or ""),
             "what": f"{approval.get('tool') or ''} {approval.get('step_id') or ''}".strip(),
+            "expires_at": float(approval.get("expires_at") or 0),
         }
     return None
 

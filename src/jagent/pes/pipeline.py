@@ -301,6 +301,67 @@ class PesPipeline:
         if not live:
             self._emit(writer, EventType.RUN_CANCELLED, {"reason": reason}, request_id)
 
+    def expire_stale_approval(self, request_id: str, *, now: float | None = None) -> bool:
+        """若运行处于 waiting_human 且审批已过 expires_at，则自动拒绝并取消运行。"""
+        with self._running_lock:
+            if request_id in self._running:
+                return False
+        events = self.deps.store.read(run_id=request_id)
+        if not events:
+            return False
+        view = project(events)
+        if view.terminal or view.status != "waiting_human":
+            return False
+        pending = next((a for a in view.approvals if not a.get("decision")), None)
+        if pending is None:
+            return False
+        expires_at = float(pending.get("expires_at") or 0)
+        if expires_at <= 0 or (time.time() if now is None else now) < expires_at:
+            return False
+        writer = Writer.from_events(self.deps.store, events)
+        self._emit(
+            writer,
+            EventType.APPROVAL_RECEIVED,
+            {"token": str(pending.get("token") or ""), "decision": "rejected", "delta": "approval_timeout"},
+            request_id,
+        )
+        self._close_stage(writer, request_id, "executing", ok=False)
+        self._emit(writer, EventType.RUN_CANCELLED, {"reason": "approval_timeout"}, request_id)
+        return True
+
+    def expire_all_stale_approvals(self, *, now: float | None = None) -> int:
+        """启动或巡检时清理所有已超时的 waiting_human 历史运行。"""
+        run_ids: list[str] = []
+        seen: set[str] = set()
+        for event in self.deps.store.read():
+            rid = str(event.payload.get("run_id") or "")
+            if rid and rid not in seen:
+                seen.add(rid)
+                run_ids.append(rid)
+        expired = 0
+        for rid in run_ids:
+            if self.expire_stale_approval(rid, now=now):
+                expired += 1
+        return expired
+
+    def _schedule_approval_timeout(self, request_id: str, view: RequestView) -> None:
+        pending = next((a for a in view.approvals if not a.get("decision")), None)
+        if pending is None:
+            return
+        expires_at = float(pending.get("expires_at") or 0)
+        if expires_at <= 0:
+            return
+        delay = max(0.2, expires_at - time.time())
+        timer = threading.Timer(delay, self._on_approval_timer, args=(request_id,))
+        timer.daemon = True
+        timer.start()
+
+    def _on_approval_timer(self, request_id: str) -> None:
+        try:
+            self.expire_stale_approval(request_id)
+        except Exception:  # noqa: BLE001
+            return
+
     # ------------------------------------------------------------ 运行时状态 --
     def _enter_running(self, request_id: str) -> None:
         with self._running_lock:
@@ -531,10 +592,12 @@ class PesPipeline:
             self._learn_observation_schemas(plan, outcome)
 
         if outcome.suspended is not None:
+            waiting_view = self._view(request_id)
+            self._schedule_approval_timeout(request_id, waiting_view)
             return PesOutcome(
                 request_id=request_id,
                 status="waiting_human",
-                view=self._view(request_id),
+                view=waiting_view,
                 approval_id=outcome.suspended.approval_id,
             )
         if outcome.cancelled:

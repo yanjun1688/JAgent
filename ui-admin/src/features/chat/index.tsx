@@ -34,6 +34,7 @@ import { useDeveloperMode } from '@/context/developer-mode-provider'
 import { DeliveryDocuments } from '@/components/delivery-documents'
 import { AppHeader } from '@/components/layout/app-header'
 import { Main } from '@/components/layout/main'
+import { ApprovalCountdown } from '@/components/approval-countdown'
 import { MarkdownContent } from '@/components/markdown-content'
 import { StatusBadge } from '@/components/status-badge'
 import { Badge } from '@/components/ui/badge'
@@ -299,7 +300,11 @@ export function ChatHome() {
   const [decidingJobId, setDecidingJobId] = useState('')
   const [lastInput, setLastInput] = useState('')
   const [pending, setPending] = useState<ChatReply | null>(null)
-  const [gate, setGate] = useState<{ runId: string; what: string } | null>(null)
+  const [gate, setGate] = useState<{
+    runId: string
+    what: string
+    expiresAt?: number
+  } | null>(null)
   const [decidingRunId, setDecidingRunId] = useState('')
   const [lastRunId, setLastRunId] = useState('')
   const [jobClarify, setJobClarify] = useState('')
@@ -480,7 +485,11 @@ export function ChatHome() {
     if (reply.run_id) setLastRunId(reply.run_id)
     if (reply.status === 'needs_input') setPending(reply)
     if (reply.approval && reply.run_id) {
-      setGate({ runId: reply.run_id, what: reply.approval.what })
+      setGate({
+        runId: reply.run_id,
+        what: reply.approval.what,
+        expiresAt: reply.approval.expires_at,
+      })
     } else {
       setGate(null)
     }
@@ -767,6 +776,7 @@ export function ChatHome() {
         ? {
             runId: activeRunId,
             what: runQuery.data.approval.what || '需确认后继续执行',
+            expiresAt: runQuery.data.approval.expires_at,
           }
         : null
   const approvalMeta = effectiveGate ? describeApproval(effectiveGate.what) : null
@@ -1246,9 +1256,23 @@ export function ChatHome() {
                       <ShieldAlert className='size-4 text-amber-600 dark:text-amber-400' />
                       <span>{approvalMeta.title}</span>
                     </div>
-                    <Badge variant='outline' className='text-[10px]'>
-                      需确认
-                    </Badge>
+                    <div className='flex items-center gap-2'>
+                      <ApprovalCountdown
+                        expiresAt={effectiveGate.expiresAt}
+                        onExpire={() => {
+                          setGate(null)
+                          void queryClient.invalidateQueries({
+                            queryKey: ['chat-run', effectiveGate.runId],
+                          })
+                          void queryClient.invalidateQueries({
+                            queryKey: ['chat-console', effectiveGate.runId],
+                          })
+                        }}
+                      />
+                      <Badge variant='outline' className='text-[10px]'>
+                        需确认
+                      </Badge>
+                    </div>
                   </div>
                   <p className='text-xs text-muted-foreground'>
                     {approvalMeta.risk}

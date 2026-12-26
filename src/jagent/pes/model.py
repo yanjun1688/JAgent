@@ -32,7 +32,8 @@ from .ports import VALID_THINKING_MODES, ModelReply, ThinkingMode, ToolCall
 #: 60s 会直接 ReadTimeout；默认放宽到 120s，并允许用 `LLM_TIMEOUT_S` 覆盖。
 DEFAULT_TIMEOUT_S = 120.0
 #: 单次生成的最大 token 数。不设上限时模型可能长篇输出，把一次调用拖到超时。
-DEFAULT_MAX_TOKENS = 2048
+DEFAULT_MAX_TOKENS = 4096
+THINKING_MIN_MAX_TOKENS = 8192
 #: 异常/日志里回显响应体的上限。
 MAX_BODY_CHARS = 500
 
@@ -275,22 +276,44 @@ class OpenAICompatibleModel:
             "temperature": temperature,
             "stream": False,
         }
+        thinking_payload = resolve_thinking_payload(
+            self.base_url,
+            self.extra,
+            thinking=thinking,
+            tiered_thinking=self.tiered_thinking,
+            rejected_keys=self._rejected_thinking_keys,
+        )
+        thinking_enabled = thinking_payload.get("enable_thinking") is True or (
+            isinstance(thinking_payload.get("thinking"), Mapping)
+            and thinking_payload["thinking"].get("type") == "enabled"
+        )
         if self.max_tokens > 0:
-            payload["max_tokens"] = self.max_tokens
+            payload["max_tokens"] = (
+                max(self.max_tokens, THINKING_MIN_MAX_TOKENS) if thinking_enabled else self.max_tokens
+            )
         if tools:
             payload["tools"] = [dict(tool) for tool in tools]
             if tool_choice is not None and not self._rejected_tool_choice:
                 payload["tool_choice"] = tool_choice
-        payload.update(
-            resolve_thinking_payload(
-                self.base_url,
-                self.extra,
-                thinking=thinking,
-                tiered_thinking=self.tiered_thinking,
-                rejected_keys=self._rejected_thinking_keys,
+        payload.update(thinking_payload)
+        try:
+            return self._execute_chat(payload)
+        except ModelCallFailed as exc:
+            if "max_tokens exhausted by reasoning" not in str(exc) or thinking == "disabled":
+                raise
+            fallback_payload = dict(payload)
+            for key in _THINKING_KEYS:
+                fallback_payload.pop(key, None)
+            fallback_payload.update(
+                resolve_thinking_payload(
+                    self.base_url,
+                    self.extra,
+                    thinking="disabled",
+                    tiered_thinking=self.tiered_thinking,
+                    rejected_keys=self._rejected_thinking_keys,
+                )
             )
-        )
-        return self._execute_chat(payload)
+            return self._execute_chat(fallback_payload)
 
     def _execute_chat(self, payload: dict[str, Any]) -> ModelReply:
         try:
