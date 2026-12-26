@@ -1015,6 +1015,44 @@ def create_app(app: PesApp) -> FastAPI:  # noqa: C901 - 10 个端点集中注册
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
+    @api.post("/api/skills/import")
+    def import_skill(body: dict[str, Any]) -> dict[str, Any]:
+        if app.skills is None:
+            raise HTTPException(status_code=503, detail="skills store not initialized")
+        user_id = str(body.get("user_id") or "default")
+        mode = str(body.get("mode") or "paste").strip().lower()
+        try:
+            if mode == "paste":
+                raw_scripts = body.get("scripts")
+                scripts = dict(raw_scripts) if isinstance(raw_scripts, dict) else None
+                item = app.skills.import_from_markdown(
+                    str(body.get("content") or ""),
+                    user_id=user_id,
+                    scripts=scripts,
+                )
+            elif mode == "url":
+                item = app.skills.import_from_url(str(body.get("url") or ""), user_id=user_id)
+            elif mode == "local_path":
+                item = app.skills.import_from_local_path(str(body.get("path") or ""), user_id=user_id)
+            else:
+                raise ValueError(f"不支持的导入模式: {mode!r}")
+            return item.to_dict()
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        except OSError as exc:
+            raise HTTPException(status_code=400, detail=f"导入失败: {exc}") from exc
+
+    @api.get("/api/skills/{skill_id}/files")
+    def get_skill_files(skill_id: str, user_id: str = "default") -> dict[str, Any]:
+        if app.skills is None:
+            raise HTTPException(status_code=503, detail="skills store not initialized")
+        try:
+            return app.skills.read_files(skill_id, user_id=user_id)
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail="skill not found") from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
     @api.get("/api/runs/{run_id}/console")
     def run_console(run_id: str) -> dict[str, Any]:
         return console_view(_events_of(run_id))

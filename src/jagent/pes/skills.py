@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import json
+import shutil
 import threading
 import uuid
 from collections.abc import Sequence
@@ -14,6 +15,19 @@ from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
+
+from jagent.pes.skill_packages import (
+    MAX_SKILL_FILE_BYTES,
+    collect_local_skill_package,
+    extract_explicit_skill,
+    fetch_skill_markdown_from_url,
+    parse_skill_markdown,
+    sanitize_skill_id,
+    scan_skill_risks,
+    stage_skill_scripts_to_workspace,
+    validate_script_map,
+    write_skill_package_dir,
+)
 
 MAX_SKILL_NAME = 60
 MAX_SKILL_DESC = 200
@@ -55,6 +69,11 @@ class SkillItem:
     enabled: bool = True
     builtin: bool = False
     updated_at: str = ""
+    version: str = "1.0.0"
+    source_type: str = "manual"
+    source_ref: str = ""
+    scripts: tuple[str, ...] = ()
+    risk_warnings: tuple[str, ...] = ()
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -69,6 +88,11 @@ class SkillItem:
             "enabled": self.enabled,
             "builtin": self.builtin,
             "updated_at": self.updated_at,
+            "version": self.version,
+            "source_type": self.source_type,
+            "source_ref": self.source_ref,
+            "scripts": list(self.scripts),
+            "risk_warnings": list(self.risk_warnings),
         }
 
     @classmethod
@@ -85,6 +109,11 @@ class SkillItem:
             enabled=bool(data.get("enabled", True)),
             builtin=bool(data.get("builtin", False)),
             updated_at=str(data.get("updated_at") or _utc_now()),
+            version=str(data.get("version") or "1.0.0"),
+            source_type=str(data.get("source_type") or ("builtin" if data.get("builtin") else "manual")),
+            source_ref=str(data.get("source_ref") or ""),
+            scripts=_str_tuple(data.get("scripts"), max_len=120, limit=20),
+            risk_warnings=_str_tuple(data.get("risk_warnings"), max_len=240, limit=30),
         )
 
 
@@ -313,7 +342,189 @@ class SkillStore:
             if len(data["custom"]) == before:
                 return False
             self._write_unlocked(data)
+            pkg = self._package_dir_if_exists(skill_id)
+            if pkg is not None:
+                shutil.rmtree(pkg, ignore_errors=True)
             return True
+
+    @property
+    def packages_dir(self) -> Path:
+        return self.path.parent / "skills"
+
+    def _package_dir(self, skill_id: str) -> Path:
+        safe = sanitize_skill_id(skill_id)
+        base = self.packages_dir.resolve()
+        target = (base / safe).resolve()
+        if not target.is_relative_to(base):
+            raise ValueError(f"非法技能包路径: {skill_id!r}")
+        return target
+
+    def _package_dir_if_exists(self, skill_id: str) -> Path | None:
+        target = self._package_dir(skill_id)
+        return target if target.is_dir() else None
+
+    def get(self, skill_id: str, *, user_id: str = "default") -> SkillItem | None:
+        for item in self.list_skills(user_id=user_id, enabled_only=False):
+            if item.id == skill_id:
+                return item
+        return None
+
+    def import_from_markdown(
+        self,
+        raw_md: str,
+        *,
+        user_id: str = "default",
+        source_type: str = "markdown",
+        source_ref: str = "",
+        scripts: dict[str, str] | None = None,
+    ) -> SkillItem:
+        """解析 SKILL.md 并持久化为独立技能包目录。"""
+        parsed = parse_skill_markdown(raw_md)
+        clean_scripts = validate_script_map(scripts)
+        risk_warnings = scan_skill_risks(raw_md, clean_scripts)
+        uid = _norm_user(user_id)
+        slug = sanitize_skill_id(parsed["name"])
+        skill_id = f"sk_{slug}_{uuid.uuid4().hex[:6]}"
+        item = SkillItem(
+            id=skill_id,
+            owner_user_id=uid,
+            name=parsed["name"][:MAX_SKILL_NAME],
+            description=parsed["description"][:MAX_SKILL_DESC],
+            triggers=parsed["triggers"],
+            instructions=parsed["instructions"][:MAX_SKILL_INSTRUCTIONS],
+            recommended_capabilities=parsed["recommended_capabilities"],
+            prompt_template=parsed["prompt_template"][:MAX_SKILL_INSTRUCTIONS],
+            enabled=True,
+            builtin=False,
+            updated_at=_utc_now(),
+            version=parsed["version"],
+            source_type=source_type,
+            source_ref=source_ref[:500],
+            scripts=tuple(sorted(clean_scripts.keys())),
+            risk_warnings=risk_warnings,
+        )
+        pkg_dir = self._package_dir(skill_id)
+        write_skill_package_dir(pkg_dir, raw_md, clean_scripts)
+        with self._lock:
+            data = self._read_unlocked()
+            data["custom"].append(item.to_dict())
+            self._write_unlocked(data)
+        return item
+
+    def import_from_local_path(self, dir_path: str | Path, *, user_id: str = "default") -> SkillItem:
+        """从本地目录导入 SKILL.md + scripts/。"""
+        raw_md, scripts, resolved_ref = collect_local_skill_package(dir_path)
+        return self.import_from_markdown(
+            raw_md,
+            user_id=user_id,
+            source_type="local",
+            source_ref=resolved_ref,
+            scripts=scripts,
+        )
+
+    def import_from_url(self, url: str, *, user_id: str = "default") -> SkillItem:
+        """从 http(s) URL 导入单个 SKILL.md。"""
+        raw_md = fetch_skill_markdown_from_url(url)
+        return self.import_from_markdown(
+            raw_md,
+            user_id=user_id,
+            source_type="url",
+            source_ref=url.strip(),
+        )
+
+    def read_files(self, skill_id: str, *, user_id: str = "default") -> dict[str, Any]:
+        """读取技能包中的 SKILL.md 与 scripts/* 源码用于人工审计。"""
+        item = self.get(skill_id, user_id=user_id)
+        if item is None:
+            raise KeyError(skill_id)
+        pkg_dir = self._package_dir_if_exists(skill_id)
+        files: list[dict[str, str]] = []
+        if pkg_dir is not None and (pkg_dir / "SKILL.md").is_file():
+            for fp in sorted(pkg_dir.rglob("*")):
+                if not fp.is_file():
+                    continue
+                if fp.stat().st_size > MAX_SKILL_FILE_BYTES:
+                    continue
+                rel = fp.relative_to(pkg_dir).as_posix()
+                files.append({"path": rel, "content": fp.read_text(encoding="utf-8", errors="replace")})
+        else:
+            caps = ", ".join(item.recommended_capabilities)
+            trigs = ", ".join(item.triggers)
+            synthesized = (
+                f"---\nname: {item.name}\ndescription: {item.description}\n"
+                f"version: {item.version}\n"
+                + (f"triggers: [{trigs}]\n" if trigs else "")
+                + (f"allowed-tools: [{caps}]\n" if caps else "")
+                + f"---\n\n{item.instructions}\n"
+            )
+            files.append({"path": "SKILL.md", "content": synthesized})
+        return {
+            "id": item.id,
+            "name": item.name,
+            "version": item.version,
+            "source_type": item.source_type,
+            "source_ref": item.source_ref,
+            "risk_warnings": list(item.risk_warnings),
+            "files": files,
+        }
+
+    def stage_scripts(self, skill_ids: tuple[str, ...], workspace: Path) -> list[str]:
+        """将命中技能的 scripts/ 只读复制到任务隔离工作区。"""
+        staged: list[str] = []
+        for skill_id in skill_ids:
+            pkg_dir = self._package_dir_if_exists(skill_id)
+            if pkg_dir is None:
+                continue
+            staged.extend(stage_skill_scripts_to_workspace(pkg_dir, sanitize_skill_id(skill_id), workspace))
+        return staged
+
+    def match_detailed(
+        self,
+        user_id: str = "default",
+        query: str = "",
+        *,
+        limit: int = 2,
+        max_chars: int = 2000,
+    ) -> tuple[str, tuple[str, ...], tuple[str, ...]]:
+        """匹配已启用技能（含 `/skill-name` 显式激活），返回 `(SOP 围栏, 推荐能力, 命中技能 ID)`。"""
+        q = (query or "").strip().lower()
+        if not q:
+            return "", (), ()
+        explicit_slug = extract_explicit_skill(query)
+        scored: list[tuple[int, SkillItem]] = []
+        for skill in self.list_skills(user_id=user_id, enabled_only=True):
+            hits = sum(1 for kw in skill.triggers if kw.lower() in q)
+            if skill.name.lower() in q:
+                hits += 2
+            if explicit_slug and explicit_slug in {sanitize_skill_id(skill.name), sanitize_skill_id(skill.id)}:
+                hits += 100
+            if hits > 0:
+                scored.append((hits, skill))
+        if not scored:
+            return "", (), ()
+        scored.sort(key=lambda pair: (pair[0], pair[1].updated_at), reverse=True)
+        chosen = [pair[1] for pair in scored[: max(1, limit)]]
+
+        blocks: list[str] = []
+        used = 0
+        caps: list[str] = []
+        matched_ids: list[str] = []
+        for skill in chosen:
+            extra = ""
+            if skill.scripts:
+                staged_dir = f"skill_scripts/{sanitize_skill_id(skill.id)}/scripts"
+                scripts_list = ", ".join(skill.scripts)
+                extra = f"\n附带脚本（已只读投放到工作区 `{staged_dir}/`，如需执行请通过 code_runner）：{scripts_list}"
+            block = f"### 技能：{skill.name} (v{skill.version})\n{skill.instructions}{extra}"
+            if used + len(block) + 2 > max_chars:
+                break
+            blocks.append(block)
+            used += len(block) + 2
+            matched_ids.append(skill.id)
+            for cap in skill.recommended_capabilities:
+                if cap not in caps:
+                    caps.append(cap)
+        return "\n\n".join(blocks), tuple(caps), tuple(matched_ids)
 
     def match_for_query(
         self,
@@ -324,31 +535,10 @@ class SkillStore:
         max_chars: int = 2000,
     ) -> tuple[str, tuple[str, ...]]:
         """按触发词匹配当前用户已启用的技能，返回 `(SOP 围栏文本, 推荐能力元组)`。"""
-        q = (query or "").strip().lower()
-        if not q:
-            return "", ()
-        scored: list[tuple[int, SkillItem]] = []
-        for skill in self.list_skills(user_id=user_id, enabled_only=True):
-            hits = sum(1 for kw in skill.triggers if kw.lower() in q)
-            if skill.name.lower() in q:
-                hits += 2
-            if hits > 0:
-                scored.append((hits, skill))
-        if not scored:
-            return "", ()
-        scored.sort(key=lambda pair: (pair[0], pair[1].updated_at), reverse=True)
-        chosen = [pair[1] for pair in scored[: max(1, limit)]]
-
-        blocks: list[str] = []
-        used = 0
-        caps: list[str] = []
-        for skill in chosen:
-            block = f"### 技能：{skill.name}\n{skill.instructions}"
-            if used + len(block) + 2 > max_chars:
-                break
-            blocks.append(block)
-            used += len(block) + 2
-            for cap in skill.recommended_capabilities:
-                if cap not in caps:
-                    caps.append(cap)
-        return "\n\n".join(blocks), tuple(caps)
+        sop, caps, _matched_ids = self.match_detailed(
+            user_id=user_id,
+            query=query,
+            limit=limit,
+            max_chars=max_chars,
+        )
+        return sop, caps

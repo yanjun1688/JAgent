@@ -23,7 +23,7 @@
 | V1 | `replan` 路径 ✅ 已覆盖（hermetic） | B11 用例（确定性失败 → replan → v2 再执行）已跑出 `plan.revised` + 两次 `commitment.decided` | 真实链路仍待验收 |
 | V2 | `cancel` ✅ 已覆盖（管线级） | `test_cancel_during_planning_settles_cleanly`、`test_cancel_is_idempotent` | HTTP 面与真实链路各补一次 |
 | V3 | ✅ 白名单收窄为 `content_status` | 白名单支持，pipeline 只发 `content_status` | 完成 |
-| V4 | 技能 | 路由返回空形状，页面是"规划中" | 等"技能 = 能力预设组合"的定义 |
+| V4 | 技能 | ✅ 已完成：`SKILL.md` 解析/导入、静态安全扫描、`/skill-name` 激活与 `scripts/` 沙箱只读投放 | Plan B+ 技能包机制落地 |
 | V5 | ✅ 已加 `GET /requests/{id}/artifacts/{aid}` | `ArtifactStore.get_bytes` 只有内部调用 | 完成（含归属/mime/大小/完整性校验） |
 | V6 | 前端 4 个死声明 ✅ 已删 | `/api/runs/{id}/events`、`/timeline`、`/api/flow/topology`、`/api/metrics/session` 后端没有、前端也没调用过 | 已从 client 删除（连带 7 个孤儿类型） |
 
@@ -37,7 +37,7 @@
 | F4 | 写回内容 ✅ | 控制面摘要旁「查看正文」，按需读 `/requests/{id}/writeback` | 完成（client 新增 `requestText`） |
 | F5 | 记忆查看 ✅ | 任务详情「记忆」对话框；读 `/sessions/{id}/memory` | 完成（H1 已写入，页面不再恒空） |
 | F6 | 环境表单残留 ✅ | `FormState` / 请求体 / `EnvironmentUpsert` 已无 Headers 与 TLS；后端 `EnvironmentIn` / `rows()` 同步删除 | 完成（旧请求的多余字段静默忽略） |
-| F7 | 技能页 | 已改成"规划中"说明页 | 随 V4 |
+| F7 | 技能页 | ✅ 已完成：支持 `SKILL.md` 三合一导入、风险提示徽章、源码审计抽屉与工作台跳转 | 随 V4 |
 
 ## 四、可选小扩展（地基已有、只差接线）
 
@@ -141,7 +141,7 @@
 |---|---|---|
 | N-1 | 多租户 / 账号 / 权限 | 只有 `tenant_id` 字段随事件落账，无隔离、无鉴权 |
 | N-2 | 长期记忆 / 知识库 Kernel | 只有会话级 `last_conclusion`；无向量库、无检索 |
-| N-3 | 技能包机制 | 页面是"规划中"；无安装/版本/注入 |
+| N-3 | 技能包机制 | ✅ 已完成：目录包持久化（`skills/<id>/SKILL.md` + `scripts/`）、版本标识、风险扫描与只读投放 |
 | N-4 | 子 Agent（`coderunner` / `B'`） | 🚧 `feat/code-runner` 进行中：临时沙箱长任务执行体（形态 1）；形态 2（`subagents/coding/`）已存档于 `feat/coding-subagent` 分支 |
 | N-5 | 流式输出 | 请求一次性返回；无 SSE 增量（只有日志流） |
 | N-6 | 并发与限流 | 同步执行、无队列、无限流；同会话并发未定义 |
@@ -183,7 +183,7 @@
 | **CodeRunner W1（形态 1）** | `subagents/coderunner/{contracts,env}.py`（契约与跨平台临时沙箱 `LocalEphemeralEnv`） | ✅ 2026-12-14（`feat/code-runner`） |
 | **CodeRunner W2（形态 1）** | `subagents/coderunner/runtime.py`（有界写-跑-修执行循环 + `ArtifactStore` 落盘 + `parse_json_object` 下沉） | ✅ 2026-12-14（`feat/code-runner`） |
 | **CodeRunner W3（形态 1）** | `SubAgentProvider` + `planning.py` / `execute.py` 接入 PES 主链路 | ⏳ 待开发 |
-| V4/F7 | 技能页（"技能 = 能力预设组合"定义未定） | ⏳ 待定 |
+| V4/F7 | 技能页（`SKILL.md` 技能包导入、安全审计与沙箱只读投放） | ✅ 已完成 |
 | V1/V2 | 真实链路 / HTTP 取消验收 | ⏳ 等模型额度 |
 
 每片的完成定义不变：**代码 + 测试 + 文档一行 + 提交**；真实链路验收等模型额度恢复后统一补。

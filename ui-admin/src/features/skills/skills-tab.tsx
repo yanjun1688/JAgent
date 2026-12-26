@@ -1,263 +1,560 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useNavigate } from '@tanstack/react-router'
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import {
+  AlertTriangle,
+  Code2,
+  FileCode2,
+  FolderOpen,
+  Link2,
+  Plus,
+  Sparkles,
+  Trash2,
+  Upload,
+} from 'lucide-react'
 import { toast } from 'sonner'
-import { Play, Plus, Puzzle, Trash2 } from 'lucide-react'
-import { api } from '@/lib/jagent'
-import { useDeveloperMode } from '@/context/developer-mode-provider'
+
+import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
+import {
+  Card,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+} from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
+import { ScrollArea } from '@/components/ui/scroll-area'
+import {
+  Sheet,
+  SheetContent,
+  SheetDescription,
+  SheetHeader,
+  SheetTitle,
+} from '@/components/ui/sheet'
 import { Switch } from '@/components/ui/switch'
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Textarea } from '@/components/ui/textarea'
+import {
+  api,
+  type SkillFilesResponse,
+  type SkillItem,
+} from '@/lib/jagent'
+
+const SOURCE_LABELS: Record<string, string> = {
+  builtin: '内置',
+  markdown: 'SKILL.md',
+  url: 'URL 导入',
+  local: '本地技能包',
+  manual: '手动创建',
+}
+
+function toSkillSlashCommand(skill: SkillItem): string {
+  const slug = skill.name
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9_-]+/g, '-')
+    .replace(/-{2,}/g, '-')
+    .replace(/^[-_]+|[-_]+$/g, '')
+  return `/${slug || skill.id} `
+}
 
 export function SkillsTab() {
-  const { devMode } = useDeveloperMode()
   const navigate = useNavigate()
-  const queryClient = useQueryClient()
-  const [showAdd, setShowAdd] = useState(false)
+  const [skills, setSkills] = useState<SkillItem[]>([])
+  const [loading, setLoading] = useState(true)
+  const [showImport, setShowImport] = useState(false)
+  const [showCreate, setShowCreate] = useState(false)
+
+  // 3-in-1 SKILL.md import states
+  const [importMode, setImportMode] = useState<'paste' | 'url' | 'local_path'>('paste')
+  const [mdContent, setMdContent] = useState('')
+  const [importUrl, setImportUrl] = useState('')
+  const [localPath, setLocalPath] = useState('')
+  const [importing, setImporting] = useState(false)
+
+  // Manual create states
   const [name, setName] = useState('')
   const [description, setDescription] = useState('')
-  const [triggers, setTriggers] = useState('')
+  const [triggersText, setTriggersText] = useState('')
+  const [capabilitiesText, setCapabilitiesText] = useState('')
   const [instructions, setInstructions] = useState('')
-  const [caps, setCaps] = useState('')
   const [promptTemplate, setPromptTemplate] = useState('')
+  const [submitting, setSubmitting] = useState(false)
 
-  const skillsQuery = useQuery({
-    queryKey: ['skills', 'default'],
-    queryFn: () => api.listSkills('default'),
-  })
+  // Source audit drawer states
+  const [drawerOpen, setDrawerOpen] = useState(false)
+  const [drawerLoading, setDrawerLoading] = useState(false)
+  const [drawerData, setDrawerData] = useState<SkillFilesResponse | null>(null)
+  const [activeFilePath, setActiveFilePath] = useState<string>('SKILL.md')
 
-  const refreshSkills = () => {
-    void queryClient.invalidateQueries({ queryKey: ['skills'] })
+  useEffect(() => {
+    let cancelled = false
+    api
+      .listSkills()
+      .then((res) => {
+        if (!cancelled) setSkills(res.items ?? [])
+      })
+      .catch((err) => {
+        if (!cancelled) {
+          toast.error(err instanceof Error ? err.message : '加载技能列表失败')
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [])
+
+  const toggleSkill = async (skill: SkillItem, enabled: boolean) => {
+    try {
+      const updated = await api.updateSkill(skill.id, { enabled })
+      setSkills((prev) =>
+        prev.map((item) => (item.id === skill.id ? updated : item))
+      )
+      toast.success(enabled ? `已启用「${skill.name}」` : `已停用「${skill.name}」`)
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : '更新技能状态失败')
+    }
   }
 
-  const createMutation = useMutation({
-    mutationFn: () =>
-      api.createSkill({
-        name: name.trim(),
-        description: description.trim() || name.trim(),
-        triggers: triggers
-          .split(/[,，\s]+/)
-          .map((t) => t.trim())
-          .filter(Boolean),
-        instructions: instructions.trim(),
-        recommended_capabilities: caps
-          .split(/[,，\s]+/)
-          .map((c) => c.trim())
-          .filter(Boolean),
-        prompt_template: promptTemplate.trim(),
-      }),
-    onSuccess: () => {
-      setName('')
-      setDescription('')
-      setTriggers('')
-      setInstructions('')
-      setCaps('')
-      setPromptTemplate('')
-      setShowAdd(false)
-      refreshSkills()
-      toast.success('已创建可复用技能')
-    },
-    onError: (err) => toast.error(String(err)),
-  })
-
-  const toggleMutation = useMutation({
-    mutationFn: ({ id, enabled }: { id: string; enabled: boolean }) =>
-      api.updateSkill(id, { user_id: 'default', enabled }),
-    onSuccess: () => {
-      refreshSkills()
-    },
-    onError: (err) => toast.error(String(err)),
-  })
-
-  const deleteMutation = useMutation({
-    mutationFn: (id: string) => api.deleteSkill(id, 'default'),
-    onSuccess: () => {
-      refreshSkills()
-      toast.success('已删除自定义技能')
-    },
-    onError: (err) => toast.error(String(err)),
-  })
-
-  const openInWorkbench = (template: string, desc: string) => {
-    const text = template || desc
+  const removeSkill = async (skill: SkillItem) => {
     try {
-      window.sessionStorage.setItem('jagent_prefill_prompt', text)
-    } catch {
-      // ignore storage errors
+      await api.deleteSkill(skill.id)
+      setSkills((prev) => prev.filter((item) => item.id !== skill.id))
+      toast.success(`已删除「${skill.name}」`)
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : '删除技能失败')
     }
-    toast.success('已带入技能模板到工作台，补充参数后即可发送')
+  }
+
+  const openInWorkbench = (skill: SkillItem) => {
+    const prefill = skill.prompt_template.trim() || toSkillSlashCommand(skill)
+    window.sessionStorage.setItem('jagent_prefill_prompt', prefill)
     void navigate({ to: '/' })
   }
 
-  const items = skillsQuery.data?.items ?? []
+  const openSourceDrawer = async (skill: SkillItem) => {
+    setDrawerOpen(true)
+    setDrawerLoading(true)
+    setDrawerData(null)
+    try {
+      const data = await api.getSkillFiles(skill.id)
+      setDrawerData(data)
+      setActiveFilePath(data.files[0]?.path ?? 'SKILL.md')
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : '读取技能源码失败')
+      setDrawerOpen(false)
+    } finally {
+      setDrawerLoading(false)
+    }
+  }
+
+  const handleImport = async () => {
+    setImporting(true)
+    try {
+      let item: SkillItem
+      if (importMode === 'paste') {
+        if (!mdContent.trim()) {
+          toast.error('请粘贴 SKILL.md 内容')
+          return
+        }
+        item = await api.importSkill({ mode: 'paste', content: mdContent })
+      } else if (importMode === 'url') {
+        if (!importUrl.trim()) {
+          toast.error('请输入 SKILL.md 的 http(s) URL')
+          return
+        }
+        item = await api.importSkill({ mode: 'url', url: importUrl.trim() })
+      } else {
+        if (!localPath.trim()) {
+          toast.error('请输入包含 SKILL.md 的本地目录路径')
+          return
+        }
+        item = await api.importSkill({ mode: 'local_path', path: localPath.trim() })
+      }
+      setSkills((prev) => [...prev, item])
+      setMdContent('')
+      setImportUrl('')
+      setLocalPath('')
+      setShowImport(false)
+      if ((item.risk_warnings?.length ?? 0) > 0) {
+        toast.warning(`已导入「${item.name}」，但检测到 ${item.risk_warnings?.length} 项安全提示，建议查看源码审计`)
+      } else {
+        toast.success(`已导入技能「${item.name}」`)
+      }
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : '导入 SKILL.md 失败')
+    } finally {
+      setImporting(false)
+    }
+  }
+
+  const handleCreate = async () => {
+    if (!name.trim() || !instructions.trim()) {
+      toast.error('请填写技能名称和执行 SOP 指令')
+      return
+    }
+    setSubmitting(true)
+    try {
+      const created = await api.createSkill({
+        name: name.trim(),
+        description: description.trim(),
+        triggers: triggersText
+          .split(/[,，\n]/)
+          .map((s) => s.trim())
+          .filter(Boolean),
+        recommended_capabilities: capabilitiesText
+          .split(/[,，\n]/)
+          .map((s) => s.trim())
+          .filter(Boolean),
+        instructions: instructions.trim(),
+        prompt_template: promptTemplate.trim(),
+      })
+      setSkills((prev) => [...prev, created])
+      setName('')
+      setDescription('')
+      setTriggersText('')
+      setCapabilitiesText('')
+      setInstructions('')
+      setPromptTemplate('')
+      setShowCreate(false)
+      toast.success(`已创建技能「${created.name}」`)
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : '创建技能失败')
+    } finally {
+      setSubmitting(false)
+    }
+  }
+
+  const activeFile = drawerData?.files.find((f) => f.path === activeFilePath) ?? drawerData?.files[0]
 
   return (
-    <div className='space-y-4'>
-      <Card>
-        <CardContent className='flex flex-wrap items-center justify-between gap-3 pt-4 text-xs'>
-          <p className='text-muted-foreground'>
-            命中触发词时，系统会自动把技能 SOP 注入规划器并提权所需能力；也可以点击卡片直接带入工作台使用。
+    <div className="space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h2 className="text-lg font-semibold">技能包 (SKILL.md)</h2>
+          <p className="text-sm text-muted-foreground">
+            兼容 Agent Skills (SKILL.md + scripts/) 标准；支持粘贴、URL 或本地目录导入，内嵌脚本仅只读投放至隔离沙箱，绝不绕过审批。
           </p>
-          <Button size='sm' onClick={() => setShowAdd((v) => !v)}>
-            <Plus className='size-3.5' />
-            新建技能
+        </div>
+        <div className="flex items-center gap-2">
+          <Button
+            variant={showImport ? 'secondary' : 'default'}
+            size="sm"
+            onClick={() => {
+              setShowImport((v) => !v)
+              if (!showImport) setShowCreate(false)
+            }}
+          >
+            <Upload className="mr-1.5 size-4" />
+            {showImport ? '收起导入' : '导入 SKILL.md'}
           </Button>
-        </CardContent>
-      </Card>
+          <Button
+            variant={showCreate ? 'secondary' : 'outline'}
+            size="sm"
+            onClick={() => {
+              setShowCreate((v) => !v)
+              if (!showCreate) setShowImport(false)
+            }}
+          >
+            <Plus className="mr-1.5 size-4" />
+            {showCreate ? '收起表单' : '手动新建'}
+          </Button>
+        </div>
+      </div>
 
-      {showAdd && (
+      {showImport && (
         <Card>
-          <CardHeader className='pb-2'>
-            <CardTitle className='text-sm'>创建自定义技能 SOP</CardTitle>
+          <CardHeader className="pb-3">
+            <CardTitle className="text-base">导入标准 SKILL.md 技能包</CardTitle>
+            <CardDescription>
+              支持 YAML frontmatter (`name` / `description` / `version` / `triggers` / `allowed-tools`) 与静态安全扫描。
+            </CardDescription>
           </CardHeader>
-          <CardContent className='space-y-3 text-xs'>
-            <div className='grid gap-2 sm:grid-cols-2'>
-              <Input
-                placeholder='技能名称（例如：周报汇总）'
-                value={name}
-                onChange={(e) => setName(e.target.value)}
-              />
-              <Input
-                placeholder='触发词（空格或逗号分隔，如：周报 汇总）'
-                value={triggers}
-                onChange={(e) => setTriggers(e.target.value)}
-              />
-            </div>
-            <Input
-              placeholder='一句话简介'
-              value={description}
-              onChange={(e) => setDescription(e.target.value)}
-            />
-            <Textarea
-              rows={3}
-              placeholder='SOP 执行步骤（例如：1. 读取本周日志；2. 用 code_runner 统计；3. 输出 Markdown 周报）'
-              value={instructions}
-              onChange={(e) => setInstructions(e.target.value)}
-            />
-            <div className='grid gap-2 sm:grid-cols-2'>
-              <Input
-                placeholder='推荐能力名（可选，如：explore code_runner fs_write）'
-                value={caps}
-                onChange={(e) => setCaps(e.target.value)}
-              />
-              <Input
-                placeholder='快捷启动提示词模板（可选）'
-                value={promptTemplate}
-                onChange={(e) => setPromptTemplate(e.target.value)}
-              />
-            </div>
-            <div className='flex gap-2'>
-              <Button
-                size='sm'
-                disabled={
-                  !name.trim() ||
-                  !instructions.trim() ||
-                  createMutation.isPending
-                }
-                onClick={() => createMutation.mutate()}
-              >
-                保存技能
-              </Button>
-              <Button
-                size='sm'
-                variant='ghost'
-                onClick={() => setShowAdd(false)}
-              >
+          <CardContent className="space-y-3">
+            <Tabs
+              value={importMode}
+              onValueChange={(v) => setImportMode(v as 'paste' | 'url' | 'local_path')}
+            >
+              <TabsList>
+                <TabsTrigger value="paste">
+                  <FileCode2 className="mr-1.5 size-3.5" />
+                  粘贴 SKILL.md
+                </TabsTrigger>
+                <TabsTrigger value="url">
+                  <Link2 className="mr-1.5 size-3.5" />
+                  URL 导入
+                </TabsTrigger>
+                <TabsTrigger value="local_path">
+                  <FolderOpen className="mr-1.5 size-3.5" />
+                  本地目录
+                </TabsTrigger>
+              </TabsList>
+
+              <TabsContent value="paste" className="mt-3 space-y-2">
+                <Textarea
+                  rows={8}
+                  placeholder={`---\nname: my-skill\ndescription: 一句话说明用途\nversion: 1.0.0\ntriggers: [关键词1, 关键词2]\nallowed-tools: [fs.read, code_runner]\n---\n\n# 执行步骤\n1. ...`}
+                  value={mdContent}
+                  onChange={(e) => setMdContent(e.target.value)}
+                  className="font-mono text-xs"
+                />
+              </TabsContent>
+
+              <TabsContent value="url" className="mt-3 space-y-2">
+                <Input
+                  placeholder="https://raw.githubusercontent.com/.../SKILL.md"
+                  value={importUrl}
+                  onChange={(e) => setImportUrl(e.target.value)}
+                />
+                <p className="text-xs text-muted-foreground">
+                  仅允许 http/https，单文件上限 256KB，超时 10 秒。
+                </p>
+              </TabsContent>
+
+              <TabsContent value="local_path" className="mt-3 space-y-2">
+                <Input
+                  placeholder="例如 D:\skills\my-skill-pack （目录内需包含 SKILL.md，可选 scripts/）"
+                  value={localPath}
+                  onChange={(e) => setLocalPath(e.target.value)}
+                />
+                <p className="text-xs text-muted-foreground">
+                  会复制目录内的 SKILL.md 与 scripts/ 到本地技能库，执行前只读投放至任务隔离工作区。
+                </p>
+              </TabsContent>
+            </Tabs>
+
+            <div className="flex justify-end gap-2">
+              <Button variant="ghost" size="sm" onClick={() => setShowImport(false)}>
                 取消
+              </Button>
+              <Button size="sm" disabled={importing} onClick={handleImport}>
+                {importing ? '导入并扫描中…' : '导入并安全扫描'}
               </Button>
             </div>
           </CardContent>
         </Card>
       )}
 
-      <div className='grid gap-4 md:grid-cols-2'>
-        {items.map((skill) => (
-          <Card key={skill.id} className='flex flex-col'>
-            <CardHeader className='flex-row items-start justify-between gap-2 pb-2'>
-              <div className='min-w-0 space-y-1'>
-                <div className='flex flex-wrap items-center gap-1.5'>
-                  <Puzzle className='size-4 shrink-0 text-primary' />
-                  <CardTitle className='text-sm'>{skill.name}</CardTitle>
-                  <Badge variant={skill.builtin ? 'secondary' : 'outline'}>
-                    {skill.builtin ? '内置 SOP' : '自定义'}
-                  </Badge>
-                  {devMode ? (
-                    <span className='font-mono text-[10px] text-muted-foreground'>
-                      {skill.id}
-                    </span>
-                  ) : null}
-                </div>
-                <p className='text-xs text-muted-foreground'>
-                  {skill.description}
-                </p>
-              </div>
-              <Switch
-                checked={skill.enabled}
-                disabled={toggleMutation.isPending}
-                onCheckedChange={(v) =>
-                  toggleMutation.mutate({ id: skill.id, enabled: v })
-                }
+      {showCreate && (
+        <Card>
+          <CardHeader className="pb-3">
+            <CardTitle className="text-base">手动新建自定义技能</CardTitle>
+            <CardDescription>
+              启用后，命中触发词或以 `/技能名` 调用时自动注入规划与执行上下文。
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="space-y-3">
+            <div className="grid gap-3 md:grid-cols-2">
+              <Input
+                placeholder="技能名称（例如：周报汇总）"
+                value={name}
+                onChange={(e) => setName(e.target.value)}
               />
-            </CardHeader>
-            <CardContent className='flex flex-1 flex-col justify-between gap-3 text-xs'>
-              <div className='space-y-2'>
-                {skill.triggers.length > 0 && (
-                  <div className='flex flex-wrap items-center gap-1'>
-                    <span className='text-[11px] text-muted-foreground'>
-                      触发词：
-                    </span>
-                    {skill.triggers.map((t) => (
-                      <Badge
-                        key={t}
-                        variant='outline'
-                        className='text-[10px] text-muted-foreground'
+              <Input
+                placeholder="触发词（逗号分隔，例如：周报, 总结, report）"
+                value={triggersText}
+                onChange={(e) => setTriggersText(e.target.value)}
+              />
+            </div>
+            <Input
+              placeholder="一句话描述这个技能做什么"
+              value={description}
+              onChange={(e) => setDescription(e.target.value)}
+            />
+            <Input
+              placeholder="推荐工具能力（逗号分隔，可选，例如：fs.read, code_runner）"
+              value={capabilitiesText}
+              onChange={(e) => setCapabilitiesText(e.target.value)}
+            />
+            <Textarea
+              rows={4}
+              placeholder="标准执行 SOP 指令（Markdown / 步骤说明）"
+              value={instructions}
+              onChange={(e) => setInstructions(e.target.value)}
+            />
+            <Input
+              placeholder="工作台一键预填提示词（可选，留空将自动使用 /技能名）"
+              value={promptTemplate}
+              onChange={(e) => setPromptTemplate(e.target.value)}
+            />
+            <div className="flex justify-end gap-2">
+              <Button variant="ghost" size="sm" onClick={() => setShowCreate(false)}>
+                取消
+              </Button>
+              <Button size="sm" disabled={submitting} onClick={handleCreate}>
+                {submitting ? '保存中…' : '保存技能'}
+              </Button>
+            </div>
+          </CardContent>
+        </Card>
+      )}
+
+      {loading ? (
+        <div className="text-sm text-muted-foreground">正在加载技能…</div>
+      ) : skills.length === 0 ? (
+        <Card>
+          <CardContent className="py-8 text-center text-sm text-muted-foreground">
+            暂无技能，点击右上角「导入 SKILL.md」或「手动新建」。
+          </CardContent>
+        </Card>
+      ) : (
+        <div className="grid gap-3 md:grid-cols-2">
+          {skills.map((skill) => {
+            const riskCount = skill.risk_warnings?.length ?? 0
+            const scriptCount = skill.scripts?.length ?? 0
+            const sourceLabel = SOURCE_LABELS[skill.source_type ?? ''] ?? (skill.builtin ? '内置' : '自定义')
+
+            return (
+              <Card key={skill.id} className={skill.enabled ? '' : 'opacity-65'}>
+                <CardHeader className="pb-2">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0 space-y-1">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <CardTitle className="truncate text-base">{skill.name}</CardTitle>
+                        <Badge variant="outline" className="text-[11px]">
+                          v{skill.version || '1.0.0'}
+                        </Badge>
+                        <Badge variant="secondary" className="text-[11px]">
+                          {sourceLabel}
+                        </Badge>
+                        {scriptCount > 0 && (
+                          <Badge variant="outline" className="text-[11px]">
+                            <Code2 className="mr-1 size-3" />
+                            {scriptCount} 个脚本
+                          </Badge>
+                        )}
+                        {riskCount > 0 && (
+                          <Badge variant="destructive" className="text-[11px]">
+                            <AlertTriangle className="mr-1 size-3" />
+                            {riskCount} 项风险提示
+                          </Badge>
+                        )}
+                      </div>
+                      <CardDescription className="line-clamp-2 text-xs">
+                        {skill.description || '暂无描述'}
+                      </CardDescription>
+                    </div>
+                    <Switch
+                      checked={skill.enabled}
+                      onCheckedChange={(checked) => void toggleSkill(skill, checked)}
+                      aria-label={`启用 ${skill.name}`}
+                    />
+                  </div>
+                </CardHeader>
+                <CardContent className="space-y-3 text-xs">
+                  {skill.triggers.length > 0 && (
+                    <div className="flex flex-wrap gap-1">
+                      {skill.triggers.map((t) => (
+                        <Badge key={t} variant="outline" className="font-normal">
+                          {t}
+                        </Badge>
+                      ))}
+                    </div>
+                  )}
+                  <p className="line-clamp-3 whitespace-pre-wrap rounded-md bg-muted/40 p-2 text-muted-foreground">
+                    {skill.instructions}
+                  </p>
+                  <div className="flex items-center justify-between gap-2 pt-1">
+                    <div className="flex items-center gap-1.5">
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        onClick={() => openInWorkbench(skill)}
                       >
-                        {t}
-                      </Badge>
+                        <Sparkles className="mr-1.5 size-3.5" />
+                        在工作台使用
+                      </Button>
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        onClick={() => void openSourceDrawer(skill)}
+                      >
+                        <FileCode2 className="mr-1.5 size-3.5" />
+                        查看源码
+                      </Button>
+                    </div>
+                    {!skill.builtin && (
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        className="text-destructive hover:text-destructive"
+                        onClick={() => void removeSkill(skill)}
+                      >
+                        <Trash2 className="mr-1 size-3.5" />
+                        删除
+                      </Button>
+                    )}
+                  </div>
+                </CardContent>
+              </Card>
+            )
+          })}
+        </div>
+      )}
+
+      <Sheet open={drawerOpen} onOpenChange={setDrawerOpen}>
+        <SheetContent className="w-full sm:max-w-2xl">
+          <SheetHeader>
+            <SheetTitle>{drawerData?.name ?? '技能源码审计'}</SheetTitle>
+            <SheetDescription>
+              {drawerData
+                ? `版本 v${drawerData.version} · 来源：${SOURCE_LABELS[drawerData.source_type] ?? drawerData.source_type}${drawerData.source_ref ? ` (${drawerData.source_ref})` : ''}`
+                : '正在读取 SKILL.md 与附带脚本…'}
+            </SheetDescription>
+          </SheetHeader>
+
+          <div className="mt-4 space-y-3">
+            {drawerLoading && (
+              <div className="text-sm text-muted-foreground">正在加载源码文件…</div>
+            )}
+
+            {!drawerLoading && drawerData && (
+              <>
+                {drawerData.risk_warnings.length > 0 && (
+                  <Alert variant="destructive">
+                    <AlertTriangle className="size-4" />
+                    <AlertTitle>静态安全扫描提示</AlertTitle>
+                    <AlertDescription>
+                      <ul className="mt-1 list-disc space-y-0.5 pl-4 text-xs">
+                        {drawerData.risk_warnings.map((w) => (
+                          <li key={w}>{w}</li>
+                        ))}
+                      </ul>
+                    </AlertDescription>
+                  </Alert>
+                )}
+
+                {drawerData.files.length > 1 && (
+                  <div className="flex flex-wrap gap-1.5">
+                    {drawerData.files.map((file) => (
+                      <Button
+                        key={file.path}
+                        size="sm"
+                        variant={activeFile?.path === file.path ? 'default' : 'outline'}
+                        onClick={() => setActiveFilePath(file.path)}
+                      >
+                        {file.path}
+                      </Button>
                     ))}
                   </div>
                 )}
-                <details className='rounded border bg-muted/20 p-2'>
-                  <summary className='cursor-pointer text-[11px] font-medium text-muted-foreground'>
-                    查看 SOP 执行步骤
-                  </summary>
-                  <pre className='mt-1.5 font-sans text-[11px] leading-5 whitespace-pre-wrap'>
-                    {skill.instructions}
-                  </pre>
-                </details>
-              </div>
 
-              <div className='flex items-center justify-between gap-2 pt-1'>
-                <Button
-                  size='sm'
-                  className='h-8 gap-1.5 text-xs'
-                  onClick={() =>
-                    openInWorkbench(skill.prompt_template, skill.description)
-                  }
-                >
-                  <Play className='size-3.5' />
-                  在工作台使用
-                </Button>
-                {!skill.builtin && (
-                  <Button
-                    size='sm'
-                    variant='ghost'
-                    className='h-8 text-xs text-destructive'
-                    disabled={deleteMutation.isPending}
-                    onClick={() => deleteMutation.mutate(skill.id)}
-                  >
-                    <Trash2 className='size-3.5' />
-                    删除
-                  </Button>
+                {activeFile && (
+                  <ScrollArea className="h-[60vh] rounded-md border bg-muted/30 p-3">
+                    <pre className="whitespace-pre-wrap break-words font-mono text-xs leading-relaxed">
+                      {activeFile.content}
+                    </pre>
+                  </ScrollArea>
                 )}
-              </div>
-            </CardContent>
-          </Card>
-        ))}
-      </div>
+              </>
+            )}
+          </div>
+        </SheetContent>
+      </Sheet>
     </div>
   )
 }

@@ -978,6 +978,14 @@ export const api = {
       `/api/skills/${encodeURIComponent(skillId)}?${qs.toString()}`
     )
   },
+  importSkill: (body: SkillImportBody) =>
+    post<SkillItem>('/api/skills/import', body),
+  getSkillFiles: (skillId: string, userId = 'default') => {
+    const qs = new URLSearchParams({ user_id: userId })
+    return request<SkillFilesResponse>(
+      `/api/skills/${encodeURIComponent(skillId)}/files?${qs.toString()}`
+    )
+  },
 }
 
 export interface JobCheckpointStep {
@@ -1176,6 +1184,30 @@ export interface MemoryListResponse {
   settings: MemorySettings
 }
 
+export interface SkillImportBody {
+  mode: 'paste' | 'url' | 'local_path'
+  user_id?: string
+  content?: string
+  url?: string
+  path?: string
+  scripts?: Record<string, string>
+}
+
+export interface SkillFileEntry {
+  path: string
+  content: string
+}
+
+export interface SkillFilesResponse {
+  id: string
+  name: string
+  version: string
+  source_type: string
+  source_ref: string
+  risk_warnings: string[]
+  files: SkillFileEntry[]
+}
+
 export interface SkillItem {
   id: string
   owner_user_id: string
@@ -1188,6 +1220,11 @@ export interface SkillItem {
   enabled: boolean
   builtin: boolean
   updated_at: string
+  version?: string
+  source_type?: string
+  source_ref?: string
+  scripts?: string[]
+  risk_warnings?: string[]
 }
 
 export interface SkillListResponse {

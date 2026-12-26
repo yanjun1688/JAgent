@@ -1052,7 +1052,15 @@ class PesPipeline:
     def _match_skills(self, request_id: str, query: str) -> tuple[str, tuple[str, ...]]:
         if self.deps.skills is None:
             return "", ()
-        return self.deps.skills.match_for_query(user_id=self._request_user_id(request_id), query=query)
+        sop, caps, matched_ids = self.deps.skills.match_detailed(
+            user_id=self._request_user_id(request_id),
+            query=query,
+        )
+        if matched_ids:
+            workspace = self._workspace_for_request(request_id)
+            workspace.mkdir(parents=True, exist_ok=True)
+            self.deps.skills.stage_scripts(matched_ids, workspace)
+        return sop, caps
 
     def _maybe_extract_user_memory_async(self, request_id: str, conclusion: str) -> None:
         store = self.deps.user_memory
