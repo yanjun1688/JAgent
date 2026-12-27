@@ -140,16 +140,16 @@
 | # | 能力 | 现状 |
 |---|---|---|
 | N-1 | 多租户 / 账号 / 权限 | 只有 `tenant_id` 字段随事件落账，无隔离、无鉴权 |
-| N-2 | 长期记忆 / 知识库 Kernel | 只有会话级 `last_conclusion`；无向量库、无检索 |
+| N-2 | 长期记忆 / 知识库 Kernel | ✅ 部分完成（2026-12-26，`fc6ebbe`）：跨会话 `UserMemoryStore` + `user_id` 隔离 + 审批与前端「记忆」页已落地；向量库检索按需延后 |
 | N-3 | 技能包机制 | ✅ 已完成：目录包持久化（`skills/<id>/SKILL.md` + `scripts/`）、版本标识、风险扫描与只读投放 |
-| N-4 | 子 Agent（`coderunner` / `B'`） | 🚧 `feat/code-runner` 进行中：临时沙箱长任务执行体（形态 1）；形态 2（`subagents/coding/`）已存档于 `feat/coding-subagent` 分支 |
-| N-5 | 流式输出 | 请求一次性返回；无 SSE 增量（只有日志流） |
+| N-4 | 子 Agent（`coderunner` / `B'`） | ✅ 已完成：`CodeRunner`（形态 1）已合入 `main` 并升级为原生 OpenAI Function Calling（`515615c`）；形态 2 存档于 `feat/coding-subagent` |
+| N-5 | 流式输出 | ✅ 已完成（`2cc9ed4`）：`POST /chat/stream` 与 `GET /jobs/{id}/stream` SSE 实时流式推送已上线 |
 | N-6 | 并发与限流 | 同步执行、无队列、无限流；同会话并发未定义 |
-| N-7 | 部署与运维 | 无容器/CI 部署、无指标导出、无告警、无备份 |
-| N-8 | 评测与回归集 | 只有 135 条 pytest（134 passed + 1 skipped，2026-12-13）；无 eval harness、无基线集、无回归对比 |
+| N-7 | 部署与运维 | ✅ 部分完成（`bde6679` / `aa52967`）：`Dockerfile` / `docker-compose.yml` / 本地启动脚本与 GitHub Actions CI 已全绿；指标导出、告警与自动备份未做 |
+| N-8 | 评测与回归集 | ✅ 已完成（`31b3b7c` / `90918ce` / `222462c`）：453 条 pytest + `evals/` 结构化基准集 + 历史快照 + A/B Diff + 观测中心一键转评测 |
 | N-9 | 产物与事件库治理 | 无 GC、无压缩、无导出/迁移 |
 | N-10 | 模型路由 / 兜底 | `ab_bucket` 落了账但**没有路由**；无备用模型、无降级链 |
-| N-11 | 审批过期处理 | `expires_at` 只写不读；过期审批仍可被批准 |
+| N-11 | 审批过期处理 | ✅ 已完成（2026-12-26，`e23b292`）：默认 30s 超时自动取消定时器 + 启动/查询惰性清理历史僵尸单 + 前端实时倒计时（`test_approval_timeout.py`） |
 | N-12 | 取消后恢复 | `cancelled` 是终态；取消后不能续跑，只能重发 |
 
 ## 十、分片进度（一个一个做）
@@ -164,7 +164,7 @@
 | V3 | 写回白名单收窄 | ✅ 2026-12-12 |
 | S4 | 删除假旋钮 `Capability.timeout_s` | ✅ 2026-12-12 |
 | F1–F6 | 前端接线（6 条） | ✅ 2026-12-12 |
-| F7 | 技能页 | 随 V4（概念未定） |
+| F7 | 技能页 | ✅ 2026-12-26（随 V4，支持 `SKILL.md` 导入与源码审计） |
 | V6 | client 死声明清理 | ✅ 2026-12-12（4 个端点 + 7 个孤儿类型） |
 | R2 | 重试 / 重规划提示围栏化（不可信数据块） | ✅ 2026-12-13 |
 | R3 | 自引用 / 下游引用计划期拒绝 | ✅ 2026-12-13 |
@@ -182,7 +182,7 @@
 | **Coding B'（形态 2 存档）** | `feat/coding-subagent` 分支保留 W0a / W0b / W1a（修改现有仓库的 SWE-agent 底座） | ⏸️ 存档于 `feat/coding-subagent` |
 | **CodeRunner W1（形态 1）** | `subagents/coderunner/{contracts,env}.py`（契约与跨平台临时沙箱 `LocalEphemeralEnv`） | ✅ 2026-12-14（`feat/code-runner`） |
 | **CodeRunner W2（形态 1）** | `subagents/coderunner/runtime.py`（有界写-跑-修执行循环 + `ArtifactStore` 落盘 + `parse_json_object` 下沉） | ✅ 2026-12-14（`feat/code-runner`） |
-| **CodeRunner W3（形态 1）** | `SubAgentProvider` + `planning.py` / `execute.py` 接入 PES 主链路 | ⏳ 待开发 |
+| **CodeRunner W3（形态 1）** | `SubAgentProvider` + `planning.py` / `execute.py` 接入 PES 主链路 | ✅ 已完成（已合入 `main`，见 §十七） |
 | V4/F7 | 技能页（`SKILL.md` 技能包导入、安全审计与沙箱只读投放） | ✅ 已完成 |
 | V1/V2 | 真实链路 / HTTP 取消验收 | ⏳ 等模型额度 |
 
@@ -375,11 +375,11 @@ run 数"，以及"`plan.degraded{reason:"llm_exhausted"}` 的 run 数 / 总 run 
     3. ✅ 渐进式工具披露（2026-12-19 完成；见 §十九）。
   - **完成判据**：分钟级开放长任务可跨多轮断点续跑、可取消、无上下文爆炸。
 
-- [ ] **E6 · 子代理原生 Function Calling 适配与工具命名空间治理（低优先级，按需触发）**
+- [ ] **E6 · 子代理原生 Function Calling 适配与工具命名空间治理（🚧 部分完成）**
   - **触发条件**：E3 Eval 显示 `code_runner` / `explore` 频繁出现 JSON/代码字符串转义失败，或接入更多自定义 MCP 服务触发命名归属/64 字符上限限制。
   - **交付内容**：
-    1. 保持 PES Planning/Summarizing 的结构化 JSON 协议不变；在 `ModelPort` 为 `BoundedExplorer` 与 `CodeRunner` 微循环增加可选原生 `tools` / `tool_calls` 支持（保留纯文本 JSON 兜底）。
-    2. 将 `LocalToolProvider`（`providers.py`）的硬编码排除前缀黑名单改为显式本地白名单（`fs.` / `shell.` 等），并补充 MCP 工具名 `<= 64` 字符长度保护。
+    1. 保持 PES Planning/Summarizing 的结构化协议不变；`CodeRunner` 已完成原生 OpenAI `tools` / `tool_calls` 升级（`515615c`），`BoundedExplorer` 仍保留文本模式按需切换。
+    2. `LocalToolProvider`（`providers.py`）已改为显式本地白名单（见 `test_slices.py`），仅 MCP 工具名 `<= 64` 字符硬截断保护待按需补齐。
 
 ## 十九、E5 渐进式工具披露（方案 B，2026-12-19）
 
@@ -511,7 +511,7 @@ run 数"，以及"`plan.degraded{reason:"llm_exhausted"}` 的 run 数 / 总 run 
 
 1. **`LLM-as-Judge` 语义打分器（待实施）**：复用 `EvalCheck(grader_type="model", score=0.0~1.0)` 与 `EvalExpectation` 扩展，为开放式总结/分析类任务提供语义一致性评分，与确定性 `code` 打分器并排展示。
 2. **`pass^k` / `pass@k` 多次采样稳定性评测（待实施）**：复用 `EvalCaseResult.trials / passed_trials` 与 `EvalReport.meta["trials"]`，支持对不稳定在线用例跑 `k=3~5` 次并统计稳定通过率（`pass^k`）与峰值能力（`pass@k`）。
-3. **线上失败会话一键转为 Eval 用例（待实施）**：复用 `EvalCase.source="promoted_from_run"|"promoted_from_job"` 与 `source_id`，在观测中心「运行活动」或工作台失败卡片上增加 `POST /api/analytics/evals/promote` 一键沉淀回归用例。
+3. **线上失败会话一键转为 Eval 用例（✅ 已完成，2026-12-26，`222462c`）**：复用 `EvalCase.source="promoted_from_run"|"promoted_from_job"` 与 `source_id`，在观测中心「运行活动」或工作台失败卡片上增加 `POST /api/analytics/evals/promote` 一键沉淀回归用例。
 
 
 ## 二十八、架构演进路线：Workflow（PES）与闭环探索融合（2026-12-26）
