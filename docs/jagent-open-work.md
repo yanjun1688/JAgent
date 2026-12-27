@@ -375,11 +375,11 @@ run 数"，以及"`plan.degraded{reason:"llm_exhausted"}` 的 run 数 / 总 run 
     3. ✅ 渐进式工具披露（2026-12-19 完成；见 §十九）。
   - **完成判据**：分钟级开放长任务可跨多轮断点续跑、可取消、无上下文爆炸。
 
-- [ ] **E6 · 子代理原生 Function Calling 适配与工具命名空间治理（🚧 部分完成）**
+- [x] **E6 · 子代理原生 Function Calling 适配与工具命名空间治理** ✅ 2026-12-27 全部完成
   - **触发条件**：E3 Eval 显示 `code_runner` / `explore` 频繁出现 JSON/代码字符串转义失败，或接入更多自定义 MCP 服务触发命名归属/64 字符上限限制。
   - **交付内容**：
-    1. 保持 PES Planning/Summarizing 的结构化协议不变；`CodeRunner` 已完成原生 OpenAI `tools` / `tool_calls` 升级（`515615c`），`BoundedExplorer` 仍保留文本模式按需切换。
-    2. `LocalToolProvider`（`providers.py`）已改为显式本地白名单（见 `test_slices.py`），仅 MCP 工具名 `<= 64` 字符硬截断保护待按需补齐。
+    1. ✅ `CodeRunner`（`515615c`）与 `BoundedExplorer`（`bounded/runtime.py`）均已支持原生 OpenAI `tools` / `tool_calls`（保留纯文本 JSON 兜底）。
+    2. ✅ `LocalToolProvider`（`providers.py`）显式本地白名单与 `capability_name_for_tool` `<= 64` 字符硬截断保护（含 SHA-256 防碰撞）已完成（`test_bounded_function_calling.py`）。
 
 ## 十九、E5 渐进式工具披露（方案 B，2026-12-19）
 

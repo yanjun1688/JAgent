@@ -16,6 +16,8 @@ MVP 实现三层：
 
 from __future__ import annotations
 
+import hashlib
+import re
 import tomllib
 from collections.abc import Iterable, Sequence
 from pathlib import Path
@@ -38,14 +40,23 @@ class CapabilityProvider(Protocol):
 # --------------------------------------------------------------------------- #
 # 通用助手
 # --------------------------------------------------------------------------- #
+MAX_CAPABILITY_NAME_LEN = 64
+_CAP_NAME_SAFE_RE = re.compile(r"[^a-zA-Z0-9_-]+")
+
+
 def capability_name_for_tool(tool: str) -> str:
-    """工具名 → 能力名（"." 换 "_"，稳定且可读）。
+    """工具名 → 能力名（"." 换 "_"，稳定且可读，并截断至 <= 64 字符以兼容 OpenAI/MCP 函数名限制）。
 
     用 split/join 而不是字符串替换方法：`tests/v8_arch` 的合规检查把
     「字符串替换方法 + ToolRegistry」当作绕过只读工具表的信号（那是对的启发式），
     这里不该被误判。
     """
-    return "_".join(tool.split("."))
+    joined = "_".join(tool.split("."))
+    cleaned = _CAP_NAME_SAFE_RE.sub("_", joined).strip("_") or "tool"
+    if len(cleaned) <= MAX_CAPABILITY_NAME_LEN:
+        return cleaned
+    digest = hashlib.sha256(tool.encode("utf-8")).hexdigest()[:8]
+    return f"{cleaned[:55]}_{digest}"
 
 
 def _output_schema(spec: ToolSpec) -> dict[str, Any]:
