@@ -9,7 +9,7 @@
 ## 核心特性
 
 - **可控可回放（PES 三段式）**：规划（Plan）→ 确定性执行（Execute）→ 收口（Summarize）分离，执行期零模型幻觉，不可逆操作自动挂起等待人工审批，全流程事件落盘可回放。
-- **统一工作台（单轮 + 多轮合一）**：同一界面切换「单轮对话」与「多轮任务」，实时 SSE 阶段/步骤进度与流式 Markdown 渲染，多轮任务完成后可在同一工作区无缝续聊追问。
+- **统一工作台（单轮 + 多轮合一）**：一句话输入，由模型自主规划单步直答或分阶段推进，实时 SSE 阶段/步骤进度与流式 Markdown 渲染，任务完成后可在同一工作区无缝续聊追问。
 - **MCP 生态与共享凭据库**：原生支持 Streamable HTTP MCP 热插拔与连通性测试；集中管理 `Bearer` / `Header` / `Query` / `Basic` 与 `.env` 变量引用，内置接入 Exa 搜索、Context7 文档、DeepWiki、同花顺、Apifox 与 `ego-lite` 浏览器自动化。
 - **接口测试与沙箱工具链**：内置 `apifox.export_folder`（递归目录导出）、`http.probe`（只读探活）、`code_runner`（隔离沙箱写代码并同步回工作区）与 `test.run_pytest`（安全注入凭据并输出逐条用例报告）。
 
@@ -86,6 +86,4 @@ docker compose up -d --build
 想了解 PES 内核架构、开发规范、门禁测试或项目待办，请参阅：
 
 - [架构与实施规格](docs/jagent-pes-v2-architecture.md)
-- [待办清单与演进记录](docs/jagent-open-work.md)
-- [文档中心索引](docs/README.md)
 - [贡献与开发门禁指南](CONTRIBUTING.md)

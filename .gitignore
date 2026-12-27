@@ -42,3 +42,14 @@ secrets/
 # OS
 *.DS_Store
 Thumbs.db
+
+# Local-only docs, scripts & AI collaboration notes
+/AGENTS.md
+/docs/Agent Roadmap/
+/docs/bugs/
+/docs/jagent-open-work.md
+/docs/README.md
+/scripts/mcp_check.py
+/scripts/mcp_bridge.md
+/scripts/repo_hygiene.py
+/scripts/ci_check.sh
