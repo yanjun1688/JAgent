@@ -16,7 +16,7 @@ from __future__ import annotations
 
 import json
 import threading
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 from pathlib import Path
 from typing import Any
 
@@ -132,13 +132,18 @@ class ObservedSchemaStore:
     MAX_TOOLS = 24
     MAX_CHARS_PER_TOOL = 600
 
-    def describe(self) -> str:
-        """给 Planning 的一段文本；没有学到任何东西时返回空串。"""
+    def describe(self, allowed_tools: Collection[str] | None = None) -> str:
+        """给 Planning 的一段文本；可按本次披露工具过滤，没有匹配时返回空串。"""
         with self._lock:
             if not self._schemas:
                 return ""
+            keys = sorted(self._schemas)
+            if allowed_tools is not None:
+                keys = [tool for tool in keys if tool in allowed_tools]
+            if not keys:
+                return ""
             lines = []
-            for tool in sorted(self._schemas)[: self.MAX_TOOLS]:
+            for tool in keys[: self.MAX_TOOLS]:
                 schema = json.dumps(self._schemas[tool], ensure_ascii=False, separators=(",", ":"))
                 if len(schema) > self.MAX_CHARS_PER_TOOL:
                     schema = schema[: self.MAX_CHARS_PER_TOOL] + "…"

@@ -45,6 +45,7 @@ class JobView:
 
     job_id: str = ""
     session_scope: str = ""
+    parent_session_id: str = ""
     goal: str = ""
     max_epochs: int = 0
     #: project_job 只给 active/终态；JobRunner 可把等待中的 Run 补充为 waiting_human。
@@ -172,6 +173,7 @@ def project_job(events: Sequence[Event]) -> JobView:  # noqa: C901 - 事件投�
             view.goal = str(payload.get("goal") or "")
             view.max_epochs = int(payload.get("max_epochs") or 0)
             view.workspace_rel = str(payload.get("workspace_rel") or "")
+            view.parent_session_id = str(payload.get("parent_session_id") or "")
         elif kind is EventType.JOB_EPOCH_STARTED:
             view.epochs.append(
                 JobEpochView(epoch=int(payload.get("epoch") or 0), epoch_run_id=str(payload.get("epoch_run_id") or ""))

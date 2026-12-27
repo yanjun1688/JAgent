@@ -121,9 +121,10 @@ class ClarifyRequest:
 
 @dataclass(frozen=True)
 class PlanningResult:
-    kind: str  # "plan" | "clarify"
+    kind: str  # "plan" | "clarify" | "discover"
     plan: PlanDraft | None = None
     clarify: ClarifyRequest | None = None
+    requested_capabilities: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)

@@ -10,6 +10,7 @@ HTTP 边界做一次形状映射——内核仍是 PES 三段式，这一层只�
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from typing import Any
 
 from .contracts import Event, EventType
@@ -256,13 +257,17 @@ def runs_page(all_events: dict[str, list[Event]], limit: int = 50) -> dict[str, 
     return {"runs": rows[:limit]}
 
 
-def sessions_page(all_events: dict[str, list[Event]]) -> dict[str, Any]:
+def sessions_page(
+    all_events: dict[str, list[Event]], *, job_parents: Mapping[str, str] | None = None
+) -> dict[str, Any]:
     """`GET /api/sessions` → SessionsPage（按会话把请求聚合）。"""
+    parents = job_parents or {}
     grouped: dict[str, list[list[Event]]] = {}
     for events in all_events.values():
         if not events:
             continue
-        session_id = events[0].session_id
+        raw_sid = events[0].session_id
+        session_id = parents.get(raw_sid, raw_sid)
         grouped.setdefault(session_id, []).append(events)
     sessions: list[dict[str, Any]] = []
     for session_id, requests in grouped.items():
@@ -293,14 +298,23 @@ def _goal(events: list[Event]) -> str:
     return ""
 
 
-def messages_page(all_events: dict[str, list[Event]], session_id: str, limit: int = 200) -> dict[str, Any]:
+def messages_page(
+    all_events: dict[str, list[Event]],
+    session_id: str,
+    limit: int = 200,
+    *,
+    job_parents: Mapping[str, str] | None = None,
+) -> dict[str, Any]:
     """`GET /api/sessions/{id}/messages` → 对话流（user / agent 交替）。"""
+    parents = job_parents or {}
     messages: list[dict[str, Any]] = []
-    requests = [evs for evs in all_events.values() if evs and evs[0].session_id == session_id]
+    requests = [
+        evs for evs in all_events.values() if evs and parents.get(evs[0].session_id, evs[0].session_id) == session_id
+    ]
     requests.sort(key=lambda evs: evs[0].seq)
     for events in requests:
         goal = _goal(events)
-        if goal:
+        if goal and (events[0].session_id == session_id or not messages):
             messages.append({"role": "user", "text": goal, "facts": "", "at": events[0].at, "seq": events[0].seq})
         view = project(events)
         text = (view.summary or {}).get("conclusion") or view.failure_reason or ""

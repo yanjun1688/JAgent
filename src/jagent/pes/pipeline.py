@@ -10,6 +10,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import threading
 import time
@@ -45,7 +46,7 @@ from .harness.verify import Verifier
 from .harness.writer import Writer
 from .llm_text import clip
 from .model import ModelCallFailed, OpenAICompatibleModel
-from .planning import check_draft, freeze, llm_plan, rule_plan, select_capabilities
+from .planning import check_draft, freeze, llm_plan, remaining_capability_index, rule_plan
 from .ports import ModelPort, ModelReply, ModelUnavailable
 from .projection import RequestView, frozen_from_payload, project
 from .reference_check import REFERENCE_POLICY, reference_issues
@@ -381,40 +382,52 @@ class PesPipeline:
         return PesOutcome(request_id=request_id, status="cancelled", view=self._view(request_id))
 
     # ========================================================== stage 1 plan ==
-    def _disclose(
-        self, writer: Writer, request_id: str, text: str, *, seed_names: Sequence[str] = ()
-    ) -> tuple[CapabilityCatalog | None, tuple[str, ...] | None]:
-        """E5：大目录先做轻量索引选择，返回 (可见子目录, 可见名)；小目录返回 (完整目录, None)。
-
-        选择器失败时：首次规划返回 ``(None, None)`` 供重试；带旧能力种子的重规划退回
-        「核心 ∪ 种子」，不回落全量 prompt。
-        """
+    def _initial_disclosure(
+        self,
+        *,
+        seed_names: Sequence[str] = (),
+        skill_caps: Sequence[str] = (),
+    ) -> tuple[CapabilityCatalog, tuple[str, ...] | None]:
+        """大目录仅先展开核心能力 + 种子 + 技能命中能力；小目录直接全量展开。"""
         catalog = self.deps.catalog
-        budget = self.deps.config.budget
-        threshold = int(getattr(budget, "tool_disclosure_threshold", 20))
+        threshold = int(getattr(self.deps.config.budget, "tool_disclosure_threshold", 20))
         if len(catalog) <= threshold:
             return catalog, None
-        began = time.perf_counter()
-        captured: list[ModelReply] = []
-        selected = select_capabilities(
-            self.deps.model,
-            catalog,
-            text,
-            max_selected=int(getattr(budget, "tool_disclosure_max", 12)),
-            summary_chars=int(getattr(budget, "tool_disclosure_summary_chars", 160)),
-            on_reply=captured.append,
-        )
-        reply = captured[0] if captured else None
-        if selected is None and not seed_names:
-            self._model_called(writer, request_id, "planning", began, reply, purpose="tool_select")
-            return None, None
         names = set(catalog.core_names())
         names.update(name for name in seed_names if name in catalog)
-        if selected is not None:
-            names.update(selected)
+        names.update(name for name in skill_caps if name in catalog)
         visible = tuple(sorted(names))
-        self._model_called(writer, request_id, "planning", began, reply, purpose="tool_select", disclosed=visible)
         return catalog.subset(visible), visible
+
+    def _expand_visible(
+        self,
+        visible_names: tuple[str, ...] | None,
+        requested: Sequence[str],
+    ) -> tuple[CapabilityCatalog, tuple[str, ...] | None, bool]:
+        """按 Planner 请求将未展开能力合并进当前可见子目录。"""
+        catalog = self.deps.catalog
+        if visible_names is None:
+            return catalog, None, False
+        max_add = max(1, int(getattr(self.deps.config.budget, "tool_disclosure_max", 12)))
+        merged = set(visible_names)
+        added = 0
+        for raw in requested:
+            name = catalog.canonical_name(raw)
+            if name in catalog and name not in merged:
+                merged.add(name)
+                added += 1
+                if added >= max_add:
+                    break
+        if added == 0:
+            return catalog.subset(visible_names), visible_names, False
+        updated = tuple(sorted(merged))
+        return catalog.subset(updated), updated, True
+
+    def _remaining_index_for(self, visible_names: tuple[str, ...] | None) -> str:
+        if visible_names is None:
+            return ""
+        summary_chars = int(getattr(self.deps.config.budget, "tool_disclosure_summary_chars", 160))
+        return remaining_capability_index(self.deps.catalog, visible_names, summary_chars=summary_chars)
 
     def _planning_phase(self, request_id: str, writer: Writer, text: str) -> FrozenPlan | None:
         """第一段：规则快路径 → 模型（含重试）→ 降级 → 冻结。"""
@@ -446,24 +459,14 @@ class PesPipeline:
     def _model_plan_drafts(
         self, request_id: str, writer: Writer, text: str, *, max_steps: int
     ) -> tuple[PlanDraft | None, FrozenPlan | None] | None:
-        """模型规划 + 重试；返回 None 表示取消或澄清已在此处收口。"""
+        """模型规划 + 按需发现 + 重试；返回 None 表示取消或澄清已在此处收口。"""
         attempts = int(getattr(self.deps.config.budget, "max_plan_attempts", 3))
-        disclosure: tuple[CapabilityCatalog, tuple[str, ...] | None] | None = None
-        retry_issues: list[dict[str, Any]] = []
         skills_digest, skill_caps = self._match_skills(request_id, text)
-        for attempt in range(1, attempts + 1):
-            if disclosure is None:
-                disclosed_catalog, disclosed_names = self._disclose(writer, request_id, text)
-                if self._cancel_requested(request_id):
-                    self._close_stage(writer, request_id, "planning", ok=False)
-                    return None
-                if disclosed_catalog is None:
-                    continue
-                disclosed_catalog, disclosed_names = self._promote_skill_capabilities(
-                    disclosed_catalog, disclosed_names, skill_caps
-                )
-                disclosure = disclosed_catalog, disclosed_names
-            visible_catalog, visible_names = disclosure
+        visible_catalog, visible_names = self._initial_disclosure(skill_caps=skill_caps)
+        retry_issues: list[dict[str, Any]] = []
+        discover_rounds = 0
+        attempt = 0
+        while attempt < attempts:
             began = time.perf_counter()
             captured: list[ModelReply] = []
             result = llm_plan(
@@ -475,7 +478,8 @@ class PesPipeline:
                 user_memory_digest=self._user_memory_digest(request_id, text),
                 skills_digest=skills_digest,
                 retry_issues=retry_issues,
-                output_schemas=self.deps.observed_schemas.describe(),
+                output_schemas=self.deps.observed_schemas.describe(allowed_tools=_visible_tool_names(visible_catalog)),
+                capability_index=self._remaining_index_for(visible_names),
                 checkpoint_context=self._request_context(request_id),
                 multi_epoch=(self._summary_scope(request_id) == "epoch_delta"),
                 on_reply=captured.append,
@@ -491,7 +495,20 @@ class PesPipeline:
             if self._cancel_requested(request_id):
                 self._close_stage(writer, request_id, "planning", ok=False)
                 return None
+            if result is not None and result.kind == "discover":
+                if discover_rounds < 2:
+                    visible_catalog, visible_names, added = self._expand_visible(
+                        visible_names, result.requested_capabilities
+                    )
+                    if added:
+                        discover_rounds += 1
+                        continue
+                attempt += 1
+                retry_issues = [{"code": "discover_exhausted", "detail": "请基于当前已展开能力直接输出 plan。"}]
+                continue
+            attempt += 1
             if result is None:
+                retry_issues = _unparseable_retry_issues(captured) or retry_issues
                 continue
             if result.kind == "clarify":
                 # 澄清是"补输入"不是"改计划"：**不关闭 planning 阶段**，
@@ -507,11 +524,8 @@ class PesPipeline:
                 return result.plan, candidate
             retry_issues = rejected
             if visible_names is not None:
-                named = {self.deps.catalog.canonical_name(task.capability) for task in result.plan.tasks}
-                promoted = tuple(sorted(set(visible_names) | {name for name in named if name in self.deps.catalog}))
-                if promoted != visible_names:
-                    visible_catalog = self.deps.catalog.subset(promoted)
-                    disclosure = visible_catalog, promoted
+                named = [self.deps.catalog.canonical_name(task.capability) for task in result.plan.tasks]
+                visible_catalog, visible_names, _ = self._expand_visible(visible_names, named)
         return None, None
 
     def _rule_draft(self, writer: Writer, request_id: str, text: str) -> PlanDraft | None:
@@ -729,6 +743,24 @@ class PesPipeline:
             return None, reference_problems
         return revised, []
 
+    def _completed_observations_for_replan(self, request_id: str, plan: FrozenPlan) -> list[dict[str, str]]:
+        """提取已通过步骤的精简观测结果，供重规划承接真实上下文。"""
+        results = self._results_from_events(request_id)
+        completed: list[dict[str, str]] = []
+        total_chars = 0
+        for step in plan.steps:
+            res = results.get(step.id)
+            if res is None or not res.ok:
+                continue
+            raw = res.observations
+            text = json.dumps(raw, ensure_ascii=False, default=str) if isinstance(raw, (dict, list)) else str(raw or "")
+            clipped = clip(text, 500)
+            if total_chars + len(clipped) > 4000:
+                break
+            total_chars += len(clipped)
+            completed.append({"step_id": step.id, "tool": step.tool, "output": clipped})
+        return completed
+
     def _replan(
         self,
         request_id: str,
@@ -743,10 +775,7 @@ class PesPipeline:
         info = outcome.replan_for
         if info is None:
             return None
-        disclosed = self._disclose(writer, request_id, text or "", seed_names=tuple(plan.capability_snapshot))
-        visible_catalog, visible_names = disclosed
-        if visible_catalog is None:  # 非空旧计划种子走确定性降级；空种子没有可安全展开的集合
-            return None
+        visible_catalog, visible_names = self._initial_disclosure(seed_names=tuple(plan.capability_snapshot))
         attempts = max(1, int(getattr(self.deps.config.budget, "max_plan_attempts", 3)))
         max_steps = int(getattr(self.deps.config.budget, "max_steps", 8))
         replan_ctx = {
@@ -757,10 +786,13 @@ class PesPipeline:
             "damage": info.damage,
             "threshold": info.threshold,
             "plan_lines": _draft_lines(plan),
+            "completed_steps": self._completed_observations_for_replan(request_id, plan),
         }
         multi_epoch = self._summary_scope(request_id) == "epoch_delta"
         retry_issues: list[dict[str, Any]] = []
-        for _ in range(attempts):
+        discover_rounds = 0
+        attempt = 0
+        while attempt < attempts:
             if self._cancel_requested(request_id):
                 return None
             began = time.perf_counter()
@@ -772,7 +804,8 @@ class PesPipeline:
                 max_steps=max_steps,
                 retry_issues=retry_issues,
                 replan_context=replan_ctx,
-                output_schemas=self.deps.observed_schemas.describe(),
+                output_schemas=self.deps.observed_schemas.describe(allowed_tools=_visible_tool_names(visible_catalog)),
+                capability_index=self._remaining_index_for(visible_names),
                 checkpoint_context=self._request_context(request_id),
                 multi_epoch=multi_epoch,
                 on_reply=captured.append,
@@ -782,6 +815,18 @@ class PesPipeline:
             )
             if self._cancel_requested(request_id) or not captured:
                 return None
+            if result is not None and result.kind == "discover":
+                if discover_rounds < 2:
+                    visible_catalog, visible_names, added = self._expand_visible(
+                        visible_names, result.requested_capabilities
+                    )
+                    if added:
+                        discover_rounds += 1
+                        continue
+                attempt += 1
+                retry_issues = [{"code": "discover_exhausted", "detail": "请基于当前已展开能力直接输出 plan。"}]
+                continue
+            attempt += 1
             revised, issues = self._validate_replan_result(
                 writer,
                 request_id,
@@ -1319,6 +1364,28 @@ def _draft_to_payload(draft: PlanDraft) -> dict[str, Any]:
         "rationale": draft.rationale,
         "degraded": draft.degraded,
     }
+
+
+def _unparseable_retry_issues(captured: Sequence[ModelReply]) -> list[dict[str, Any]]:
+    if not captured:
+        return []
+    excerpt = clip(str(captured[0].text or ""), 200)
+    return [
+        {
+            "code": "unparseable_reply",
+            "detail": f"上一轮输出无法解析为合法 JSON（可能被截断），请精简并输出完整 JSON: {excerpt}",
+        }
+    ]
+
+
+def _visible_tool_names(catalog: CapabilityCatalog) -> frozenset[str]:
+    """提取可见能力对应的底层工具名，用于过滤历史观测 Schema。"""
+    names: set[str] = set()
+    for cap in catalog.all():
+        names.update(cap.tools)
+        if cap.entrypoint:
+            names.add(cap.entrypoint)
+    return frozenset(names)
 
 
 def _draft_lines(plan: FrozenPlan) -> tuple[str, ...]:

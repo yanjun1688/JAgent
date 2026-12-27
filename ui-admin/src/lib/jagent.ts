@@ -1017,6 +1017,7 @@ export interface JobEpochView {
 
 export interface JobView {
   job_id: string
+  parent_session_id?: string
   goal: string
   max_epochs: number
   status: string

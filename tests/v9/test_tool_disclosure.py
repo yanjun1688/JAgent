@@ -240,12 +240,12 @@ def test_small_catalog_keeps_unchanged_single_planning_call(tmp_path: Path) -> N
 
 
 def test_large_catalog_exposes_index_then_only_selected_schemas(tmp_path: Path) -> None:
-    selection = ModelReply(
-        text=json.dumps({"kind": "select", "names": ["mcp_item_00", "ghost"], "reason": "需要它"}),
+    discovery = ModelReply(
+        text=json.dumps({"kind": "discover", "names": ["mcp_item_00", "ghost"], "reason": "需要它"}),
         tokens_in=31,
         tokens_out=7,
     )
-    model = ScriptedModel([selection, PLAN_LIST, SUMMARY_LIST])
+    model = ScriptedModel([discovery, PLAN_LIST, SUMMARY_LIST])
     app = build_pes(tmp_path, model=model, with_mcp=False)
     try:
         _add_large_catalog(app)
@@ -254,29 +254,26 @@ def test_large_catalog_exposes_index_then_only_selected_schemas(tmp_path: Path) 
         assert outcome.status == "completed", outcome
         assert len(model.calls) == 3
 
-        selector_system, selector_prompt = model.calls[0]
-        planner_prompt = model.calls[1][1]
-        assert "能力选择器" in selector_system
-        assert "## 能力索引（仅名称与用途摘要）" in selector_prompt
-        assert "mcp_item_00" in selector_prompt and "mcp_item_43" in selector_prompt
-        assert "SCHEMA_IN_00_SECRET" not in selector_prompt
-        assert "SCHEMA_OUT_00_SECRET" not in selector_prompt
+        hop1_prompt = model.calls[0][1]
+        hop2_prompt = model.calls[1][1]
+        assert "## 更多可用能力索引" in hop1_prompt
+        assert "mcp_item_00" in hop1_prompt and "mcp_item_43" in hop1_prompt
+        assert "SCHEMA_IN_00_SECRET" not in hop1_prompt
+        assert "SCHEMA_OUT_00_SECRET" not in hop1_prompt
 
-        # 选中项与核心能力展开完整四字段；未选中项的名称和 schema 都不进 Planner prompt。
-        assert "mcp_item_00" in planner_prompt
-        assert "SCHEMA_IN_00_SECRET" in planner_prompt and "SCHEMA_OUT_00_SECRET" in planner_prompt
-        assert "mcp_item_01" not in planner_prompt
-        assert "SCHEMA_IN_01_SECRET" not in planner_prompt
-        assert "fs_list" in planner_prompt and "code_runner" in planner_prompt
-        assert "## 可用的能力" in planner_prompt
+        # 按需拉取后，选中项与核心能力展开完整四字段；未选中项不展开 schema。
+        assert "mcp_item_00" in hop2_prompt
+        assert "SCHEMA_IN_00_SECRET" in hop2_prompt and "SCHEMA_OUT_00_SECRET" in hop2_prompt
+        assert "SCHEMA_IN_01_SECRET" not in hop2_prompt
+        assert "fs_list" in hop2_prompt and "code_runner" in hop2_prompt
+        assert "## 可用的能力" in hop2_prompt
 
         calls = _model_called(app.store.read(run_id=outcome.request_id))
-        assert [call.payload["purpose"] for call in calls] == ["tool_select", "planning", "summarizing"]
+        assert [call.payload["purpose"] for call in calls] == ["planning", "planning", "summarizing"]
         assert calls[0].payload["tokens_in"] == 31
         assert calls[0].payload["tokens_out"] == 7
-        expected_visible = sorted({"mcp_item_00", *app.catalog.core_names()})
-        assert calls[0].payload["disclosed"] == expected_visible
-        assert calls[1].payload["disclosed"] == expected_visible
+        assert calls[0].payload["disclosed"] == sorted(app.catalog.core_names())
+        assert calls[1].payload["disclosed"] == sorted({"mcp_item_00", *app.catalog.core_names()})
         assert outcome.view.models_by_stage()["planning"] == 2
         assert outcome.view.models_by_stage().get("executing", 0) == 0
     finally:
@@ -290,15 +287,15 @@ def test_large_catalog_empty_selection_still_allows_hidden_valid_capability(tmp_
         "rationale": "调用目录中存在的隐藏能力",
         "tasks": [{"key": "t1", "capability": "hidden_list", "args": {"path": "."}, "depends_on": []}],
     }
-    model = ScriptedModel([{"kind": "select", "names": []}, hidden_plan, SUMMARY_LIST])
+    model = ScriptedModel([hidden_plan, SUMMARY_LIST])
     app = build_pes(tmp_path, model=model, with_mcp=False)
     try:
         _add_large_catalog(app)
         _add_hidden_list_capability(app)
         outcome = app.pipeline.handle(RequestSpec(text="看当前目录", session_id="s_hidden_not_denied"))
         assert outcome.status == "completed", outcome
-        planner_prompt = model.calls[1][1]
-        assert "hidden_list" not in planner_prompt
+        planner_prompt = model.calls[0][1]
+        assert "SCHEMA_IN" not in planner_prompt
         calls = _model_called(app.store.read(run_id=outcome.request_id))
         assert "hidden_list" not in calls[0].payload["disclosed"]
         assert outcome.view.steps["t1"].tool == "fs.list"
@@ -306,7 +303,7 @@ def test_large_catalog_empty_selection_still_allows_hidden_valid_capability(tmp_
         app.close()
 
 
-def test_large_catalog_selector_failure_never_falls_back_to_full_prompt(tmp_path: Path) -> None:
+def test_large_catalog_invalid_planner_replies_never_fall_back_to_full_schemas(tmp_path: Path) -> None:
     model = ScriptedModel(["not json", {"kind": "plan", "tasks": []}, {"kind": "select", "names": "mcp_item_00"}])
     app = build_pes(tmp_path, model=model, with_mcp=False)
     try:
@@ -315,10 +312,9 @@ def test_large_catalog_selector_failure_never_falls_back_to_full_prompt(tmp_path
         assert outcome.status == "failed"
         assert outcome.reasons == ("plan_unavailable",)
         assert len(model.calls) == 3
-        assert all("能力选择器" in system for system, _ in model.calls)
+        assert all("SCHEMA_IN_00_SECRET" not in prompt for _, prompt in model.calls)
         calls = _model_called(app.store.read(run_id=outcome.request_id))
-        assert [call.payload["purpose"] for call in calls] == ["tool_select"] * 3
-        assert all("disclosed" not in call.payload for call in calls)
+        assert [call.payload["purpose"] for call in calls] == ["planning"] * 3
     finally:
         app.close()
 
@@ -329,23 +325,20 @@ def test_rejected_draft_promotes_named_hidden_capability_for_retry(tmp_path: Pat
         "rationale": "先猜一个未展开的能力",
         "tasks": [{"key": "t1", "capability": "hidden_needs_arg", "args": {}, "depends_on": []}],
     }
-    model = ScriptedModel([{"kind": "select", "names": ["mcp_item_00"]}, bad_plan, PLAN_LIST, SUMMARY_LIST])
+    model = ScriptedModel([bad_plan, PLAN_LIST, SUMMARY_LIST])
     app = build_pes(tmp_path, model=model, with_mcp=False)
     try:
         _add_large_catalog(app)
         _add_hidden_list_capability(app, required=True)
         outcome = app.pipeline.handle(RequestSpec(text="查目录", session_id="s_promote"))
         assert outcome.status == "completed", outcome
-        assert len(model.calls) == 4
-        first_planner = model.calls[1][1]
-        second_planner = model.calls[2][1]
-        assert "hidden_needs_arg" not in first_planner
+        assert len(model.calls) == 3
+        first_planner = model.calls[0][1]
+        second_planner = model.calls[1][1]
         assert "HIDDEN_PATH_SECRET" not in first_planner
         assert "hidden_needs_arg" in second_planner
         assert "HIDDEN_PATH_SECRET" in second_planner
         assert "## 上一轮被拒的原因（必须修正）" in second_planner
-        # 选择器只调用一次；重试直接复用并扩展可见集。
-        assert sum("能力选择器" in system for system, _ in model.calls) == 1
     finally:
         app.close()
 
@@ -358,9 +351,8 @@ def test_replan_uses_progressive_disclosure_and_keeps_old_plan_capabilities(tmp_
     }
     model = ScriptedModel(
         [
-            {"kind": "select", "names": ["mcp_item_00"]},
             bad_read,
-            {"kind": "select", "names": ["mcp_item_01"]},
+            {"kind": "discover", "names": ["mcp_item_01"], "reason": "重规划需要外部工具"},
             PLAN_LIST,
             SUMMARY_LIST,
         ]
@@ -370,26 +362,23 @@ def test_replan_uses_progressive_disclosure_and_keeps_old_plan_capabilities(tmp_
         _add_large_catalog(app)
         outcome = app.pipeline.handle(RequestSpec(text="读取并列出目录", session_id="s_large_replan"))
         assert outcome.status == "completed", outcome
-        assert len(model.calls) == 5
-        assert "能力选择器" in model.calls[2][0]
-        replan_prompt = model.calls[3][1]
-        assert "## 上一版计划的失败（必须据此修正）" in replan_prompt
-        assert "mcp_item_01" in replan_prompt and "SCHEMA_IN_01_SECRET" in replan_prompt
-        assert "mcp_item_00" not in replan_prompt
-        assert "mcp_item_02" not in replan_prompt
-        assert "fs_read" in replan_prompt
+        assert len(model.calls) == 4
+        replan_hop1 = model.calls[1][1]
+        replan_hop2 = model.calls[2][1]
+        assert "## 上一版计划的失败（必须据此修正）" in replan_hop1
+        assert "## 更多可用能力索引" in replan_hop1
+        assert "mcp_item_01" in replan_hop2 and "SCHEMA_IN_01_SECRET" in replan_hop2
+        assert "SCHEMA_IN_00_SECRET" not in replan_hop2
+        assert "fs_read" in replan_hop2
         calls = _model_called(app.store.read(run_id=outcome.request_id))
-        tool_selectors = [call for call in calls if call.payload["purpose"] == "tool_select"]
-        assert len(tool_selectors) == 2
-        replan_call = next(
-            call for call in calls if call.payload["purpose"] == "executing" and "disclosed" in call.payload
-        )
-        assert set(replan_call.payload["disclosed"]) == {"fs_read", "mcp_item_01", *app.catalog.core_names()}
+        replan_calls = [call for call in calls if call.payload["purpose"] == "executing" and "disclosed" in call.payload]
+        assert len(replan_calls) == 2
+        assert set(replan_calls[1].payload["disclosed"]) == {"fs_read", "mcp_item_01", *app.catalog.core_names()}
     finally:
         app.close()
 
 
-def test_replan_selector_failure_falls_back_only_to_core_and_old_plan(tmp_path: Path) -> None:
+def test_replan_unknown_discover_never_expands_unrelated_schemas(tmp_path: Path) -> None:
     bad_read = {
         "kind": "plan",
         "rationale": "读一个不存在的文件，触发确定性重规划",
@@ -397,9 +386,8 @@ def test_replan_selector_failure_falls_back_only_to_core_and_old_plan(tmp_path: 
     }
     model = ScriptedModel(
         [
-            {"kind": "select", "names": ["mcp_item_00"]},
             bad_read,
-            "not json for replan selector",
+            {"kind": "discover", "names": ["ghost_tool"]},
             PLAN_LIST,
             SUMMARY_LIST,
         ]
@@ -409,15 +397,12 @@ def test_replan_selector_failure_falls_back_only_to_core_and_old_plan(tmp_path: 
         _add_large_catalog(app)
         outcome = app.pipeline.handle(RequestSpec(text="读取并列出目录", session_id="s_replan_selector_down"))
         assert outcome.status == "completed", outcome
-        assert len(model.calls) == 5
-        replan_prompt = model.calls[3][1]
-        assert "mcp_item_00" not in replan_prompt
-        assert "mcp_item_01" not in replan_prompt
+        assert len(model.calls) == 4
+        replan_prompt = model.calls[2][1]
+        assert "SCHEMA_IN_00_SECRET" not in replan_prompt
+        assert "SCHEMA_IN_01_SECRET" not in replan_prompt
         assert "fs_list" in replan_prompt and "fs_read" in replan_prompt
-        calls = _model_called(app.store.read(run_id=outcome.request_id))
-        selectors = [call for call in calls if call.payload["purpose"] == "tool_select"]
-        assert len(selectors) == 2
-        assert selectors[1].payload["disclosed"] == list(app.catalog.core_names())
+        assert "discover_exhausted" in replan_prompt
     finally:
         app.close()
 

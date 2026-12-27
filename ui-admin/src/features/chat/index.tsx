@@ -320,11 +320,9 @@ export function ChatHome() {
   } | null>(null)
   const bottomRef = useRef<HTMLDivElement>(null)
 
-  const activeJobId = sessionId.startsWith('job:') ? sessionId.slice(4) : ''
-
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ block: 'end' })
-  }, [messages.length, busy, pending, gate, activeJobId])
+  }, [messages.length, busy, pending, gate, sessionId])
 
   const sessionsQuery = useQuery({
     queryKey: ['sessions'],
@@ -337,6 +335,14 @@ export function ChatHome() {
     queryFn: () => api.listJobs(30),
     refetchInterval: 10000,
   })
+
+  const explicitJobId = sessionId.startsWith('job:') ? sessionId.slice(4) : ''
+  const activeJobId =
+    explicitJobId ||
+    jobsQuery.data?.jobs.find(
+      (j) => j.parent_session_id === sessionId && !j.terminal
+    )?.job_id ||
+    ''
 
   const jobDetailQuery = useQuery({
     queryKey: ['job', activeJobId],
@@ -385,7 +391,7 @@ export function ChatHome() {
       void queryClient.invalidateQueries({ queryKey: ['jobs'] })
       void queryClient.invalidateQueries({ queryKey: ['sessions'] })
       if (typeName === 'job.finished') {
-        void loadSessionMessages(`job:${activeJobId}`)
+        void loadSessionMessages(sessionId || `job:${activeJobId}`)
         es.close()
       }
     }
@@ -396,7 +402,7 @@ export function ChatHome() {
     return () => {
       es.close()
     }
-  }, [activeJobId, activeJob?.terminal, queryClient])
+  }, [activeJobId, activeJob?.terminal, queryClient, sessionId])
 
   const liveEventLabel =
     liveEvent && liveEvent.jobId === activeJobId && !activeJob?.terminal
@@ -726,6 +732,7 @@ export function ChatHome() {
     const existing = new Set(base.map((s) => s.session_id))
     const extras: SessionSummary[] = []
     for (const j of jobsQuery.data?.jobs ?? []) {
+      if (j.parent_session_id) continue
       const sid = `job:${j.job_id}`
       if (!existing.has(sid)) {
         const ts = jobsQuery.dataUpdatedAt

@@ -15,7 +15,7 @@ import json
 import os
 import re
 import time
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from typing import Any
 
 from .capability import CapabilityCatalog
@@ -130,6 +130,29 @@ def _capability_index_block(catalog: CapabilityCatalog, *, summary_chars: int) -
         summary = _single_line(entry["when_to_use"], summary_chars)
         lines.append(dump({"name": name, "when_to_use": summary}))
     return _hint_block("## 能力索引（仅名称与用途摘要）", lines, tag="capability_index")
+
+
+def remaining_capability_index(
+    catalog: CapabilityCatalog,
+    visible_names: Collection[str],
+    *,
+    summary_chars: int = 160,
+) -> str:
+    """未展开能力的轻量索引：仅包含 name 与截断后的 when_to_use，供 Planner 按需拉取。"""
+    if summary_chars < 1:
+        raise ValueError("summary_chars 必须 >= 1")
+    lines: list[str] = []
+    for entry in catalog.index_entries():
+        name = str(entry["name"])
+        if name in visible_names:
+            continue
+        safe_name = _single_line(name, 200)
+        summary = _single_line(entry["when_to_use"], summary_chars)
+        lines.append(dump({"name": safe_name, "when_to_use": summary}))
+    if not lines:
+        return ""
+    title = "## 更多可用能力索引（仅名称与用途摘要；如需使用请先调用 request_capabilities 加载完整参数）"
+    return _hint_block(title, lines, tag="capability_index")
 
 
 def select_capabilities(
@@ -251,6 +274,27 @@ def replan_hint_block(context: Mapping[str, Any]) -> str:
         lines.extend(["旧计划：", *plan_lines])
         if len(raw_plan_lines) > _REPLAN_PLAN_LINES:
             lines.append(f"（仅列前 {shown} 步，共 {len(raw_plan_lines)} 步）")
+    raw_completed = list(context.get("completed_steps") or ())
+    completed_lines: list[str] = []
+    for item in raw_completed[:_REPLAN_PLAN_LINES]:
+        if not isinstance(item, Mapping):
+            continue
+        sid = _single_line(item.get("step_id") or "?", 24)
+        tool = _single_line(item.get("tool") or "?", 48)
+        out = _single_line(item.get("output") or "", 500)
+        if out:
+            completed_lines.append(f"- {sid} ({tool}): {out}")
+    if completed_lines:
+        lines.extend(
+            [
+                (
+                    "已完成步骤及真实输出（以下已通过步骤必须原样保留在 tasks 中、key 与参数不变，"
+                    "系统会自动跳过不重跑；修订失败步骤及下游时可直接填入下列真实值，不必再猜引用路径）："
+                ),
+                *completed_lines,
+            ]
+        )
+    lines.append("输出完整 tasks 列表：原样保留上述已完成步骤（不会重跑），并修正或精简失败步骤及其下游依赖。")
     return _hint_block("## 上一版计划的失败（必须据此修正）", lines, tag="replan")
 
 
@@ -303,6 +347,26 @@ PLANNING_TOOLS: tuple[dict[str, Any], ...] = (
             },
         },
     },
+    {
+        "type": "function",
+        "function": {
+            "name": "request_capabilities",
+            "description": "从更多可用能力索引中按需加载尚未展开的外部能力完整参数与返回结构。",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "names": {
+                        "type": "array",
+                        "minItems": 1,
+                        "items": {"type": "string"},
+                        "description": "需要展开的能力名列表，必须与索引中的 name 逐字一致",
+                    },
+                    "reason": {"type": "string", "description": "一句简明理由"},
+                },
+                "required": ["names"],
+            },
+        },
+    },
 )
 
 
@@ -328,15 +392,35 @@ def _extract_plan_payload(reply: ModelReply | Any) -> dict[str, Any] | None:
             return {**parsed, "kind": "plan"}
         if name == "ask_clarify":
             return {**parsed, "kind": "clarify"}
+        if name == "request_capabilities":
+            return {**parsed, "kind": "discover"}
     return _parse(str(getattr(reply, "text", "") or ""))
 
 
 def _parse(text: str) -> dict[str, Any] | None:
-    return parse_json_object(text, prefer_keys=("kind", "tasks", "question"))
+    return parse_json_object(text, prefer_keys=("kind", "tasks", "question", "names"))
+
+
+def _build_discover_result(data: Mapping[str, Any]) -> PlanningResult | None:
+    raw_names = data.get("names")
+    if not isinstance(raw_names, list):
+        return None
+    chosen: list[str] = []
+    seen: set[str] = set()
+    for raw in raw_names:
+        if not isinstance(raw, str):
+            continue
+        name = raw.strip()
+        if name and name not in seen:
+            seen.add(name)
+            chosen.append(name)
+    return PlanningResult(kind="discover", requested_capabilities=tuple(chosen)) if chosen else None
 
 
 def _build_result(data: dict[str, Any], catalog: CapabilityCatalog) -> PlanningResult | None:
     kind = str(data.get("kind") or "plan")
+    if kind == "discover":
+        return _build_discover_result(data)
     if kind == "clarify":
         question = str(data.get("question") or "").strip()
         if not question:
@@ -386,12 +470,14 @@ def llm_plan(
     retry_issues: Sequence[Mapping[str, Any]] = (),
     replan_context: Mapping[str, Any] | None = None,
     output_schemas: str = "",
+    capability_index: str = "",
     checkpoint_context: str = "",
     multi_epoch: bool = False,
     on_reply: Callable[[Any], None] | None = None,
 ) -> PlanningResult | None:
     """一次模型调用 → PlanningResult。模型不可用/输出不可解析返回 None。"""
-    head = [_capability_block(catalog), "", f"任务数上限：{max_steps}"]
+    cap_idx = capability_index.strip()
+    head = [_capability_block(catalog), *(["", cap_idx] if cap_idx else []), "", f"任务数上限：{max_steps}"]
     observed = _fenced_text(
         "## 已知的返回结构（来自真实调用；写跨步引用时按这个层级）",
         output_schemas,

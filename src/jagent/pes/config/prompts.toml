@@ -24,9 +24,12 @@ system = '''
    要求全文时不要设置 max_lines，也不要只用 code_runner 返回元数据摘要。
 7. 任务数不超过上限。
 8. 你只负责编排获取外部信息或执行实际动作的步骤；步骤跑完后，系统会自动汇总结果回复用户，不要为了组织回复、总结或展示结论而额外编排工具步骤。
+9. 若「更多可用能力索引」中存在完成用户目标所需的外部能力（如网页搜索、地图天气、行情、外部接口等）且尚未展开完整参数，必须先调用 request_capabilities（或输出 {"kind":"discover","names":[...]}）加载，严禁用本地只读 explore 替代联网或外部查询。
 
 只输出一个 JSON 对象，不要解释、不要代码块：
 {"kind":"plan","needs_more_epochs":false,"rationale":"一句理由","tasks":[{"key":"t1","capability":"<能力名>","args":{},"depends_on":[],"note":""}]}
+或
+{"kind":"discover","names":["<能力名>"],"reason":"一句理由"}
 或
 {"kind":"clarify","question":"一句话问题","options":["选项1","选项2"]}
 '''

@@ -603,6 +603,17 @@ def create_app(app: PesApp) -> FastAPI:  # noqa: C901 - 10 个端点集中注册
                 grouped.setdefault(request_id, []).append(event)
         return grouped
 
+    def _job_parents() -> dict[str, str]:
+        parents: dict[str, str] = {}
+        for event in app.store.read():
+            if event.type is not EventType.JOB_STARTED:
+                continue
+            jid = str(event.payload.get("job_id") or "").strip()
+            parent = str(event.payload.get("parent_session_id") or "").strip()
+            if jid and parent:
+                parents[f"job:{jid}"] = parent
+        return parents
+
     def _events_of(request_id: str) -> list[Any]:
         events = app.store.read(run_id=request_id)
         if not events:
@@ -755,7 +766,7 @@ def create_app(app: PesApp) -> FastAPI:  # noqa: C901 - 10 个端点集中注册
 
     @api.get("/api/sessions")
     def sessions() -> dict[str, Any]:
-        return sessions_page(_grouped())
+        return sessions_page(_grouped(), job_parents=_job_parents())
 
     @api.post("/api/sessions")
     def create_session() -> dict[str, Any]:
@@ -763,7 +774,7 @@ def create_app(app: PesApp) -> FastAPI:  # noqa: C901 - 10 个端点集中注册
 
     @api.get("/api/sessions/{session_id}/messages")
     def session_messages(session_id: str, limit: int = 200) -> dict[str, Any]:
-        return messages_page(_grouped(), session_id, limit=limit)
+        return messages_page(_grouped(), session_id, limit=limit, job_parents=_job_parents())
 
     @api.get("/requests/{request_id}/artifacts/{artifact_id}")
     def artifact_content(request_id: str, artifact_id: str) -> Response:
