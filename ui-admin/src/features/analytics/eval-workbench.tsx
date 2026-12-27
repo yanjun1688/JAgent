@@ -17,7 +17,7 @@ import {
   type EvalCaseRow,
   type EvalRunHistoryItem,
 } from '@/lib/jagent'
-import { useDeveloperMode } from '@/context/developer-mode-provider'
+import { useDeveloperMode } from '@/context/developer-mode-context'
 import { DebugInfoBox } from '@/components/debug-info-box'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'

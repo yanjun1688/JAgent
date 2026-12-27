@@ -13,7 +13,7 @@ import {
 import { toast } from 'sonner'
 import { api, type JobView } from '@/lib/jagent'
 import { cn } from '@/lib/utils'
-import { useDeveloperMode } from '@/context/developer-mode-provider'
+import { useDeveloperMode } from '@/context/developer-mode-context'
 import { DebugInfoBox } from '@/components/debug-info-box'
 import { AppHeader } from '@/components/layout/app-header'
 import { Main } from '@/components/layout/main'

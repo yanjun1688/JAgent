@@ -11,7 +11,7 @@ import {
   X,
 } from 'lucide-react'
 import { api, type UserMemoryItem } from '@/lib/jagent'
-import { useDeveloperMode } from '@/context/developer-mode-provider'
+import { useDeveloperMode } from '@/context/developer-mode-context'
 import { AppHeader } from '@/components/layout/app-header'
 import { Main } from '@/components/layout/main'
 import { PageHeader } from '@/components/page-header'

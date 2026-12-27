@@ -31,7 +31,7 @@ import {
 } from '@/lib/jagent'
 import { formatTime } from '@/lib/format'
 import { cn } from '@/lib/utils'
-import { useDeveloperMode } from '@/context/developer-mode-provider'
+import { useDeveloperMode } from '@/context/developer-mode-context'
 import { DeliveryDocuments } from '@/components/delivery-documents'
 import { AppHeader } from '@/components/layout/app-header'
 import { Main } from '@/components/layout/main'

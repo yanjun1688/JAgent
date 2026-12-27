@@ -1,27 +1,7 @@
-import {
-  createContext,
-  useCallback,
-  useContext,
-  useState,
-  type ReactNode,
-} from 'react'
+import { useCallback, useState, type ReactNode } from 'react'
+import { DeveloperModeContext } from './developer-mode-context'
 
 const STORAGE_KEY = 'jagent_dev_mode'
-
-interface DeveloperModeContextValue {
-  devMode: boolean
-  setDevMode: (next: boolean) => void
-  toggleDevMode: () => void
-}
-
-const DEFAULT_VALUE: DeveloperModeContextValue = {
-  devMode: false,
-  setDevMode: () => {},
-  toggleDevMode: () => {},
-}
-
-const DeveloperModeContext =
-  createContext<DeveloperModeContextValue>(DEFAULT_VALUE)
 
 function readInitialDevMode(): boolean {
   try {
@@ -62,8 +42,4 @@ export function DeveloperModeProvider({ children }: { children: ReactNode }) {
       {children}
     </DeveloperModeContext.Provider>
   )
-}
-
-export function useDeveloperMode() {
-  return useContext(DeveloperModeContext)
 }

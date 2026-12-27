@@ -1,7 +1,7 @@
 import { Link } from '@tanstack/react-router'
 import { Code2 } from 'lucide-react'
 import { toast } from 'sonner'
-import { useDeveloperMode } from '@/context/developer-mode-provider'
+import { useDeveloperMode } from '@/context/developer-mode-context'
 import { Header } from '@/components/layout/header'
 import { Search } from '@/components/search'
 import { ThemeSwitch } from '@/components/theme-switch'

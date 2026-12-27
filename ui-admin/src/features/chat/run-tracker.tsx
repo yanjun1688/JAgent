@@ -10,7 +10,7 @@ import {
   type RunView,
 } from '@/lib/jagent'
 import { statusLabel } from '@/lib/format'
-import { useDeveloperMode } from '@/context/developer-mode-provider'
+import { useDeveloperMode } from '@/context/developer-mode-context'
 import { DebugInfoBox } from '@/components/debug-info-box'
 import { StatusBadge } from '@/components/status-badge'
 import { Badge } from '@/components/ui/badge'

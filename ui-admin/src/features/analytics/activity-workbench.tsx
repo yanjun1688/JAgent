@@ -27,7 +27,7 @@ import {
   type ActivityRow,
   type AnalyticsActivityResponse,
 } from '@/lib/jagent'
-import { useDeveloperMode } from '@/context/developer-mode-provider'
+import { useDeveloperMode } from '@/context/developer-mode-context'
 import { DebugInfoBox } from '@/components/debug-info-box'
 import { StatusBadge } from '@/components/status-badge'
 import { Badge } from '@/components/ui/badge'

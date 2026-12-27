@@ -83,7 +83,7 @@ describe('SearchProvider and CommandMenu', () => {
     await expect.element(getByText('亮色')).toBeInTheDocument()
     await expect.element(getByText('暗色')).toBeInTheDocument()
     await expect.element(getByText('跟随系统')).toBeInTheDocument()
-    await expect.element(getByText('历史')).toBeInTheDocument()
+    await expect.element(getByText('执行记录')).toBeInTheDocument()
   })
 
   it('does not show the dialog content when search is closed', async () => {
@@ -119,9 +119,9 @@ describe('SearchProvider and CommandMenu', () => {
 
     await openCommandPalette(screen)
 
-    await userEvent.click(screen.getByText('历史'))
+    await userEvent.click(screen.getByText('执行记录'))
 
-    expect(mocks.navigate).toHaveBeenCalledWith({ to: '/tasks' })
+    expect(mocks.navigate).toHaveBeenCalledWith({ to: '/runs' })
     await expect
       .element(screen.getByPlaceholder(COMMAND_MENU_PLACEHOLDER))
       .not.toBeInTheDocument()

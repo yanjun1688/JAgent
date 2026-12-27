@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { Bug, Check, ChevronDown, ChevronRight, Copy } from 'lucide-react'
 import { toast } from 'sonner'
-import { useDeveloperMode } from '@/context/developer-mode-provider'
+import { useDeveloperMode } from '@/context/developer-mode-context'
 import { Button } from '@/components/ui/button'
 
 export interface DebugInfoItem {
