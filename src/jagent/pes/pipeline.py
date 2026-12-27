@@ -606,17 +606,23 @@ class PesPipeline:
             return self._settle_cancelled(request_id, writer)
         if outcome.failed:
             self._close_stage(writer, request_id, "executing", ok=False)
-            return self._fail(request_id, writer, outcome.reason or "execution_failed")
+            reason = outcome.reason or "execution_failed"
+            self._summarize_partial_failure(request_id, writer, plan, reason)
+            return self._fail(request_id, writer, reason)
         if outcome.replan_for is not None:
             # 修订预算用尽，或修订没能产出一份可用计划 → 按失败收口。
             # 不允许"步骤挂了但 run 显示 completed"。
             self._close_stage(writer, request_id, "executing", ok=False)
             info = outcome.replan_for
+            reason = (
+                outcome.replan_reason
+                or f"replan_unavailable: {info.step_id}:{info.failure_class}:{info.error_code or 'assertion'}"
+            )
+            self._summarize_partial_failure(request_id, writer, plan, reason)
             return self._fail(
                 request_id,
                 writer,
-                outcome.replan_reason
-                or f"replan_unavailable: {info.step_id}:{info.failure_class}:{info.error_code or 'assertion'}",
+                reason,
                 step_id=info.step_id,
             )
 
@@ -802,25 +808,19 @@ class PesPipeline:
         return None
 
     # ===================================================== stage 3 summarize ==
-    def _summarize_phase(
+    def _render_summary_to_events(
         self,
         request_id: str,
         writer: Writer,
         plan: FrozenPlan,
-        outcome: ExecutionOutcome,
-    ) -> PesOutcome:
-        self._open_stage(writer, request_id, "summarizing")
-        if self._cancel_requested(request_id):
-            self._close_stage(writer, request_id, "summarizing", ok=False)
-            return self._settle_cancelled(request_id, writer)
-        # 事实源必须是**事件流**，不是本次执行的 outcome：审批挂起会中断执行，
-        # 恢复后的 outcome 只含恢复后跑过的步骤，用它收口会丢掉挂起前的步骤事实。
-        results = self._results_from_events(request_id)
+        results: dict[str, StepOutcome],
+        *,
+        failure: str = "",
+    ) -> Summary:
         version = self.deps.stage_versions.get("summarizing", "llm")
         scope = self._summary_scope(request_id)
-        summary: Summary
         if version == "template":
-            summary = template_summary(plan, results, scope=scope)
+            summary = template_summary(plan, results, failure=failure, scope=scope)
         else:
             began = time.perf_counter()
             captured: list[ModelReply] = []
@@ -831,6 +831,7 @@ class PesPipeline:
                 results,
                 user_goal=user_goal,
                 user_memory_digest=self._user_memory_digest(request_id, user_goal) if scope == "request" else "",
+                failure=failure,
                 on_reply=captured.append,
                 scope=scope,
             )
@@ -859,6 +860,38 @@ class PesPipeline:
             },
             request_id,
         )
+        return summary
+
+    def _summarize_partial_failure(
+        self,
+        request_id: str,
+        writer: Writer,
+        plan: FrozenPlan,
+        failure_reason: str,
+    ) -> None:
+        """部分步骤已通过但后续重规划用尽时，补跑一次收口以保留已采集的真实事实。"""
+        results = self._results_from_events(request_id)
+        if not any(r.ok for r in results.values()):
+            return
+        self._open_stage(writer, request_id, "summarizing")
+        self._render_summary_to_events(request_id, writer, plan, results, failure=failure_reason)
+        self._close_stage(writer, request_id, "summarizing", ok=True)
+
+    def _summarize_phase(
+        self,
+        request_id: str,
+        writer: Writer,
+        plan: FrozenPlan,
+        outcome: ExecutionOutcome,
+    ) -> PesOutcome:
+        self._open_stage(writer, request_id, "summarizing")
+        if self._cancel_requested(request_id):
+            self._close_stage(writer, request_id, "summarizing", ok=False)
+            return self._settle_cancelled(request_id, writer)
+        # 事实源必须是**事件流**，不是本次执行的 outcome：审批挂起会中断执行，
+        # 恢复后的 outcome 只含恢复后跑过的步骤，用它收口会丢掉挂起前的步骤事实。
+        results = self._results_from_events(request_id)
+        summary = self._render_summary_to_events(request_id, writer, plan, results)
 
         # 会话记忆：收口之后把结论写进去，供下一轮 Planning 参考（B7）。
         # 记忆是派生缓存，不是事实源；事件流仍是唯一真相。
@@ -869,7 +902,7 @@ class PesPipeline:
                 {"last_conclusion": summary.conclusion[:400], "last_request": request_id},
             )
             self._compact_conversation(request_id, writer, session_id)
-            if scope == "request":
+            if summary.scope == "request":
                 self._maybe_extract_user_memory_async(request_id, summary.conclusion)
 
         if plan.has_side_effect():

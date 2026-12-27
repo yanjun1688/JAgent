@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import os
 import re
 import threading
@@ -392,6 +393,14 @@ def create_app(app: PesApp) -> FastAPI:  # noqa: C901 - 10 个端点集中注册
     if jobs is None:
         raise RuntimeError("JobRunner is not configured for this app")
     app.pipeline.expire_all_stale_approvals()
+
+    @api.exception_handler(Exception)
+    async def _unhandled_exception_handler(_request: Request, exc: Exception) -> JSONResponse:
+        logging.getLogger(__name__).exception("Unhandled error in PES API: %s", exc)
+        return JSONResponse(
+            status_code=500,
+            content={"detail": "服务内部异常，请稍后重试", "error_code": "internal_error"},
+        )
 
     @api.get("/healthz")
     def healthz() -> dict[str, Any]:

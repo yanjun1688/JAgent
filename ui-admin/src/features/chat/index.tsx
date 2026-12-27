@@ -23,6 +23,7 @@ import {
 import { toast } from 'sonner'
 import {
   api,
+  friendlyErrorMessage,
   type ChatReply,
   type DeliveryDocumentView,
   type JobView,
@@ -362,7 +363,7 @@ export function ChatHome() {
         }))
       )
     } catch (error) {
-      toast.error(String(error))
+      toast.error(friendlyErrorMessage(error))
     }
   }
 
@@ -457,7 +458,7 @@ export function ChatHome() {
         )
       })
       .catch((error) => {
-        if (!cancelled) toast.error(String(error))
+        if (!cancelled) toast.error(friendlyErrorMessage(error))
       })
     return () => {
       cancelled = true
@@ -589,7 +590,7 @@ export function ChatHome() {
       }
       void queryClient.invalidateQueries({ queryKey: ['sessions'] })
     } catch (error) {
-      toast.error(String(error))
+      toast.error(friendlyErrorMessage(error))
     } finally {
       setBusy(false)
       setLiveStage('')
@@ -629,7 +630,7 @@ export function ChatHome() {
       setLastRunId(targetId)
       toast.success('已发送停止请求')
     } catch (error) {
-      toast.error(String(error))
+      toast.error(friendlyErrorMessage(error))
     } finally {
       setCancelling(false)
     }
@@ -651,7 +652,7 @@ export function ChatHome() {
       .then((reply) => {
         applyReply(reply)
       })
-      .catch((error) => toast.error(String(error)))
+      .catch((error) => toast.error(friendlyErrorMessage(error)))
       .finally(() => {
         setBusy(false)
         setDecidingRunId('')
@@ -679,7 +680,7 @@ export function ChatHome() {
         void queryClient.invalidateQueries({ queryKey: ['chat-console', activeRunId] })
       }, 600)
     } catch (error) {
-      toast.error(String(error))
+      toast.error(friendlyErrorMessage(error))
     } finally {
       setBusy(false)
       setDecidingJobId('')
@@ -695,7 +696,7 @@ export function ChatHome() {
       void queryClient.invalidateQueries({ queryKey: ['job', activeJob.job_id] })
       toast.success('已提交澄清')
     } catch (error) {
-      toast.error(String(error))
+      toast.error(friendlyErrorMessage(error))
     } finally {
       setBusy(false)
     }

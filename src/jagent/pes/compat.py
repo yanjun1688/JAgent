@@ -109,10 +109,35 @@ def _approval(view: RequestView) -> dict[str, Any] | None:
     return None
 
 
+def humanize_error(reason: str) -> str:
+    """将底层机器错误码映射为用户可读的中文说明，同时保留关键定位线索。"""
+    raw = (reason or "").strip()
+    if not raw:
+        return ""
+    lower = raw.lower()
+    mapping: tuple[tuple[str, str], ...] = (
+        ("approval_timeout", "审批等待超过 30 秒未确认，任务已自动取消。"),
+        ("sandbox_denied", "操作被安全沙箱策略拦截（路径越界或命令不在允许范围内）。"),
+        ("invalid_args", "工具参数格式或跨步字段绑定有误，导致步骤未能执行。"),
+        ("not_found", "目标文件、接口或资源不存在。"),
+        ("tool_exception", "外部工具或沙箱执行过程中发生异常。"),
+        ("plan_unavailable", "模型未能生成可执行的有效计划，请补充更明确的指令或上下文后重试。"),
+        ("budget_exhausted:max_wall_s", "任务执行超时（已达到最大运行时间限制）。"),
+        ("budget_exhausted:max_tokens", "单次子任务上下文 Token 消耗达到上限，建议拆小目标后重试。"),
+        ("max_epochs_exhausted", "多轮任务已达到最大推进轮数上限。"),
+        ("replan_unavailable", "多次自动纠偏后仍未能完成剩余步骤。"),
+        ("cancelled", "已取消本次执行。"),
+    )
+    for key, msg in mapping:
+        if key in lower:
+            return f"{msg}（原因：{raw}）"
+    return raw
+
+
 def run_view(events: list[Event]) -> dict[str, Any]:
     """`GET /runs/{id}` → RunView。"""
     view = project(events)
-    summary = (view.summary or {}).get("conclusion") or view.failure_reason or ""
+    summary = (view.summary or {}).get("conclusion") or humanize_error(view.failure_reason)
     if view.status == "cancelled" and not summary:
         summary = "已取消本次执行。"
     question = None
@@ -122,7 +147,7 @@ def run_view(events: list[Event]) -> dict[str, Any]:
             "options": list(view.clarify.get("options") or []),
             "slot": "input",
         }
-    return {
+    payload: dict[str, Any] = {
         "status": view.status,
         "summary": summary,
         "steps": _step_views(view),
@@ -131,18 +156,23 @@ def run_view(events: list[Event]) -> dict[str, Any]:
         "question": question,
         "approval": _approval(view),
     }
+    if view.failure_reason:
+        payload["error_code"] = view.failure_reason
+    return payload
 
 
 def chat_reply(events: list[Event], *, session_id: str) -> dict[str, Any]:
     """`POST /chat` 与 `POST /runs/{id}/decision` → ChatReply。"""
     view = project(events)
-    summary = (view.summary or {}).get("conclusion") or view.failure_reason or ""
-    answer = {
+    summary = (view.summary or {}).get("conclusion") or humanize_error(view.failure_reason)
+    answer: dict[str, Any] = {
         "status": _CHAT_STATUS.get(view.status, "answered"),
         "message": summary,
         "session_id": session_id,
         "run_id": view.request_id,
     }
+    if view.failure_reason:
+        answer["error_code"] = view.failure_reason
     if view.status == "needs_input" and view.clarify:
         answer["slot"] = "input"
         answer["choices"] = [{"label": str(o), "value": str(o)} for o in (view.clarify.get("options") or [])]

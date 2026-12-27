@@ -1312,3 +1312,24 @@ export interface AnalyticsEvalsResponse {
     started_at: string
   } | null
 }
+
+
+export function friendlyErrorMessage(error: unknown): string {
+  const raw = error instanceof Error ? error.message : String(error ?? '')
+  const trimmed = raw.trim()
+  if (!trimmed) return '请求失败，请稍后重试'
+  const lower = trimmed.toLowerCase()
+  if (lower.includes('failed to fetch') || lower.includes('networkerror')) {
+    return '网络连接失败，请确认本地 PES 后端（8021 端口）是否正常运行'
+  }
+  if (lower.includes('aborterror') || lower.includes('aborted')) {
+    return '请求已取消或超时'
+  }
+  if (lower.includes('503') || lower.includes('service unavailable')) {
+    return '后端服务暂不可用（503），请稍后再试'
+  }
+  if (lower.includes('500') || lower.includes('internal_error')) {
+    return '服务内部异常（500），请查看运行日志定位原因'
+  }
+  return trimmed
+}
