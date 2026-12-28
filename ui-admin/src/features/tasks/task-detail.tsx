@@ -4,7 +4,13 @@ import { Link } from '@tanstack/react-router'
 import { ArrowUpRight, Brain, MessageSquare, Send } from 'lucide-react'
 import { toast } from 'sonner'
 import { formatTime } from '@/lib/format'
-import { api, type ChatReply, type DeliveryDocumentView } from '@/lib/jagent'
+import {
+  api,
+  friendlyErrorMessage,
+  type ChatReply,
+  type DeliveryDocumentView,
+} from '@/lib/jagent'
+import { useDeveloperMode } from '@/context/developer-mode-context'
 import { Button } from '@/components/ui/button'
 import {
   Card,
@@ -38,6 +44,7 @@ type UiMessage = {
 }
 
 export function TaskDetail({ sessionId }: { sessionId: string }) {
+  const { devMode } = useDeveloperMode()
   const queryClient = useQueryClient()
   const [memoryOpen, setMemoryOpen] = useState(false)
   const history = useQuery({
@@ -99,7 +106,7 @@ export function TaskDetail({ sessionId }: { sessionId: string }) {
       setGate(null)
       applyReply(reply)
     },
-    onError: (error) => toast.error(String(error)),
+    onError: (error) => toast.error(friendlyErrorMessage(error)),
   })
 
   async function send(
@@ -127,7 +134,7 @@ export function TaskDetail({ sessionId }: { sessionId: string }) {
       if (reply.run_id) setRunId(reply.run_id)
       applyReply(reply)
     } catch (error) {
-      toast.error(String(error))
+      toast.error(friendlyErrorMessage(error))
     } finally {
       setBusy(false)
     }
@@ -176,7 +183,13 @@ export function TaskDetail({ sessionId }: { sessionId: string }) {
 
           <PageHeader
             title={session?.title || '任务'}
-            description={`${sessionId}${session ? ` · ${session.turns} 轮 / ${session.runs} 次运行` : ''}`}
+            description={
+              devMode
+                ? `${sessionId}${session ? ` · ${session.turns} 轮 / ${session.runs} 次运行` : ''}`
+                : session
+                  ? `${session.turns} 轮 / ${session.runs} 次运行`
+                  : '任务对话与执行记录'
+            }
             actions={
               <div className='flex gap-2'>
                 <Button

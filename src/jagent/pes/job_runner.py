@@ -5,11 +5,12 @@ from __future__ import annotations
 import threading
 import time
 import uuid
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from .contracts import EventType
+from .contracts import EventType, payload_job_id, payload_run_id
 from .harness.store import EventStore
 from .harness.writer import Writer
 from .job_memory import (
@@ -110,12 +111,34 @@ class JobRunner:
         )
         return self.view(created.job_id)
 
+    @staticmethod
+    def _project_with_run(events: Sequence[Any], run_events: list[Any]) -> JobView:
+        view = project_job(events)
+        if not view.terminal and view.current_epoch is not None:
+            run_view = project(run_events)
+            if run_view.status == "waiting_human":
+                view.status = "waiting_human"
+                view.waiting_kind = "approval"
+            elif run_view.status == "needs_input":
+                view.status = "waiting_human"
+                view.waiting_kind = "clarify"
+        return view
+
     def list_jobs(self, *, limit: int = 50) -> list[JobView]:
-        """按最新创建顺序返回最近的 Job 视图列表。"""
+        """按最新创建顺序返回最近的 Job 视图列表（单次读库内存聚合，避免 N+1 扫描）。"""
         capped = max(1, min(int(limit), 200))
+        all_events = self.store.read()
+        by_job: dict[str, list[Any]] = {}
+        by_run: dict[str, list[Any]] = {}
+        for ev in all_events:
+            if jid := payload_job_id(ev):
+                by_job.setdefault(jid, []).append(ev)
+            if rid := payload_run_id(ev):
+                by_run.setdefault(rid, []).append(ev)
+
         seen: list[str] = []
         seen_set: set[str] = set()
-        for ev in reversed(self.store.read()):
+        for ev in reversed(all_events):
             if ev.type is not EventType.JOB_STARTED:
                 continue
             jid = str(ev.payload.get("job_id") or "").strip()
@@ -124,22 +147,28 @@ class JobRunner:
                 seen.append(jid)
                 if len(seen) >= capped:
                     break
-        return [self.view(jid) for jid in seen]
+
+        views: list[JobView] = []
+        for jid in seen:
+            events = by_job.get(jid)
+            if not events:
+                continue
+            view = project_job(events)
+            run_events = by_run.get(view.current_epoch.epoch_run_id, []) if view.current_epoch else []
+            views.append(self._project_with_run(events, run_events))
+        return views
 
     def view(self, job_id: str) -> JobView:
         events = self.store.read(job_id=job_id)
         if not events:
             raise KeyError(job_id)
         view = project_job(events)
-        if not view.terminal and view.current_epoch is not None:
-            run_view = project(self.store.read(run_id=view.current_epoch.epoch_run_id))
-            if run_view.status == "waiting_human":
-                view.status = "waiting_human"
-                view.waiting_kind = "approval"
-            elif run_view.status == "needs_input":
-                view.status = "waiting_human"
-                view.waiting_kind = "clarify"
-        return view
+        run_events = (
+            self.store.read(run_id=view.current_epoch.epoch_run_id)
+            if not view.terminal and view.current_epoch is not None
+            else []
+        )
+        return self._project_with_run(events, run_events)
 
     def run(self, job_id: str) -> JobView:  # noqa: C901 - Job 状态机单循环集中分派，拆散会隐藏状态优先级
         with self._active_lock:

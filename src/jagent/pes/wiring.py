@@ -595,24 +595,22 @@ def create_app(app: PesApp) -> FastAPI:  # noqa: C901 - 10 个端点集中注册
     # ====================================================================== #
     # 兼容层：前端 `ui-admin/` 已依赖的字段形状（见 compat.py 顶部说明）
     # ====================================================================== #
-    def _grouped() -> dict[str, list[Any]]:
+    def _grouped_and_parents() -> tuple[dict[str, list[Any]], dict[str, str]]:
         grouped: dict[str, list[Any]] = {}
+        parents: dict[str, str] = {}
         for event in app.store.read():
             request_id = event.payload.get("run_id")
             if isinstance(request_id, str) and request_id:
                 grouped.setdefault(request_id, []).append(event)
-        return grouped
+            if event.type is EventType.JOB_STARTED:
+                jid = str(event.payload.get("job_id") or "").strip()
+                parent = str(event.payload.get("parent_session_id") or "").strip()
+                if jid and parent:
+                    parents[f"job:{jid}"] = parent
+        return grouped, parents
 
-    def _job_parents() -> dict[str, str]:
-        parents: dict[str, str] = {}
-        for event in app.store.read():
-            if event.type is not EventType.JOB_STARTED:
-                continue
-            jid = str(event.payload.get("job_id") or "").strip()
-            parent = str(event.payload.get("parent_session_id") or "").strip()
-            if jid and parent:
-                parents[f"job:{jid}"] = parent
-        return parents
+    def _grouped() -> dict[str, list[Any]]:
+        return _grouped_and_parents()[0]
 
     def _events_of(request_id: str) -> list[Any]:
         events = app.store.read(run_id=request_id)
@@ -648,7 +646,7 @@ def create_app(app: PesApp) -> FastAPI:  # noqa: C901 - 10 个端点集中注册
     @api.post("/chat")
     def chat(payload: ChatIn) -> dict[str, Any]:
         """一句话入口：新请求，或对上一次澄清作答。"""
-        text = payload.text or ""
+        text = (payload.text or "").strip()
         if payload.answers:
             text = (text + " " + "；".join(f"{k}: {v}" for k, v in payload.answers.items())).strip()
         if not text:
@@ -729,6 +727,7 @@ def create_app(app: PesApp) -> FastAPI:  # noqa: C901 - 10 个端点集中注册
 
     @api.post("/runs/{run_id}/cancel")
     def run_cancel(run_id: str, payload: CancelIn | None = None) -> dict[str, Any]:
+        _events_of(run_id)
         app.pipeline.cancel(run_id, (payload.reason if payload else "user cancelled"))
         _resume_parent_job(app, run_id)
         events = app.store.read(run_id=run_id)
@@ -766,7 +765,8 @@ def create_app(app: PesApp) -> FastAPI:  # noqa: C901 - 10 个端点集中注册
 
     @api.get("/api/sessions")
     def sessions() -> dict[str, Any]:
-        return sessions_page(_grouped(), job_parents=_job_parents())
+        grouped, parents = _grouped_and_parents()
+        return sessions_page(grouped, job_parents=parents)
 
     @api.post("/api/sessions")
     def create_session() -> dict[str, Any]:
@@ -774,7 +774,8 @@ def create_app(app: PesApp) -> FastAPI:  # noqa: C901 - 10 个端点集中注册
 
     @api.get("/api/sessions/{session_id}/messages")
     def session_messages(session_id: str, limit: int = 200) -> dict[str, Any]:
-        return messages_page(_grouped(), session_id, limit=limit, job_parents=_job_parents())
+        grouped, parents = _grouped_and_parents()
+        return messages_page(grouped, session_id, limit=limit, job_parents=parents)
 
     @api.get("/requests/{request_id}/artifacts/{artifact_id}")
     def artifact_content(request_id: str, artifact_id: str) -> Response:

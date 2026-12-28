@@ -161,9 +161,9 @@ class EventStore:
             ).fetchall()
         # 哈希链先按原始类型字符串校验（旧事件的类型已从 EventType 删除，
         # 但仍要覆盖在链里）；校验通过后再跳过已删除类型，旧账本仍可读。
-        self._verify_rows(rows)
+        decoded_payloads = self._verify_rows(rows)
         events: list[Event] = []
-        for r in rows:
+        for r, payload in zip(rows, decoded_payloads, strict=True):
             try:
                 event_type = EventType(r[2])
             except ValueError:
@@ -173,7 +173,7 @@ class EventStore:
                     event_id=r[1],
                     seq=r[0],
                     type=event_type,
-                    payload=json.loads(r[3]),
+                    payload=payload,
                     session_id=r[4],
                     step_id=r[5],
                     at=r[6],
@@ -192,14 +192,18 @@ class EventStore:
         return events
 
     @staticmethod
-    def _verify_rows(rows: list[Any]) -> None:
-        """按原始 type 文本校验整条哈希链；已删类型也必须参与校验。"""
+    def _verify_rows(rows: list[Any]) -> list[dict[str, Any]]:
+        """按原始 type 文本校验整条哈希链，并复用解码后的 payload 避免二次 json.loads。"""
         prev = ""
+        decoded: list[dict[str, Any]] = []
         for r in rows:
-            expected = _digest(prev, r[0], str(r[2]), json.loads(r[3]))
+            payload = json.loads(r[3])
+            expected = _digest(prev, r[0], str(r[2]), payload)
             if r[8] != expected:
                 raise TamperedHistoryError(r[0])
             prev = r[8]
+            decoded.append(payload)
+        return decoded
 
     def max_seq(self) -> int:
         with self._cond:

@@ -3,6 +3,7 @@ import { useQuery } from '@tanstack/react-query'
 import { ListTodo, Plus } from 'lucide-react'
 import { api } from '@/lib/jagent'
 import { formatTime } from '@/lib/format'
+import { useDeveloperMode } from '@/context/developer-mode-context'
 import { AppHeader } from '@/components/layout/app-header'
 import { Main } from '@/components/layout/main'
 import { PageHeader } from '@/components/page-header'
@@ -19,6 +20,7 @@ import {
 } from '@/components/ui/table'
 
 export function Tasks() {
+  const { devMode } = useDeveloperMode()
   const query = useQuery({
     queryKey: ['sessions'],
     queryFn: () => api.listSessions(),
@@ -82,9 +84,11 @@ export function Tasks() {
                       >
                         {session.title || '未命名任务'}
                       </Link>
-                      <span className='font-mono text-xs text-muted-foreground'>
-                        {session.session_id}
-                      </span>
+                      {devMode ? (
+                        <span className='font-mono text-xs text-muted-foreground'>
+                          {session.session_id}
+                        </span>
+                      ) : null}
                     </TableCell>
                     <TableCell className='font-mono text-xs'>{session.turns}</TableCell>
                     <TableCell className='font-mono text-xs'>{session.runs}</TableCell>
@@ -98,7 +102,7 @@ export function Tasks() {
                           params={{ runId: session.last_run_id }}
                           className='hover:underline'
                         >
-                          {session.last_run_id}
+                          {devMode ? session.last_run_id : '查看详情'}
                         </Link>
                       ) : (
                         '—'

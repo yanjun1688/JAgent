@@ -11,7 +11,12 @@
  */
 import { parseWritebackBody } from './pes-format'
 
-export type ChatStatus = 'needs_input' | 'answered' | 'waiting_human'
+export type ChatStatus =
+  | 'needs_input'
+  | 'answered'
+  | 'waiting_human'
+  | 'failed'
+  | 'cancelled'
 
 export interface Choice {
   label: string

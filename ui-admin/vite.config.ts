@@ -8,6 +8,16 @@ import { playwright } from '@vitest/browser-playwright'
 
 const BACKEND = 'http://127.0.0.1:8021'
 
+const proxyWithHtmlBypass = {
+  target: BACKEND,
+  bypass(req: { headers?: { accept?: string } }) {
+    if (req.headers?.accept?.includes('text/html')) {
+      return '/index.html'
+    }
+    return undefined
+  },
+}
+
 // https://vite.dev/config/
 export default defineConfig({
   plugins: [
@@ -36,13 +46,13 @@ export default defineConfig({
     proxy: {
       '/api': BACKEND,
       '/chat': BACKEND,
-      '/runs': BACKEND,
+      '/runs': proxyWithHtmlBypass,
       '/healthz': BACKEND,
       // PES 原生端点（事件 / 写回 / 记忆 / 模型视角）：`npm run dev` 也走同源代理，
       // 否则 Vite 的 SPA 回退会给 index.html（200 HTML），前端解析直接报错。
       '/requests': BACKEND,
-      '/jobs': BACKEND,
-      '/sessions': BACKEND,
+      '/jobs': proxyWithHtmlBypass,
+      '/sessions': proxyWithHtmlBypass,
       '/capabilities': BACKEND,
     },
   },

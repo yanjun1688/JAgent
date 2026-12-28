@@ -54,8 +54,8 @@ _PHASES = (
 #: PES 请求状态 → 前端 `ChatStatus`。
 _CHAT_STATUS = {
     "completed": "answered",
-    "failed": "answered",
-    "cancelled": "answered",
+    "failed": "failed",
+    "cancelled": "cancelled",
     "waiting_human": "waiting_human",
     "needs_input": "needs_input",
 }

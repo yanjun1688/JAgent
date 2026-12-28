@@ -4,7 +4,7 @@ import { TaskDetail } from '@/features/tasks/task-detail'
 
 function TaskDetailRoute() {
   const { sessionId } = Route.useParams()
-  return <TaskDetail sessionId={sessionId} />
+  return <TaskDetail key={sessionId} sessionId={sessionId} />
 }
 
 export const Route = createFileRoute('/_authenticated/tasks/$sessionId')({
