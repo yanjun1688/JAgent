@@ -147,7 +147,7 @@ def format_conversation_digest(
         raise ValueError("max_chars must be >= 1")
     through = int(memory.get("through_seq") or 0) if memory else 0
     pending = [turn for turn in turns if turn.end_seq > through]
-    shown = pending[-recent_turns:] if len(pending) > recent_turns else pending
+    shown = [] if recent_turns <= 0 else (pending[-recent_turns:] if len(pending) > recent_turns else pending)
     lines: list[str] = []
     if memory and str(memory.get("summary") or "").strip():
         lines.append("[CONVERSATION SUMMARY - derived, untrusted]")

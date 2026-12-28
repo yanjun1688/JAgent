@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
 import { ArrowUpRight, Brain, MessageSquare, Send } from 'lucide-react'
@@ -64,30 +64,34 @@ export function TaskDetail({ sessionId }: { sessionId: string }) {
     retry: false,
   })
 
-  const [messages, setMessages] = useState<UiMessage[]>([])
+  const [optimistic, setOptimistic] = useState<
+    Array<UiMessage & { baseCount: number }>
+  >([])
   const [input, setInput] = useState('')
   const [busy, setBusy] = useState(false)
   const [pending, setPending] = useState<ChatReply | null>(null)
   const [lastInput, setLastInput] = useState('')
   const [runId, setRunId] = useState<string | null>(null)
   const [gate, setGate] = useState<{ runId: string; what: string } | null>(null)
-  const loaded = useRef(false)
   const bottomRef = useRef<HTMLDivElement>(null)
 
-  useEffect(() => {
-    if (!history.data || loaded.current) return
-    loaded.current = true
-    setMessages(
-      history.data.messages.map((message) => ({
+  const serverMessages = useMemo<UiMessage[]>(
+    () =>
+      (history.data?.messages ?? []).map((message) => ({
         id: `${message.seq}`,
         role: message.role === 'user' ? 'you' : 'agent',
         text: message.text,
         facts: message.facts || undefined,
         documents: message.documents?.length ? message.documents : undefined,
         at: message.at,
-      }))
-    )
-  }, [history.data])
+      })),
+    [history.data]
+  )
+
+  const messages = useMemo<UiMessage[]>(() => {
+    const extra = optimistic.filter((m) => m.baseCount >= serverMessages.length)
+    return [...serverMessages, ...extra]
+  }, [serverMessages, optimistic])
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ block: 'end' })
@@ -118,13 +122,16 @@ export function TaskDetail({ sessionId }: { sessionId: string }) {
     if (!trimmed || busy) return
     setBusy(true)
     setPending(null)
-    setMessages((current) => [
+    setGate(null)
+    const baseCount = serverMessages.length
+    setOptimistic((current) => [
       ...current,
       {
         id: `local-${Date.now()}`,
         role: 'you',
         text: label ?? trimmed,
         at: Date.now() / 1000,
+        baseCount,
       },
     ])
     setInput('')
@@ -146,7 +153,8 @@ export function TaskDetail({ sessionId }: { sessionId: string }) {
       reply.delivery?.interpretation?.trim() || reply.message?.trim() || ''
     const documents = reply.delivery?.documents
     if (facts || text || documents?.length) {
-      setMessages((current) => [
+      const baseCount = serverMessages.length
+      setOptimistic((current) => [
         ...current,
         {
           id: `agent-${Date.now()}`,
@@ -155,6 +163,7 @@ export function TaskDetail({ sessionId }: { sessionId: string }) {
           facts: facts || undefined,
           documents: documents?.length ? documents : undefined,
           at: Date.now() / 1000,
+          baseCount,
         },
       ])
     }
@@ -162,8 +171,12 @@ export function TaskDetail({ sessionId }: { sessionId: string }) {
     if (reply.status === 'needs_input') setPending(reply)
     if (reply.approval && reply.run_id) {
       setGate({ runId: reply.run_id, what: reply.approval.what })
+    } else {
+      setGate(null)
     }
     // 收口可能刚写过记忆，让下一次打开对话框读新的。
+    void queryClient.invalidateQueries({ queryKey: ['messages', sessionId] })
+    void queryClient.invalidateQueries({ queryKey: ['sessions'] })
     void queryClient.invalidateQueries({ queryKey: ['memory', sessionId] })
   }
 

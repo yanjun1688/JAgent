@@ -121,6 +121,22 @@ class PesPipeline:
         #: 正在执行的请求。取消要区分"有人在跑"（协作收口）与"没人跑"（直接收口）。
         self._running: set[str] = set()
         self._running_lock = threading.Lock()
+        self._approval_timers: dict[str, threading.Timer] = {}
+        self._approval_timers_lock = threading.Lock()
+
+    def close(self) -> None:
+        """取消全部挂起的审批超时定时器，防止进程/测试关闭后后台回调误触。"""
+        with self._approval_timers_lock:
+            timers = list(self._approval_timers.values())
+            self._approval_timers.clear()
+        for timer in timers:
+            timer.cancel()
+
+    def _cancel_approval_timer(self, request_id: str) -> None:
+        with self._approval_timers_lock:
+            timer = self._approval_timers.pop(request_id, None)
+        if timer is not None:
+            timer.cancel()
 
     # ================================================================ handle ==
     def handle(self, spec: RequestSpec) -> PesOutcome:
@@ -193,9 +209,20 @@ class PesPipeline:
     # ================================================================ decide ==
     def decide(self, request_id: str, *, approval_id: str, decision: str, delta: str = "") -> PesOutcome:
         """人工决定 → 恢复续跑（计划已在事件里，不重算）。"""
+        self._cancel_approval_timer(request_id)
+        self._enter_running(request_id)
+        try:
+            return self._decide_locked(request_id, approval_id=approval_id, decision=decision, delta=delta)
+        finally:
+            self._leave_running(request_id)
+
+    def _decide_locked(self, request_id: str, *, approval_id: str, decision: str, delta: str = "") -> PesOutcome:
         events = self.deps.store.read(run_id=request_id)
         if not events:
             raise KeyError(request_id)
+        view = project(events)
+        if view.terminal or view.status != "waiting_human":
+            raise ValueError(f"run {request_id} is not waiting for approval (status={view.status})")
         writer = Writer.from_events(self.deps.store, events)
 
         approval = _pending_approval(events, approval_id)
@@ -239,18 +266,14 @@ class PesPipeline:
         if plan is None:
             return self._fail(request_id, writer, "plan_missing")
         step_id = str(approval.get("step_id") or "")
-        self._enter_running(request_id)
-        try:
-            return self._run_plan(
-                request_id,
-                writer,
-                plan,
-                text="",
-                approved=frozenset({step_id}),
-                revisions=len(_revisions(events)),
-            )
-        finally:
-            self._leave_running(request_id)
+        return self._run_plan(
+            request_id,
+            writer,
+            plan,
+            text=_request_text(events),
+            approved=frozenset({step_id}),
+            revisions=len(_revisions(events)),
+        )
 
     # ================================================================ answer ==
     def answer(self, request_id: str, *, text: str) -> PesOutcome:
@@ -258,6 +281,9 @@ class PesPipeline:
         events = self.deps.store.read(run_id=request_id)
         if not events:
             raise KeyError(request_id)
+        view = project(events)
+        if view.terminal or view.status != "needs_input":
+            raise ValueError(f"run {request_id} is not waiting for clarification (status={view.status})")
         writer = Writer.from_events(self.deps.store, events)
         self._enter_running(request_id)
         try:
@@ -285,6 +311,7 @@ class PesPipeline:
         没有执行体在跑（等人工 / 已挂起 / 规划已结束）时，由调用方直接收口；
         否则执行体收口会产生 `stage.finished` 落在终态之后（B2）。重复取消是幂等的。
         """
+        self._cancel_approval_timer(request_id)
         events = self.deps.store.read(run_id=request_id)
         if not events:
             return
@@ -301,6 +328,7 @@ class PesPipeline:
             live = request_id in self._running
         if not live:
             self._emit(writer, EventType.RUN_CANCELLED, {"reason": reason}, request_id)
+            self.deps.cancel_events.pop(request_id, None)
 
     def expire_stale_approval(self, request_id: str, *, now: float | None = None) -> bool:
         """若运行处于 waiting_human 且审批已过 expires_at，则自动拒绝并取消运行。"""
@@ -328,6 +356,7 @@ class PesPipeline:
         )
         self._close_stage(writer, request_id, "executing", ok=False)
         self._emit(writer, EventType.RUN_CANCELLED, {"reason": "approval_timeout"}, request_id)
+        self.deps.cancel_events.pop(request_id, None)
         return True
 
     def expire_all_stale_approvals(self, *, now: float | None = None) -> int:
@@ -352,12 +381,17 @@ class PesPipeline:
         expires_at = float(pending.get("expires_at") or 0)
         if expires_at <= 0:
             return
+        self._cancel_approval_timer(request_id)
         delay = max(0.2, expires_at - time.time())
         timer = threading.Timer(delay, self._on_approval_timer, args=(request_id,))
         timer.daemon = True
+        with self._approval_timers_lock:
+            self._approval_timers[request_id] = timer
         timer.start()
 
     def _on_approval_timer(self, request_id: str) -> None:
+        with self._approval_timers_lock:
+            self._approval_timers.pop(request_id, None)
         try:
             self.expire_stale_approval(request_id)
         except Exception:  # noqa: BLE001
@@ -379,6 +413,7 @@ class PesPipeline:
     def _settle_cancelled(self, request_id: str, writer: Writer, reason: str = "user cancelled") -> PesOutcome:
         """取消的唯一落盘点：调用方已关闭阶段，这里只写终态。"""
         self._emit(writer, EventType.RUN_CANCELLED, {"reason": reason}, request_id)
+        self.deps.cancel_events.pop(request_id, None)
         return PesOutcome(request_id=request_id, status="cancelled", view=self._view(request_id))
 
     # ========================================================== stage 1 plan ==
@@ -985,6 +1020,7 @@ class PesPipeline:
             },
             request_id,
         )
+        self.deps.cancel_events.pop(request_id, None)
         return PesOutcome(
             request_id=request_id,
             status="completed",
@@ -1106,6 +1142,7 @@ class PesPipeline:
 
     def _fail(self, request_id: str, writer: Writer, reason: str, *, step_id: str = "") -> PesOutcome:
         self._emit(writer, EventType.RUN_FAILED, {"reason": reason}, request_id, step_id=step_id or None)
+        self.deps.cancel_events.pop(request_id, None)
         return PesOutcome(request_id=request_id, status="failed", view=self._view(request_id), reasons=(reason,))
 
     def _view(self, request_id: str) -> RequestView:
@@ -1311,7 +1348,13 @@ class PesPipeline:
         """解析工作区：空 = 旧路径；Job 共享路径必须在当前数据根内（无穿越）。"""
         root = self.deps.root.resolve()
         if not workspace_rel:
-            return root / "ws" / request_id
+            if not request_id or "/" in request_id or "\\" in request_id or ".." in request_id or ":" in request_id:
+                raise ValueError(f"invalid request_id: {request_id!r}")
+            ws_root = (root / "ws").resolve()
+            candidate = (ws_root / request_id).resolve()
+            if candidate == ws_root or not candidate.is_relative_to(ws_root):
+                raise ValueError(f"request_id escapes workspace root: {request_id!r}")
+            return candidate
         candidate = (root / workspace_rel).resolve()
         if candidate == root or not candidate.is_relative_to(root):
             raise ValueError(f"workspace_rel escapes data root: {workspace_rel!r}")

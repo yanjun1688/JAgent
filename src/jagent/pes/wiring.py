@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
 import logging
 import os
@@ -82,7 +83,7 @@ _MIME_PATTERN = re.compile(
 
 def load_dotenv() -> dict[str, str]:
     """读 `.env`（CWD → 仓库根）。与 V8 的 api 启动器同语义，独立实现以免耦合。"""
-    candidates = [Path.cwd() / ".env", Path(__file__).resolve().parents[2] / ".env"]
+    candidates = [Path.cwd() / ".env", Path(__file__).resolve().parents[3] / ".env"]
     for path in candidates:
         if not path.is_file():
             continue
@@ -174,8 +175,19 @@ class PesApp:
     job_executor: JobExecutor | None = None
     _lock: Any = field(default_factory=threading.Lock, repr=False)
 
+    def _close_mcp_clients(self) -> None:
+        seen: set[int] = set()
+        for entry in getattr(self.registry, "_entries", {}).values():
+            client = getattr(getattr(entry, "fn", None), "_mcp_client", None)
+            if client is not None and id(client) not in seen:
+                seen.add(id(client))
+                with contextlib.suppress(Exception):
+                    client.close()
+
     def close(self) -> None:
         self.store.close_waiters()
+        self.pipeline.close()
+        self._close_mcp_clients()
         if self.job_executor is not None:
             self.job_executor.shutdown(cancel_active=True, timeout=5.0)
         self.store.close()
@@ -202,9 +214,12 @@ class PesApp:
                 environments=self.environments,
                 credentials=self.credentials,
             )
+            old_pipeline = self.pipeline
+            self._close_mcp_clients()
             self.registry = registry
             self.catalog = catalog
             self.pipeline = PesPipeline(deps=replace(self.pipeline.deps, registry=registry, catalog=catalog))
+            old_pipeline.close()
             if self.jobs is not None:
                 self.jobs.pipeline = self.pipeline
             return catalog
@@ -445,6 +460,8 @@ def create_app(app: PesApp) -> FastAPI:  # noqa: C901 - 10 个端点集中注册
             outcome = app.pipeline.answer(request_id, text=payload.text)
         except KeyError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
         _resume_parent_job(app, outcome.request_id)
         return _outcome_payload(outcome)
 
@@ -459,11 +476,15 @@ def create_app(app: PesApp) -> FastAPI:  # noqa: C901 - 10 个端点集中注册
             )
         except KeyError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
         _resume_parent_job(app, outcome.request_id)
         return _outcome_payload(outcome)
 
     @api.post("/requests/{request_id}/cancel")
     def cancel(request_id: str, payload: CancelIn | None = None) -> dict[str, Any]:
+        if not app.store.read(run_id=request_id):
+            raise HTTPException(status_code=404, detail="run not found")
         app.pipeline.cancel(request_id, (payload.reason if payload else "user cancelled"))
         _resume_parent_job(app, request_id)
         view = project(app.store.read(run_id=request_id))
@@ -661,24 +682,30 @@ def create_app(app: PesApp) -> FastAPI:  # noqa: C901 - 10 个端点集中注册
         norm_mode = (payload.mode or "auto").strip().lower()
         ws_rel = _chat_workspace_rel(payload.session_id)
         if norm_mode == "multi":
-            view = jobs.submit(
-                JobSpec(
-                    goal=text,
-                    max_epochs=payload.max_epochs,
-                    session_id=payload.session_id,
-                    workspace_rel=ws_rel,
+            try:
+                view = jobs.submit(
+                    JobSpec(
+                        goal=text,
+                        max_epochs=payload.max_epochs,
+                        session_id=payload.session_id,
+                        workspace_rel=ws_rel,
+                    )
                 )
-            )
+            except ValueError as exc:
+                raise HTTPException(status_code=400, detail=str(exc)) from exc
             return job_chat_reply(app, view, session_id=payload.session_id)
         outcome = app.pipeline.handle(RequestSpec(text=text, session_id=payload.session_id, workspace_rel=ws_rel))
         if norm_mode == "auto" and outcome.status == "completed" and outcome.needs_more_epochs:
-            adopted = jobs.adopt_first_epoch(
-                goal=text,
-                first_run_id=outcome.request_id,
-                session_id=payload.session_id,
-                workspace_rel=ws_rel,
-                max_epochs=payload.max_epochs,
-            )
+            try:
+                adopted = jobs.adopt_first_epoch(
+                    goal=text,
+                    first_run_id=outcome.request_id,
+                    session_id=payload.session_id,
+                    workspace_rel=ws_rel,
+                    max_epochs=payload.max_epochs,
+                )
+            except ValueError as exc:
+                raise HTTPException(status_code=400, detail=str(exc)) from exc
             final_view = jobs.run(adopted.job_id)
             return job_chat_reply(app, final_view, session_id=payload.session_id)
         reply = chat_reply(app.store.read(run_id=outcome.request_id), session_id=payload.session_id)
@@ -709,7 +736,8 @@ def create_app(app: PesApp) -> FastAPI:  # noqa: C901 - 10 个端点集中注册
 
     @api.post("/runs/{run_id}/decision")
     def run_decision(run_id: str, payload: DecisionIn) -> dict[str, Any]:
-        approval_id = payload.approval_id or _open_approval(app.store.read(run_id=run_id))
+        run_events = _events_of(run_id)
+        approval_id = payload.approval_id or _open_approval(run_events)
         if not approval_id:
             raise HTTPException(status_code=409, detail="no pending approval")
         try:
@@ -721,6 +749,8 @@ def create_app(app: PesApp) -> FastAPI:  # noqa: C901 - 10 个端点集中注册
             )
         except KeyError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
         _resume_parent_job(app, outcome.request_id)
         events = app.store.read(run_id=outcome.request_id)
         return chat_reply(events, session_id=_session_of(events))
@@ -842,12 +872,14 @@ def create_app(app: PesApp) -> FastAPI:  # noqa: C901 - 10 个端点集中注册
         #: 否则前端拼错接口会静默拿到 200 text/html。
         reserved = ("api/", "requests/", "jobs/", "capabilities", "healthz", "sessions/")
 
+        dist_root = dist.resolve()
+
         @api.get("/{full_path:path}")
         def spa(full_path: str) -> Any:
             if full_path.startswith(reserved):
                 raise HTTPException(status_code=404, detail="unknown endpoint")
             candidate = (dist / full_path).resolve()
-            if full_path and candidate.is_file() and str(candidate).startswith(str(dist.resolve())):
+            if full_path and candidate.is_file() and candidate.is_relative_to(dist_root):
                 return FileResponse(candidate)
             return FileResponse(dist / "index.html")
 

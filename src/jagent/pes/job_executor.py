@@ -39,7 +39,11 @@ class JobExecutor:
         with self._lock:
             self._ensure_accepting()
         view = self._runner.create(spec)
-        self._enqueue(view.job_id, lambda: self._runner.run(view.job_id))
+        try:
+            self._enqueue(view.job_id, lambda: self._runner.run(view.job_id))
+        except Exception as exc:
+            self._runner.fail_unexpected(view.job_id, f"enqueue_failed:{type(exc).__name__}")
+            raise
         return view
 
     def decide_async(

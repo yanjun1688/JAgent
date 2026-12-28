@@ -10,7 +10,7 @@ import {
   Trash2,
   X,
 } from 'lucide-react'
-import { api, type UserMemoryItem } from '@/lib/jagent'
+import { api, friendlyErrorMessage, type UserMemoryItem } from '@/lib/jagent'
 import { useDeveloperMode } from '@/context/developer-mode-context'
 import { AppHeader } from '@/components/layout/app-header'
 import { Main } from '@/components/layout/main'
@@ -73,7 +73,7 @@ export function MemoryPage() {
       refreshMemory()
       toast.success('已保存长期记忆')
     },
-    onError: (err) => toast.error(String(err)),
+    onError: (err) => toast.error(friendlyErrorMessage(err)),
   })
 
   const updateMutation = useMutation({
@@ -84,7 +84,7 @@ export function MemoryPage() {
       refreshMemory()
       toast.success('已更新记忆')
     },
-    onError: (err) => toast.error(String(err)),
+    onError: (err) => toast.error(friendlyErrorMessage(err)),
   })
 
   const approveMutation = useMutation({
@@ -93,7 +93,7 @@ export function MemoryPage() {
       refreshMemory()
       toast.success('已批准记住，后续新对话将自动参考')
     },
-    onError: (err) => toast.error(String(err)),
+    onError: (err) => toast.error(friendlyErrorMessage(err)),
   })
 
   const dismissMutation = useMutation({
@@ -102,7 +102,7 @@ export function MemoryPage() {
       refreshMemory()
       toast.success('已忽略该条建议')
     },
-    onError: (err) => toast.error(String(err)),
+    onError: (err) => toast.error(friendlyErrorMessage(err)),
   })
 
   const deleteMutation = useMutation({
@@ -111,7 +111,7 @@ export function MemoryPage() {
       refreshMemory()
       toast.success('已删除记忆')
     },
-    onError: (err) => toast.error(String(err)),
+    onError: (err) => toast.error(friendlyErrorMessage(err)),
   })
 
   const settingsMutation = useMutation({
@@ -121,7 +121,7 @@ export function MemoryPage() {
       refreshMemory()
       toast.success('记忆设置已更新')
     },
-    onError: (err) => toast.error(String(err)),
+    onError: (err) => toast.error(friendlyErrorMessage(err)),
   })
 
   const allItems = memoryQuery.data?.items ?? []
@@ -148,6 +148,21 @@ export function MemoryPage() {
           title='长期记忆'
           description='跨会话记住你的偏好、常用项目约定与历史排障经验（支持在对话里直接说“记住：…”或后台自动提炼）。'
         />
+
+        {memoryQuery.isError ? (
+          <Card className='border-destructive/40 bg-destructive/5'>
+            <CardContent className='flex items-center justify-between gap-2 py-3 text-xs text-destructive'>
+              <span>加载记忆失败：{friendlyErrorMessage(memoryQuery.error)}</span>
+              <Button
+                size='sm'
+                variant='outline'
+                onClick={() => void memoryQuery.refetch()}
+              >
+                重试
+              </Button>
+            </CardContent>
+          </Card>
+        ) : null}
 
         <Card>
           <CardContent className='flex flex-wrap items-center justify-between gap-4 pt-4'>
@@ -352,7 +367,9 @@ export function MemoryPage() {
                         <Button
                           size='sm'
                           className='h-8'
-                          disabled={updateMutation.isPending}
+                          disabled={
+                            updateMutation.isPending || !editContent.trim()
+                          }
                           onClick={() =>
                             updateMutation.mutate({
                               id: item.id,

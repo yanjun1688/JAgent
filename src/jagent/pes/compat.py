@@ -254,7 +254,7 @@ def runs_page(all_events: dict[str, list[Event]], limit: int = 50) -> dict[str, 
             }
         )
     rows.sort(key=lambda row: float(row["updated_seq"]), reverse=True)
-    return {"runs": rows[:limit]}
+    return {"runs": [] if limit <= 0 else rows[:limit]}
 
 
 def sessions_page(
@@ -332,7 +332,7 @@ def messages_page(
             if documents:
                 message["documents"] = documents
             messages.append(message)
-    return {"messages": messages[-limit:]}
+    return {"messages": [] if limit <= 0 else messages[-limit:]}
 
 
 def console_view(events: list[Event]) -> dict[str, Any]:

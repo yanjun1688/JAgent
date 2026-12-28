@@ -69,13 +69,16 @@ class Writer:
         self.session_id = session_id
         self._run_statuses: dict[str, str] = dict(run_statuses or {})
         self._tool_snapshots: dict[str, str] = dict(tool_snapshots or {})
+        self._synced_seq: int = -1
         self._lock = threading.RLock()
 
     @classmethod
     def from_events(cls, store: EventStore, events: Sequence[Event]) -> Writer:
         """从已有请求事件流恢复 Writer，供 decide / answer / cancel 使用。"""
         statuses, snapshots = _project_run_state(events)
-        return cls(store, events[0].session_id, run_statuses=statuses, tool_snapshots=snapshots)
+        writer = cls(store, events[0].session_id, run_statuses=statuses, tool_snapshots=snapshots)
+        writer._synced_seq = max((ev.seq for ev in events), default=-1)
+        return writer
 
     def tool_snapshot(self, run_id: str) -> str:
         """当前计划冻结时的工具契约快照摘要（供 Executor 派发前复核）。"""
@@ -107,10 +110,15 @@ class Writer:
         events: list[Event] = []
         for attempt in range(self._CAS_RETRIES):
             expected_seq = self.store.max_seq() if run_scoped else None
-            authoritative = self._authoritative_projection() if needs_authority or attempt else None
+            stale_cache = run_scoped and expected_seq != self._synced_seq
+            authoritative = self._authoritative_projection() if needs_authority or attempt or stale_cache else None
             accepted = self._apply_terminal_guard(draft_list, projected=authoritative)
             try:
                 events = self.store.append(accepted, expected_seq=expected_seq)
+                if run_scoped and events:
+                    self._synced_seq = max(self._synced_seq, events[-1].seq)
+                elif run_scoped and expected_seq is not None:
+                    self._synced_seq = max(self._synced_seq, expected_seq)
                 break
             except SeqConflictError:
                 if attempt == self._CAS_RETRIES - 1:

@@ -320,6 +320,11 @@ class SkillStore:
                     ),
                     enabled=cur.enabled if enabled is None else bool(enabled),
                     builtin=False,
+                    version=cur.version,
+                    source_type=cur.source_type,
+                    source_ref=cur.source_ref,
+                    scripts=cur.scripts,
+                    risk_warnings=cur.risk_warnings,
                     updated_at=_utc_now(),
                 )
                 data["custom"][idx] = nxt.to_dict()
@@ -440,13 +445,17 @@ class SkillStore:
         pkg_dir = self._package_dir_if_exists(skill_id)
         files: list[dict[str, str]] = []
         if pkg_dir is not None and (pkg_dir / "SKILL.md").is_file():
+            pkg_root = pkg_dir.resolve()
             for fp in sorted(pkg_dir.rglob("*")):
-                if not fp.is_file():
+                if fp.is_symlink() or not fp.is_file():
                     continue
-                if fp.stat().st_size > MAX_SKILL_FILE_BYTES:
+                resolved = fp.resolve()
+                if not resolved.is_relative_to(pkg_root):
                     continue
-                rel = fp.relative_to(pkg_dir).as_posix()
-                files.append({"path": rel, "content": fp.read_text(encoding="utf-8", errors="replace")})
+                if resolved.stat().st_size > MAX_SKILL_FILE_BYTES:
+                    continue
+                rel = resolved.relative_to(pkg_root).as_posix()
+                files.append({"path": rel, "content": resolved.read_text(encoding="utf-8", errors="replace")})
         else:
             caps = ", ".join(item.recommended_capabilities)
             trigs = ", ".join(item.triggers)

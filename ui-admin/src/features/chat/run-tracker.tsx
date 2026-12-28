@@ -193,7 +193,8 @@ export function RunTracker({
     queryFn: () => api.requestEvents(runId),
     enabled: Boolean(runId),
     retry: false,
-    refetchInterval: () => {
+    refetchInterval: (query) => {
+      if (query.state.status === 'error') return false
       const st = runData?.status ?? consoleData?.loop.status
       return st === 'running' || st === 'waiting_human' || !st ? 2500 : false
     },

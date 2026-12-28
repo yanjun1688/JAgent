@@ -4,7 +4,7 @@ import { RunDetail } from '@/features/runs/run-detail'
 
 function RunDetailRoute() {
   const { runId } = Route.useParams()
-  return <RunDetail runId={runId} />
+  return <RunDetail key={runId} runId={runId} />
 }
 
 export const Route = createFileRoute('/_authenticated/runs/$runId')({

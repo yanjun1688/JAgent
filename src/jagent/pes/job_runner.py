@@ -61,6 +61,7 @@ class JobRunner:
         self.root = Path(root)
         self.config = config
         self._active: set[str] = set()
+        self._cancel_reasons: dict[str, str] = {}
         self._active_lock = threading.Lock()
 
     def create(self, spec: JobSpec) -> JobView:
@@ -177,6 +178,10 @@ class JobRunner:
             self._active.add(job_id)
         try:
             while True:
+                if (cancel_reason := self._pop_cancel_reason(job_id)) is not None:
+                    cur_view = project_job(self.store.read(job_id=job_id))
+                    self._finish(job_id, "cancelled", cancel_reason, epochs_used=len(cur_view.epochs))
+                    return self.view(job_id)
                 view = project_job(self.store.read(job_id=job_id))
                 if not view.goal and not view.terminal:
                     raise KeyError(job_id)
@@ -245,6 +250,9 @@ class JobRunner:
                     continue
                 if not current.decision:
                     decision = self._ask_decider(job_id, view, current.epoch)
+                    if (cancel_reason := self._pop_cancel_reason(job_id)) is not None:
+                        self._finish(job_id, "cancelled", cancel_reason, epochs_used=len(view.epochs))
+                        continue
                     if isinstance(decision, DecisionRejection):
                         self._finish(
                             job_id,
@@ -274,6 +282,7 @@ class JobRunner:
         finally:
             with self._active_lock:
                 self._active.discard(job_id)
+                self._cancel_reasons.pop(job_id, None)
 
     def prepare_decide(self, job_id: str, *, approval_id: str = "") -> tuple[str, str]:
         """同步校验审批前提并返回 (epoch_run_id, approval_token)。"""
@@ -328,17 +337,23 @@ class JobRunner:
         if not view.terminal:
             self._finish(job_id, "failed", reason, epochs_used=len(view.epochs))
 
+    def _pop_cancel_reason(self, job_id: str) -> str | None:
+        with self._active_lock:
+            return self._cancel_reasons.pop(job_id, None)
+
     def cancel(self, job_id: str, reason: str = "user cancelled") -> JobView:
         view = self.view(job_id)
         if view.terminal:
             return view
+        with self._active_lock:
+            self._cancel_reasons[job_id] = reason
+            active = job_id in self._active
         current = view.current_epoch
         if current is None:
+            self._pop_cancel_reason(job_id)
             self._finish(job_id, "cancelled", reason, epochs_used=0)
             return self.view(job_id)
         self.pipeline.cancel(current.epoch_run_id, reason)
-        with self._active_lock:
-            active = job_id in self._active
         if active:
             return self.view(job_id)
         return self.run(job_id)

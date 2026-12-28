@@ -268,16 +268,19 @@ def _register_env_and_credential_routes(api: FastAPI, app: PesApp) -> None:  # n
         url = (payload.base_url or "").strip()
         if url and not url.startswith(("http://", "https://")):
             raise HTTPException(status_code=400, detail="base_url 必须是 http(s):// 开头")
-        app.environments.upsert(
-            env_id=key,
-            name=payload.name or key,
-            url=url,
-            api_key=(payload.auth or {}).get("value", ""),
-            note=payload.note,
-            auth_type=(payload.auth or {}).get("type"),
-            headers=payload.headers,
-            credential_id=payload.credential_id,
-        )
+        try:
+            app.environments.upsert(
+                env_id=key,
+                name=payload.name or key,
+                url=url,
+                api_key=(payload.auth or {}).get("value", ""),
+                note=payload.note,
+                auth_type=(payload.auth or {}).get("type"),
+                headers=payload.headers,
+                credential_id=payload.credential_id,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
         app.reload()
         return {"status": "ok"}
 
@@ -327,15 +330,15 @@ def _register_env_and_credential_routes(api: FastAPI, app: PesApp) -> None:  # n
             }
         t0 = time.monotonic()
         try:
-            client = MCPClient(
+            with MCPClient(
                 server.url,
                 server.api_key,
                 auth_type=server.auth_type,
                 headers=server.headers,
                 resolved_auth=server.resolved_auth,
-            )
-            client.initialize(timeout=5.0)
-            tools = client.list_tools(timeout=5.0)
+            ) as client:
+                client.initialize(timeout=5.0)
+                tools = client.list_tools(timeout=5.0)
             elapsed_ms = int((time.monotonic() - t0) * 1000)
             return {
                 "ok": True,
@@ -346,12 +349,19 @@ def _register_env_and_credential_routes(api: FastAPI, app: PesApp) -> None:  # n
             }
         except Exception as exc:  # noqa: BLE001
             elapsed_ms = int((time.monotonic() - t0) * 1000)
+            msg = str(exc) or exc.__class__.__name__
+            for secret in (
+                server.api_key,
+                server.resolved_auth.secret if server.resolved_auth is not None else "",
+            ):
+                if secret:
+                    msg = msg.replace(secret, "***")
             return {
                 "ok": False,
                 "env_id": env_id,
                 "tools_count": 0,
                 "latency_ms": elapsed_ms,
-                "error": str(exc) or exc.__class__.__name__,
+                "error": msg,
             }
 
     @api.post("/api/environments/deactivate")

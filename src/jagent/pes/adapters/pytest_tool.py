@@ -100,7 +100,7 @@ def _safe_ws_path(workspace: Path, raw: Any, *, field_name: str) -> Path:
         raise PermissionError(f"{field_name} {text!r} must be workspace-relative")
     resolved = (workspace / candidate).resolve()
     root = workspace.resolve()
-    if resolved != root and root not in resolved.parents:
+    if resolved == root or root not in resolved.parents:
         raise PermissionError(f"{field_name} {text!r} escapes workspace")
     return resolved
 
@@ -284,7 +284,15 @@ def build_pytest_runner_bundle(credentials: CredentialStore) -> ToolBundle:
                     error_message=f"pytest failed to produce JUnit XML (exit={proc.returncode}): {err}",
                     exit_code=proc.returncode,
                 )
-            parsed = _parse_junit(xml_path, secret)
+            try:
+                parsed = _parse_junit(xml_path, secret)
+            except (ET.ParseError, ValueError, OSError) as exc:
+                return ToolResult(
+                    ok=False,
+                    error_code="tool_exception",
+                    error_message=f"failed to parse JUnit XML: {type(exc).__name__}: {exc}",
+                    exit_code=proc.returncode,
+                )
 
         if proc.returncode >= 2 or parsed["total"] == 0:
             err = _redact((proc.stderr or proc.stdout or "").strip()[-800:], secret)
@@ -297,6 +305,12 @@ def build_pytest_runner_bundle(credentials: CredentialStore) -> ToolBundle:
 
         rel_target = target_path.relative_to(workspace.resolve()).as_posix()
         rel_report = report_path.relative_to(workspace.resolve()).as_posix()
+        if report_path.is_dir():
+            return ToolResult(
+                ok=False,
+                error_code="invalid_args",
+                error_message=f"report_path {rel_report!r} is a directory",
+            )
         report_path.parent.mkdir(parents=True, exist_ok=True)
         report_path.write_text(_render_report(rel_target, parsed), encoding="utf-8")
 

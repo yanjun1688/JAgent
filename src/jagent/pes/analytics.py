@@ -221,15 +221,21 @@ def _classify_activity_failure(item: dict[str, Any]) -> tuple[str, str]:
     return "other", "其他失败"
 
 
-def _aggregate_activity(filtered: list[dict[str, Any]]) -> dict[str, Any]:
+def _aggregate_activity(
+    filtered: list[dict[str, Any]],
+    *,
+    skip_token_run_ids: set[str] | None = None,
+) -> dict[str, Any]:
     counts: Counter[str] = Counter(str(item["status"]) for item in filtered)
     total = len(filtered)
     completed = counts.get("completed", 0)
-    tokens_in = sum(int(item["tokens_in"]) for item in filtered)
-    tokens_out = sum(int(item["tokens_out"]) for item in filtered)
-    tokens_cached = sum(int(item.get("tokens_cached") or 0) for item in filtered)
+    skip = skip_token_run_ids or set()
+    token_rows = [item for item in filtered if not (item.get("kind") == "run" and str(item.get("id") or "") in skip)]
+    tokens_in = sum(int(item["tokens_in"]) for item in token_rows)
+    tokens_out = sum(int(item["tokens_out"]) for item in token_rows)
+    tokens_cached = sum(int(item.get("tokens_cached") or 0) for item in token_rows)
     avg_ms = int(sum(int(item["duration_ms"]) for item in filtered) / total) if total else 0
-    total_replans = sum(int(item["replans"]) for item in filtered)
+    total_replans = sum(int(item["replans"]) for item in token_rows)
 
     reason_counts: Counter[str] = Counter()
     group_counts: Counter[tuple[str, str]] = Counter()
@@ -298,15 +304,21 @@ def query_activity(
     run_views: dict[str, RequestView] = {rid: project(evs) for rid, evs in grouped_runs.items()}
     ts_bounds = _job_timestamps(store)
 
+    job_list = jobs.list_jobs(limit=200)
+
     rows: list[dict[str, Any]] = []
     for rid, evs in grouped_runs.items():
         rows.append(_build_run_row(rid, evs, run_views[rid]))
-    for job in jobs.list_jobs(limit=200):
+    for job in job_list:
         rows.append(_build_job_row(job, run_views, ts_bounds))
 
     rows.sort(key=lambda item: (-float(item["sort_ts"]), str(item["id"])))
     filtered = [item for item in rows if _matches_activity(item, q=q.strip(), kind=kind, status=status.strip())]
-    agg = _aggregate_activity(filtered)
+    present_jobs = {str(item["id"]) for item in filtered if item.get("kind") == "job"}
+    skip_epoch_runs = {
+        ep.epoch_run_id for job in job_list if job.job_id in present_jobs for ep in job.epochs if ep.epoch_run_id
+    }
+    agg = _aggregate_activity(filtered, skip_token_run_ids=skip_epoch_runs)
     page_items, page_meta = _paginate(filtered, page, page_size)
     cleaned_items = [{k: v for k, v in item.items() if k != "sort_ts"} for item in page_items]
     return {**agg, "items": cleaned_items, **page_meta}
@@ -544,6 +556,7 @@ def query_evals(
     mode: str = "all",
     status: str = "all",
     run_id: str = "",
+    hide_unrun: bool = False,
     page: int = 1,
     page_size: int = 20,
     eval_runs_dir: Path | None = None,
@@ -604,6 +617,8 @@ def query_evals(
     filtered = [
         item for item in rows if _matches_eval(item, q=q.strip(), category=category.strip(), mode=mode, status=status)
     ]
+    if hide_unrun and status == "all":
+        filtered = [item for item in filtered if item.get("baseline_status") != "unrun"]
     status_rank = {"failed": 0, "passed": 1, "unrun": 2}
     filtered.sort(key=lambda item: (status_rank.get(str(item["baseline_status"]), 3), str(item["id"])))
     agg = _aggregate_evals(filtered)

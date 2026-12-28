@@ -44,6 +44,17 @@ from ..harness.registry import ToolBundle, ToolFn
 
 logger = logging.getLogger(__name__)
 
+
+def _parse_json_dict(raw_text: str, *, raw_preview: str) -> dict[str, Any]:
+    try:
+        parsed = json.loads(raw_text)
+    except ValueError as exc:
+        raise MCPError(f"Invalid JSON from MCP server: {raw_preview[:300]}") from exc
+    if not isinstance(parsed, dict):
+        raise MCPError(f"Unexpected MCP JSON payload type ({type(parsed).__name__}): {raw_preview[:300]}")
+    return cast(dict[str, Any], parsed)
+
+
 #: MCP 协议版本（Fuyao 当前接受这个版本）。
 PROTOCOL_VERSION = "2025-06-18"
 
@@ -192,9 +203,9 @@ class MCPClient:
         if "text/event-stream" in response.headers.get("content-type", ""):
             for line in response.text.splitlines():
                 if line.startswith("data:"):
-                    return cast(dict[str, Any], json.loads(line[5:].strip()))
+                    return _parse_json_dict(line[5:].strip(), raw_preview=response.text)
             raise MCPError(f"SSE response without data: {response.text[:300]}")
-        return cast(dict[str, Any], response.json())
+        return _parse_json_dict(response.text, raw_preview=response.text)
 
     def initialize(self, *, timeout: float | None = None) -> dict[str, Any]:
         req_id = self._next_id()
@@ -556,6 +567,7 @@ def discover_mcp_tools(
                 client.close()
             logger.warning("MCP server %s discover failed: %r", server.name, exc)
             continue
+        added = 0
         for tool in tools:
             raw = str(tool.get("name") or "")
             if not raw:
@@ -567,7 +579,11 @@ def discover_mcp_tools(
             except Exception as exc:  # noqa: BLE001
                 logger.warning("MCP tool %s build failed: %r", raw, exc)
                 continue
+            fn._mcp_client = client  # type: ignore[attr-defined]  # noqa: SLF001
             bundles.append(ToolBundle(spec, fn))
+            added += 1
+        if added == 0:
+            client.close()
     return bundles
 
 

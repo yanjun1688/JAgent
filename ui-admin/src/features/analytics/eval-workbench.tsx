@@ -139,9 +139,7 @@ export function EvalWorkbench({
   const meta = ev?.baseline_meta
   const evaluated =
     (ev?.summary.baseline_passed ?? 0) + (ev?.summary.baseline_failed ?? 0)
-  const visibleItems = (ev?.items ?? []).filter((item) =>
-    hideUnrun && evalStatus === 'all' ? item.baseline_status !== 'unrun' : true
-  )
+  const visibleItems = ev?.items ?? []
 
   const openCaseById = (caseId: string) => {
     const found = (ev?.items ?? []).find((item) => item.id === caseId)
@@ -409,6 +407,13 @@ export function EvalWorkbench({
                   </div>
                 )}
               </div>
+            ) : diffQuery.isError ? (
+              <p className='text-xs text-destructive'>
+                计算对比失败：
+                {diffQuery.error instanceof Error
+                  ? diffQuery.error.message
+                  : '请求失败'}
+              </p>
             ) : (
               <p className='text-xs text-muted-foreground'>正在计算对比结果…</p>
             )}

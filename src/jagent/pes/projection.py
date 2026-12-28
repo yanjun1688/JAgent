@@ -161,6 +161,7 @@ def project(events: list[Event]) -> RequestView:  # noqa: C901 - 事件投影就
             _index_steps(view, frozen)
         elif kind is EventType.PLAN_REVISED:
             frozen = frozen_from_payload(payload)
+            invalidated = {str(s) for s in (payload.get("invalidated") or ()) if s}
             view.revised.append(
                 {
                     "kind": payload.get("kind"),
@@ -171,7 +172,7 @@ def project(events: list[Event]) -> RequestView:  # noqa: C901 - 事件投影就
             )
             view.plan_version = int(payload.get("version") or view.plan_version)
             view.plan_digest = str(payload.get("plan_hash") or view.plan_digest)
-            _index_steps(view, frozen)
+            _index_steps(view, frozen, invalidated=invalidated)
         elif kind is EventType.STAGE_STARTED:
             view.stages.setdefault(str(payload.get("stage")), {})["started_at"] = event.at
             view.stages[str(payload.get("stage"))]["version"] = payload.get("stage_version")
@@ -261,13 +262,18 @@ def _step(view: RequestView, step_id: Any) -> StepView:
     return view.steps[key]
 
 
-def _index_steps(view: RequestView, frozen: FrozenPlan) -> None:
+def _index_steps(view: RequestView, frozen: FrozenPlan, *, invalidated: set[str] | None = None) -> None:
+    inv = invalidated or set()
     for step in frozen.steps:
         existing = view.steps.get(step.id)
         if existing is None:
             view.steps[step.id] = StepView(step_id=step.id, tool=step.tool)
             view.step_order.append(step.id)
         else:
+            if step.id in inv or existing.tool != step.tool:
+                existing.status = "pending"
+                existing.observations = {}
+                existing.error_code = None
             existing.tool = step.tool
 
 

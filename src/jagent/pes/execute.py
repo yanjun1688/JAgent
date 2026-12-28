@@ -220,7 +220,11 @@ class Execution:
                 pool.submit(self._run_step_isolated, run_id, plan, step, steps_run, steps_lock) for step in batch
             ]
             boxes = [fut.result() for fut in futures]
-        return all(self._apply_box(run_id, step, box, outcome) for step, box in zip(batch, boxes, strict=True))
+        ok = True
+        for step, box in zip(batch, boxes, strict=True):
+            if not self._apply_box(run_id, step, box, outcome):
+                ok = False
+        return ok
 
     def _apply_box(self, run_id: str, step: Step, box: _StepBox, outcome: ExecutionOutcome) -> bool:
         if box.cancelled:

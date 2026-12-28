@@ -24,6 +24,7 @@ import {
 } from 'recharts'
 import {
   api,
+  friendlyErrorMessage,
   type ActivityRow,
   type AnalyticsActivityResponse,
 } from '@/lib/jagent'
@@ -142,7 +143,7 @@ export function ActivityWorkbench({
       void queryClient.invalidateQueries({ queryKey: ['analytics-evals'] })
     },
     onError: (err) => {
-      toast.error(String(err))
+      toast.error(friendlyErrorMessage(err))
     },
   })
 

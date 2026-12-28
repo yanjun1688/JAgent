@@ -97,6 +97,12 @@ def _guarded(fn: ToolFn) -> ToolFn:
             return fn(args, workspace, timeout)
         except _ToolError as exc:
             return exc.as_result()
+        except PermissionError as exc:
+            return ToolResult(
+                ok=False,
+                error_code="permission_denied",
+                error_message=f"{type(exc).__name__}: {exc}",
+            )
         except OSError as exc:
             return ToolResult(
                 ok=False,

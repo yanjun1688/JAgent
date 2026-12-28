@@ -87,7 +87,7 @@ def _safe_output_path(workspace: Path, raw: Any) -> Path:
         raise PermissionError(f"path {text!r} must be workspace-relative")
     resolved = (workspace / candidate).resolve()
     root = workspace.resolve()
-    if resolved != root and root not in resolved.parents:
+    if resolved == root or root not in resolved.parents:
         raise PermissionError(f"path {text!r} escapes workspace")
     return resolved
 
@@ -313,6 +313,8 @@ def _execute_export(
     except MCPError as exc:
         return ToolResult(ok=False, error_code=exc.error_code, error_message=str(exc))
 
+    if out_path.is_dir():
+        return ToolResult(ok=False, error_code="invalid_args", error_message="output_path 不能是目录")
     out_path.parent.mkdir(parents=True, exist_ok=True)
     rendered = (
         json.dumps(endpoints, ensure_ascii=False, indent=2)

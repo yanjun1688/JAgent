@@ -268,13 +268,17 @@ async def _run_adopted_job_sse(
     is_disconnected: Callable[[], Awaitable[bool]],
     out_reply: dict[str, Any],
 ) -> AsyncIterator[str]:
-    adopted = app.jobs.adopt_first_epoch(
-        goal=text,
-        first_run_id=first_run_id,
-        session_id=session_id,
-        workspace_rel=workspace_rel,
-        max_epochs=max_epochs,
-    )
+    try:
+        adopted = app.jobs.adopt_first_epoch(
+            goal=text,
+            first_run_id=first_run_id,
+            session_id=session_id,
+            workspace_rel=workspace_rel,
+            max_epochs=max_epochs,
+        )
+    except ValueError as exc:
+        out_reply["error"] = str(exc)
+        return
     yield format_sse(
         "job_started",
         {"job_id": adopted.job_id, "max_epochs": adopted.max_epochs, "session_id": session_id},
@@ -293,8 +297,91 @@ async def _run_adopted_job_sse(
         yield frame
     if "error" in jbox:
         out_reply["error"] = jbox["error"]
-    else:
+    elif "reply" in jbox:
         out_reply["reply"] = jbox["reply"]
+
+
+async def _maybe_adopt_reply_sse(
+    app: Any,
+    *,
+    norm_mode: str,
+    pending_request_id: str,
+    outcome: PesOutcome,
+    text: str,
+    session_id: str,
+    workspace_rel: str,
+    max_epochs: int | None,
+    cursor_ref: list[int],
+    is_disconnected: Callable[[], Awaitable[bool]],
+    out_reply: dict[str, Any],
+) -> AsyncIterator[str]:
+    if not _should_adopt_job(norm_mode, pending_request_id, outcome):
+        reply = chat_reply(app.store.read(run_id=outcome.request_id), session_id=session_id)
+        reply["mode"] = "single"
+        out_reply["reply"] = reply
+        return
+    adopted_box: dict[str, Any] = {}
+    async for frame in _run_adopted_job_sse(
+        app,
+        text=text,
+        first_run_id=outcome.request_id,
+        session_id=session_id,
+        workspace_rel=workspace_rel,
+        max_epochs=max_epochs,
+        cursor_ref=cursor_ref,
+        is_disconnected=is_disconnected,
+        out_reply=adopted_box,
+    ):
+        yield frame
+    if await is_disconnected():
+        return
+    if "error" in adopted_box:
+        out_reply["error"] = adopted_box["error"]
+        return
+    if "reply" in adopted_box:
+        out_reply["reply"] = adopted_box["reply"]
+
+
+async def _stream_final_reply(
+    reply: dict[str, Any],
+    *,
+    chunk_size: int,
+    is_disconnected: Callable[[], Awaitable[bool]],
+) -> AsyncIterator[str]:
+    raw_delivery = reply.get("delivery")
+    delivery = raw_delivery if isinstance(raw_delivery, dict) else {}
+    full_text = str(delivery.get("interpretation") or reply.get("message") or "")
+    step = max(1, int(chunk_size))
+    for idx in range(0, len(full_text), step):
+        if await is_disconnected():
+            return
+        yield format_sse("delta", {"text": full_text[idx : idx + step]})
+
+    yield format_sse("reply", reply)
+    yield format_sse("done", {"ok": True})
+
+
+def _should_adopt_job(norm_mode: str, pending_request_id: str, outcome: PesOutcome) -> bool:
+    return (
+        norm_mode == "auto" and not pending_request_id and outcome.status == "completed" and outcome.needs_more_epochs
+    )
+
+
+def _try_create_job(
+    app: Any,
+    *,
+    text: str,
+    max_epochs: int | None,
+    session_id: str,
+    workspace_rel: str,
+) -> tuple[Any | None, str | None]:
+    try:
+        created = app.jobs.create(
+            JobSpec(goal=text, max_epochs=max_epochs, session_id=session_id, workspace_rel=workspace_rel)
+        )
+    except ValueError as exc:
+        return None, str(exc)
+    return created, None
 
 
 async def iter_chat_sse(
@@ -315,9 +402,16 @@ async def iter_chat_sse(
     norm_mode = (mode or "auto").strip().lower()
     job_id = ""
     if norm_mode == "multi" and not pending_request_id:
-        created = app.jobs.create(
-            JobSpec(goal=text, max_epochs=max_epochs, session_id=session_id, workspace_rel=workspace_rel)
+        created, create_err = _try_create_job(
+            app,
+            text=text,
+            max_epochs=max_epochs,
+            session_id=session_id,
+            workspace_rel=workspace_rel,
         )
+        if create_err is not None or created is None:
+            yield format_sse("error", {"detail": create_err or "invalid job spec"})
+            return
         job_id = created.job_id
         yield format_sse(
             "job_started",
@@ -352,43 +446,27 @@ async def iter_chat_sse(
     if "reply" in box:
         reply = box["reply"]
     else:
-        outcome: PesOutcome = box["outcome"]
-        if (
-            norm_mode == "auto"
-            and not pending_request_id
-            and outcome.status == "completed"
-            and outcome.needs_more_epochs
+        adopted_box: dict[str, Any] = {}
+        async for frame in _maybe_adopt_reply_sse(
+            app,
+            norm_mode=norm_mode,
+            pending_request_id=pending_request_id,
+            outcome=box["outcome"],
+            text=text,
+            session_id=session_id,
+            workspace_rel=workspace_rel,
+            max_epochs=max_epochs,
+            cursor_ref=cursor_ref,
+            is_disconnected=is_disconnected,
+            out_reply=adopted_box,
         ):
-            adopted_box: dict[str, Any] = {}
-            async for frame in _run_adopted_job_sse(
-                app,
-                text=text,
-                first_run_id=outcome.request_id,
-                session_id=session_id,
-                workspace_rel=workspace_rel,
-                max_epochs=max_epochs,
-                cursor_ref=cursor_ref,
-                is_disconnected=is_disconnected,
-                out_reply=adopted_box,
-            ):
-                yield frame
-            if await is_disconnected():
-                return
-            if "error" in adopted_box:
-                yield format_sse("error", {"detail": adopted_box["error"]})
-                return
-            reply = adopted_box["reply"]
-        else:
-            reply = chat_reply(app.store.read(run_id=outcome.request_id), session_id=session_id)
-            reply["mode"] = "single"
-
-    delivery = reply.get("delivery") if isinstance(reply.get("delivery"), dict) else {}
-    full_text = str(delivery.get("interpretation") or reply.get("message") or "")
-    step = max(1, int(chunk_size))
-    for idx in range(0, len(full_text), step):
-        if await is_disconnected():
+            yield frame
+        if "error" in adopted_box:
+            yield format_sse("error", {"detail": adopted_box["error"]})
             return
-        yield format_sse("delta", {"text": full_text[idx : idx + step]})
+        if "reply" not in adopted_box:
+            return
+        reply = adopted_box["reply"]
 
-    yield format_sse("reply", reply)
-    yield format_sse("done", {"ok": True})
+    async for frame in _stream_final_reply(reply, chunk_size=chunk_size, is_disconnected=is_disconnected):
+        yield frame

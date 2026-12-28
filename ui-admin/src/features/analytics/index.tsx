@@ -3,7 +3,7 @@ import { useNavigate } from '@tanstack/react-router'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
 import { BarChart3, RefreshCw } from 'lucide-react'
-import { api } from '@/lib/jagent'
+import { api, friendlyErrorMessage } from '@/lib/jagent'
 import { AppHeader } from '@/components/layout/app-header'
 import { Main } from '@/components/layout/main'
 import { Button } from '@/components/ui/button'
@@ -60,6 +60,7 @@ export function AnalyticsPage() {
       evalMode,
       evalStatus,
       evalRunId,
+      hideUnrun,
       evalPage,
       evalSize,
     ],
@@ -70,6 +71,7 @@ export function AnalyticsPage() {
         mode: evalMode,
         status: evalStatus,
         run_id: evalRunId,
+        hide_unrun: hideUnrun && evalStatus === 'all',
         page: evalPage,
         page_size: evalSize,
       }),
@@ -86,7 +88,7 @@ export function AnalyticsPage() {
       void queryClient.invalidateQueries({ queryKey: ['analytics-evals'] })
     },
     onError: (err) => {
-      toast.error(String(err))
+      toast.error(friendlyErrorMessage(err))
     },
   })
 
@@ -128,6 +130,20 @@ export function AnalyticsPage() {
           </TabsList>
 
           <TabsContent value='activity'>
+            {activityQuery.isError ? (
+              <div className='mb-3 flex items-center justify-between rounded-md border border-destructive/40 bg-destructive/5 px-3 py-2 text-xs text-destructive'>
+                <span>
+                  加载运行账本失败：{friendlyErrorMessage(activityQuery.error)}
+                </span>
+                <Button
+                  size='sm'
+                  variant='outline'
+                  onClick={() => void activityQuery.refetch()}
+                >
+                  重试
+                </Button>
+              </div>
+            ) : null}
             <ActivityWorkbench
               act={activityQuery.data}
               actQ={actQ}
@@ -145,6 +161,20 @@ export function AnalyticsPage() {
           </TabsContent>
 
           <TabsContent value='evals'>
+            {evalsQuery.isError ? (
+              <div className='mb-3 flex items-center justify-between rounded-md border border-destructive/40 bg-destructive/5 px-3 py-2 text-xs text-destructive'>
+                <span>
+                  加载评测数据失败：{friendlyErrorMessage(evalsQuery.error)}
+                </span>
+                <Button
+                  size='sm'
+                  variant='outline'
+                  onClick={() => void evalsQuery.refetch()}
+                >
+                  重试
+                </Button>
+              </div>
+            ) : null}
             <EvalWorkbench
               ev={evalsQuery.data}
               evalQ={evalQ}

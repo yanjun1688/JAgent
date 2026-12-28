@@ -187,6 +187,44 @@ class SandboxVerdict:
 _OK = SandboxVerdict(ok=True)
 
 
+def _check_interpreter_token(current_exec: str, token: str) -> tuple[SandboxVerdict | None, str]:
+    """校验 python/node 解释器旗标（含合并短旗标与紧贴内联代码参数）。"""
+    if current_exec == "python":
+        is_short = token.startswith("-") and not token.startswith("--")
+        if (
+            token in _PYTHON_ESCAPE_FLAGS
+            or token.startswith("-X")
+            or (is_short and any(c in "SEIX" for c in token[1:]))
+        ):
+            return (
+                _deny(
+                    f"解释器旗标 {token!r} 会使审计钩子失效（-S/-E/-I/-X），已拒绝执行",
+                    f"escape-flag token={token!r}",
+                ),
+                "",
+            )
+        if is_short and "c" in token[1:]:
+            after_c = token[token.index("c", 1) + 1 :]
+            if after_c:
+                return _check_code_token(after_c, "py"), ""
+            return None, "py"
+        return None, ""
+    if token in ("-e", "--eval", "-p", "--print"):
+        return None, "js"
+    for prefix in ("--eval=", "--print=", "-e", "-p"):
+        if token.startswith(prefix) and len(token) > len(prefix):
+            return _check_code_token(token[len(prefix) :], "js"), ""
+    if token in ("-r", "--require") or token.startswith("--require=") or (token.startswith("-r") and len(token) > 2):
+        return (
+            _deny(
+                "node -r/--require 会预载任意脚本、可能拆掉删除防护，已拒绝执行",
+                f"node require token={token!r}",
+            ),
+            "",
+        )
+    return None, ""
+
+
 def _deny(reason: str, detail: str = "") -> SandboxVerdict:
     return SandboxVerdict(ok=False, reason=reason, detail=detail)
 
@@ -408,6 +446,10 @@ def _tokenize(cmd: str) -> list[str]:  # noqa: C901 - 预存复杂度热点（�
         if quote is not None:
             if ch == quote:
                 quote = None
+            elif quote == '"' and ch == "`":
+                raise _CommandSubstitutionError(
+                    f"backtick command substitution inside double quotes at {i}: {cmd[max(0, i - 12) : i + 12]!r}"
+                )
             else:
                 buf.append(ch)
             i += 1
@@ -591,24 +633,13 @@ def check_command(cmd: str, workspace: Path, *, cwd: Path | None = None) -> Sand
                 return verdict
             code_lang = ""
             continue
-        if current_exec == "python" and token in _PYTHON_ESCAPE_FLAGS:
-            # 规则 8b：这些旗标使子进程审计钩子失效（-S 跳过 site、-E 忽略环境、
-            # -I 隔离模式、-X 扩展开关），等于拆掉删除域的机制防护——宁多拒。
-            return _deny(
-                f"解释器旗标 {token!r} 会使审计钩子失效（-S/-E/-I/-X），已拒绝执行",
-                f"escape-flag token={token!r}",
-            )
-        if current_exec == "python" and token == "-c":  # noqa: S105 - token 是命令 token，不是口令
-            code_lang = "py"
-            continue
-        if current_exec == "node" and token in ("-e", "--eval", "-p", "--print"):
-            code_lang = "js"
-            continue
-        if current_exec == "node" and token in ("-r", "--require"):
-            return _deny(
-                "node -r/--require 会预载任意脚本、可能拆掉删除防护，已拒绝执行",
-                f"node require token={token!r}",
-            )
+        if current_exec in ("python", "node"):
+            verdict, next_lang = _check_interpreter_token(current_exec, token)
+            if verdict is not None:
+                return verdict
+            if next_lang:
+                code_lang = next_lang
+                continue
         if current_exec == "npm" and any(primitive in token for primitive in _JS_DELETE_PRIMITIVES):
             return _deny(
                 f"npm 参数含删除操作（{token!r}），删除必须经 fs.delete 工具，已拒绝执行",
@@ -752,19 +783,21 @@ function deny(target, why) {
   throw new Error('sandbox-guard: 删除被拒绝（' + why + '）——请改用 fs.delete 工具: ' + target);
 }
 function inTempRegion(abs) {
-  const norm = casefold ? abs.toLowerCase() : abs;
+  const slashAbs = abs.replace(/\\\\/g, '/');
+  const norm = casefold ? slashAbs.toLowerCase() : slashAbs;
   return TEMP_REGIONS.some(region => {
     if (!region) return false;
     const rn = casefold ? region.toLowerCase() : region;
-    return norm === rn || norm.startsWith(rn + path.sep);
+    return norm === rn || norm.startsWith(rn + '/');
   });
 }
 function check(target) {
   const abs = path.resolve(String(target));
   if (inTempRegion(abs)) return;
-  const norm = casefold ? abs.toLowerCase() : abs;
+  const slashAbs = abs.replace(/\\\\/g, '/');
+  const norm = casefold ? slashAbs.toLowerCase() : slashAbs;
   const wn = casefold ? WS.toLowerCase() : WS;
-  if (!(norm === wn || norm.startsWith(wn + path.sep))) deny(abs, '目标在 workspace 之外');
+  if (!(norm === wn || norm.startsWith(wn + '/'))) deny(abs, '目标在 workspace 之外');
   const rel = path.relative(WS, abs).split(path.sep).join('/');
   const reln = casefold ? rel.toLowerCase() : rel;
   for (const entry of RULES) {

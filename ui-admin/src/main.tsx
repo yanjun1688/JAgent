@@ -8,6 +8,7 @@ import {
 } from '@tanstack/react-query'
 import { RouterProvider, createHashHistory, createRouter } from '@tanstack/react-router'
 import { toast } from 'sonner'
+import { ApiError } from '@/lib/jagent'
 import { handleServerError } from '@/lib/handle-server-error'
 import { DeveloperModeProvider } from './context/developer-mode-provider'
 import { DirectionProvider } from './context/direction-provider'
@@ -27,6 +28,9 @@ const queryClient = new QueryClient({
 
         if (failureCount >= 0 && import.meta.env.DEV) return false
         if (failureCount > 3 && import.meta.env.PROD) return false
+        if (error instanceof ApiError && error.status >= 400 && error.status < 500) {
+          return false
+        }
 
         return !(
           error instanceof AxiosError &&

@@ -199,7 +199,9 @@ def _read_back(spec: ToolSpec, args: dict[str, Any], workspace: Path) -> bool | 
     try:
         if read_back.kind is ReadBackKind.FILE_CONTENT:
             expected = args.get(read_back.expected_arg)
-            if not isinstance(expected, str):
+            if isinstance(expected, (dict, list)):
+                expected = json.dumps(expected, ensure_ascii=False, indent=2)
+            elif not isinstance(expected, str):
                 return None
             return target.read_text(encoding="utf-8") == expected
         if read_back.kind is ReadBackKind.PATH_ABSENT:

@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import json
 import os
+import threading
 from collections.abc import Mapping, Sequence
 from typing import Any
 
@@ -235,6 +236,7 @@ class OpenAICompatibleModel:
         self.tiered_thinking = tiered_thinking
         self._rejected_thinking_keys: set[str] = set()
         self._rejected_tool_choice: bool = False
+        self._thinking_lock = threading.Lock()
         self.transport = transport
 
     def _post(self, client: httpx.Client, payload: dict[str, Any]) -> httpx.Response:
@@ -276,12 +278,16 @@ class OpenAICompatibleModel:
             "temperature": temperature,
             "stream": False,
         }
+        with self._thinking_lock:
+            extra_snap = dict(self.extra)
+            rejected_snap = set(self._rejected_thinking_keys)
+            rejected_tc = self._rejected_tool_choice
         thinking_payload = resolve_thinking_payload(
             self.base_url,
-            self.extra,
+            extra_snap,
             thinking=thinking,
             tiered_thinking=self.tiered_thinking,
-            rejected_keys=self._rejected_thinking_keys,
+            rejected_keys=rejected_snap,
         )
         thinking_enabled = thinking_payload.get("enable_thinking") is True or (
             isinstance(thinking_payload.get("thinking"), Mapping)
@@ -293,7 +299,7 @@ class OpenAICompatibleModel:
             )
         if tools:
             payload["tools"] = [dict(tool) for tool in tools]
-            if tool_choice is not None and not self._rejected_tool_choice:
+            if tool_choice is not None and not rejected_tc:
                 payload["tool_choice"] = tool_choice
         payload.update(thinking_payload)
         try:
@@ -304,13 +310,16 @@ class OpenAICompatibleModel:
             fallback_payload = dict(payload)
             for key in _THINKING_KEYS:
                 fallback_payload.pop(key, None)
+            with self._thinking_lock:
+                extra_snap = dict(self.extra)
+                rejected_snap = set(self._rejected_thinking_keys)
             fallback_payload.update(
                 resolve_thinking_payload(
                     self.base_url,
-                    self.extra,
+                    extra_snap,
                     thinking="disabled",
                     tiered_thinking=self.tiered_thinking,
-                    rejected_keys=self._rejected_thinking_keys,
+                    rejected_keys=rejected_snap,
                 )
             )
             return self._execute_chat(fallback_payload)
@@ -325,13 +334,16 @@ class OpenAICompatibleModel:
                     stripped = False
                     rejected = [k for k in _THINKING_KEYS if k in payload and k in response.text]
                     if rejected:
+                        with self._thinking_lock:
+                            for key in rejected:
+                                self._rejected_thinking_keys.add(key)
+                                self.extra.pop(key, None)
                         for key in rejected:
-                            self._rejected_thinking_keys.add(key)
-                            self.extra.pop(key, None)
                             payload.pop(key, None)
                         stripped = True
                     if "tool_choice" in payload and "tool_choice" in response.text.lower():
-                        self._rejected_tool_choice = True
+                        with self._thinking_lock:
+                            self._rejected_tool_choice = True
                         payload.pop("tool_choice", None)
                         stripped = True
                     if stripped:

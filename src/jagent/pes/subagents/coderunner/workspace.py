@@ -16,8 +16,14 @@ _RESERVED_ROOTS = ("inputs", "outputs")
 
 def is_reserved_sandbox_path(rel_path: str) -> bool:
     """路径是否落在沙箱保留目录（任务输入 / 最终输出）内。"""
-    clean = rel_path.replace("\\", "/").lstrip("./")
-    return clean in _RESERVED_ROOTS or clean.startswith(tuple(f"{root}/" for root in _RESERVED_ROOTS))
+    clean = rel_path.replace("\\", "/").strip()
+    while clean.startswith("./"):
+        clean = clean[2:]
+    clean = clean.lstrip("/")
+    if not clean:
+        return False
+    first = clean.split("/", 1)[0].casefold()
+    return first in _RESERVED_ROOTS
 
 
 def collect_workspace_files(

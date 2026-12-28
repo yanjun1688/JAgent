@@ -304,6 +304,13 @@ def test_e2e_api_error_boundaries_and_404_handling(tmp_path: Path) -> None:
     try:
         client = TestClient(create_app(app))
         assert client.post("/chat", json={"text": "   ", "session_id": "s_bad"}).status_code == 400
+        assert (
+            client.post(
+                "/api/environments",
+                json={"env_id": "bad_env", "base_url": "ftp://bad.example.com"},
+            ).status_code
+            == 400
+        )
         assert client.get("/runs/req_does_not_exist").status_code == 404
         assert client.post("/runs/req_does_not_exist/cancel").status_code == 404
         assert client.get("/jobs/job_does_not_exist").status_code == 404

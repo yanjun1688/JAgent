@@ -11,7 +11,7 @@ import {
   Square,
 } from 'lucide-react'
 import { toast } from 'sonner'
-import { api, type JobView } from '@/lib/jagent'
+import { api, friendlyErrorMessage, type JobView } from '@/lib/jagent'
 import { cn } from '@/lib/utils'
 import { useDeveloperMode } from '@/context/developer-mode-context'
 import { DebugInfoBox } from '@/components/debug-info-box'
@@ -117,6 +117,9 @@ export function JobsPanel() {
     for (const eventName of STREAM_EVENT_TYPES) {
       es.addEventListener(eventName, handleEvent as EventListener)
     }
+    es.onerror = () => {
+      es.close()
+    }
     return () => {
       es.close()
     }
@@ -126,43 +129,55 @@ export function JobsPanel() {
     mutationFn: () => api.createJob(goal.trim(), Number(maxEpochs), true),
     onSuccess: (created) => {
       setGoal('')
+      setClarifyText('')
       setSelectedId(created.job_id)
       void queryClient.invalidateQueries({ queryKey: ['jobs'] })
       toast.success(
         devMode ? `已后台启动 ${created.job_id}` : '已在后台启动多轮任务'
       )
     },
-    onError: (err) => toast.error(String(err)),
+    onError: (err) => toast.error(friendlyErrorMessage(err)),
   })
 
   const decideMutation = useMutation({
-    mutationFn: (decision: 'approve' | 'reject') =>
-      api.decideJob(activeJobId, decision, true),
-    onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: ['job', activeJobId] })
+    mutationFn: async (decision: 'approve' | 'reject') => {
+      const targetId = activeJobId
+      await api.decideJob(targetId, decision, true)
+      return targetId
+    },
+    onSuccess: (targetId) => {
+      void queryClient.invalidateQueries({ queryKey: ['job', targetId] })
       void queryClient.invalidateQueries({ queryKey: ['jobs'] })
     },
-    onError: (err) => toast.error(String(err)),
+    onError: (err) => toast.error(friendlyErrorMessage(err)),
   })
 
   const answerMutation = useMutation({
-    mutationFn: () => api.answerJob(activeJobId, clarifyText.trim(), true),
-    onSuccess: () => {
+    mutationFn: async () => {
+      const targetId = activeJobId
+      await api.answerJob(targetId, clarifyText.trim(), true)
+      return targetId
+    },
+    onSuccess: (targetId) => {
       setClarifyText('')
-      void queryClient.invalidateQueries({ queryKey: ['job', activeJobId] })
+      void queryClient.invalidateQueries({ queryKey: ['job', targetId] })
       void queryClient.invalidateQueries({ queryKey: ['jobs'] })
     },
-    onError: (err) => toast.error(String(err)),
+    onError: (err) => toast.error(friendlyErrorMessage(err)),
   })
 
   const cancelMutation = useMutation({
-    mutationFn: () => api.cancelJob(activeJobId, 'cancelled from jobs panel'),
-    onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: ['job', activeJobId] })
+    mutationFn: async () => {
+      const targetId = activeJobId
+      await api.cancelJob(targetId, 'cancelled from jobs panel')
+      return targetId
+    },
+    onSuccess: (targetId) => {
+      void queryClient.invalidateQueries({ queryKey: ['job', targetId] })
       void queryClient.invalidateQueries({ queryKey: ['jobs'] })
       toast.success('已发送停止请求')
     },
-    onError: (err) => toast.error(String(err)),
+    onError: (err) => toast.error(friendlyErrorMessage(err)),
   })
 
   const liveFrames = sseByJob[activeJobId] ?? []
@@ -245,7 +260,10 @@ export function JobsPanel() {
                       <button
                         key={job.job_id}
                         type='button'
-                        onClick={() => setSelectedId(job.job_id)}
+                        onClick={() => {
+                          setSelectedId(job.job_id)
+                          setClarifyText('')
+                        }}
                         className={cn(
                           'flex w-full flex-col gap-1.5 rounded-md border p-2.5 text-left transition-colors',
                           selected

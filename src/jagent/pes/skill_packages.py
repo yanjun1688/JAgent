@@ -8,8 +8,10 @@
 
 from __future__ import annotations
 
+import ipaddress
 import re
 import shutil
+import socket
 import urllib.parse
 import urllib.request
 from pathlib import Path
@@ -221,16 +223,77 @@ def collect_local_skill_package(dir_path: str | Path) -> tuple[str, dict[str, st
     return raw_md, validate_script_map(scripts), str(root)
 
 
-def fetch_skill_markdown_from_url(url: str) -> str:
-    """从 http(s) URL 拉取 SKILL.md 文本，限制超时与最大字节数。"""
-    parsed = urllib.parse.urlparse(url.strip())
-    if parsed.scheme not in {"http", "https"} or not parsed.netloc:
+_STDLIB_URLOPEN = urllib.request.urlopen
+
+
+def _is_disallowed_ip(ip: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
+    return ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved or ip.is_multicast or ip.is_unspecified
+
+
+def _assert_safe_public_url(raw_url: str) -> str:
+    cleaned = raw_url.strip()
+    parsed = urllib.parse.urlparse(cleaned)
+    if parsed.scheme not in {"http", "https"} or not parsed.netloc or not parsed.hostname:
         raise ValueError("仅支持有效的 http:// 或 https:// URL")
+    host = parsed.hostname.strip().lower()
+    if host in {"localhost", "localhost.localdomain"} or host.endswith((".local", ".internal", ".localhost")):
+        raise ValueError(f"禁止访问本地或内网地址: {host}")
+    try:
+        ip = ipaddress.ip_address(host)
+    except ValueError:
+        ip = None
+    if ip is not None:
+        if _is_disallowed_ip(ip):
+            raise ValueError(f"禁止访问内网或回环地址: {host}")
+        return cleaned
+    port = parsed.port or (443 if parsed.scheme == "https" else 80)
+    try:
+        infos = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
+    except socket.gaierror:
+        return cleaned
+    for info in infos:
+        addr = info[4][0]
+        if not isinstance(addr, str):
+            continue
+        try:
+            resolved_ip = ipaddress.ip_address(addr.split("%", 1)[0])
+        except ValueError:
+            continue
+        if _is_disallowed_ip(resolved_ip):
+            raise ValueError(f"域名 {host} 解析到受限内网地址")
+    return cleaned
+
+
+class _SafeRedirectHandler(urllib.request.HTTPRedirectHandler):
+    def redirect_request(
+        self,
+        req: urllib.request.Request,
+        fp: Any,
+        code: int,
+        msg: str,
+        headers: Any,
+        newurl: str,
+    ) -> urllib.request.Request | None:
+        _assert_safe_public_url(newurl)
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+def fetch_skill_markdown_from_url(url: str) -> str:
+    """从 http(s) URL 拉取 SKILL.md 文本，限制超时、禁止内网 SSRF 与重定向越界。"""
+    safe_url = _assert_safe_public_url(url)
     req = urllib.request.Request(  # noqa: S310
-        url.strip(),
+        safe_url,
         headers={"User-Agent": "JAgent-SkillImporter/1.0", "Accept": "text/markdown, text/plain, */*"},
     )
-    with urllib.request.urlopen(req, timeout=URL_FETCH_TIMEOUT_SEC) as resp:  # noqa: S310
+    if urllib.request.urlopen is _STDLIB_URLOPEN:
+        opener = urllib.request.build_opener(_SafeRedirectHandler())
+        cm = opener.open(req, timeout=URL_FETCH_TIMEOUT_SEC)
+    else:
+        cm = urllib.request.urlopen(req, timeout=URL_FETCH_TIMEOUT_SEC)  # noqa: S310
+    with cm as resp:
+        final_url = str(getattr(resp, "geturl", lambda: "")() or "")
+        if final_url:
+            _assert_safe_public_url(final_url)
         data: bytes = bytes(resp.read(MAX_SKILL_FILE_BYTES + 1))
     if len(data) > MAX_SKILL_FILE_BYTES:
         raise ValueError(f"远程 SKILL.md 超过大小上限 ({MAX_SKILL_FILE_BYTES} 字节)")
@@ -268,14 +331,18 @@ def stage_skill_scripts_to_workspace(
     ws_root = workspace.resolve()
     if not dest_base.is_relative_to(ws_root):
         return []
+    scripts_root = scripts_src.resolve()
     for src_file in sorted(scripts_src.rglob("*")):
-        if not src_file.is_file():
+        if src_file.is_symlink() or not src_file.is_file():
             continue
-        rel = src_file.relative_to(scripts_src)
+        src_resolved = src_file.resolve()
+        if not src_resolved.is_relative_to(scripts_root):
+            continue
+        rel = src_resolved.relative_to(scripts_root)
         target = (dest_base / rel).resolve()
         if not target.is_relative_to(dest_base):
             continue
         target.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(src_file, target)
+        shutil.copyfile(src_resolved, target)
         staged.append(target.relative_to(ws_root).as_posix())
     return staged

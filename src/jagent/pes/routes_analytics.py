@@ -43,6 +43,7 @@ def register_analytics_routes(api: FastAPI, app: PesApp, *, repo_root: Path) -> 
         mode: str = "all",
         status: str = "all",
         run_id: str = "",
+        hide_unrun: bool = False,
         page: int = 1,
         page_size: int = 20,
     ) -> dict[str, Any]:
@@ -54,6 +55,7 @@ def register_analytics_routes(api: FastAPI, app: PesApp, *, repo_root: Path) -> 
                 mode=mode,
                 status=status,
                 run_id=run_id,
+                hide_unrun=hide_unrun,
                 page=page,
                 page_size=page_size,
                 eval_runs_dir=eval_manager.runs_dir,

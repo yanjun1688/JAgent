@@ -9,6 +9,11 @@ export function ApprovalCountdown({
 }) {
   const [nowSec, setNowSec] = useState(() => Date.now() / 1000)
   const firedRef = useRef(false)
+  const onExpireRef = useRef(onExpire)
+
+  useEffect(() => {
+    onExpireRef.current = onExpire
+  }, [onExpire])
 
   useEffect(() => {
     firedRef.current = false
@@ -18,11 +23,12 @@ export function ApprovalCountdown({
       setNowSec(current)
       if (!firedRef.current && current >= expiresAt) {
         firedRef.current = true
-        onExpire?.()
+        window.clearInterval(timer)
+        onExpireRef.current?.()
       }
     }, 1000)
     return () => window.clearInterval(timer)
-  }, [expiresAt, onExpire])
+  }, [expiresAt])
 
   if (!expiresAt || expiresAt <= 0) return null
   const remaining = Math.max(0, Math.ceil(expiresAt - nowSec))

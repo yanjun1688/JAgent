@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import asyncio
 import os
 import shutil
 import signal
@@ -242,10 +243,13 @@ def create_ego_mcp_app(runner: EgoCliRunner | None = None) -> FastAPI:
 
     @api.post("/mcp")
     async def mcp_endpoint(request: Request) -> dict[str, Any]:
-        raw = await request.json()
+        try:
+            raw = await request.json()
+        except ValueError:
+            return {"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "parse error"}}
         if not isinstance(raw, dict):
             return {"jsonrpc": "2.0", "id": None, "error": {"code": -32600, "message": "invalid request"}}
-        return handle_jsonrpc(active_runner, raw)
+        return await asyncio.to_thread(handle_jsonrpc, active_runner, raw)
 
     return api
 

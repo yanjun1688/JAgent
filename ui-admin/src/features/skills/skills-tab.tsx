@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useNavigate } from '@tanstack/react-router'
 import {
   AlertTriangle,
@@ -87,6 +87,7 @@ export function SkillsTab() {
   const [drawerLoading, setDrawerLoading] = useState(false)
   const [drawerData, setDrawerData] = useState<SkillFilesResponse | null>(null)
   const [activeFilePath, setActiveFilePath] = useState<string>('SKILL.md')
+  const drawerSeqRef = useRef(0)
 
   useEffect(() => {
     let cancelled = false
@@ -137,18 +138,23 @@ export function SkillsTab() {
   }
 
   const openSourceDrawer = async (skill: SkillItem) => {
+    const seq = ++drawerSeqRef.current
     setDrawerOpen(true)
     setDrawerLoading(true)
     setDrawerData(null)
     try {
       const data = await api.getSkillFiles(skill.id)
+      if (drawerSeqRef.current !== seq) return
       setDrawerData(data)
       setActiveFilePath(data.files[0]?.path ?? 'SKILL.md')
     } catch (err) {
+      if (drawerSeqRef.current !== seq) return
       toast.error(err instanceof Error ? err.message : '读取技能源码失败')
       setDrawerOpen(false)
     } finally {
-      setDrawerLoading(false)
+      if (drawerSeqRef.current === seq) {
+        setDrawerLoading(false)
+      }
     }
   }
 
@@ -175,7 +181,7 @@ export function SkillsTab() {
         }
         item = await api.importSkill({ mode: 'local_path', path: localPath.trim() })
       }
-      setSkills((prev) => [...prev, item])
+      setSkills((prev) => [item, ...prev.filter((s) => s.id !== item.id)])
       setMdContent('')
       setImportUrl('')
       setLocalPath('')

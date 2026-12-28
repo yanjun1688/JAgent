@@ -1,4 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
+
+let sessionLoadToken = 0
 import { Link } from '@tanstack/react-router'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import {
@@ -31,6 +33,7 @@ import {
 } from '@/lib/jagent'
 import { formatTime } from '@/lib/format'
 import { cn } from '@/lib/utils'
+import { readSessionFromUrl, writeSessionToUrl } from '@/lib/session-url'
 import { useDeveloperMode } from '@/context/developer-mode-context'
 import { DeliveryDocuments } from '@/components/delivery-documents'
 import { AppHeader } from '@/components/layout/app-header'
@@ -80,23 +83,6 @@ const JOB_STREAM_EVENTS = [
   'job.decided',
   'job.finished',
 ]
-
-function readSessionFromUrl(): string {
-  const fromSearch = new URLSearchParams(window.location.search).get('session')
-  if (fromSearch) return fromSearch
-  const hashQuery = window.location.hash.split('?')[1] ?? ''
-  return new URLSearchParams(hashQuery).get('session') ?? ''
-}
-
-function writeSessionToUrl(sid: string) {
-  const url = new URL(window.location.href)
-  if (sid) {
-    url.searchParams.set('session', sid)
-  } else {
-    url.searchParams.delete('session')
-  }
-  window.history.replaceState(null, '', url.toString())
-}
 
 function workspaceHintOf(sessionId: string): string {
   if (!sessionId) return ''
@@ -233,11 +219,12 @@ function PendingReplyCard({
         ? '正在调度工具与沙箱执行…'
         : liveStage === 'summarizing'
           ? '正在整理事实与收口结论…'
-          : elapsed < 3
-            ? '正在规划执行计划…'
-            : elapsed < 10
-              ? '正在调度工具与沙箱执行…'
-              : '正在整理事实与收口结论…'
+          : liveStage ||
+            (elapsed < 3
+              ? '正在规划执行计划…'
+              : elapsed < 10
+                ? '正在调度工具与沙箱执行…'
+                : '正在整理事实与收口结论…')
 
   return (
     <div className='me-auto flex max-w-xl flex-col gap-2 rounded-xl border bg-muted/30 px-3.5 py-2.5 text-xs'>
@@ -319,6 +306,14 @@ export function ChatHome() {
     label: string
   } | null>(null)
   const bottomRef = useRef<HTMLDivElement>(null)
+  const streamAbortRef = useRef<AbortController | null>(null)
+
+  useEffect(() => {
+    return () => {
+      streamAbortRef.current?.abort()
+      streamAbortRef.current = null
+    }
+  }, [])
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ block: 'end' })
@@ -356,8 +351,10 @@ export function ChatHome() {
     jobsQuery.data?.jobs.find((j) => j.job_id === activeJobId)
 
   async function loadSessionMessages(sid: string) {
+    const seq = ++sessionLoadToken
     try {
       const page = await api.sessionMessages(sid)
+      if (sessionLoadToken !== seq) return
       setMessages(
         page.messages.map((m, idx) => ({
           id: `hist-${sid}-${m.seq}-${idx}`,
@@ -369,7 +366,9 @@ export function ChatHome() {
         }))
       )
     } catch (error) {
-      toast.error(friendlyErrorMessage(error))
+      if (sessionLoadToken === seq) {
+        toast.error(friendlyErrorMessage(error))
+      }
     }
   }
 
@@ -398,6 +397,9 @@ export function ChatHome() {
 
     for (const eventName of JOB_STREAM_EVENTS) {
       es.addEventListener(eventName, handleEvent as EventListener)
+    }
+    es.onerror = () => {
+      es.close()
     }
     return () => {
       es.close()
@@ -428,6 +430,7 @@ export function ChatHome() {
     queryFn: () => api.getRun(activeRunId),
     enabled: Boolean(activeRunId),
     refetchInterval: (query) => {
+      if (query.state.status === 'error') return false
       const st = query.state.data?.status
       return st === 'running' || st === 'waiting_human' || !st ? 2000 : false
     },
@@ -439,6 +442,7 @@ export function ChatHome() {
     enabled: Boolean(activeRunId),
     retry: false,
     refetchInterval: (query) => {
+      if (query.state.status === 'error') return false
       const st = query.state.data?.loop.status
       return st === 'running' || st === 'waiting_human' || !st ? 2000 : false
     },
@@ -447,11 +451,12 @@ export function ChatHome() {
   useEffect(() => {
     const initial = readSessionFromUrl()
     if (!initial) return
+    const seq = ++sessionLoadToken
     let cancelled = false
     void api
       .sessionMessages(initial)
       .then((page) => {
-        if (cancelled) return
+        if (cancelled || sessionLoadToken !== seq) return
         setMessages(
           page.messages.map((m, idx) => ({
             id: `hist-${initial}-${m.seq}-${idx}`,
@@ -464,7 +469,9 @@ export function ChatHome() {
         )
       })
       .catch((error) => {
-        if (!cancelled) toast.error(friendlyErrorMessage(error))
+        if (!cancelled && sessionLoadToken === seq) {
+          toast.error(friendlyErrorMessage(error))
+        }
       })
     return () => {
       cancelled = true
@@ -508,6 +515,8 @@ export function ChatHome() {
     writeSessionToUrl(session.session_id)
     setPending(null)
     setGate(null)
+    setJobClarify('')
+    setLastInput('')
     setLastRunId(session.last_run_id ?? '')
     await loadSessionMessages(session.session_id)
   }
@@ -545,6 +554,9 @@ export function ChatHome() {
         writeSessionToUrl(sid)
       }
       let replied = false
+      streamAbortRef.current?.abort()
+      const controller = new AbortController()
+      streamAbortRef.current = controller
       await api.chatStream(
         text,
         answers,
@@ -555,6 +567,7 @@ export function ChatHome() {
             void queryClient.invalidateQueries({ queryKey: ['jobs'] })
           },
           onEpoch: (ev) => {
+            setLiveSteps([])
             setLiveStage(`第 ${ev.epoch} 阶段推进中`)
             if (ev.run_id) setLastRunId(ev.run_id)
           },
@@ -590,14 +603,18 @@ export function ChatHome() {
       },
       {
         mode: answers ? 'single' : 'auto',
+        signal: controller.signal,
       })
       if (!replied) {
         setStreamingText('')
       }
       void queryClient.invalidateQueries({ queryKey: ['sessions'] })
     } catch (error) {
-      toast.error(friendlyErrorMessage(error))
+      if (!(error instanceof DOMException && error.name === 'AbortError')) {
+        toast.error(friendlyErrorMessage(error))
+      }
     } finally {
+      streamAbortRef.current = null
       setBusy(false)
       setLiveStage('')
       setLiveSteps([])
@@ -608,6 +625,7 @@ export function ChatHome() {
   async function cancelActiveRun() {
     if (cancelling) return
     setCancelling(true)
+    streamAbortRef.current?.abort()
     try {
       if (activeJob && !activeJob.terminal) {
         await api.cancelJob(activeJob.job_id, 'user cancelled from workbench')
@@ -616,18 +634,13 @@ export function ChatHome() {
         toast.success('已发送多轮任务停止请求')
         return
       }
-      let targetId =
-        runQuery.data?.status === 'running' ||
-        runQuery.data?.status === 'waiting_human'
+      const st = runQuery.data?.status
+      const targetId =
+        st === 'running' || st === 'waiting_human'
           ? activeRunId
-          : ''
-      if (!targetId) {
-        const page = await api.listRuns(10)
-        const running = page.runs.find(
-          (r) => r.status === 'running' || r.status === 'waiting_human'
-        )
-        targetId = running?.run_id ?? activeRunId
-      }
+          : busy && lastRunId
+            ? lastRunId
+            : ''
       if (!targetId) {
         toast.info('当前没有可停止的运行')
         return
@@ -709,6 +722,9 @@ export function ChatHome() {
   }
 
   function reset() {
+    sessionLoadToken += 1
+    streamAbortRef.current?.abort()
+    streamAbortRef.current = null
     setSessionId('')
     writeSessionToUrl('')
     setMessages([])
@@ -716,6 +732,8 @@ export function ChatHome() {
     setGate(null)
     setLastRunId('')
     setInput('')
+    setJobClarify('')
+    setLastInput('')
     setLiveEvent(null)
   }
 
@@ -1087,6 +1105,7 @@ export function ChatHome() {
                       ) : null}
 
                       {activeJob.status === 'waiting_human' &&
+                      activeJob.waiting_kind !== 'clarify' &&
                       decidingJobId !== activeJob.job_id ? (
                         <div className='flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-300 bg-amber-50/70 p-2.5 dark:border-amber-900 dark:bg-amber-950/30'>
                           <span className='text-xs font-medium'>
@@ -1112,7 +1131,9 @@ export function ChatHome() {
                         </div>
                       ) : null}
 
-                      {activeJob.status === 'needs_input' ? (
+                      {activeJob.status === 'needs_input' ||
+                      (activeJob.status === 'waiting_human' &&
+                        activeJob.waiting_kind === 'clarify') ? (
                         <div className='flex gap-2'>
                           <Input
                             value={jobClarify}
@@ -1244,7 +1265,7 @@ export function ChatHome() {
                       size='sm'
                       onClick={() =>
                         void send(
-                          lastInput,
+                          lastInput || choice.label || choice.value,
                           { [pending?.slot ?? '']: choice.value },
                           choice.value
                         )

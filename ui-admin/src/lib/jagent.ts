@@ -592,11 +592,13 @@ export const api = {
     options?: {
       mode?: 'auto' | 'single' | 'multi'
       maxEpochs?: number
+      signal?: AbortSignal
     }
   ): Promise<ChatReply | null> => {
     const res = await fetch(`${BASE}/chat/stream`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
+      signal: options?.signal,
       body: JSON.stringify({
         text,
         answers: answers ?? null,
@@ -669,14 +671,26 @@ export const api = {
 
     while (true) {
       const { value, done } = await reader.read()
-      if (done) break
-      buffer += decoder.decode(value, { stream: true }).replace(/\r\n/g, '\n')
+      if (done) {
+        buffer = (buffer + decoder.decode()).replace(/\r\n/g, '\n')
+        break
+      }
+      buffer = (buffer + decoder.decode(value, { stream: true })).replace(
+        /\r\n/g,
+        '\n'
+      )
       let sep = buffer.indexOf('\n\n')
       while (sep !== -1) {
         processFrame(buffer.slice(0, sep))
         buffer = buffer.slice(sep + 2)
         sep = buffer.indexOf('\n\n')
       }
+    }
+    let sep = buffer.indexOf('\n\n')
+    while (sep !== -1) {
+      processFrame(buffer.slice(0, sep))
+      buffer = buffer.slice(sep + 2)
+      sep = buffer.indexOf('\n\n')
     }
     if (buffer.trim()) {
       processFrame(buffer)
@@ -889,6 +903,7 @@ export const api = {
     mode?: string
     status?: string
     run_id?: string
+    hide_unrun?: boolean
     page?: number
     page_size?: number
   }) => {
@@ -898,6 +913,7 @@ export const api = {
     if (params.mode) qs.set('mode', params.mode)
     if (params.status) qs.set('status', params.status)
     if (params.run_id) qs.set('run_id', params.run_id)
+    if (params.hide_unrun) qs.set('hide_unrun', 'true')
     if (params.page) qs.set('page', String(params.page))
     if (params.page_size) qs.set('page_size', String(params.page_size))
     return request<AnalyticsEvalsResponse>(

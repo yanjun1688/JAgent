@@ -227,7 +227,7 @@ class CodeRunner:
             return "path 不能为空。"
         try:
             raw = env.read_output(rel_path, max_bytes=min(32_000, session.task.budget.max_output_bytes))
-        except EnvError as exc:
+        except (EnvError, OSError) as exc:
             return f"读取失败：{exc}"
         return clip(raw.decode("utf-8", errors="replace"), 8_000)
 
@@ -349,7 +349,13 @@ class CodeRunner:
         if is_cancelled(session.cancel):
             return self._cancelled_result(session)
         timeout_s = min(float(budget.exec_timeout_s), remaining_s)
-        obs = env.run_python(rel_path, timeout_s=timeout_s, cancel=session.cancel)
+        raw_args = data.get("args")
+        cli_args = [str(x) for x in raw_args] if isinstance(raw_args, list) else []
+        try:
+            obs = env.run_python(rel_path, args=cli_args, timeout_s=timeout_s, cancel=session.cancel)
+        except (EnvError, ValueError) as exc:
+            session.feedback = f"执行失败：{exc}"
+            return None
         session.execs += 1
         session.last_obs = obs
         session.record("exec", **obs.to_dict())

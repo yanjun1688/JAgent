@@ -26,6 +26,7 @@ import {
 } from '@/lib/format'
 import {
   api,
+  friendlyErrorMessage,
   type RequestEvent,
   type VerifyStep,
   type VerifyView,
@@ -71,6 +72,7 @@ export function RunDetail({ runId }: { runId: string }) {
     queryKey: ['console', runId],
     queryFn: () => api.consoleView(runId),
     refetchInterval: (query) => {
+      if (query.state.status === 'error') return false
       const data = query.state.data
       if (!data) return 1500
       return isTerminal(data.terminal.status) ? false : 2000
@@ -81,18 +83,52 @@ export function RunDetail({ runId }: { runId: string }) {
     queryKey: ['run', runId],
     queryFn: () => api.getRun(runId),
     refetchInterval: (query) => {
+      if (query.state.status === 'error') return false
       const data = query.state.data
       if (!data) return 2000
       return isTerminal(data.status) ? false : 2000
     },
   })
 
+  const decision = useMutation({
+    mutationFn: (value: 'approve' | 'reject') => api.decide(runId, value),
+    onMutate: (value) => {
+      setApprovalOpen(false)
+      toast.info(value === 'approve' ? '已提交决定，正在继续执行…' : '已提交拒绝…')
+      window.setTimeout(() => {
+        void queryClient.invalidateQueries({ queryKey: ['run', runId] })
+        void queryClient.invalidateQueries({ queryKey: ['console', runId] })
+      }, 600)
+    },
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ['run', runId] })
+      void queryClient.invalidateQueries({ queryKey: ['console', runId] })
+      void queryClient.invalidateQueries({ queryKey: ['verify', runId] })
+    },
+    onError: (error) => toast.error(friendlyErrorMessage(error)),
+  })
+
+  const cancel = useMutation({
+    mutationFn: () => api.cancel(runId),
+    onSuccess: () => {
+      toast.success('已请求取消')
+      void queryClient.invalidateQueries({ queryKey: ['run', runId] })
+      void queryClient.invalidateQueries({ queryKey: ['console', runId] })
+      void queryClient.invalidateQueries({ queryKey: ['verify', runId] })
+    },
+    onError: (error) => toast.error(friendlyErrorMessage(error)),
+  })
+
+  const view = consoleQuery.data
+  const run = runQuery.data
+  const status = view?.terminal.status ?? run?.status ?? 'running'
+  const terminal = isTerminal(status)
+
   const verifyQuery = useQuery({
-    queryKey: ['verify', runId],
+    queryKey: ['verify', runId, terminal],
     queryFn: () => api.verifyRun(runId),
     retry: false,
   })
-
   // 原始事件是只读快照：打开页签时读一次，之后手动刷新。
   // 不自动轮询：一条 plan.frozen 里可能带几十万字符的 capability_snapshot，
   // 每 2 秒重下全部事件没有收益（实时过程看「过程」页）。
@@ -111,37 +147,6 @@ export function RunDetail({ runId }: { runId: string }) {
     retry: false,
   })
 
-  const decision = useMutation({
-    mutationFn: (value: 'approve' | 'reject') => api.decide(runId, value),
-    onMutate: (value) => {
-      setApprovalOpen(false)
-      toast.info(value === 'approve' ? '已提交决定，正在继续执行…' : '已提交拒绝…')
-      window.setTimeout(() => {
-        void queryClient.invalidateQueries({ queryKey: ['run', runId] })
-        void queryClient.invalidateQueries({ queryKey: ['console', runId] })
-      }, 600)
-    },
-    onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: ['run', runId] })
-      void queryClient.invalidateQueries({ queryKey: ['console', runId] })
-    },
-    onError: (error) => toast.error(String(error)),
-  })
-
-  const cancel = useMutation({
-    mutationFn: () => api.cancel(runId),
-    onSuccess: () => {
-      toast.success('已请求取消')
-      void queryClient.invalidateQueries({ queryKey: ['run', runId] })
-      void queryClient.invalidateQueries({ queryKey: ['console', runId] })
-    },
-    onError: (error) => toast.error(String(error)),
-  })
-
-  const view = consoleQuery.data
-  const run = runQuery.data
-  const status = view?.terminal.status ?? run?.status ?? 'running'
-  const terminal = isTerminal(status)
   const contract =
     view?.steps.filter((step) => step.verification === 'contract').length ?? 0
   const executionOnly =
@@ -210,7 +215,11 @@ export function RunDetail({ runId }: { runId: string }) {
             <Button
               variant='outline'
               size='sm'
-              onClick={() => void consoleQuery.refetch()}
+              onClick={() => {
+                void consoleQuery.refetch()
+                void runQuery.refetch()
+                void verifyQuery.refetch()
+              }}
             >
               <RefreshCw className='size-4' />
               刷新

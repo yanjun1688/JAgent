@@ -3,7 +3,7 @@ import { Link } from '@tanstack/react-router'
 import { useQuery } from '@tanstack/react-query'
 import { ArrowUpRight, Play, Plus, Server } from 'lucide-react'
 import { toast } from 'sonner'
-import { api, type ChatReply } from '@/lib/jagent'
+import { api, friendlyErrorMessage, type ChatReply } from '@/lib/jagent'
 import { AppHeader } from '@/components/layout/app-header'
 import { Main } from '@/components/layout/main'
 import { PageHeader } from '@/components/page-header'
@@ -60,7 +60,7 @@ export function NewTask() {
       setLastInput(text)
       setReply(result)
     } catch (error) {
-      toast.error(String(error))
+      toast.error(friendlyErrorMessage(error))
     } finally {
       setBusy(false)
     }
@@ -73,7 +73,7 @@ export function NewTask() {
       const result = await api.chat(lastInput, { [reply.slot]: value }, reply.session_id)
       setReply(result)
     } catch (error) {
-      toast.error(String(error))
+      toast.error(friendlyErrorMessage(error))
     } finally {
       setBusy(false)
     }
@@ -86,7 +86,7 @@ export function NewTask() {
       const result = await api.decide(reply.run_id, value)
       setReply(result)
     } catch (error) {
-      toast.error(String(error))
+      toast.error(friendlyErrorMessage(error))
     } finally {
       setBusy(false)
     }

@@ -29,13 +29,16 @@ class EvalAlreadyRunningError(RuntimeError):
     """已有评测任务在后台运行，拒绝并发启动。"""
 
 
+_PROMOTE_LOCK = threading.Lock()
+
+
 def _utc_now() -> str:
     return datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 def validate_eval_run_id(run_id: str) -> str:
     cleaned = (run_id or "").strip()
-    if not cleaned or "/" in cleaned or "\\" in cleaned or ".." in cleaned:
+    if not cleaned or "/" in cleaned or "\\" in cleaned or ".." in cleaned or ":" in cleaned:
         raise ValueError(f"invalid eval run_id: {run_id!r}")
     return cleaned
 
@@ -110,11 +113,18 @@ def diff_eval_runs(
     }
 
 
+def _safe_mtime(path: Path) -> float:
+    try:
+        return path.stat().st_mtime
+    except OSError:
+        return 0.0
+
+
 def load_eval_history(eval_runs_dir: Path | None, *, limit: int = 20) -> list[dict[str, Any]]:
     """按最新时间倒序读取评测历史快照摘要。"""
     if eval_runs_dir is None or not eval_runs_dir.is_dir():
         return []
-    files = sorted(eval_runs_dir.glob("*.json"), key=lambda p: p.stat().st_mtime, reverse=True)
+    files = sorted(eval_runs_dir.glob("*.json"), key=_safe_mtime, reverse=True)
     rows: list[dict[str, Any]] = []
     for path in files[: max(1, min(int(limit), 100))]:
         try:
@@ -191,10 +201,6 @@ def promote_to_eval_case(
 
     slug = re.sub(r"[^a-zA-Z0-9_]", "_", sid)[-12:]
     case_id = f"promoted_{kind}_{slug}"
-    existing = list(load_promoted_cases(promoted_dir))
-    if any(c.id == case_id or c.source_id == sid for c in existing):
-        raise FileExistsError(f"eval case already promoted for {sid}")
-
     case = EvalCase(
         id=case_id,
         category=category or "flow",
@@ -208,9 +214,16 @@ def promote_to_eval_case(
         source_id=sid,
     )
     case.validate()
-    promoted_dir.mkdir(parents=True, exist_ok=True)
-    payload = [c.to_dict() for c in [*existing, case]]
-    (promoted_dir / "cases.json").write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+    with _PROMOTE_LOCK:
+        existing = list(load_promoted_cases(promoted_dir))
+        if any(c.id == case_id or c.source_id == sid for c in existing):
+            raise FileExistsError(f"eval case already promoted for {sid}")
+        promoted_dir.mkdir(parents=True, exist_ok=True)
+        payload = [c.to_dict() for c in [*existing, case]]
+        target = promoted_dir / "cases.json"
+        tmp = promoted_dir / f".cases.{uuid.uuid4().hex}.tmp"
+        tmp.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+        os.replace(tmp, target)
     return case
 
 
