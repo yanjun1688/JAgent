@@ -38,6 +38,12 @@ CREATE TABLE IF NOT EXISTS writeback (
     PRIMARY KEY(request_id, target),
     CHECK (target = 'content_status' OR target LIKE 'kv/%')  -- 旧行兼容；应用层只放 content_status
 );
+CREATE TABLE IF NOT EXISTS session_tool_grants (
+    session_id TEXT NOT NULL, tool TEXT NOT NULL,
+    request_id TEXT NOT NULL DEFAULT '', approval_id TEXT NOT NULL DEFAULT '',
+    granted_at REAL NOT NULL,
+    PRIMARY KEY(session_id, tool)
+);
 CREATE TABLE IF NOT EXISTS conversation_memory (
     session_id TEXT PRIMARY KEY,
     summary TEXT NOT NULL,
@@ -111,6 +117,45 @@ class PesState:
                 [(namespace, str(k), str(v), now) for k, v in values.items()],
             )
             self._conn.commit()
+
+    # --------------------------------------------------------- approvals --
+    def grant_session_tool(
+        self,
+        session_id: str,
+        tool: str,
+        *,
+        request_id: str = "",
+        approval_id: str = "",
+    ) -> None:
+        """记住该会话中已人工批准过的工具；不进入给模型看的会话记忆。"""
+        if not session_id or not tool:
+            raise ValueError("session_id and tool are required")
+        with self._lock:
+            self._conn.execute(
+                "INSERT INTO session_tool_grants(session_id, tool, request_id, approval_id, granted_at)"
+                " VALUES (?,?,?,?,?) ON CONFLICT(session_id, tool) DO UPDATE SET"
+                " request_id=excluded.request_id, approval_id=excluded.approval_id, granted_at=excluded.granted_at",
+                (session_id, tool, request_id, approval_id, time.time()),
+            )
+            self._conn.commit()
+
+    def session_tool_grants(self, session_id: str) -> frozenset[str]:
+        """返回该会话当前已获复用的工具名；空会话不授予任何能力。"""
+        if not session_id:
+            return frozenset()
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT tool FROM session_tool_grants WHERE session_id = ?", (session_id,)
+            ).fetchall()
+        return frozenset(str(row[0]) for row in rows)
+
+    def revoke_session_tool_grant(self, session_id: str, tool: str) -> bool:
+        with self._lock:
+            cursor = self._conn.execute(
+                "DELETE FROM session_tool_grants WHERE session_id = ? AND tool = ?", (session_id, tool)
+            )
+            self._conn.commit()
+        return cursor.rowcount > 0
 
     # ---------------------------------------------------------- writeback --
     def conversation_get(self, session_id: str) -> dict[str, Any] | None:

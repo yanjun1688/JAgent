@@ -807,6 +807,15 @@ def create_app(app: PesApp) -> FastAPI:  # noqa: C901 - 10 个端点集中注册
         grouped, parents = _grouped_and_parents()
         return messages_page(grouped, session_id, limit=limit, job_parents=parents)
 
+    @api.get("/api/sessions/{session_id}/tool-grants")
+    def session_tool_grants(session_id: str) -> dict[str, Any]:
+        return {"session_id": session_id, "tools": sorted(app.state.session_tool_grants(session_id))}
+
+    @api.delete("/api/sessions/{session_id}/tool-grants/{tool}")
+    def revoke_session_tool_grant(session_id: str, tool: str) -> dict[str, Any]:
+        revoked = app.state.revoke_session_tool_grant(session_id, tool)
+        return {"session_id": session_id, "tool": tool, "revoked": revoked}
+
     @api.get("/requests/{request_id}/artifacts/{artifact_id}")
     def artifact_content(request_id: str, artifact_id: str) -> Response:
         """产物正文（V5）：只读该请求自己落账的产物；mime 取落账值；超大拒绝内联。"""

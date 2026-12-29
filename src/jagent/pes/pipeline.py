@@ -34,7 +34,7 @@ from .conversation_memory import (
     should_compress,
 )
 from .delivery import collect_delivery_documents
-from .execute import Execution, ExecutionOutcome
+from .execute import SESSION_REUSABLE_APPROVAL_TOOLS, Execution, ExecutionOutcome
 from .harness.artifacts import ArtifactStore
 from .harness.cache import ReadOnlyToolCache
 from .harness.contract_snapshot import snapshot as snapshot_tools
@@ -259,6 +259,18 @@ class PesPipeline:
         )
         if not approved_ok:
             return self._fail(request_id, writer, "approval_rejected", step_id=str(approval.get("step_id") or ""))
+
+        # 会话级授权：仅对白名单工具记住这次人工批准，后续调用不再逐次挂起。
+        # step.gated 仍是硬闸门；其他不可逆工具不继承本授权。
+        tool = str(approval.get("tool") or "")
+        session_id = str(events[0].session_id or "")
+        if tool in SESSION_REUSABLE_APPROVAL_TOOLS and session_id:
+            self.deps.state.grant_session_tool(
+                session_id,
+                tool,
+                request_id=request_id,
+                approval_id=approval_id,
+            )
 
         self._emit(writer, EventType.RUN_RESUMED, {"from_seq": events[-1].seq}, request_id)
 
@@ -699,13 +711,16 @@ class PesPipeline:
             redact_rules=self.deps.config.redact,
             tool_cache=self.deps.tool_cache,
         )
+        session_id = str(self.deps.store.read(run_id=request_id)[0].session_id or "")
+        session_approved = self.deps.state.session_tool_grants(session_id)
+        configured_auto = frozenset(getattr(self.deps.config.budget, "auto_approve_tools", ()) or ())
         execution = Execution(
             executor=executor,
             verifier=Verifier(),
             registry=self.deps.registry,
             writer=writer,
             policy=self.deps.policy,
-            auto_approve=frozenset(getattr(self.deps.config.budget, "auto_approve_tools", ()) or ()),
+            auto_approve=configured_auto | (session_approved & SESSION_REUSABLE_APPROVAL_TOOLS),
             cancel=cancel,
             plan_version=plan.version,
             max_wall_s=float(self.deps.config.budget.max_wall_s),

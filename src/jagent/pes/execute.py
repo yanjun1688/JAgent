@@ -35,6 +35,10 @@ from .types import CommitmentPolicy, Decision, FrozenPlan
 APPROVAL_TTL_S = 30.0
 DEFAULT_MAX_PARALLEL_READONLY = 4
 
+#: 经人工批准一次后，可在同一会话后续调用中复用授权的工具。
+#: 仅限该工具本身；``step.gated`` 的硬闸门和显式 auto_approve 语义不变。
+SESSION_REUSABLE_APPROVAL_TOOLS: frozenset[str] = frozenset({"subagent.code_runner"})
+
 
 @dataclass(frozen=True)
 class Suspension:
