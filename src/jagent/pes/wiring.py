@@ -56,6 +56,8 @@ from .llm_providers import LlmProviderStore
 from .logs import LogBuffer, install
 from .model import from_env
 from .ops.docker_adapter import DockerComposeAdapter
+from .ops.incident import IncidentEngine
+from .ops.monitor import ProactiveMonitor
 from .ops.runbooks import RunbookEngine
 from .ops.store import OpsStore
 from .ops.telemetry import HttpTelemetryAdapter
@@ -187,6 +189,8 @@ class PesApp:
     api_studio_runner: ApiStudioRunner | None = None
     ops_store: OpsStore | None = None
     runbook_engine: RunbookEngine | None = None
+    incident_engine: IncidentEngine | None = None
+    proactive_monitor: ProactiveMonitor | None = None
     _lock: Any = field(default_factory=threading.Lock, repr=False)
 
     def apply_default_llm(self) -> str:
@@ -202,6 +206,8 @@ class PesApp:
             self.pipeline.deps.model_name = name
             if self.jobs is not None:
                 self.jobs.model = active
+            if self.incident_engine is not None:
+                self.incident_engine.model = active
             return name
 
     def _close_mcp_clients(self) -> None:
@@ -297,11 +303,19 @@ def build_pes(
     api_projects = ApiProjectStore(root)
     api_studio_runner = ApiStudioRunner(projects=api_projects, store=store, credentials=credentials)
     ops_store = OpsStore(root / "ops")
+    docker_adapter = DockerComposeAdapter()
+    telemetry_adapter = HttpTelemetryAdapter()
     runbook_engine = RunbookEngine(
         store=ops_store,
-        runtime=DockerComposeAdapter(),
-        telemetry=HttpTelemetryAdapter(),
+        runtime=docker_adapter,
+        telemetry=telemetry_adapter,
         event_store=store,
+    )
+    proactive_monitor = ProactiveMonitor(
+        store=ops_store,
+        runtime=docker_adapter,
+        telemetry=telemetry_adapter,
+        projects=api_projects,
     )
 
     if model is None:
@@ -346,6 +360,13 @@ def build_pes(
     pipeline = PesPipeline(deps=deps)
     jobs = JobRunner(pipeline=pipeline, store=store, model=model, root=root, config=config)
     job_executor = JobExecutor(jobs)
+    incident_engine = IncidentEngine(
+        store=ops_store,
+        runtime=docker_adapter,
+        telemetry=telemetry_adapter,
+        runbooks=runbook_engine,
+        model=model,
+    )
     return PesApp(
         root=root,
         config=config,
@@ -371,6 +392,8 @@ def build_pes(
         api_studio_runner=api_studio_runner,
         ops_store=ops_store,
         runbook_engine=runbook_engine,
+        incident_engine=incident_engine,
+        proactive_monitor=proactive_monitor,
     )
 
 

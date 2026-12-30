@@ -3,9 +3,28 @@
 from __future__ import annotations
 
 import time
+from collections.abc import Mapping, Sequence
 from typing import Any
 
 import httpx
+
+
+def diff_openapi_operations(
+    baseline: Sequence[Mapping[str, Any]],
+    live: Sequence[Mapping[str, Any]],
+) -> dict[str, Any]:
+    """对比基线契约与线上 OpenAPI 操作集合，检测增删漂移。"""
+    base_set = {f"{str(op.get('method', '')).upper()} {op.get('path', '')}" for op in baseline}
+    live_set = {f"{str(op.get('method', '')).upper()} {op.get('path', '')}" for op in live}
+    added = sorted(live_set - base_set)
+    removed = sorted(base_set - live_set)
+    return {
+        "has_drift": bool(added or removed),
+        "baseline_count": len(base_set),
+        "live_count": len(live_set),
+        "added": added,
+        "removed": removed,
+    }
 
 
 class HttpTelemetryAdapter:
