@@ -1155,7 +1155,28 @@ export const api = {
     openapi_url?: string
     api_project_id?: string
     sla_latency_ms?: number
+    runtime_mode?: 'docker' | 'local_process'
+    port?: number
   }) => post<OpsService>('/api/ops/services', payload),
+  updateOpsService: (
+    serviceId: string,
+    payload: {
+      name: string
+      workspace_path: string
+      compose_file?: string
+      base_url?: string
+      health_url?: string
+      openapi_url?: string
+      api_project_id?: string
+      sla_latency_ms?: number
+      runtime_mode?: 'docker' | 'local_process'
+      port?: number
+    }
+  ) =>
+    put<OpsService>(
+      `/api/ops/services/${encodeURIComponent(serviceId)}`,
+      payload
+    ),
   deleteOpsService: (serviceId: string) =>
     del<{ ok: boolean }>(`/api/ops/services/${encodeURIComponent(serviceId)}`),
   inspectOpsService: (serviceId: string) =>
@@ -1219,6 +1240,10 @@ export const api = {
     post<OpsIncident>(
       `/api/ops/incidents/${encodeURIComponent(incidentId)}/resolve`,
       {}
+    ),
+  deleteOpsIncident: (incidentId: string) =>
+    del<{ ok: boolean }>(
+      `/api/ops/incidents/${encodeURIComponent(incidentId)}`
     ),
 }
 
@@ -1716,6 +1741,8 @@ export interface OpsService {
   openapi_url: string
   api_project_id: string
   sla_latency_ms: number
+  runtime_mode?: 'docker' | 'local_process'
+  port?: number
   created_at: string
 }
 

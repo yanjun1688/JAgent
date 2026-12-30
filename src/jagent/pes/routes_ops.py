@@ -159,6 +159,12 @@ def _register_incident_crud_routes(router: APIRouter, app: Any) -> None:
             raise HTTPException(status_code=404, detail="incident not found")
         return dict(inc.to_dict())
 
+    @router.delete("/api/ops/incidents/{incident_id}")
+    def delete_incident(incident_id: str) -> dict[str, Any]:
+        if not app.ops_store.delete_incident(incident_id):
+            raise HTTPException(status_code=404, detail="incident not found")
+        return {"ok": True}
+
 
 def _register_incident_action_routes(router: APIRouter, app: Any) -> None:
     @router.post("/api/ops/incidents/{incident_id}/investigate")

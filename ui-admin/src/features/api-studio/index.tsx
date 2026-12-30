@@ -104,7 +104,15 @@ export function ApiStudioPage() {
                 <Button
                   size='sm'
                   variant='ghost'
-                  onClick={() => deleteMut.mutate(currentProject.id)}
+                  onClick={() => {
+                    if (
+                      window.confirm(
+                        `确认删除项目「${currentProject.name}」吗？`
+                      )
+                    ) {
+                      deleteMut.mutate(currentProject.id)
+                    }
+                  }}
                   disabled={deleteMut.isPending}
                 >
                   <Trash2 className='h-4 w-4 text-red-500' />
@@ -124,7 +132,7 @@ export function ApiStudioPage() {
                 onChange={(e) => setNewName(e.target.value)}
               />
               <Input
-                className='w-72'
+                className='w-80'
                 placeholder='默认 Base URL（如 http://127.0.0.1:8100）'
                 value={newBaseUrl}
                 onChange={(e) => setNewBaseUrl(e.target.value)}

@@ -122,3 +122,26 @@ def test_overview_and_inspect_routes(tmp_path: Path) -> None:
     ov = client.get("/api/ops/overview")
     assert ov.status_code == 200
     assert ov.json()["services_total"] == 1
+
+
+def test_drift_returns_400_instead_of_500_when_target_unreachable(tmp_path: Path) -> None:
+    import httpx
+
+    class _UnreachableTelemetry(_LiveTelemetry):
+        def fetch_schema(self, url: str, *, timeout_s: float = 10.0) -> str:
+            raise httpx.ConnectError("connection refused")
+
+    ws = tmp_path / "sut"
+    ws.mkdir()
+    (ws / "docker-compose.yml").write_text("services:\n  api:\n    image: alpine\n", encoding="utf-8")
+    app = build_pes(tmp_path / "data", model=NoModel(), with_mcp=False)
+    app.proactive_monitor.telemetry = _UnreachableTelemetry()  # type: ignore[union-attr]
+    client = TestClient(create_app(app))
+
+    svc_id = client.post(
+        "/api/ops/services",
+        json={"name": "store", "workspace_path": str(ws), "openapi_url": "http://127.0.0.1:8100/api/schema/"},
+    ).json()["service_id"]
+    resp = client.post(f"/api/ops/services/{svc_id}/drift")
+    assert resp.status_code == 400
+    assert "无法拉取线上 OpenAPI 契约" in resp.json()["detail"]

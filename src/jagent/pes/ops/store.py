@@ -190,3 +190,12 @@ class OpsStore:
             items.append(incident.to_dict())
             self._write_list("incidents.json", items)
             return incident
+
+    def delete_incident(self, incident_id: str) -> bool:
+        with self._lock:
+            items = self._read_list("incidents.json")
+            kept = [x for x in items if x.get("incident_id") != incident_id]
+            if len(kept) == len(items):
+                return False
+            self._write_list("incidents.json", kept)
+            return True

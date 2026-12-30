@@ -43,15 +43,20 @@ export function CaseStudioTab({ project }: { project: StudioProject }) {
   const cases = drafts ?? casesQuery.data?.cases ?? []
 
   const genMut = useMutation({
-    mutationFn: () =>
-      api.generateStudioCases(project.id, {
+    mutationFn: async () => {
+      const res = await api.generateStudioCases(project.id, {
         operation_ids: selectedOps,
         categories: cats,
         custom_instructions: instructions.trim(),
-      }),
+      })
+      const merged = [...cases, ...res.cases]
+      await api.saveStudioCases(project.id, merged)
+      return { generated: res.cases.length, merged }
+    },
     onSuccess: (res) => {
-      setDrafts([...cases, ...res.cases])
-      toast.success(`已生成 ${res.cases.length} 条用例，可审核编辑后保存`)
+      setDrafts(null)
+      void qc.invalidateQueries({ queryKey: ['studio-cases', project.id] })
+      toast.success(`已生成并自动保存 ${res.generated} 条用例`)
     },
     onError: (err) => toast.error(friendlyErrorMessage(err)),
   })
@@ -176,7 +181,7 @@ export function CaseStudioTab({ project }: { project: StudioProject }) {
             <Button
               size='sm'
               className='gap-1.5'
-              disabled={saveMut.isPending}
+              disabled={saveMut.isPending || cases.length === 0}
               onClick={() => saveMut.mutate()}
             >
               <Save className='size-3.5' />

@@ -388,3 +388,34 @@ def test_generate_flow_endpoint(tmp_path: Path) -> None:
     resp = client.post(f"/api/studio/projects/{pid}/generate-flow", json={"goal": "登录并下单"})
     assert resp.status_code == 200
     assert len(resp.json()["cases"]) >= 2
+
+
+def test_path_params_resolved_and_post_always_requires_write_approval(tmp_path: Path, monkeypatch: Any) -> None:
+    pes = build_pes(tmp_path / "data", model=NoModel(), with_mcp=False)
+    proj = pes.api_projects.create_project(name="PathTest", base_url="http://127.0.0.1:8100")  # type: ignore[union-attr]
+    seen_paths: list[str] = []
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        seen_paths.append(req.url.path)
+        return httpx.Response(200, json={"ok": True})
+
+    transport = httpx.MockTransport(handler)
+    orig_client = httpx.Client
+    monkeypatch.setattr(
+        "jagent.pes.api_studio_runner.httpx.Client",
+        lambda **kw: orig_client(transport=transport, **kw),
+    )
+
+    cases = [
+        {"id": "c1", "method": "GET", "path": "/items/{id}", "assertions": [{"type": "status_equals", "expected": 200}]},
+        {"id": "c2", "method": "POST", "path": "/healthz", "is_write": False},
+    ]
+    run1 = pes.api_studio_runner.start_run(  # type: ignore[union-attr]
+        proj["id"],
+        base_url="http://127.0.0.1:8100",
+        cases=cases,
+        require_write_approval=True,
+    )
+    assert seen_paths == ["/items/1"]
+    assert run1["status"] == "waiting_human"
+    assert run1["pending_approval"]["method"] == "POST"

@@ -1,6 +1,8 @@
 import { useState } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { FileUp, ShieldCheck } from 'lucide-react'
+import ReactMarkdown from 'react-markdown'
+import remarkGfm from 'remark-gfm'
 import { toast } from 'sonner'
 import {
   api,
@@ -17,7 +19,9 @@ import { Textarea } from '@/components/ui/textarea'
 export function SpecComplianceTab({ project }: { project: StudioProject }) {
   const qc = useQueryClient()
   const [mode, setMode] = useState<'url' | 'local_path' | 'paste'>('url')
-  const [url, setUrl] = useState('http://127.0.0.1:8100/api/schema/')
+  const [url, setUrl] = useState(
+    project.base_url ? `${project.base_url}/api/schema/` : ''
+  )
   const [localPath, setLocalPath] = useState('')
   const [paste, setPaste] = useState('')
   const [q, setQ] = useState('')
@@ -228,9 +232,13 @@ export function SpecComplianceTab({ project }: { project: StudioProject }) {
                   </div>
                 </div>
                 {comp.llm_notes ? (
-                  <div className='rounded-md border bg-muted/20 p-2.5 whitespace-pre-wrap text-[11px]'>
-                    <Label className='mb-1 block text-[11px]'>AI 架构建议</Label>
-                    {comp.llm_notes}
+                  <div className='rounded-md border bg-muted/20 p-3 text-xs'>
+                    <Label className='mb-1.5 block text-xs'>AI 架构建议</Label>
+                    <div className='prose prose-sm dark:prose-invert max-w-none text-xs'>
+                      <ReactMarkdown remarkPlugins={[remarkGfm]}>
+                        {comp.llm_notes}
+                      </ReactMarkdown>
+                    </div>
                   </div>
                 ) : null}
                 <div className='max-h-[260px] space-y-1.5 overflow-y-auto'>

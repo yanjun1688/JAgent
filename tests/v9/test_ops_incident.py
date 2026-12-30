@@ -149,3 +149,7 @@ def test_incident_http_routes_end_to_end(tmp_path: Path) -> None:
     rem = client.post(f"/api/ops/incidents/{inc_id}/remediate")
     assert rem.status_code == 200
     assert rem.json()["remediation_exec_id"].startswith("rb_")
+
+    deleted = client.delete(f"/api/ops/incidents/{inc_id}")
+    assert deleted.status_code == 200
+    assert client.get(f"/api/ops/incidents/{inc_id}").status_code == 404

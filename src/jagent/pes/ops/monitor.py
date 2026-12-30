@@ -6,6 +6,8 @@ import uuid
 from pathlib import Path
 from typing import Any
 
+import httpx
+
 from ..api_studio import ApiProjectStore, parse_openapi_spec
 from .models import ExecutionStatus, IncidentStatus, SignalEvent, utc_now
 from .ports import OpsRuntimePort, TelemetryProbePort
@@ -100,8 +102,11 @@ class ProactiveMonitor:
             raise KeyError(f"service not found: {service_id}")
         if not svc.openapi_url:
             raise ValueError("服务未配置 openapi_url")
-        raw_live = self.telemetry.fetch_schema(svc.openapi_url)
-        live_ops = parse_openapi_spec(raw_live).get("operations") or []
+        try:
+            raw_live = self.telemetry.fetch_schema(svc.openapi_url)
+            live_ops = parse_openapi_spec(raw_live).get("operations") or []
+        except (httpx.HTTPError, OSError, ValueError) as exc:
+            raise ValueError(f"无法拉取线上 OpenAPI 契约（请确认服务已启动）: {exc}") from exc
         baseline_ops: list[dict[str, Any]] = []
         if svc.api_project_id and self.projects is not None:
             proj = self.projects.get_project(svc.api_project_id)

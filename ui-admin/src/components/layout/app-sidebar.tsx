@@ -28,7 +28,7 @@ export function AppSidebar() {
                 <div className='grid flex-1 text-start text-sm leading-tight'>
                   <span className='truncate font-semibold'>JAgent</span>
                   <span className='truncate text-xs text-muted-foreground'>
-                    本地 Agent 工作台
+                    API 测试与 AIOps 平台
                   </span>
                 </div>
               </Link>

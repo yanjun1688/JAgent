@@ -10,6 +10,8 @@ import {
   Sparkles,
   XCircle,
 } from 'lucide-react'
+import ReactMarkdown from 'react-markdown'
+import remarkGfm from 'remark-gfm'
 import { toast } from 'sonner'
 import {
   api,
@@ -64,6 +66,14 @@ export function RunnerTab({ project }: { project: StudioProject }) {
     queryKey: ['studio-runs', project.id],
     queryFn: () => api.listStudioRuns(project.id),
   })
+
+  const casesQuery = useQuery({
+    queryKey: ['studio-cases', project.id],
+    queryFn: () => api.getStudioCases(project.id),
+  })
+  const savedCasesCount = (casesQuery.data?.cases ?? []).filter(
+    (c) => c.enabled !== false
+  ).length
 
   const runs = runsQuery.data?.runs ?? []
   const activeRun: StudioRunDoc | null =
@@ -232,18 +242,23 @@ export function RunnerTab({ project }: { project: StudioProject }) {
             <Button
               variant='outline'
               onClick={() => planMut.mutate()}
-              disabled={planMut.isPending}
+              disabled={planMut.isPending || savedCasesCount === 0}
             >
               <Eye className='mr-1 h-4 w-4' />
               {planMut.isPending ? '预演中...' : '预演计划 (Dry-Run)'}
             </Button>
             <Button
               onClick={() => startMut.mutate()}
-              disabled={startMut.isPending}
+              disabled={startMut.isPending || savedCasesCount === 0}
             >
               <Play className='mr-1 h-4 w-4' />
               {startMut.isPending ? '执行中...' : '开始受控执行'}
             </Button>
+            {savedCasesCount === 0 && (
+              <span className='text-muted-foreground text-xs'>
+                当前暂无已保存用例，请先前往「AI 用例工坊」生成用例。
+              </span>
+            )}
           </div>
         </CardContent>
       </Card>
@@ -418,10 +433,12 @@ export function RunnerTab({ project }: { project: StudioProject }) {
 
               {activeRun.diagnosis && (
                 <div className='rounded-md border bg-muted/40 p-3 text-sm'>
-                  <div className='mb-1 font-medium'>AI 根因诊断</div>
-                  <p className='whitespace-pre-wrap text-xs leading-relaxed'>
-                    {activeRun.diagnosis}
-                  </p>
+                  <div className='mb-1.5 font-medium'>AI 根因诊断</div>
+                  <div className='prose prose-sm dark:prose-invert max-w-none text-xs leading-relaxed'>
+                    <ReactMarkdown remarkPlugins={[remarkGfm]}>
+                      {activeRun.diagnosis}
+                    </ReactMarkdown>
+                  </div>
                 </div>
               )}
 

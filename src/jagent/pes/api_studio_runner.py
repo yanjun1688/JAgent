@@ -21,6 +21,7 @@ from .harness.writer import Writer
 from .ports import ModelPort, ModelUnavailable
 
 _VAR_RE = re.compile(r"\{\{\s*(\$?[a-zA-Z0-9_.-]+)\s*\}\}")
+_PATH_PARAM_RE = re.compile(r"\{([a-zA-Z0-9_.-]+)\}")
 _WRITE_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
 
 
@@ -57,6 +58,11 @@ def _resolve_token(key: str, variables: Mapping[str, Any]) -> Any:
     if key == "$idempotency_key":
         return f"idem-{uuid.uuid4().hex[:12]}"
     return variables.get(key)
+
+
+def _resolve_openapi_path_params(path: str, variables: Mapping[str, Any]) -> str:
+    """将 OpenAPI 单花括号路径参数（如 /items/{id}）替换为已提取变量或安全示例值，防止发字面量 %7Bid%7D。"""
+    return _PATH_PARAM_RE.sub(lambda m: str(variables.get(m.group(1), "1")), path)
 
 
 def _subst_vars(value: Any, variables: Mapping[str, Any]) -> Any:
@@ -172,7 +178,7 @@ def build_execution_plan(
     steps: list[dict[str, Any]] = []
     for idx, c in enumerate(ordered):
         method = str(c.get("method") or "GET").upper()
-        is_write = bool(c.get("is_write", method in _WRITE_METHODS))
+        is_write = method in _WRITE_METHODS
         steps.append(
             {
                 "step_index": idx,
@@ -460,7 +466,8 @@ class ApiStudioRunner:
             step_id=step_id,
         )
         secrets: list[str] = []
-        raw_url = f"{run_doc['base_url']}{_subst_vars(step['path'], variables)}"
+        resolved_path = _resolve_openapi_path_params(str(_subst_vars(step["path"], variables)), variables)
+        raw_url = f"{run_doc['base_url']}{resolved_path}"
         headers = dict(_subst_vars(step.get("headers") or {}, variables))
         params = dict(_subst_vars(step.get("query_params") or {}, variables))
         body = _subst_vars(step.get("body"), variables)
