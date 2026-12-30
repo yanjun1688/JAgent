@@ -88,7 +88,7 @@ export function Runs() {
             action={
               status === 'all' ? (
                 <Button asChild size='sm'>
-                  <Link to='/tasks/create'>新建任务</Link>
+                  <Link to='/api-studio'>前往 API 验真</Link>
                 </Button>
               ) : undefined
             }

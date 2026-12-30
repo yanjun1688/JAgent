@@ -198,11 +198,12 @@ export function RunDetail({ runId }: { runId: string }) {
             <div className='flex flex-wrap gap-3 text-xs text-muted-foreground'>
               {view?.session_id ? (
                 <Link
-                  to='/tasks/$sessionId'
-                  params={{ sessionId: view.session_id }}
+                  to={
+                    view.session_id.startsWith('ops:') ? '/ops' : '/api-studio'
+                  }
                   className='underline underline-offset-4'
                 >
-                  所属任务 {view.session_id}
+                  所属工作区 {view.session_id}
                 </Link>
               ) : null}
               {view ? <span>开始 {formatTime(view.started_at)}</span> : null}
@@ -275,12 +276,7 @@ export function RunDetail({ runId }: { runId: string }) {
               运行时在等一个回答：
               <span className='font-medium'>{run.question.text}</span>
               <Button variant='link' size='sm' asChild>
-                <Link
-                  to='/tasks/$sessionId'
-                  params={{ sessionId: view.session_id }}
-                >
-                  回到任务回答
-                </Link>
+                <Link to='/api-studio'>前往 API 验真</Link>
               </Button>
             </CardContent>
           </Card>

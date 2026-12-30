@@ -1,8 +1,4 @@
-"""PES 服务启动器：`python -m jagent.pes`。
-
-环境变量：`JAGENT_HOST` / `JAGENT_PORT` / `JAGENT_PES_DATA_DIR`（或 `JAGENT_DATA_DIR`），
-数据根默认 `data/pes`。
-"""
+"""PES 服务启动器：`python -m jagent.pes`。"""
 
 from __future__ import annotations
 
@@ -21,8 +17,7 @@ def main() -> None:
 
     app = build_pes(data_dir)
     print(
-        f"[jagent-pes] bind={host}:{port} data={data_dir.resolve()} "
-        f"capabilities={len(app.catalog)} model={app.model_name or 'none'}",
+        f"[jagent-pes] bind={host}:{port} data={data_dir.resolve()} model={app.model_name or 'none'}",
         flush=True,
     )
     uvicorn.run(create_app(app), host=host, port=port, log_level="info")

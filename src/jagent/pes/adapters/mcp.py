@@ -22,7 +22,7 @@ import json
 import logging
 import re
 import threading
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, cast
 from urllib.parse import urlparse
@@ -40,7 +40,15 @@ from ..contracts import (
     ToolResult,
     ToolSpec,
 )
-from ..harness.registry import ToolBundle, ToolFn
+
+ToolFn = Callable[[dict[str, Any], Any, float], ToolResult]
+
+
+@dataclass(frozen=True)
+class ToolBundle:
+    spec: ToolSpec
+    fn: ToolFn
+
 
 logger = logging.getLogger(__name__)
 
@@ -579,7 +587,7 @@ def discover_mcp_tools(
             except Exception as exc:  # noqa: BLE001
                 logger.warning("MCP tool %s build failed: %r", raw, exc)
                 continue
-            fn._mcp_client = client  # type: ignore[attr-defined]  # noqa: SLF001
+            cast(Any, fn)._mcp_client = client  # noqa: SLF001
             bundles.append(ToolBundle(spec, fn))
             added += 1
         if added == 0:

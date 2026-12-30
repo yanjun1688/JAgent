@@ -1,57 +1,29 @@
-"""PES 装配根 + HTTP 面。
-
-* **每请求一个隔离上下文**（I4：请求间零共享可变状态）；
-* 编排走 `PesPipeline`。
-"""
+"""PES 精简装配根 + HTTP 面（API 测试 + AIOps 运维双核平台）。"""
 
 from __future__ import annotations
 
-import contextlib
 import json
 import logging
 import os
 import re
 import threading
-import uuid
 from collections.abc import Iterator
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
 from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, Response, StreamingResponse
-from pydantic import BaseModel
+from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 
-from .adapters.apifox_tools import build_apifox_export_bundle
-from .adapters.http_probe import build_http_probe_bundle
-from .adapters.mcp import discover_mcp_tools
-from .adapters.pytest_tool import build_pytest_runner_bundle
+from .analytics import group_events_by_run
 from .api_studio import ApiProjectStore
 from .api_studio_runner import ApiStudioRunner
 from .auth import CredentialStore
-from .capability import CapabilityCatalog
-from .chat_stream import iter_chat_sse, job_chat_reply
-from .compat import (
-    chat_reply,
-    console_view,
-    export_view,
-    messages_page,
-    run_view,
-    runs_page,
-    sessions_page,
-    verify_view,
-)
+from .compat import console_view, export_view, run_view, runs_page, verify_view
 from .config import Config, load_config, load_mcp_servers
-from .contracts import EventType
 from .environments import EnvironmentStore
 from .harness.artifacts import ArtifactIntegrityError, ArtifactStore
-from .harness.cache import ReadOnlyToolCache
-from .harness.observed_schemas import ObservedSchemaStore
-from .harness.registry import build_tool_registry
 from .harness.store import EventStore
-from .job_executor import JobExecutor, JobQueueFullError
-from .job_runner import JobRunner, JobSpec
-from .job_stream import iter_job_sse
 from .llm_providers import LlmProviderStore
 from .logs import LogBuffer, install
 from .model import from_env
@@ -62,31 +34,13 @@ from .ops.monitor import ProactiveMonitor
 from .ops.runbooks import RunbookEngine
 from .ops.store import OpsStore
 from .ops.telemetry import HttpTelemetryAdapter
-from .pipeline import PesOutcome, PesPipeline, PipelineDeps, RequestSpec
 from .ports import ModelPort, NoModel
-from .projection import project
-from .providers import (
-    BoundedCapabilityProvider,
-    DirectoryProvider,
-    LocalToolProvider,
-    McpToolProvider,
-    SubAgentProvider,
-)
 from .routes_analytics import register_analytics_routes
 from .routes_api_studio import register_api_studio_routes
 from .routes_domain import register_domain_routes
 from .routes_ops import register_ops_routes
-from .skills import SkillStore
-from .state import PesState
-from .subagents.bounded import build_explore_bundle, explore_capability_entry
-from .subagents.coderunner import build_coderunner_bundle, coderunner_capability_entry
-from .types import CommitmentPolicy
-from .user_memory import UserMemoryStore
 
-#: 产物正文内联查看的上限；超过拒绝内联（413），避免一次 GET 把内存/浏览器拖死。
 _ARTIFACT_INLINE_MAX_BYTES = 5 * 1024 * 1024
-
-#: 响应 mime 的白名单形状（防事件被污染时注入响应头）；不合法回退 octet-stream。
 _MIME_PATTERN = re.compile(
     r"^[A-Za-z0-9][A-Za-z0-9!#$&^_.+\-]{0,127}/[A-Za-z0-9][A-Za-z0-9!#$&^_.+\-]{0,127}"
     r"(?:\s*;\s*charset=[A-Za-z0-9._\-]{1,32})?$"
@@ -94,7 +48,7 @@ _MIME_PATTERN = re.compile(
 
 
 def load_dotenv() -> dict[str, str]:
-    """读 `.env`（CWD → 仓库根）。与 V8 的 api 启动器同语义，独立实现以免耦合。"""
+    """读 `.env`（CWD → 仓库根）。"""
     candidates = [Path.cwd() / ".env", Path(__file__).resolve().parents[3] / ".env"]
     for path in candidates:
         if not path.is_file():
@@ -113,78 +67,20 @@ def load_dotenv() -> dict[str, str]:
     return {}
 
 
-def _build_registry_and_catalog(
-    root: Path,
-    *,
-    protect: Any,
-    model: ModelPort,
-    artifacts: ArtifactStore,
-    servers: list[Any],
-    use_mcp: bool,
-    coderunner_budget: Any = None,
-    bounded_budget: Any = None,
-    environments: Any = None,
-    credentials: Any = None,
-) -> tuple[Any, CapabilityCatalog]:
-    workspace = root / "ws"
-    mcp_bundles = []
-    if use_mcp:
-        try:
-            mcp_bundles = discover_mcp_tools(servers)
-        except Exception:  # 外部工具源不可用不该阻止服务起来
-            mcp_bundles = []
-    registry_holder: list[Any] = []
-    extra: list[Any] = [
-        build_coderunner_bundle(model, artifacts, budget=coderunner_budget),
-        build_explore_bundle(model, artifacts, registry_getter=lambda: registry_holder[0], budget=bounded_budget),
-    ]
-    if environments is not None:
-        extra.append(build_apifox_export_bundle(environments))
-    if credentials is not None:
-        extra.append(build_pytest_runner_bundle(credentials))
-        extra.append(build_http_probe_bundle(credentials))
-    registry = build_tool_registry(
-        workspace,
-        protect=protect,
-        external_bundles=mcp_bundles,
-        extra_bundles=tuple(extra),
-    )
-    registry_holder.append(registry)
-    providers: list[Any] = [LocalToolProvider(registry)]
-    for server in servers if use_mcp else ():
-        provider = McpToolProvider(registry, namespace=server.name)
-        if provider._tools():  # noqa: SLF001 - 该 Provider 自检有无该命名空间的工具
-            providers.append(provider)
-    providers.append(DirectoryProvider(root / "providers"))
-    providers.append(SubAgentProvider(entries=(coderunner_capability_entry(),)))
-    max_iters = bounded_budget.max_iterations if bounded_budget is not None else 8
-    providers.append(BoundedCapabilityProvider(entries=(explore_capability_entry(max_iterations=max_iters),)))
-    return registry, CapabilityCatalog.from_providers(providers)
-
-
 @dataclass
 class PesApp:
+    """精简装配根：仅保留 API 测试、AIOps 运维、事件账本与凭据模型中心。"""
+
     root: Path
     config: Config
     store: EventStore
-    state: PesState
-    registry: Any
-    catalog: CapabilityCatalog
     model: ModelPort
-    pipeline: PesPipeline
     model_name: str = ""
-    #: 装配时是否启用 MCP。hermetic 实例（测试/回放）必须为 False：
-    #: `reload()` 也不该去 discover 真实服务，否则一次环境改动就会打网络。
     with_mcp: bool = True
     log_buffer: Any = None
-    environments: Any = None
-    credentials: Any = None
-    artifacts: Any = None
-    observed_schemas: Any = None
-    user_memory: UserMemoryStore | None = None
-    skills: SkillStore | None = None
-    jobs: JobRunner | None = None
-    job_executor: JobExecutor | None = None
+    environments: EnvironmentStore | None = None
+    credentials: CredentialStore | None = None
+    artifacts: ArtifactStore | None = None
     llm_providers: LlmProviderStore | None = None
     api_projects: ApiProjectStore | None = None
     api_studio_runner: ApiStudioRunner | None = None
@@ -195,7 +91,7 @@ class PesApp:
     _lock: Any = field(default_factory=threading.Lock, repr=False)
 
     def apply_default_llm(self) -> str:
-        """热切换默认 BYO-LLM 到 Pipeline、JobRunner 与 API Studio（无需重启）。"""
+        """热切换默认 BYO-LLM 到 API Studio 与 Incident 引擎。"""
         if self.llm_providers is None:
             return self.model_name
         with self._lock:
@@ -203,62 +99,16 @@ class PesApp:
             active: ModelPort = built if built is not None else NoModel()
             self.model = active
             self.model_name = name
-            self.pipeline.deps.model = active
-            self.pipeline.deps.model_name = name
-            if self.jobs is not None:
-                self.jobs.model = active
             if self.incident_engine is not None:
                 self.incident_engine.model = active
             return name
 
-    def _close_mcp_clients(self) -> None:
-        seen: set[int] = set()
-        for entry in getattr(self.registry, "_entries", {}).values():
-            client = getattr(getattr(entry, "fn", None), "_mcp_client", None)
-            if client is not None and id(client) not in seen:
-                seen.add(id(client))
-                with contextlib.suppress(Exception):
-                    client.close()
+    def reload(self) -> None:
+        """热重载占位，环境与凭据已直接持久化在 Store 中实时生效。"""
 
     def close(self) -> None:
         self.store.close_waiters()
-        self.pipeline.close()
-        self._close_mcp_clients()
-        if self.job_executor is not None:
-            self.job_executor.shutdown(cancel_active=True, timeout=5.0)
         self.store.close()
-        self.state.close()
-
-    def reload(self) -> CapabilityCatalog:
-        """按当前环境清单重建注册表与能力矩阵（改完 MCP 配置立即生效，不用重启）。
-
-        `with_mcp=False` 的 hermetic 实例永远不 discover：测试/回放不该因为一次
-        环境 CRUD 就访问真实 MCP 服务。
-        """
-        with self._lock:
-            use_mcp = self.with_mcp and self.environments is not None
-            servers = self.environments.servers() if use_mcp else []
-            registry, catalog = _build_registry_and_catalog(
-                self.root,
-                protect=self.config.protect,
-                model=self.model,
-                artifacts=self.artifacts,
-                servers=servers,
-                use_mcp=use_mcp,
-                coderunner_budget=self.config.coderunner_budget,
-                bounded_budget=self.config.bounded_budget,
-                environments=self.environments,
-                credentials=self.credentials,
-            )
-            old_pipeline = self.pipeline
-            self._close_mcp_clients()
-            self.registry = registry
-            self.catalog = catalog
-            self.pipeline = PesPipeline(deps=replace(self.pipeline.deps, registry=registry, catalog=catalog))
-            old_pipeline.close()
-            if self.jobs is not None:
-                self.jobs.pipeline = self.pipeline
-            return catalog
 
 
 def build_pes(
@@ -268,8 +118,6 @@ def build_pes(
     model: ModelPort | None = None,
     env: dict[str, str] | None = None,
     with_mcp: bool = True,
-    policy: CommitmentPolicy | None = None,
-    stage_versions: dict[str, str] | None = None,
 ) -> PesApp:
     root = Path(root)
     root.mkdir(parents=True, exist_ok=True)
@@ -278,37 +126,29 @@ def build_pes(
     env_map.update({k: v for k, v in os.environ.items() if k not in env_map})
 
     store = EventStore(root / "events.db")
-    state = PesState(root / "memory.db")
     artifacts = ArtifactStore(root / "artifacts")
-    workspace = root / "ws"
-    workspace.mkdir(parents=True, exist_ok=True)
-
-    # 从真实调用学到的输出结构：装配期给"没声明结构"的工具补上（W1）。
-    observed_schemas = ObservedSchemaStore(root / "observed_schemas.json")
-    user_memory = UserMemoryStore(root / "user_memory.json")
-    skills = SkillStore(root / "skills.json")
-
-    # 环境 = MCP 服务 + 凭据：清单落 data/environments.json，首次从 config/mcp.toml 播种。
     credentials = CredentialStore(root / "credentials.json", env=env_map)
-    default_key = env_map.get("JAGENT_MCP_API_KEY", "")
     environments = EnvironmentStore(
         root / "environments.json",
         defaults=load_mcp_servers(),
-        default_key=default_key,
+        default_key=env_map.get("JAGENT_MCP_API_KEY", ""),
         credentials=credentials,
     )
-    # 凭据回落逻辑只在 EnvironmentStore.servers() 一处实现，热重载与本处共用。
-    servers = environments.servers()
-
     llm_providers = LlmProviderStore(root / "llm_providers.json")
     api_projects = ApiProjectStore(root)
     ops_store = OpsStore(root / "ops")
     api_studio_runner = ApiStudioRunner(
-        projects=api_projects,
-        store=store,
-        credentials=credentials,
-        ops_store=ops_store,
+        projects=api_projects, store=store, credentials=credentials, ops_store=ops_store
     )
+
+    if model is None:
+        llm_providers.seed_from_env(env_map)
+        built, built_name = llm_providers.build_model()
+        model = built or from_env(env_map) or NoModel()
+        model_name = built_name or env_map.get("LLM_MODEL_NAME") or env_map.get("JAGENT_LLM_MODEL") or ""
+    else:
+        model_name = env_map.get("LLM_MODEL_NAME") or env_map.get("JAGENT_LLM_MODEL") or ""
+
     docker_adapter = DockerComposeAdapter()
     local_adapter = LocalProcessAdapter()
     telemetry_adapter = HttpTelemetryAdapter()
@@ -326,49 +166,6 @@ def build_pes(
         projects=api_projects,
         local_runtime=local_adapter,
     )
-
-    if model is None:
-        llm_providers.seed_from_env(env_map)
-        built, built_name = llm_providers.build_model()
-        model = built or from_env(env_map) or NoModel()
-        model_name = built_name or env_map.get("LLM_MODEL_NAME") or env_map.get("JAGENT_LLM_MODEL") or ""
-    else:
-        model_name = env_map.get("LLM_MODEL_NAME") or env_map.get("JAGENT_LLM_MODEL") or ""
-
-    registry, catalog = _build_registry_and_catalog(
-        root,
-        protect=config.protect,
-        model=model,
-        artifacts=artifacts,
-        servers=servers,
-        use_mcp=with_mcp,
-        coderunner_budget=config.coderunner_budget,
-        bounded_budget=config.bounded_budget,
-        environments=environments,
-        credentials=credentials,
-    )
-
-    deps = PipelineDeps(
-        config=config,
-        store=store,
-        state=state,
-        registry=registry,
-        catalog=catalog,
-        model=model,
-        artifacts=artifacts,
-        root=root,
-        policy=policy or CommitmentPolicy(),
-        stage_versions=stage_versions or {"planning": "llm", "summarizing": "llm"},
-        rules=tuple(getattr(config, "pes_rules", ()) or ()),
-        observed_schemas=observed_schemas,
-        model_name=model_name,
-        tool_cache=ReadOnlyToolCache.from_env(),
-        user_memory=user_memory,
-        skills=skills,
-    )
-    pipeline = PesPipeline(deps=deps)
-    jobs = JobRunner(pipeline=pipeline, store=store, model=model, root=root, config=config)
-    job_executor = JobExecutor(jobs)
     incident_engine = IncidentEngine(
         store=ops_store,
         runtime=docker_adapter,
@@ -381,22 +178,13 @@ def build_pes(
         root=root,
         config=config,
         store=store,
-        state=state,
-        registry=registry,
-        catalog=catalog,
         model=model,
-        pipeline=pipeline,
         model_name=model_name,
         with_mcp=with_mcp,
         log_buffer=install(LogBuffer()),
         environments=environments,
         credentials=credentials,
         artifacts=artifacts,
-        observed_schemas=observed_schemas,
-        user_memory=user_memory,
-        skills=skills,
-        jobs=jobs,
-        job_executor=job_executor,
         llm_providers=llm_providers,
         api_projects=api_projects,
         api_studio_runner=api_studio_runner,
@@ -407,463 +195,27 @@ def build_pes(
     )
 
 
-# --------------------------------------------------------------------------- #
-# HTTP
-# --------------------------------------------------------------------------- #
-class RequestIn(BaseModel):
-    text: str
-    session_id: str = "s_main"
-    pipeline: str = "system"
-    tenant_id: str = "default"
-
-
-class DecisionIn(BaseModel):
-    """前端只传 `{decision, comment}`；`approval_id` 缺省时取该 run 未决的审批。"""
-
-    decision: str
-    approval_id: str = ""
-    delta: str = ""
-    comment: str = ""
-    background: bool = False
-
-
-class AnswerIn(BaseModel):
-    text: str
-    background: bool = False
-
-
-class ChatIn(BaseModel):
-    """前端 `/chat` 的请求体：`answers` 是澄清回答（key → value）。"""
-
-    text: str = ""
-    answers: dict[str, str] | None = None
-    session_id: str = "s_main"
-    mode: str = "auto"
-    max_epochs: int | None = None
-
-
-class CancelIn(BaseModel):
-    reason: str = "user cancelled"
-
-
-class JobIn(BaseModel):
-    goal: str
-    max_epochs: int | None = None
-    background: bool = False
-
-
-# EnvironmentIn / CredentialIn 已下沉至 routes_domain.py，此处保留导入以兼容既有引用。
-
-
-def create_app(app: PesApp) -> FastAPI:  # noqa: C901 - 10 个端点集中注册，拆文件反而增加跳转
-    api = FastAPI(title="JAgent PES", docs_url=None, openapi_url=None)
-    jobs = app.jobs
-    if jobs is None:
-        raise RuntimeError("JobRunner is not configured for this app")
-    app.pipeline.expire_all_stale_approvals()
-
-    @api.exception_handler(Exception)
-    async def _unhandled_exception_handler(_request: Request, exc: Exception) -> JSONResponse:
-        logging.getLogger(__name__).exception("Unhandled error in PES API: %s", exc)
-        return JSONResponse(
-            status_code=500,
-            content={"detail": "服务内部异常，请稍后重试", "error_code": "internal_error"},
-        )
+def _register_run_routes(api: FastAPI, app: PesApp) -> None:
+    def _events_of(run_id: str) -> list[Any]:
+        events = app.store.read(run_id=run_id)
+        if not events:
+            raise HTTPException(status_code=404, detail="unknown request")
+        return events
 
     @api.get("/healthz")
     def healthz() -> dict[str, Any]:
-        return {
-            "ok": True,
-            "policy": "pes-v2",
-            "capabilities": len(app.catalog),
-            "model": app.model_name or "none",
-            "stages": {"planning": "llm", "executing": "topological", "summarizing": "llm"},
-        }
-
-    @api.post("/requests")
-    def create_request(payload: RequestIn) -> dict[str, Any]:
-        outcome = app.pipeline.handle(
-            RequestSpec(
-                text=payload.text,
-                session_id=payload.session_id,
-                pipeline=payload.pipeline,
-                tenant_id=payload.tenant_id,
-            )
-        )
-        return _outcome_payload(outcome)
-
-    @api.get("/requests/{request_id}")
-    def get_request(request_id: str) -> dict[str, Any]:
-        view = project(app.store.read(run_id=request_id))
-        if view.events == 0:
-            raise HTTPException(status_code=404, detail="unknown request")
-        return _view_payload(view)
-
-    @api.get("/requests/{request_id}/trace")
-    def get_trace(request_id: str) -> dict[str, Any]:
-        events = app.store.read(run_id=request_id)
-        if not events:
-            raise HTTPException(status_code=404, detail="unknown request")
-        view = project(events)
-        return {
-            "request_id": request_id,
-            "stages": view.stages,
-            "steps": {k: {"tool": v.tool, "status": v.status, "decision": v.decision} for k, v in view.steps.items()},
-            "models_by_stage": view.models_by_stage(),
-            "decisions": view.decisions,
-            "revisions": view.revised,
-        }
-
-    @api.get("/requests/{request_id}/events")
-    def get_events(request_id: str) -> dict[str, Any]:
-        """原始事件流：append-only 的唯一真相，原样给前端（不折叠、不改写）。"""
-        events = app.store.read(run_id=request_id)
-        if not events:
-            raise HTTPException(status_code=404, detail="unknown request")
-        return {
-            "request_id": request_id,
-            "events": [
-                {
-                    "seq": e.seq,
-                    "type": e.type.value,
-                    "stage": e.payload.get("stage", ""),
-                    # 时间与步骤归属：没有它们，事件查看器只能看 seq，看不出卡在哪一步。
-                    "at": e.at,
-                    "step_id": e.step_id,
-                    "payload": e.payload,
-                }
-                for e in events
-            ],
-        }
-
-    @api.post("/requests/{request_id}/answer")
-    def answer(request_id: str, payload: AnswerIn) -> dict[str, Any]:
-        try:
-            outcome = app.pipeline.answer(request_id, text=payload.text)
-        except KeyError as exc:
-            raise HTTPException(status_code=404, detail=str(exc)) from exc
-        except ValueError as exc:
-            raise HTTPException(status_code=409, detail=str(exc)) from exc
-        _resume_parent_job(app, outcome.request_id)
-        return _outcome_payload(outcome)
-
-    @api.post("/requests/{request_id}/decision")
-    def decide(request_id: str, payload: DecisionIn) -> dict[str, Any]:
-        try:
-            outcome = app.pipeline.decide(
-                request_id,
-                approval_id=payload.approval_id,
-                decision=payload.decision,
-                delta=payload.delta,
-            )
-        except KeyError as exc:
-            raise HTTPException(status_code=404, detail=str(exc)) from exc
-        except ValueError as exc:
-            raise HTTPException(status_code=409, detail=str(exc)) from exc
-        _resume_parent_job(app, outcome.request_id)
-        return _outcome_payload(outcome)
-
-    @api.post("/requests/{request_id}/cancel")
-    def cancel(request_id: str, payload: CancelIn | None = None) -> dict[str, Any]:
-        if not app.store.read(run_id=request_id):
-            raise HTTPException(status_code=404, detail="run not found")
-        app.pipeline.cancel(request_id, (payload.reason if payload else "user cancelled"))
-        _resume_parent_job(app, request_id)
-        view = project(app.store.read(run_id=request_id))
-        return _view_payload(view)
-
-    # ---------------------------------------------------------------- E5 Job --
-    @api.get("/jobs")
-    def list_jobs(limit: int = 50) -> dict[str, Any]:
-        return {"jobs": [v.to_dict() for v in jobs.list_jobs(limit=limit)]}
-
-    @api.post("/jobs", response_model=None)
-    def create_job(payload: JobIn) -> dict[str, Any] | JSONResponse:
-        spec = JobSpec(goal=payload.goal, max_epochs=payload.max_epochs)
-        if payload.background and app.job_executor is not None:
-            try:
-                view = app.job_executor.submit_async(spec)
-            except JobQueueFullError as exc:
-                raise HTTPException(status_code=429, detail=str(exc)) from exc
-            except ValueError as exc:
-                raise HTTPException(status_code=400, detail=str(exc)) from exc
-            return JSONResponse(status_code=202, content=view.to_dict())
-        try:
-            view = jobs.submit(spec)
-        except ValueError as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
-        return view.to_dict()
-
-    @api.get("/jobs/{job_id}")
-    def get_job(job_id: str) -> dict[str, Any]:
-        try:
-            return jobs.view(job_id).to_dict()
-        except KeyError as exc:
-            raise HTTPException(status_code=404, detail="unknown job") from exc
-
-    @api.get("/jobs/{job_id}/stream")
-    async def stream_job(
-        job_id: str,
-        request: Request,
-        after_seq: int = 0,
-        include_runs: bool = True,
-        follow: bool = True,
-    ) -> StreamingResponse:
-        try:
-            jobs.view(job_id)
-        except KeyError as exc:
-            raise HTTPException(status_code=404, detail="unknown job") from exc
-        cursor = after_seq
-        if cursor == 0:
-            raw_last = request.headers.get("last-event-id", "").strip()
-            if raw_last.isdigit():
-                cursor = int(raw_last)
-        stream = iter_job_sse(
-            app.store,
-            job_id,
-            is_disconnected=request.is_disconnected,
-            after_seq=cursor,
-            include_runs=include_runs,
-            follow=follow,
-        )
-        return StreamingResponse(stream, media_type="text/event-stream")
-
-    @api.post("/jobs/{job_id}/decision", response_model=None)
-    def decide_job(job_id: str, payload: DecisionIn) -> dict[str, Any] | JSONResponse:
-        if payload.background and app.job_executor is not None:
-            try:
-                view = app.job_executor.decide_async(
-                    job_id, decision=payload.decision, approval_id=payload.approval_id, delta=payload.delta
-                )
-            except KeyError as exc:
-                raise HTTPException(status_code=404, detail=str(exc)) from exc
-            except JobQueueFullError as exc:
-                raise HTTPException(status_code=429, detail=str(exc)) from exc
-            except ValueError as exc:
-                raise HTTPException(status_code=409, detail=str(exc)) from exc
-            return JSONResponse(status_code=202, content=view.to_dict())
-        try:
-            view = jobs.decide(job_id, decision=payload.decision, approval_id=payload.approval_id, delta=payload.delta)
-        except KeyError as exc:
-            raise HTTPException(status_code=404, detail=str(exc)) from exc
-        except ValueError as exc:
-            raise HTTPException(status_code=409, detail=str(exc)) from exc
-        return view.to_dict()
-
-    @api.post("/jobs/{job_id}/answer", response_model=None)
-    def answer_job(job_id: str, payload: AnswerIn) -> dict[str, Any] | JSONResponse:
-        if payload.background and app.job_executor is not None:
-            try:
-                view = app.job_executor.answer_async(job_id, text=payload.text)
-            except KeyError as exc:
-                raise HTTPException(status_code=404, detail=str(exc)) from exc
-            except JobQueueFullError as exc:
-                raise HTTPException(status_code=429, detail=str(exc)) from exc
-            except ValueError as exc:
-                raise HTTPException(status_code=409, detail=str(exc)) from exc
-            return JSONResponse(status_code=202, content=view.to_dict())
-        try:
-            view = jobs.answer(job_id, text=payload.text)
-        except KeyError as exc:
-            raise HTTPException(status_code=404, detail=str(exc)) from exc
-        except ValueError as exc:
-            raise HTTPException(status_code=409, detail=str(exc)) from exc
-        return view.to_dict()
-
-    @api.post("/jobs/{job_id}/cancel")
-    def cancel_job(job_id: str, payload: CancelIn | None = None) -> dict[str, Any]:
-        try:
-            view = jobs.cancel(job_id, payload.reason if payload else "user cancelled")
-        except KeyError as exc:
-            raise HTTPException(status_code=404, detail=str(exc)) from exc
-        return view.to_dict()
-
-    @api.get("/capabilities")
-    def capabilities(view: str = "planner") -> dict[str, Any]:
-        if view == "planner":
-            return {"count": len(app.catalog), "capabilities": app.catalog.expose()}
-        return {"count": len(app.catalog), "capabilities": [c.to_dict() for c in app.catalog.all()]}
-
-    @api.get("/sessions/{session_id}/memory")
-    def memory(session_id: str) -> dict[str, Any]:
-        return {"session_id": session_id, "memory": app.state.session_get(session_id)}
-
-    @api.get("/requests/{request_id}/writeback", response_class=PlainTextResponse)
-    def writeback(request_id: str) -> str:
-        """写回正文：`target → 落账 JSON 字符串`。未知请求 404，与事件端点一致。"""
-        if not app.store.read(run_id=request_id):
-            raise HTTPException(status_code=404, detail="unknown request")
-        return json.dumps(app.state.read_back(request_id), ensure_ascii=False, indent=2)
-
-    # ====================================================================== #
-    # 兼容层：前端 `ui-admin/` 已依赖的字段形状（见 compat.py 顶部说明）
-    # ====================================================================== #
-    def _grouped_and_parents() -> tuple[dict[str, list[Any]], dict[str, str]]:
-        grouped: dict[str, list[Any]] = {}
-        parents: dict[str, str] = {}
-        for event in app.store.read():
-            request_id = event.payload.get("run_id")
-            if isinstance(request_id, str) and request_id:
-                grouped.setdefault(request_id, []).append(event)
-            if event.type is EventType.JOB_STARTED:
-                jid = str(event.payload.get("job_id") or "").strip()
-                parent = str(event.payload.get("parent_session_id") or "").strip()
-                if jid and parent:
-                    parents[f"job:{jid}"] = parent
-        return grouped, parents
-
-    def _grouped() -> dict[str, list[Any]]:
-        return _grouped_and_parents()[0]
-
-    def _events_of(request_id: str) -> list[Any]:
-        events = app.store.read(run_id=request_id)
-        if not events:
-            raise HTTPException(status_code=404, detail="unknown run")
-        return events
-
-    def _pending_request_of_session(session_id: str) -> str:
-        """该会话最近一次请求若仍在等澄清，返回它的 request_id。"""
-        latest: tuple[int, str] | None = None
-        for request_id, events in _grouped().items():
-            if not events or events[0].session_id != session_id:
-                continue
-            if latest is None or events[0].seq > latest[0]:
-                latest = (events[0].seq, request_id)
-        if latest is None:
-            return ""
-        view = project(app.store.read(run_id=latest[1]))
-        return latest[1] if view.status == "needs_input" else ""
-
-    _safe_ws_id = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
-
-    def _chat_workspace_rel(session_id: str) -> str:
-        """为 /chat 会话分配稳定工作区：job:<id> 复用 jobs/<id>/ws，普通会话复用 ws/sessions/<id>。"""
-        if session_id.startswith("job:"):
-            job_id = session_id.removeprefix("job:")
-            if _safe_ws_id.fullmatch(job_id):
-                return f"jobs/{job_id}/ws"
-        if _safe_ws_id.fullmatch(session_id):
-            return f"ws/sessions/{session_id}"
-        return ""
-
-    @api.post("/chat")
-    def chat(payload: ChatIn) -> dict[str, Any]:
-        """一句话入口：新请求，或对上一次澄清作答。"""
-        text = (payload.text or "").strip()
-        if payload.answers:
-            text = (text + " " + "；".join(f"{k}: {v}" for k, v in payload.answers.items())).strip()
-        if not text:
-            raise HTTPException(status_code=400, detail="text is required")
-
-        pending = _pending_request_of_session(payload.session_id)
-        if pending:
-            outcome = app.pipeline.answer(pending, text=text)
-            reply = chat_reply(app.store.read(run_id=outcome.request_id), session_id=payload.session_id)
-            reply["mode"] = "single"
-            return reply
-        norm_mode = (payload.mode or "auto").strip().lower()
-        ws_rel = _chat_workspace_rel(payload.session_id)
-        if norm_mode == "multi":
-            try:
-                view = jobs.submit(
-                    JobSpec(
-                        goal=text,
-                        max_epochs=payload.max_epochs,
-                        session_id=payload.session_id,
-                        workspace_rel=ws_rel,
-                    )
-                )
-            except ValueError as exc:
-                raise HTTPException(status_code=400, detail=str(exc)) from exc
-            return job_chat_reply(app, view, session_id=payload.session_id)
-        outcome = app.pipeline.handle(RequestSpec(text=text, session_id=payload.session_id, workspace_rel=ws_rel))
-        if norm_mode == "auto" and outcome.status == "completed" and outcome.needs_more_epochs:
-            try:
-                adopted = jobs.adopt_first_epoch(
-                    goal=text,
-                    first_run_id=outcome.request_id,
-                    session_id=payload.session_id,
-                    workspace_rel=ws_rel,
-                    max_epochs=payload.max_epochs,
-                )
-            except ValueError as exc:
-                raise HTTPException(status_code=400, detail=str(exc)) from exc
-            final_view = jobs.run(adopted.job_id)
-            return job_chat_reply(app, final_view, session_id=payload.session_id)
-        reply = chat_reply(app.store.read(run_id=outcome.request_id), session_id=payload.session_id)
-        reply["mode"] = "single"
-        return reply
-
-    @api.post("/chat/stream")
-    async def chat_stream(payload: ChatIn, request: Request) -> StreamingResponse:
-        """工作台单轮对话实时 SSE 流式入口。"""
-        text = (payload.text or "").strip()
-        if payload.answers:
-            text = (text + " " + "；".join(f"{k}: {v}" for k, v in payload.answers.items())).strip()
-        if not text:
-            raise HTTPException(status_code=400, detail="text is required")
-
-        pending = _pending_request_of_session(payload.session_id)
-        stream = iter_chat_sse(
-            app,
-            text=text,
-            session_id=payload.session_id,
-            workspace_rel=_chat_workspace_rel(payload.session_id),
-            pending_request_id=pending,
-            is_disconnected=request.is_disconnected,
-            mode=payload.mode,
-            max_epochs=payload.max_epochs,
-        )
-        return StreamingResponse(stream, media_type="text/event-stream")
-
-    @api.post("/runs/{run_id}/decision")
-    def run_decision(run_id: str, payload: DecisionIn) -> dict[str, Any]:
-        run_events = _events_of(run_id)
-        approval_id = payload.approval_id or _open_approval(run_events)
-        if not approval_id:
-            raise HTTPException(status_code=409, detail="no pending approval")
-        try:
-            outcome = app.pipeline.decide(
-                run_id,
-                approval_id=approval_id,
-                decision=payload.decision,
-                delta=payload.delta,
-            )
-        except KeyError as exc:
-            raise HTTPException(status_code=404, detail=str(exc)) from exc
-        except ValueError as exc:
-            raise HTTPException(status_code=409, detail=str(exc)) from exc
-        _resume_parent_job(app, outcome.request_id)
-        events = app.store.read(run_id=outcome.request_id)
-        return chat_reply(events, session_id=_session_of(events))
-
-    @api.post("/runs/{run_id}/cancel")
-    def run_cancel(run_id: str, payload: CancelIn | None = None) -> dict[str, Any]:
-        _events_of(run_id)
-        app.pipeline.cancel(run_id, (payload.reason if payload else "user cancelled"))
-        _resume_parent_job(app, run_id)
-        events = app.store.read(run_id=run_id)
-        return chat_reply(events, session_id=_session_of(events))
+        return {"ok": True, "policy": "pes-v2", "model": app.model_name or "none"}
 
     @api.get("/runs/{run_id}")
     def run_get(run_id: str, request: Request) -> Any:
-        # 浏览器直接打开 /runs/<id>（刷新深链）时要给 SPA，而不是 JSON。
-        if "text/html" in request.headers.get("accept", ""):
-            index = _spa_index()
-            if index is not None:
-                return FileResponse(index)
-        app.pipeline.expire_stale_approval(run_id)
+        dist = Path(__file__).resolve().parents[3] / "ui-admin" / "dist" / "index.html"
+        if "text/html" in request.headers.get("accept", "") and dist.is_file():
+            return FileResponse(dist)
         return run_view(_events_of(run_id))
 
     @api.get("/api/runs")
     def runs(limit: int = 50) -> dict[str, Any]:
-        return runs_page(_grouped(), limit=limit)
-
-    repo_root = Path(__file__).resolve().parents[3]
-    register_analytics_routes(api, app, repo_root=repo_root)
-    register_domain_routes(api, app)
-    register_api_studio_routes(api, app)
-    register_ops_routes(api, app)
+        return runs_page(group_events_by_run(app.store), limit=limit)
 
     @api.get("/api/runs/{run_id}/console")
     def run_console(run_id: str) -> dict[str, Any]:
@@ -877,66 +229,21 @@ def create_app(app: PesApp) -> FastAPI:  # noqa: C901 - 10 个端点集中注册
     def run_export(run_id: str) -> dict[str, Any]:
         return export_view(_events_of(run_id))
 
-    @api.get("/api/sessions")
-    def sessions() -> dict[str, Any]:
-        grouped, parents = _grouped_and_parents()
-        return sessions_page(grouped, job_parents=parents)
 
-    @api.post("/api/sessions")
-    def create_session() -> dict[str, Any]:
-        return {"session_id": "s_" + uuid.uuid4().hex[:12]}
-
-    @api.get("/api/sessions/{session_id}/messages")
-    def session_messages(session_id: str, limit: int = 200) -> dict[str, Any]:
-        grouped, parents = _grouped_and_parents()
-        return messages_page(grouped, session_id, limit=limit, job_parents=parents)
-
-    @api.get("/api/sessions/{session_id}/tool-grants")
-    def session_tool_grants(session_id: str) -> dict[str, Any]:
-        return {"session_id": session_id, "tools": sorted(app.state.session_tool_grants(session_id))}
-
-    @api.delete("/api/sessions/{session_id}/tool-grants/{tool}")
-    def revoke_session_tool_grant(session_id: str, tool: str) -> dict[str, Any]:
-        revoked = app.state.revoke_session_tool_grant(session_id, tool)
-        return {"session_id": session_id, "tool": tool, "revoked": revoked}
-
-    @api.get("/requests/{request_id}/artifacts/{artifact_id}")
-    def artifact_content(request_id: str, artifact_id: str) -> Response:
-        """产物正文（V5）：只读该请求自己落账的产物；mime 取落账值；超大拒绝内联。"""
-        events = app.store.read(run_id=request_id)
-        if not events:
-            raise HTTPException(status_code=404, detail="unknown request")
-        record = next(
-            (
-                event.payload
-                for event in events
-                if event.type is EventType.ARTIFACT_WRITTEN
-                and str(event.payload.get("artifact_id") or "") == artifact_id
-            ),
-            None,
-        )
-        if record is None:
+def _register_log_and_artifact_routes(api: FastAPI, app: PesApp) -> None:
+    @api.get("/api/artifacts/{artifact_id}")
+    def artifact(artifact_id: str) -> Response:
+        if app.artifacts is None:
             raise HTTPException(status_code=404, detail="unknown artifact")
         try:
-            size = app.artifacts.size(artifact_id)
-        except (ValueError, FileNotFoundError):  # 非内容寻址 id / 文件不在
-            raise HTTPException(status_code=404, detail="unknown artifact") from None
-        if size > _ARTIFACT_INLINE_MAX_BYTES:
-            # 先看体积再读内容：超大产物不该先被读进内存再拒绝。
-            raise HTTPException(status_code=413, detail="artifact too large for inline view")
-        try:
             data = app.artifacts.get_bytes(artifact_id)
-        except (ValueError, FileNotFoundError):
+        except FileNotFoundError:
             raise HTTPException(status_code=404, detail="unknown artifact") from None
         except ArtifactIntegrityError:
-            # fail-closed：内容被替换时不把污染内容当证据。
             raise HTTPException(status_code=409, detail="artifact integrity check failed") from None
-        if len(data) > _ARTIFACT_INLINE_MAX_BYTES:  # stat 与读取之间文件变大的兜底
-            raise HTTPException(status_code=413, detail="artifact too large for inline view")
-        mime = str(record.get("mime") or "")
-        if not _MIME_PATTERN.fullmatch(mime):
-            mime = "application/octet-stream"
-        return Response(content=data, media_type=mime)
+        if len(data) > _ARTIFACT_INLINE_MAX_BYTES:
+            raise HTTPException(status_code=413, detail="artifact too large")
+        return Response(content=data, media_type="application/octet-stream")
 
     @api.get("/api/logs")
     def logs(after: int = -1) -> dict[str, Any]:
@@ -958,13 +265,27 @@ def create_app(app: PesApp) -> FastAPI:  # noqa: C901 - 10 个端点集中注册
 
         return StreamingResponse(gen(), media_type="text/event-stream")
 
-    # ---- SPA：把 ui-admin/dist 挂在最后，未命中的路径回落 index.html ----
+
+def create_app(app: PesApp) -> FastAPI:
+    api = FastAPI(title="JAgent API & AIOps", docs_url=None, openapi_url=None)
+
+    @api.exception_handler(Exception)
+    async def _unhandled_exception_handler(_request: Request, exc: Exception) -> JSONResponse:
+        logging.getLogger(__name__).exception("Unhandled error in PES API: %s", exc)
+        return JSONResponse(
+            status_code=500, content={"detail": "服务内部异常，请稍后重试", "error_code": "internal_error"}
+        )
+
+    _register_run_routes(api, app)
+    _register_log_and_artifact_routes(api, app)
+    register_analytics_routes(api, app)
+    register_domain_routes(api, app)
+    register_api_studio_routes(api, app)
+    register_ops_routes(api, app)
+
     dist = Path(__file__).resolve().parents[3] / "ui-admin" / "dist"
     if (dist / "index.html").is_file():
-        #: API 前缀；未命中必须 404，不能回落 SPA，
-        #: 否则前端拼错接口会静默拿到 200 text/html。
         reserved = ("api/", "requests/", "jobs/", "capabilities", "healthz", "sessions/")
-
         dist_root = dist.resolve()
 
         @api.get("/{full_path:path}")
@@ -977,83 +298,3 @@ def create_app(app: PesApp) -> FastAPI:  # noqa: C901 - 10 个端点集中注册
             return FileResponse(dist / "index.html")
 
     return api
-
-
-def _open_approval(events: list[Any]) -> str:
-    for event in events:
-        if event.type.value != "approval.requested":
-            continue
-        token = str(event.payload.get("token") or "")
-        if token and not any(
-            other.type.value == "approval.received" and other.payload.get("token") == token for other in events
-        ):
-            return token
-    return ""
-
-
-def _session_of(events: list[Any]) -> str:
-    return events[0].session_id if events else "s_main"
-
-
-def _resume_parent_job(app: PesApp, run_id: str) -> None:
-    if app.job_executor is None:
-        return
-    session_id = _session_of(app.store.read(run_id=run_id))
-    if not session_id.startswith("job:"):
-        return
-    job_id = session_id.removeprefix("job:").strip()
-    if job_id:
-        app.job_executor.resume_async(job_id)
-
-
-def _outcome_payload(outcome: PesOutcome) -> dict[str, Any]:
-    payload = _view_payload(outcome.view)
-    payload["status"] = outcome.status
-    if outcome.approval_id:
-        payload["approval_id"] = outcome.approval_id
-    if outcome.question:
-        payload["question"] = outcome.question
-    return payload
-
-
-def _view_payload(view: Any) -> dict[str, Any]:
-    return {
-        "request_id": view.request_id,
-        "session_id": view.session_id,
-        "status": view.status,
-        "plan_version": view.plan_version,
-        "plan_digest": view.plan_digest,
-        "stages": view.stages,
-        "steps": {
-            key: {
-                "tool": step.tool,
-                "status": step.status,
-                "verification": step.verification,
-                "error_code": step.error_code,
-                "attempts": step.attempts,
-                "decision": step.decision,
-                "observations": step.observations,
-                "artifacts": list(step.artifacts),
-            }
-            for key, step in view.steps.items()
-        },
-        "step_order": view.step_order,
-        "summary": view.summary,
-        "approvals": view.approvals,
-        "writebacks": view.writebacks,
-        "models_by_stage": view.models_by_stage(),
-        "degraded": view.degraded,
-        "revisions": view.revised,
-        "failure_reason": view.failure_reason,
-        "plan_attempts": view.plan_attempts,
-        "plan_rejections": view.plan_rejections,
-        "artifacts": view.artifacts,
-        "budget": view.budget,
-        "illegal_transitions": view.illegal,
-    }
-
-
-def _spa_index() -> Path | None:
-    """前端的 `index.html`（构建产物存在才有）。"""
-    index = Path(__file__).resolve().parents[3] / "ui-admin" / "dist" / "index.html"
-    return index if index.is_file() else None
