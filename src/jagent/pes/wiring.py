@@ -26,6 +26,8 @@ from .adapters.apifox_tools import build_apifox_export_bundle
 from .adapters.http_probe import build_http_probe_bundle
 from .adapters.mcp import discover_mcp_tools
 from .adapters.pytest_tool import build_pytest_runner_bundle
+from .api_studio import ApiProjectStore
+from .api_studio_runner import ApiStudioRunner
 from .auth import CredentialStore
 from .capability import CapabilityCatalog
 from .chat_stream import iter_chat_sse, job_chat_reply
@@ -50,6 +52,7 @@ from .harness.store import EventStore
 from .job_executor import JobExecutor, JobQueueFullError
 from .job_runner import JobRunner, JobSpec
 from .job_stream import iter_job_sse
+from .llm_providers import LlmProviderStore
 from .logs import LogBuffer, install
 from .model import from_env
 from .pipeline import PesOutcome, PesPipeline, PipelineDeps, RequestSpec
@@ -63,6 +66,7 @@ from .providers import (
     SubAgentProvider,
 )
 from .routes_analytics import register_analytics_routes
+from .routes_api_studio import register_api_studio_routes
 from .routes_domain import register_domain_routes
 from .skills import SkillStore
 from .state import PesState
@@ -173,7 +177,25 @@ class PesApp:
     skills: SkillStore | None = None
     jobs: JobRunner | None = None
     job_executor: JobExecutor | None = None
+    llm_providers: LlmProviderStore | None = None
+    api_projects: ApiProjectStore | None = None
+    api_studio_runner: ApiStudioRunner | None = None
     _lock: Any = field(default_factory=threading.Lock, repr=False)
+
+    def apply_default_llm(self) -> str:
+        """热切换默认 BYO-LLM 到 Pipeline、JobRunner 与 API Studio（无需重启）。"""
+        if self.llm_providers is None:
+            return self.model_name
+        with self._lock:
+            built, name = self.llm_providers.build_model()
+            active: ModelPort = built if built is not None else NoModel()
+            self.model = active
+            self.model_name = name
+            self.pipeline.deps.model = active
+            self.pipeline.deps.model_name = name
+            if self.jobs is not None:
+                self.jobs.model = active
+            return name
 
     def _close_mcp_clients(self) -> None:
         seen: set[int] = set()
@@ -264,9 +286,17 @@ def build_pes(
     # 凭据回落逻辑只在 EnvironmentStore.servers() 一处实现，热重载与本处共用。
     servers = environments.servers()
 
+    llm_providers = LlmProviderStore(root / "llm_providers.json")
+    api_projects = ApiProjectStore(root)
+    api_studio_runner = ApiStudioRunner(projects=api_projects, store=store, credentials=credentials)
+
     if model is None:
-        model = from_env(env_map) or NoModel()
-    model_name = env_map.get("LLM_MODEL_NAME") or env_map.get("JAGENT_LLM_MODEL") or ""
+        llm_providers.seed_from_env(env_map)
+        built, built_name = llm_providers.build_model()
+        model = built or from_env(env_map) or NoModel()
+        model_name = built_name or env_map.get("LLM_MODEL_NAME") or env_map.get("JAGENT_LLM_MODEL") or ""
+    else:
+        model_name = env_map.get("LLM_MODEL_NAME") or env_map.get("JAGENT_LLM_MODEL") or ""
 
     registry, catalog = _build_registry_and_catalog(
         root,
@@ -322,6 +352,9 @@ def build_pes(
         skills=skills,
         jobs=jobs,
         job_executor=job_executor,
+        llm_providers=llm_providers,
+        api_projects=api_projects,
+        api_studio_runner=api_studio_runner,
     )
 
 
@@ -780,6 +813,7 @@ def create_app(app: PesApp) -> FastAPI:  # noqa: C901 - 10 个端点集中注册
     repo_root = Path(__file__).resolve().parents[3]
     register_analytics_routes(api, app, repo_root=repo_root)
     register_domain_routes(api, app)
+    register_api_studio_routes(api, app)
 
     @api.get("/api/runs/{run_id}/console")
     def run_console(run_id: str) -> dict[str, Any]:

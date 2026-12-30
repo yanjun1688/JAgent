@@ -1,37 +1,40 @@
 # JAgent
 
-**本地自托管的确定性智能体工作台** —— 一句话触发单轮执行或多轮自主任务，结合可插拔 MCP 生态、沙箱代码执行与人工审批门禁，让 Agent 跑得稳、看得清、可回放。
+**可交付的本地自托管 API 测试平台（Apidog BYO-LLM）与 AIOps 运维平台（AegisOps 级）** —— 集成 OpenAPI 智能用例生成、多角色链路验真、确定性 Runbook 运维执行、风险分级审批门禁、非确定性故障根因调查与前瞻巡检。
 
-> 单用户本地运行，默认仅监听 `127.0.0.1`。暂无登录鉴权与多租户隔离，请勿直接暴露至公网。
+> 单用户本地/受信任内网运行，默认仅监听 `127.0.0.1`。
 
 ---
 
-## 核心特性
+## 核心能力
 
-- **可控可回放（PES 三段式）**：规划（Plan）→ 确定性执行（Execute）→ 收口（Summarize）分离，执行期零模型幻觉，不可逆操作自动挂起等待人工审批，全流程事件落盘可回放。
-- **统一工作台（单轮 + 多轮合一）**：一句话输入，由模型自主规划单步直答或分阶段推进，实时 SSE 阶段/步骤进度与流式 Markdown 渲染，任务完成后可在同一工作区无缝续聊追问。
-- **MCP 生态与共享凭据库**：原生支持 Streamable HTTP MCP 热插拔与连通性测试；集中管理 `Bearer` / `Header` / `Query` / `Basic` 与 `.env` 变量引用，内置接入 Exa 搜索、Context7 文档、DeepWiki、同花顺、Apifox 与 `ego-lite` 浏览器自动化。
-- **接口测试与沙箱工具链**：内置 `apifox.export_folder`（递归目录导出）、`http.probe`（只读探活）、`code_runner`（隔离沙箱写代码并同步回工作区）与 `test.run_pytest`（安全注入凭据并输出逐条用例报告）。
+### 1. AIOps 运维中心（AegisOps 双引擎架构）
+- **服务目录（Service Registry）**：纳管 Docker Compose 微服务与 HTTP 服务，统一绑定工作区路径、健康探针、OpenAPI 契约与 SLA 阈值。
+- **确定性 Runbook 引擎**：内置版本化 Runbook（`deploy_compose`、`restart_service`、`stop_service`、`health_check`、`collect_logs`、`reset_compose`、`exec_container_cmd`），强参数校验、路径白名单、风险分级（`LOW` 自动执行，`MEDIUM`/`HIGH` 强制挂起审批并展示回滚路径）。
+- **非确定性故障调查引擎（Incident Investigation）**：自动聚合容器状态、容器日志、HTTP 探针、近期 Runbook 变更与 API 测试失败信号，组装**证据时间线（Evidence Timeline）**，由 BYO-LLM 输出根因排序、影响面评估、人话摘要与自愈提案（无模型时显式降级启发式规则）。
+- **前瞻巡检与契约漂移（Proactive Forecasting & Drift）**：持续检测延迟退化、探活异常与线上 OpenAPI 契约漂移。
+
+### 2. API 验真中心（Apidog BYO-LLM 级）
+- **BYO-LLM 模型中心**：支持接入 OpenAI、Anthropic、Gemini、DeepSeek、Ollama 及任意 OpenAI 兼容端点，密钥服务端脱敏存储，支持连通性测试与运行时热切换。
+- **OpenAPI 3.0 / Swagger 2.0 契约工程**：支持 URL / 本地文件 / 文本导入，自动执行接口文档合规审计。
+- **4 维 AI 用例生成与业务链路编排**：生成正向、负向、边界、安全四类用例及跨接口业务链路；支持多角色 JWT 动态提取注入、幂等键与动态唯一数据生成。
+- **Plan-as-Contract 受控执行**：写操作审批门禁、单步分叉重跑（Fork）、AI 失败诊断与交付级验证报告导出，结果自动回传运维中心信号流。
 
 ---
 
 ## 快速开始
 
-### 方式一：本地一键启动（推荐）
-
-前置要求：Python 3.11+、[uv](https://docs.astral.sh/uv/)、Node.js 18+、Git（Windows 需带 Git Bash）。
+前置要求：Python 3.11+、[uv](https://docs.astral.sh/uv/)、Node.js 18+、Docker Desktop。
 
 ```bash
-# 1. 安装依赖并配置密钥
 uv sync
 uv pip install -e . --no-deps
-cp .env.example .env   # 填入 LLM_BASE_URL / LLM_API_KEY / LLM_MODEL_NAME
+cp .env.example .env   # 可选：预置默认 LLM_BASE_URL / LLM_API_KEY / LLM_MODEL_NAME
 ```
 
 - **Windows（PowerShell）**：
   ```powershell
-  .\scripts\start_local.ps1          # 启动后端 (8021) + 前端工作台 (5273)
-  .\scripts\start_local.ps1 -WithEgo # 额外拉起 ego-lite 浏览器 MCP (8932)
+  .\scripts\start_local.ps1
   ```
 - **macOS / Linux**：
   ```bash
@@ -40,50 +43,17 @@ cp .env.example .env   # 填入 LLM_BASE_URL / LLM_API_KEY / LLM_MODEL_NAME
 
 启动后访问：**http://127.0.0.1:5273/**
 
-### 方式二：Docker Compose（仅本机回环访问）
-
-```bash
-cp .env.example .env   # 填入模型密钥
-docker compose up -d --build
-```
-
-启动后访问：**http://127.0.0.1:8021/**（数据持久化在 `./data`）。
-
----
-
-## 典型使用场景
-
-1. **接口自动化测试**：在「工具与 MCP → 凭据管理」配好 Apifox Token 与被测环境凭据 → 工作台一句话递归导出接口文档 → `http.probe` 探活 → `code_runner` 生成 `pytest` 用例 → `test.run_pytest` 执行并产出测试报告。
-2. **跨源投研与数据分析**：结合同花顺 MCP + Exa 搜索 + `code_runner` 编写 Python 计算与可视化报告，自动落盘至当前会话工作区，随时追问读取全文。
-3. **浏览器自动化**：通过 `ego-lite` MCP 在隔离浏览器空间中完成网页检索、表单操作与页面核验。
-4. **零代码扩展能力**：复制 [examples/providers/sample-api-health/capabilities.toml](examples/providers/sample-api-health/capabilities.toml) 到 `data/pes/providers/<name>/capabilities.toml` 即可挂载新能力。
-
 ---
 
 ## 工作台导览
 
 | 页面 | 路径 | 功能说明 |
 |---|---|---|
-| **工作台** | `/` | 单轮对话 / 多轮任务合一入口，实时 SSE 进度、流式 Markdown、内联文件展示与人工审批 |
-| **执行记录** | `/runs` | 跨会话查看每次运行的三段阶段环、步骤详情、控制面修订与证据核验 |
-| **观测与评测** | `/analytics` | 运行通过率、Token/耗时趋势、K 线图统计与评测集基线对比 |
-| **工具与 MCP** | `/environments` | 管理 MCP 连接（启用/停用/编辑/测试）、浏览全部可用能力、维护共享凭据库 |
+| **总览** | `/` | 服务健康大盘、待审批 Runbook 快捷审批、活跃 Incident 与 API 验真通过率 |
+| **运维中心** | `/ops` | 服务注册与巡检、契约漂移检测、Runbook 分级审批执行、Incident 证据时间线与根因调查 |
+| **API 验真** | `/api-studio` | OpenAPI 导入、合规审计、BYO-LLM 用例生成、Plan-as-Contract 批量执行与 AI 诊断 |
+| **执行记录** | `/runs` | 跨 Runbook 与 API 测试的确定性事件账本回放 |
+| **观测与评测** | `/analytics` | 运行通过率、耗时趋势与质量统计 |
+| **工具与凭据** | `/environments` | 维护共享凭据库、BYO-LLM 提供商与外部集成 |
 | **运行日志** | `/logs` | 实时查看服务端运行日志流 |
 | **设置** | `/settings` | 外观主题与系统健康状态 |
-
----
-
-## 安全边界
-
-- **人工确认门禁**：`fs.delete`、`shell.exec`、`subagent.code_runner`、`test.run_pytest` 等不可逆或写代码操作默认挂起等待确认。
-- **凭据脱敏**：共享凭据与 `.env` 密钥仅在服务端解析注入，前端与事件日志统一脱敏为 `***`。
-- **本地单用户**：不内置多租户、鉴权与容器级网络隔离，仅用于本地或受信任内网。
-
----
-
-## 进阶文档
-
-想了解 PES 内核架构、开发规范、门禁测试或项目待办，请参阅：
-
-- [架构与实施规格](docs/jagent-pes-v2-architecture.md)
-- [贡献与开发门禁指南](CONTRIBUTING.md)

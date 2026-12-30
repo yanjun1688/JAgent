@@ -10,19 +10,6 @@ import {
   Search,
 } from 'lucide-react'
 import {
-  Bar,
-  BarChart,
-  CartesianGrid,
-  Cell,
-  Legend,
-  Pie,
-  PieChart,
-  ResponsiveContainer,
-  Tooltip,
-  XAxis,
-  YAxis,
-} from 'recharts'
-import {
   api,
   friendlyErrorMessage,
   type ActivityRow,
@@ -248,52 +235,61 @@ export function ActivityWorkbench({
             </div>
           </CardHeader>
           <CardContent className='h-64'>
-            <ResponsiveContainer width='100%' height='100%'>
-              <BarChart data={act?.trend ?? []}>
-                <CartesianGrid strokeDasharray='3 3' opacity={0.2} />
-                <XAxis dataKey='label' fontSize={10} />
-                <YAxis
-                  fontSize={10}
-                  tickFormatter={(v: number) =>
-                    trendMetric === 'duration_ms'
-                      ? fmtDuration(v)
-                      : fmtTokens(v)
-                  }
-                />
-                <Tooltip
-                  content={({ active, payload }) => {
-                    if (!active || !payload?.length) return null
-                    const pt = payload[0]?.payload as
-                      | AnalyticsActivityResponse['trend'][number]
-                      | undefined
-                    if (!pt) return null
-                    return (
-                      <div className='max-w-xs rounded-md border bg-popover px-3 py-2 text-xs text-popover-foreground shadow-md'>
-                        <div className='font-medium'>
-                          {pt.title || pt.id}
+            {(() => {
+              const trend = act?.trend ?? []
+              if (trend.length === 0) {
+                return (
+                  <div className='flex h-full items-center justify-center text-xs text-muted-foreground'>
+                    暂无趋势数据
+                  </div>
+                )
+              }
+              const maxVal = Math.max(
+                1,
+                ...trend.map((pt) =>
+                  trendMetric === 'duration_ms' ? pt.duration_ms : pt.tokens
+                )
+              )
+              return (
+                <div className='flex h-full flex-col justify-between gap-2 pt-2'>
+                  <div className='flex items-center justify-between text-[10px] text-muted-foreground'>
+                    <span>
+                      峰值：
+                      {trendMetric === 'duration_ms'
+                        ? fmtDuration(maxVal)
+                        : fmtTokens(maxVal)}
+                    </span>
+                    <span>共 {trend.length} 次</span>
+                  </div>
+                  <div className='flex flex-1 items-end gap-1 border-b pb-1'>
+                    {trend.map((pt) => {
+                      const val =
+                        trendMetric === 'duration_ms'
+                          ? pt.duration_ms
+                          : pt.tokens
+                      const pct = Math.max(4, Math.round((val / maxVal) * 100))
+                      const color = STATUS_COLORS[pt.status] ?? '#64748b'
+                      return (
+                        <div
+                          key={pt.id}
+                          title={`${pt.title || pt.id} | ${STATUS_ZH[pt.status] ?? pt.status} | 耗时 ${fmtDuration(pt.duration_ms)} | Token ${fmtTokens(pt.tokens)}`}
+                          className='group relative flex h-full flex-1 flex-col items-center justify-end'
+                        >
+                          <div
+                            className='w-full max-w-[22px] rounded-t-sm transition-opacity group-hover:opacity-80'
+                            style={{ height: `${pct}%`, backgroundColor: color }}
+                          />
                         </div>
-                        <div className='mt-1 space-y-0.5 text-[11px] text-muted-foreground'>
-                          <div>
-                            状态：{STATUS_ZH[pt.status] ?? pt.status} · 类型：
-                            {pt.kind === 'job' ? '多轮任务' : '单次对话'}
-                          </div>
-                          <div>耗时：{fmtDuration(pt.duration_ms)}</div>
-                          <div>Token：{fmtTokens(pt.tokens)}</div>
-                        </div>
-                      </div>
-                    )
-                  }}
-                />
-                <Bar dataKey={trendMetric} radius={[3, 3, 0, 0]}>
-                  {(act?.trend ?? []).map((entry) => (
-                    <Cell
-                      key={entry.id}
-                      fill={STATUS_COLORS[entry.status] ?? '#64748b'}
-                    />
-                  ))}
-                </Bar>
-              </BarChart>
-            </ResponsiveContainer>
+                      )
+                    })}
+                  </div>
+                  <div className='flex justify-between text-[10px] text-muted-foreground'>
+                    <span>{trend[0]?.label ?? ''}</span>
+                    <span>{trend[trend.length - 1]?.label ?? ''}</span>
+                  </div>
+                </div>
+              )
+            })()}
           </CardContent>
         </Card>
 
@@ -301,28 +297,80 @@ export function ActivityWorkbench({
           <CardHeader className='pb-2'>
             <CardTitle className='text-sm'>运行结果分布</CardTitle>
           </CardHeader>
-          <CardContent className='h-64'>
-            <ResponsiveContainer width='100%' height='100%'>
-              <PieChart>
-                <Pie
-                  data={pieData}
-                  dataKey='count'
-                  nameKey='label'
-                  innerRadius={45}
-                  outerRadius={75}
-                  paddingAngle={3}
-                >
-                  {pieData.map((entry) => (
-                    <Cell
-                      key={entry.status}
-                      fill={STATUS_COLORS[entry.status] ?? '#64748b'}
-                    />
-                  ))}
-                </Pie>
-                <Tooltip />
-                <Legend wrapperStyle={{ fontSize: 11 }} />
-              </PieChart>
-            </ResponsiveContainer>
+          <CardContent className='flex h-64 flex-col items-center justify-center gap-4'>
+            {(() => {
+              const totalCount = pieData.reduce((s, d) => s + d.count, 0)
+              if (totalCount === 0) {
+                return (
+                  <p className='text-xs text-muted-foreground'>暂无状态分布</p>
+                )
+              }
+              const r = 48
+              const circ = 2 * Math.PI * r
+              const segments = pieData.reduce<
+                Array<{
+                  status: string
+                  label: string
+                  count: number
+                  dash: number
+                  offset: number
+                }>
+              >((acc, entry) => {
+                const prevLen =
+                  acc.length > 0
+                    ? acc[acc.length - 1].offset + acc[acc.length - 1].dash
+                    : 0
+                const dash = (entry.count / totalCount) * circ
+                acc.push({
+                  status: entry.status,
+                  label: entry.label,
+                  count: entry.count,
+                  dash,
+                  offset: prevLen,
+                })
+                return acc
+              }, [])
+              return (
+                <>
+                  <svg viewBox='0 0 140 140' className='size-36 -rotate-90'>
+                    {segments.map((seg) => (
+                      <circle
+                        key={seg.status}
+                        cx='70'
+                        cy='70'
+                        r={r}
+                        fill='transparent'
+                        stroke={STATUS_COLORS[seg.status] ?? '#64748b'}
+                        strokeWidth='20'
+                        strokeDasharray={`${seg.dash} ${circ - seg.dash}`}
+                        strokeDashoffset={-seg.offset}
+                      >
+                        <title>{`${seg.label}: ${seg.count}`}</title>
+                      </circle>
+                    ))}
+                  </svg>
+                  <div className='flex flex-wrap justify-center gap-3 text-[11px]'>
+                    {pieData.map((entry) => (
+                      <span
+                        key={entry.status}
+                        className='flex items-center gap-1.5'
+                      >
+                        <span
+                          className='inline-block size-2.5 rounded-full'
+                          style={{
+                            backgroundColor:
+                              STATUS_COLORS[entry.status] ?? '#64748b',
+                          }}
+                        />
+                        <span>
+                          {entry.label} ({entry.count})
+                        </span>
+                      </span>
+                    ))}
+                  </div>
+                </>
+              )
+            })()}
           </CardContent>
         </Card>
       </div>

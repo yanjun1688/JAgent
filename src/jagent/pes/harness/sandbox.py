@@ -450,6 +450,10 @@ def _tokenize(cmd: str) -> list[str]:  # noqa: C901 - 预存复杂度热点（�
                 raise _CommandSubstitutionError(
                     f"backtick command substitution inside double quotes at {i}: {cmd[max(0, i - 12) : i + 12]!r}"
                 )
+            elif quote == '"' and ch == "\\" and i + 1 < length and cmd[i + 1] in ('"', "\\", "$", "`"):
+                buf.append(cmd[i + 1])
+                i += 2
+                continue
             else:
                 buf.append(ch)
             i += 1
@@ -582,9 +586,10 @@ def check_command(cmd: str, workspace: Path, *, cwd: Path | None = None) -> Sand
     git_clean_dryrun = False
     for token in tokens:
         if fd_dup:
-            # `2>&1` 里的 fd 号，不是命令、也不是路径
             fd_dup = False
-            continue
+            if token.isdigit() or token == "-":  # noqa: S105 - token 是命令 token，不是口令
+                continue
+            redirect_target = True
         if token == "&" and redirect_target:  # noqa: S105 - token 是命令 token，不是口令
             # 重定向目标写成 `&1` / `&2`：文件描述符复制，不是路径
             fd_dup = True

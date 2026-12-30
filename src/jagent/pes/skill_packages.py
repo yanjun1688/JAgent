@@ -305,14 +305,18 @@ def fetch_skill_markdown_from_url(url: str) -> str:
 
 def write_skill_package_dir(package_dir: Path, raw_md: str, scripts: dict[str, str]) -> None:
     """将 SKILL.md 与 scripts/ 写入技能包目录。"""
+    pkg_root = package_dir.resolve()
+    targets: list[tuple[Path, str]] = []
+    for rel, content in scripts.items():
+        target = (pkg_root / rel).resolve()
+        if not target.is_relative_to(pkg_root):
+            raise ValueError(f"非法脚本写入路径: {rel}")
+        targets.append((target, content))
     if package_dir.exists():
         shutil.rmtree(package_dir)
     package_dir.mkdir(parents=True, exist_ok=True)
     (package_dir / "SKILL.md").write_text(raw_md, encoding="utf-8")
-    for rel, content in scripts.items():
-        target = (package_dir / rel).resolve()
-        if not target.is_relative_to(package_dir.resolve()):
-            raise ValueError(f"非法脚本写入路径: {rel}")
+    for target, content in targets:
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(content, encoding="utf-8")
 

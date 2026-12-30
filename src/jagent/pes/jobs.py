@@ -235,10 +235,16 @@ def build_checkpoint(
     if view.request_id and view.request_id != run_id:
         raise ValueError(f"run_id mismatch: {run_id!r} != {view.request_id!r}")
 
+    effective_events: list[Event] = []
+    for ev in run_events:
+        effective_events.append(ev)
+        if ev.type in (EventType.RUN_COMPLETED, EventType.RUN_FAILED, EventType.RUN_CANCELLED):
+            break
+
     steps: list[dict[str, Any]] = []
-    capability_by_tool = _capability_by_tool(run_events)
-    args_by_step = _step_args_by_id(run_events)
-    bound_evidence = _bound_evidence_by_id(run_events)
+    capability_by_tool = _capability_by_tool(effective_events)
+    args_by_step = _step_args_by_id(effective_events)
+    bound_evidence = _bound_evidence_by_id(effective_events)
     for step_id in view.step_order:
         step = view.steps[step_id]
         if step.status != "passed":

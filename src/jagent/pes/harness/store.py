@@ -9,6 +9,7 @@ seq 全局单调；digest 覆盖上一条事件的 digest，重放两次必须�
 
 from __future__ import annotations
 
+import hashlib
 import json
 import sqlite3
 import threading
@@ -73,6 +74,13 @@ class EventStore:
         self._conn.commit()
         row = self._conn.execute("SELECT COALESCE(MAX(seq), 0) FROM events").fetchone()
         self._latest_seq = int(row[0]) if row else 0
+        self._cache_valid = False
+        self._cache_data_version = -1
+        self._cache_max_seq = 0
+        self._cached_events: list[Event] = []
+        self._by_session: dict[str, list[Event]] = {}
+        self._by_run: dict[str, list[Event]] = {}
+        self._by_job: dict[str, list[Event]] = {}
 
     # ---------------------------------------------------------------- write --
     def append(self, drafts: Sequence[EventDraft], expected_seq: int | None = None) -> list[Event]:
@@ -135,6 +143,12 @@ class EventStore:
                         )
                     )
                 cur.execute("COMMIT")
+                with self._read_lock:
+                    if self._cache_valid and self._cache_max_seq == prev_seq:
+                        self._index_events(out)
+                        self._cache_max_seq = out[-1].seq
+                        dv_row = self._read_conn.execute("PRAGMA data_version").fetchone()
+                        self._cache_data_version = int(dv_row[0]) if dv_row else -1
                 with self._cond:
                     self._latest_seq = out[-1].seq
                     self._cond.notify_all()
@@ -155,41 +169,73 @@ class EventStore:
         # BUG2-07：哈希链从第一条锚定，任何过滤读都可能"跳过"被篡改的行。
         # 先取全量、校验整条链，再在内存里过滤——篡改无论从哪个入口读都暴露。
         with self._read_lock:
-            rows = self._read_conn.execute(
-                "SELECT seq, event_id, type, payload, session_id, step_id, at,"
-                " schema_version, digest FROM events ORDER BY seq"
-            ).fetchall()
-        # 哈希链先按原始类型字符串校验（旧事件的类型已从 EventType 删除，
-        # 但仍要覆盖在链里）；校验通过后再跳过已删除类型，旧账本仍可读。
-        decoded_payloads = self._verify_rows(rows)
-        events: list[Event] = []
-        for r, payload in zip(rows, decoded_payloads, strict=True):
-            try:
-                event_type = EventType(r[2])
-            except ValueError:
-                continue
-            events.append(
-                Event(
-                    event_id=r[1],
-                    seq=r[0],
-                    type=event_type,
-                    payload=payload,
-                    session_id=r[4],
-                    step_id=r[5],
-                    at=r[6],
-                    schema_version=r[7],
-                    digest=r[8],
-                )
-            )
-        if session_id is not None:
-            events = [e for e in events if e.session_id == session_id]
-        if run_id is not None:
-            events = [e for e in events if payload_run_id(e) == run_id]
-        if job_id is not None:
-            events = [e for e in events if payload_job_id(e) == job_id]
+            dv_row = self._read_conn.execute("PRAGMA data_version").fetchone()
+            dv = int(dv_row[0]) if dv_row else -1
+            if not self._cache_valid or dv != self._cache_data_version or self._cache_max_seq != self._latest_seq:
+                rows = self._read_conn.execute(
+                    "SELECT seq, event_id, type, payload, session_id, step_id, at,"
+                    " schema_version, digest FROM events ORDER BY seq"
+                ).fetchall()
+                # 哈希链先按原始类型字符串校验（旧事件的类型已从 EventType 删除，
+                # 但仍要覆盖在链里）；校验通过后再跳过已删除类型，旧账本仍可读。
+                decoded_payloads = self._verify_rows(rows)
+                rebuilt: list[Event] = []
+                for r, payload in zip(rows, decoded_payloads, strict=True):
+                    try:
+                        event_type = EventType(r[2])
+                    except ValueError:
+                        continue
+                    rebuilt.append(
+                        Event(
+                            event_id=r[1],
+                            seq=r[0],
+                            type=event_type,
+                            payload=payload,
+                            session_id=r[4],
+                            step_id=r[5],
+                            at=r[6],
+                            schema_version=r[7],
+                            digest=r[8],
+                        )
+                    )
+                self._cached_events = []
+                self._by_session = {}
+                self._by_run = {}
+                self._by_job = {}
+                self._index_events(rebuilt)
+                self._cache_max_seq = rows[-1][0] if rows else 0
+                self._cache_data_version = dv
+                self._cache_valid = True
+
+            if run_id is not None:
+                events = list(self._by_run.get(run_id, ()))
+                if session_id is not None:
+                    events = [e for e in events if e.session_id == session_id]
+                if job_id is not None:
+                    events = [e for e in events if payload_job_id(e) == job_id]
+            elif job_id is not None:
+                events = list(self._by_job.get(job_id, ()))
+                if session_id is not None:
+                    events = [e for e in events if e.session_id == session_id]
+            elif session_id is not None:
+                events = list(self._by_session.get(session_id, ()))
+            else:
+                events = list(self._cached_events)
+
         if since_seq:
             events = [e for e in events if e.seq > since_seq]
         return events
+
+    def _index_events(self, events: Sequence[Event]) -> None:
+        for ev in events:
+            self._cached_events.append(ev)
+            self._by_session.setdefault(ev.session_id, []).append(ev)
+            rid = payload_run_id(ev)
+            if rid is not None:
+                self._by_run.setdefault(rid, []).append(ev)
+            jid = payload_job_id(ev)
+            if jid is not None:
+                self._by_job.setdefault(jid, []).append(ev)
 
     @staticmethod
     def _verify_rows(rows: list[Any]) -> list[dict[str, Any]]:
@@ -248,8 +294,6 @@ def replay_digest(events: Iterable[Event]) -> str:
 
 
 def _digest(prev: str, seq: int, type_name: str, payload: dict[str, Any]) -> str:
-    import hashlib
-
     body = json.dumps(
         {"prev": prev, "seq": seq, "type": type_name, "payload": payload},
         ensure_ascii=False,

@@ -107,10 +107,14 @@ class Writer:
         draft_list = list(drafts)
         needs_authority = self._has_terminal(draft_list)
         run_scoped = any(payload_run_id(draft) is not None for draft in draft_list)
+        target_runs = {rid for d in draft_list if (rid := payload_run_id(d)) is not None}
         events: list[Event] = []
+        authoritative: dict[str, str] | None = None
         for attempt in range(self._CAS_RETRIES):
             expected_seq = self.store.max_seq() if run_scoped else None
-            stale_cache = run_scoped and expected_seq != self._synced_seq
+            stale_cache = run_scoped and (
+                expected_seq != self._synced_seq or any(rid not in self._run_statuses for rid in target_runs)
+            )
             authoritative = self._authoritative_projection() if needs_authority or attempt or stale_cache else None
             accepted = self._apply_terminal_guard(draft_list, projected=authoritative)
             try:
@@ -124,6 +128,8 @@ class Writer:
                 if attempt == self._CAS_RETRIES - 1:
                     raise
         with self._lock:
+            if authoritative is not None:
+                self._run_statuses.update(authoritative)
             for event in events:
                 if event.type is EventType.RUN_TRANSITION_REJECTED:
                     continue

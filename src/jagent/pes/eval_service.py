@@ -38,7 +38,14 @@ def _utc_now() -> str:
 
 def validate_eval_run_id(run_id: str) -> str:
     cleaned = (run_id or "").strip()
-    if not cleaned or "/" in cleaned or "\\" in cleaned or ".." in cleaned or ":" in cleaned:
+    if (
+        not cleaned
+        or "/" in cleaned
+        or "\\" in cleaned
+        or ".." in cleaned
+        or ":" in cleaned
+        or any(ord(ch) < 32 for ch in cleaned)
+    ):
         raise ValueError(f"invalid eval run_id: {run_id!r}")
     return cleaned
 
@@ -276,16 +283,14 @@ class EvalRunManager:
                 report = run_suite(cases, mode=norm, model=model, model_name=model_name, with_mcp=False)
                 payload = {**report.to_dict(), "run_id": run_id}
                 self.runs_dir.mkdir(parents=True, exist_ok=True)
-                (self.runs_dir / f"{run_id}.json").write_text(
-                    json.dumps(payload, ensure_ascii=False, indent=2),
-                    encoding="utf-8",
-                )
+                snap_tmp = self.runs_dir / f".{run_id}.{uuid.uuid4().hex}.tmp"
+                snap_tmp.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+                os.replace(snap_tmp, self.runs_dir / f"{run_id}.json")
                 if update_baseline:
                     self.baseline_path.parent.mkdir(parents=True, exist_ok=True)
-                    self.baseline_path.write_text(
-                        json.dumps(report.to_dict(), ensure_ascii=False, indent=2),
-                        encoding="utf-8",
-                    )
+                    base_tmp = self.baseline_path.parent / f".baseline.{uuid.uuid4().hex}.tmp"
+                    base_tmp.write_text(json.dumps(report.to_dict(), ensure_ascii=False, indent=2), encoding="utf-8")
+                    os.replace(base_tmp, self.baseline_path)
             finally:
                 with self._lock:
                     self._active = None

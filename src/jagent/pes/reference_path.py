@@ -60,7 +60,7 @@ class Reference:
     @property
     def text(self) -> str:
         """规范文本（`{{step.path}}`），用于诊断消息。"""
-        return "{{" + self.step_id + "." + "".join(_render_segment(item) for item in self.segments) + "}}"
+        return "{{" + self.step_id + "".join(_render_segment(item) for item in self.segments) + "}}"
 
 
 @dataclass(frozen=True)
@@ -128,6 +128,14 @@ def _read_quoted(path: str, start: int) -> tuple[str, int]:
             index += 1
             if index >= len(path):
                 raise ReferencePathError("invalid_syntax", path)
+            if path[index] == "u" and index + 4 < len(path):
+                hex_part = path[index + 1 : index + 5]
+                try:
+                    chars.append(chr(int(hex_part, 16)))
+                    index += 5
+                    continue
+                except ValueError:
+                    pass
             chars.append(_QUOTE_ESCAPES.get(path[index], path[index]))
             index += 1
             continue

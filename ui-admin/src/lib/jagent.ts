@@ -1008,6 +1008,135 @@ export const api = {
       `/api/skills/${encodeURIComponent(skillId)}/files?${qs.toString()}`
     )
   },
+  listLlmProviders: () =>
+    request<{ providers: LlmProviderItem[]; active_model: string }>(
+      '/api/llm-providers'
+    ),
+  createLlmProvider: (payload: LlmProviderPayload) =>
+    post<LlmProviderItem>('/api/llm-providers', payload),
+  updateLlmProvider: (id: string, payload: LlmProviderPayload) =>
+    put<LlmProviderItem>(
+      `/api/llm-providers/${encodeURIComponent(id)}`,
+      payload
+    ),
+  setDefaultLlmProvider: (id: string) =>
+    post<LlmProviderItem>(
+      `/api/llm-providers/${encodeURIComponent(id)}/default`,
+      {}
+    ),
+  testLlmProvider: (id: string) =>
+    post<LlmProviderTestResult>(
+      `/api/llm-providers/${encodeURIComponent(id)}/test`,
+      {}
+    ),
+  deleteLlmProvider: (id: string) =>
+    del<{ ok: boolean }>(`/api/llm-providers/${encodeURIComponent(id)}`),
+  listStudioProjects: () =>
+    request<{ projects: StudioProject[] }>('/api/studio/projects'),
+  createStudioProject: (payload: {
+    name: string
+    base_url?: string
+    credential_id?: string
+  }) => post<StudioProject>('/api/studio/projects', payload),
+  deleteStudioProject: (projectId: string) =>
+    del<{ ok: boolean }>(
+      `/api/studio/projects/${encodeURIComponent(projectId)}`
+    ),
+  importStudioSpec: (
+    projectId: string,
+    payload: {
+      mode: 'paste' | 'url' | 'local_path'
+      content?: string
+      url?: string
+      path?: string
+    }
+  ) =>
+    post<StudioProject>(
+      `/api/studio/projects/${encodeURIComponent(projectId)}/import-spec`,
+      payload
+    ),
+  runStudioCompliance: (projectId: string) =>
+    post<StudioComplianceReport>(
+      `/api/studio/projects/${encodeURIComponent(projectId)}/compliance`,
+      {}
+    ),
+  getStudioCases: (projectId: string) =>
+    request<{ cases: StudioTestCase[] }>(
+      `/api/studio/projects/${encodeURIComponent(projectId)}/cases`
+    ),
+  saveStudioCases: (projectId: string, cases: StudioTestCase[]) =>
+    put<{ cases: StudioTestCase[] }>(
+      `/api/studio/projects/${encodeURIComponent(projectId)}/cases`,
+      { cases }
+    ),
+  generateStudioCases: (
+    projectId: string,
+    payload: {
+      operation_ids?: string[]
+      categories?: string[]
+      custom_instructions?: string
+    }
+  ) =>
+    post<{ cases: StudioTestCase[] }>(
+      `/api/studio/projects/${encodeURIComponent(projectId)}/generate-cases`,
+      payload
+    ),
+  planStudioRun: (
+    projectId: string,
+    payload: {
+      base_url?: string
+      credential_id?: string
+      require_write_approval?: boolean
+      cases?: StudioTestCase[]
+    }
+  ) =>
+    post<{ steps: StudioRunStep[] }>(
+      `/api/studio/projects/${encodeURIComponent(projectId)}/plan-run`,
+      payload
+    ),
+  listStudioRuns: (projectId: string) =>
+    request<{ runs: StudioRunDoc[] }>(
+      `/api/studio/projects/${encodeURIComponent(projectId)}/runs`
+    ),
+  startStudioRun: (
+    projectId: string,
+    payload: {
+      base_url?: string
+      credential_id?: string
+      require_write_approval?: boolean
+      cases?: StudioTestCase[]
+    }
+  ) =>
+    post<StudioRunDoc>(
+      `/api/studio/projects/${encodeURIComponent(projectId)}/runs`,
+      payload
+    ),
+  decideStudioRun: (runId: string, decision: 'approve' | 'reject') =>
+    post<StudioRunDoc>(
+      `/api/studio/runs/${encodeURIComponent(runId)}/decision`,
+      { decision }
+    ),
+  forkStudioRun: (
+    runId: string,
+    fromStepIndex: number,
+    overrides: Record<string, unknown> = {}
+  ) =>
+    post<StudioRunDoc>(`/api/studio/runs/${encodeURIComponent(runId)}/fork`, {
+      from_step_index: fromStepIndex,
+      overrides,
+    }),
+  diagnoseStudioRun: (runId: string) =>
+    post<{ run_id: string; diagnosis: string }>(
+      `/api/studio/runs/${encodeURIComponent(runId)}/diagnose`,
+      {}
+    ),
+  getStudioRunReport: (runId: string) =>
+    fetch(`${BASE}/api/studio/runs/${encodeURIComponent(runId)}/report`).then(
+      async (r) => {
+        if (!r.ok) throw new ApiError(await r.text(), r.status)
+        return r.text()
+      }
+    ),
 }
 
 export interface JobCheckpointStep {
@@ -1335,6 +1464,144 @@ export interface AnalyticsEvalsResponse {
   } | null
 }
 
+
+export interface LlmProviderItem {
+  id: string
+  name: string
+  provider_type: 'openai' | 'anthropic' | 'gemini' | 'deepseek' | 'ollama' | 'custom'
+  base_url: string
+  model: string
+  max_tokens: number
+  timeout_s: number
+  tiered_thinking: boolean
+  is_default: boolean
+  has_key: boolean
+  key_hint: string
+  updated_at: string
+}
+
+export interface LlmProviderPayload {
+  name?: string
+  provider_type: string
+  base_url: string
+  api_key?: string
+  model: string
+  max_tokens?: number
+  timeout_s?: number
+  tiered_thinking?: boolean
+  is_default?: boolean
+}
+
+export interface LlmProviderTestResult {
+  ok: boolean
+  provider_id: string
+  model: string
+  latency_ms: number
+  reply_excerpt: string
+  error: string
+}
+
+export interface StudioOperation {
+  operation_id: string
+  method: string
+  path: string
+  summary: string
+  description: string
+  tags: string[]
+  requires_auth: boolean
+  is_write: boolean
+}
+
+export interface StudioComplianceReport {
+  score: number
+  total_operations: number
+  passed_checks: number
+  total_checks: number
+  issues: Array<{
+    severity: string
+    operation_id: string
+    target: string
+    rule: string
+    message: string
+  }>
+  llm_notes: string
+  audited_at: string
+}
+
+export interface StudioProject {
+  id: string
+  name: string
+  base_url: string
+  credential_id: string
+  title: string
+  version: string
+  servers: string[]
+  operations: StudioOperation[]
+  compliance: StudioComplianceReport | null
+  updated_at: string
+}
+
+export interface StudioTestCase {
+  id: string
+  operation_id: string
+  name: string
+  category: 'positive' | 'negative' | 'boundary' | 'security'
+  method: string
+  path: string
+  headers: Record<string, string>
+  query_params: Record<string, unknown>
+  body: unknown
+  requires_auth: boolean
+  is_write: boolean
+  depends_on: string[]
+  extract: Record<string, string>
+  assertions: Array<{ type: string; expected?: unknown; path?: string }>
+  enabled: boolean
+}
+
+export interface StudioRunStep {
+  step_index: number
+  step_id: string
+  case_id: string
+  name: string
+  category: string
+  method: string
+  path: string
+  base_url: string
+  body: unknown
+  is_write: boolean
+  needs_approval: boolean
+  approved: boolean
+  status: string
+  status_code: number | null
+  latency_ms: number
+  response_excerpt: string
+  failures: string[]
+  extracted: Record<string, unknown>
+}
+
+export interface StudioRunDoc {
+  run_id: string
+  project_id: string
+  parent_run_id?: string
+  forked_from_step?: number
+  base_url: string
+  status: string
+  steps: StudioRunStep[]
+  pending_approval: {
+    token: string
+    step_index: number
+    step_id: string
+    name: string
+    method: string
+    url: string
+    body_preview: string
+  } | null
+  diagnosis: string
+  started_at: string
+  finished_at: string
+  audit_digest: string
+}
 
 export function friendlyErrorMessage(error: unknown): string {
   const raw = error instanceof Error ? error.message : String(error ?? '')

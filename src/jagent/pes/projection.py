@@ -147,7 +147,9 @@ def project(events: list[Event]) -> RequestView:  # noqa: C901 - 事件投影就
             view.artifacts.append(record)
             if event.step_id:
                 step = _step(view, event.step_id)
-                step.artifacts = tuple({*step.artifacts, str(payload.get("artifact_id") or "")})
+                aid = str(payload.get("artifact_id") or "")
+                if aid and aid not in step.artifacts:
+                    step.artifacts = (*step.artifacts, aid)
         elif kind is EventType.BUDGET_CONSUMED:
             key = str(payload.get("kind") or "")
             view.budget[key] = float(payload.get("total") or 0.0)
@@ -264,6 +266,12 @@ def _step(view: RequestView, step_id: Any) -> StepView:
 
 def _index_steps(view: RequestView, frozen: FrozenPlan, *, invalidated: set[str] | None = None) -> None:
     inv = invalidated or set()
+    for step_id in inv:
+        dropped = view.steps.get(step_id)
+        if dropped is not None:
+            dropped.status = "pending"
+            dropped.observations = {}
+            dropped.error_code = None
     for step in frozen.steps:
         existing = view.steps.get(step.id)
         if existing is None:

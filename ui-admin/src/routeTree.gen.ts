@@ -18,17 +18,16 @@ import { Route as errors503RouteImport } from './routes/(errors)/503'
 import { Route as AuthenticatedIndexRouteImport } from './routes/_authenticated/index'
 import { Route as AuthenticatedSettingsRouteRouteImport } from './routes/_authenticated/settings/route'
 import { Route as AuthenticatedAnalyticsIndexRouteImport } from './routes/_authenticated/analytics/index'
+import { Route as AuthenticatedApiStudioIndexRouteImport } from './routes/_authenticated/api-studio/index'
 import { Route as AuthenticatedEnvironmentsIndexRouteImport } from './routes/_authenticated/environments/index'
 import { Route as AuthenticatedJobsIndexRouteImport } from './routes/_authenticated/jobs/index'
-import { Route as AuthenticatedKnowledgeIndexRouteImport } from './routes/_authenticated/knowledge/index'
 import { Route as AuthenticatedLogsIndexRouteImport } from './routes/_authenticated/logs/index'
-import { Route as AuthenticatedMemoryIndexRouteImport } from './routes/_authenticated/memory/index'
+import { Route as AuthenticatedOpsIndexRouteImport } from './routes/_authenticated/ops/index'
 import { Route as AuthenticatedRunsIndexRouteImport } from './routes/_authenticated/runs/index'
 import { Route as AuthenticatedRunsRunIdRouteImport } from './routes/_authenticated/runs/$runId'
 import { Route as AuthenticatedSettingsIndexRouteImport } from './routes/_authenticated/settings/index'
 import { Route as AuthenticatedSettingsAboutRouteImport } from './routes/_authenticated/settings/about'
 import { Route as AuthenticatedSettingsAppearanceRouteImport } from './routes/_authenticated/settings/appearance'
-import { Route as AuthenticatedSkillsIndexRouteImport } from './routes/_authenticated/skills/index'
 import { Route as AuthenticatedTasksIndexRouteImport } from './routes/_authenticated/tasks/index'
 import { Route as AuthenticatedTasksSessionIdRouteImport } from './routes/_authenticated/tasks/$sessionId'
 import { Route as AuthenticatedTasksCreateRouteImport } from './routes/_authenticated/tasks/create'
@@ -79,6 +78,12 @@ const AuthenticatedAnalyticsIndexRoute =
     path: '/analytics/',
     getParentRoute: () => AuthenticatedRouteRoute,
   } as any)
+const AuthenticatedApiStudioIndexRoute =
+  AuthenticatedApiStudioIndexRouteImport.update({
+    id: '/api-studio/',
+    path: '/api-studio/',
+    getParentRoute: () => AuthenticatedRouteRoute,
+  } as any)
 const AuthenticatedEnvironmentsIndexRoute =
   AuthenticatedEnvironmentsIndexRouteImport.update({
     id: '/environments/',
@@ -90,23 +95,16 @@ const AuthenticatedJobsIndexRoute = AuthenticatedJobsIndexRouteImport.update({
   path: '/jobs/',
   getParentRoute: () => AuthenticatedRouteRoute,
 } as any)
-const AuthenticatedKnowledgeIndexRoute =
-  AuthenticatedKnowledgeIndexRouteImport.update({
-    id: '/knowledge/',
-    path: '/knowledge/',
-    getParentRoute: () => AuthenticatedRouteRoute,
-  } as any)
 const AuthenticatedLogsIndexRoute = AuthenticatedLogsIndexRouteImport.update({
   id: '/logs/',
   path: '/logs/',
   getParentRoute: () => AuthenticatedRouteRoute,
 } as any)
-const AuthenticatedMemoryIndexRoute =
-  AuthenticatedMemoryIndexRouteImport.update({
-    id: '/memory/',
-    path: '/memory/',
-    getParentRoute: () => AuthenticatedRouteRoute,
-  } as any)
+const AuthenticatedOpsIndexRoute = AuthenticatedOpsIndexRouteImport.update({
+  id: '/ops/',
+  path: '/ops/',
+  getParentRoute: () => AuthenticatedRouteRoute,
+} as any)
 const AuthenticatedRunsIndexRoute = AuthenticatedRunsIndexRouteImport.update({
   id: '/runs/',
   path: '/runs/',
@@ -134,12 +132,6 @@ const AuthenticatedSettingsAppearanceRoute =
     id: '/appearance',
     path: '/appearance',
     getParentRoute: () => AuthenticatedSettingsRouteRoute,
-  } as any)
-const AuthenticatedSkillsIndexRoute =
-  AuthenticatedSkillsIndexRouteImport.update({
-    id: '/skills/',
-    path: '/skills/',
-    getParentRoute: () => AuthenticatedRouteRoute,
   } as any)
 const AuthenticatedTasksIndexRoute = AuthenticatedTasksIndexRouteImport.update({
   id: '/tasks/',
@@ -173,14 +165,13 @@ export interface FileRoutesByFullPath {
   '/tasks/$sessionId': typeof AuthenticatedTasksSessionIdRoute
   '/tasks/create': typeof AuthenticatedTasksCreateRoute
   '/analytics/': typeof AuthenticatedAnalyticsIndexRoute
+  '/api-studio/': typeof AuthenticatedApiStudioIndexRoute
   '/environments/': typeof AuthenticatedEnvironmentsIndexRoute
   '/jobs/': typeof AuthenticatedJobsIndexRoute
-  '/knowledge/': typeof AuthenticatedKnowledgeIndexRoute
   '/logs/': typeof AuthenticatedLogsIndexRoute
-  '/memory/': typeof AuthenticatedMemoryIndexRoute
+  '/ops/': typeof AuthenticatedOpsIndexRoute
   '/runs/': typeof AuthenticatedRunsIndexRoute
   '/settings/': typeof AuthenticatedSettingsIndexRoute
-  '/skills/': typeof AuthenticatedSkillsIndexRoute
   '/tasks/': typeof AuthenticatedTasksIndexRoute
 }
 export interface FileRoutesByTo {
@@ -196,14 +187,13 @@ export interface FileRoutesByTo {
   '/tasks/$sessionId': typeof AuthenticatedTasksSessionIdRoute
   '/tasks/create': typeof AuthenticatedTasksCreateRoute
   '/analytics': typeof AuthenticatedAnalyticsIndexRoute
+  '/api-studio': typeof AuthenticatedApiStudioIndexRoute
   '/environments': typeof AuthenticatedEnvironmentsIndexRoute
   '/jobs': typeof AuthenticatedJobsIndexRoute
-  '/knowledge': typeof AuthenticatedKnowledgeIndexRoute
   '/logs': typeof AuthenticatedLogsIndexRoute
-  '/memory': typeof AuthenticatedMemoryIndexRoute
+  '/ops': typeof AuthenticatedOpsIndexRoute
   '/runs': typeof AuthenticatedRunsIndexRoute
   '/settings': typeof AuthenticatedSettingsIndexRoute
-  '/skills': typeof AuthenticatedSkillsIndexRoute
   '/tasks': typeof AuthenticatedTasksIndexRoute
 }
 export interface FileRoutesById {
@@ -222,14 +212,13 @@ export interface FileRoutesById {
   '/_authenticated/tasks/$sessionId': typeof AuthenticatedTasksSessionIdRoute
   '/_authenticated/tasks/create': typeof AuthenticatedTasksCreateRoute
   '/_authenticated/analytics/': typeof AuthenticatedAnalyticsIndexRoute
+  '/_authenticated/api-studio/': typeof AuthenticatedApiStudioIndexRoute
   '/_authenticated/environments/': typeof AuthenticatedEnvironmentsIndexRoute
   '/_authenticated/jobs/': typeof AuthenticatedJobsIndexRoute
-  '/_authenticated/knowledge/': typeof AuthenticatedKnowledgeIndexRoute
   '/_authenticated/logs/': typeof AuthenticatedLogsIndexRoute
-  '/_authenticated/memory/': typeof AuthenticatedMemoryIndexRoute
+  '/_authenticated/ops/': typeof AuthenticatedOpsIndexRoute
   '/_authenticated/runs/': typeof AuthenticatedRunsIndexRoute
   '/_authenticated/settings/': typeof AuthenticatedSettingsIndexRoute
-  '/_authenticated/skills/': typeof AuthenticatedSkillsIndexRoute
   '/_authenticated/tasks/': typeof AuthenticatedTasksIndexRoute
 }
 export interface FileRouteTypes {
@@ -248,14 +237,13 @@ export interface FileRouteTypes {
     | '/tasks/$sessionId'
     | '/tasks/create'
     | '/analytics/'
+    | '/api-studio/'
     | '/environments/'
     | '/jobs/'
-    | '/knowledge/'
     | '/logs/'
-    | '/memory/'
+    | '/ops/'
     | '/runs/'
     | '/settings/'
-    | '/skills/'
     | '/tasks/'
   fileRoutesByTo: FileRoutesByTo
   to:
@@ -271,14 +259,13 @@ export interface FileRouteTypes {
     | '/tasks/$sessionId'
     | '/tasks/create'
     | '/analytics'
+    | '/api-studio'
     | '/environments'
     | '/jobs'
-    | '/knowledge'
     | '/logs'
-    | '/memory'
+    | '/ops'
     | '/runs'
     | '/settings'
-    | '/skills'
     | '/tasks'
   id:
     | '__root__'
@@ -296,14 +283,13 @@ export interface FileRouteTypes {
     | '/_authenticated/tasks/$sessionId'
     | '/_authenticated/tasks/create'
     | '/_authenticated/analytics/'
+    | '/_authenticated/api-studio/'
     | '/_authenticated/environments/'
     | '/_authenticated/jobs/'
-    | '/_authenticated/knowledge/'
     | '/_authenticated/logs/'
-    | '/_authenticated/memory/'
+    | '/_authenticated/ops/'
     | '/_authenticated/runs/'
     | '/_authenticated/settings/'
-    | '/_authenticated/skills/'
     | '/_authenticated/tasks/'
   fileRoutesById: FileRoutesById
 }
@@ -381,6 +367,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthenticatedAnalyticsIndexRouteImport
       parentRoute: typeof AuthenticatedRouteRoute
     }
+    '/_authenticated/api-studio/': {
+      id: '/_authenticated/api-studio/'
+      path: '/api-studio'
+      fullPath: '/api-studio/'
+      preLoaderRoute: typeof AuthenticatedApiStudioIndexRouteImport
+      parentRoute: typeof AuthenticatedRouteRoute
+    }
     '/_authenticated/environments/': {
       id: '/_authenticated/environments/'
       path: '/environments'
@@ -395,13 +388,6 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthenticatedJobsIndexRouteImport
       parentRoute: typeof AuthenticatedRouteRoute
     }
-    '/_authenticated/knowledge/': {
-      id: '/_authenticated/knowledge/'
-      path: '/knowledge'
-      fullPath: '/knowledge/'
-      preLoaderRoute: typeof AuthenticatedKnowledgeIndexRouteImport
-      parentRoute: typeof AuthenticatedRouteRoute
-    }
     '/_authenticated/logs/': {
       id: '/_authenticated/logs/'
       path: '/logs'
@@ -409,11 +395,11 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthenticatedLogsIndexRouteImport
       parentRoute: typeof AuthenticatedRouteRoute
     }
-    '/_authenticated/memory/': {
-      id: '/_authenticated/memory/'
-      path: '/memory'
-      fullPath: '/memory/'
-      preLoaderRoute: typeof AuthenticatedMemoryIndexRouteImport
+    '/_authenticated/ops/': {
+      id: '/_authenticated/ops/'
+      path: '/ops'
+      fullPath: '/ops/'
+      preLoaderRoute: typeof AuthenticatedOpsIndexRouteImport
       parentRoute: typeof AuthenticatedRouteRoute
     }
     '/_authenticated/runs/': {
@@ -450,13 +436,6 @@ declare module '@tanstack/react-router' {
       fullPath: '/settings/appearance'
       preLoaderRoute: typeof AuthenticatedSettingsAppearanceRouteImport
       parentRoute: typeof AuthenticatedSettingsRouteRoute
-    }
-    '/_authenticated/skills/': {
-      id: '/_authenticated/skills/'
-      path: '/skills'
-      fullPath: '/skills/'
-      preLoaderRoute: typeof AuthenticatedSkillsIndexRouteImport
-      parentRoute: typeof AuthenticatedRouteRoute
     }
     '/_authenticated/tasks/': {
       id: '/_authenticated/tasks/'
@@ -507,13 +486,12 @@ interface AuthenticatedRouteRouteChildren {
   AuthenticatedTasksSessionIdRoute: typeof AuthenticatedTasksSessionIdRoute
   AuthenticatedTasksCreateRoute: typeof AuthenticatedTasksCreateRoute
   AuthenticatedAnalyticsIndexRoute: typeof AuthenticatedAnalyticsIndexRoute
+  AuthenticatedApiStudioIndexRoute: typeof AuthenticatedApiStudioIndexRoute
   AuthenticatedEnvironmentsIndexRoute: typeof AuthenticatedEnvironmentsIndexRoute
   AuthenticatedJobsIndexRoute: typeof AuthenticatedJobsIndexRoute
-  AuthenticatedKnowledgeIndexRoute: typeof AuthenticatedKnowledgeIndexRoute
   AuthenticatedLogsIndexRoute: typeof AuthenticatedLogsIndexRoute
-  AuthenticatedMemoryIndexRoute: typeof AuthenticatedMemoryIndexRoute
+  AuthenticatedOpsIndexRoute: typeof AuthenticatedOpsIndexRoute
   AuthenticatedRunsIndexRoute: typeof AuthenticatedRunsIndexRoute
-  AuthenticatedSkillsIndexRoute: typeof AuthenticatedSkillsIndexRoute
   AuthenticatedTasksIndexRoute: typeof AuthenticatedTasksIndexRoute
 }
 
@@ -524,13 +502,12 @@ const AuthenticatedRouteRouteChildren: AuthenticatedRouteRouteChildren = {
   AuthenticatedTasksSessionIdRoute: AuthenticatedTasksSessionIdRoute,
   AuthenticatedTasksCreateRoute: AuthenticatedTasksCreateRoute,
   AuthenticatedAnalyticsIndexRoute: AuthenticatedAnalyticsIndexRoute,
+  AuthenticatedApiStudioIndexRoute: AuthenticatedApiStudioIndexRoute,
   AuthenticatedEnvironmentsIndexRoute: AuthenticatedEnvironmentsIndexRoute,
   AuthenticatedJobsIndexRoute: AuthenticatedJobsIndexRoute,
-  AuthenticatedKnowledgeIndexRoute: AuthenticatedKnowledgeIndexRoute,
   AuthenticatedLogsIndexRoute: AuthenticatedLogsIndexRoute,
-  AuthenticatedMemoryIndexRoute: AuthenticatedMemoryIndexRoute,
+  AuthenticatedOpsIndexRoute: AuthenticatedOpsIndexRoute,
   AuthenticatedRunsIndexRoute: AuthenticatedRunsIndexRoute,
-  AuthenticatedSkillsIndexRoute: AuthenticatedSkillsIndexRoute,
   AuthenticatedTasksIndexRoute: AuthenticatedTasksIndexRoute,
 }
 

@@ -2,10 +2,6 @@
 import { describe, expect, it } from 'vitest'
 import { navGroups } from './sidebar-data'
 
-/**
- * 信息架构回归：只剩统一工作台入口（/），没有多轮任务独立菜单与测试平台概念。
- */
-
 const group = (title: string) => navGroups.find((item) => item.title === title)
 const titlesOf = (title: string) =>
   group(title)?.items.map((item) => item.title) ?? []
@@ -15,36 +11,24 @@ describe('sidebar information architecture', () => {
     expect(navGroups.map((item) => item.title)).toEqual(['核心', '系统'])
   })
 
-  it('keeps unified workbench as the single task/chat entry', () => {
+  it('exposes API testing and AIOps core navigation', () => {
     const core = titlesOf('核心')
     expect(core).toEqual([
-      '工作台',
-      '技能',
-      '长期记忆',
+      '总览',
+      '运维中心',
+      'API 验真',
       '执行记录',
       '观测与评测',
-      '工具与 MCP',
+      '工具与 MCP'.replace('与 MCP', '与凭据'),
     ])
     expect(group('核心')?.items[0].url).toBe('/')
-    expect(core).not.toContain('多轮任务')
   })
 
-  it('drops every test-platform surface from navigation', () => {
+  it('drops unrelated chat/memory/skills surfaces from navigation', () => {
     const topLevel = navGroups.flatMap((item) =>
       item.items.map((entry) => entry.title)
     )
-    for (const word of [
-      '验收',
-      '检查项',
-      '记录',
-      '测试结果',
-      '测试计划',
-      '探索',
-      '任务',
-      '标准库',
-      '判定标准',
-      '接口文档',
-    ]) {
+    for (const word of ['技能', '长期记忆', '知识库', '多轮任务']) {
       expect(topLevel).not.toContain(word)
     }
   })

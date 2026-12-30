@@ -1,29 +1,29 @@
 ﻿import {
   Activity,
   BarChart3,
-  Brain,
-  MessageSquare,
-  Puzzle,
+  FlaskConical,
+  LayoutDashboard,
   ScrollText,
   Server,
   Settings,
+  ShieldAlert,
   SquareTerminal,
 } from 'lucide-react'
 import { type NavGroup, type SidebarData } from '../types'
 
 /**
- * 导航收敛为核心能力区与系统区：工作台 / 技能 / 长期记忆 / 执行记录 / 观测与评测 / 工具与 MCP。
+ * 导航收敛为 API 测试与 AIOps 运维双核平台。
  */
 export const navGroups: NavGroup[] = [
   {
     title: '核心',
     items: [
-      { title: '工作台', url: '/', icon: MessageSquare },
-      { title: '技能', url: '/skills', icon: Puzzle },
-      { title: '长期记忆', url: '/memory', icon: Brain },
+      { title: '总览', url: '/', icon: LayoutDashboard },
+      { title: '运维中心', url: '/ops', icon: ShieldAlert },
+      { title: 'API 验真', url: '/api-studio', icon: FlaskConical },
       { title: '执行记录', url: '/runs', icon: Activity },
       { title: '观测与评测', url: '/analytics', icon: BarChart3 },
-      { title: '工具与 MCP', url: '/environments', icon: Server },
+      { title: '工具与凭据', url: '/environments', icon: Server },
     ],
   },
   {
@@ -37,6 +37,6 @@ export const navGroups: NavGroup[] = [
 
 export const sidebarData: SidebarData = {
   user: { name: '本地工作区', email: '', avatar: '' },
-  teams: [{ name: 'JAgent', logo: SquareTerminal, plan: '智能体工作台' }],
+  teams: [{ name: 'JAgent', logo: SquareTerminal, plan: 'API 测试与 AIOps 运维平台' }],
   navGroups,
 }
