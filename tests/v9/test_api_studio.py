@@ -242,7 +242,7 @@ def test_runner_hitl_fork_and_event_audit(tmp_path: Path, monkeypatch: Any) -> N
 
 
 def test_studio_http_routes_end_to_end(tmp_path: Path) -> None:
-    pes = build_pes(tmp_path / "ws")
+    pes = build_pes(tmp_path / "ws", model=NoModel(), with_mcp=False)
     api = create_app(pes)
     client = TestClient(api)
 

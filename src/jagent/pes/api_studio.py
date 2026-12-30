@@ -567,18 +567,22 @@ class ApiProjectStore:
         self.root = Path(root) / "api_studio"
         self.projects_path = self.root / "projects.json"
         self._lock = threading.Lock()
+        self._projects: dict[str, dict[str, Any]] = {
+            str(x["id"]): dict(x) for x in _read_json(self.projects_path, []) if isinstance(x, Mapping) and x.get("id")
+        }
+        self._cases: dict[str, list[dict[str, Any]]] = {}
+        self._runs: dict[str, list[dict[str, Any]]] = {}
+        raw_index = _read_json(self.root / "run_index.json", {})
+        self._run_index: dict[str, str] = dict(raw_index) if isinstance(raw_index, Mapping) else {}
 
     def list_projects(self) -> list[dict[str, Any]]:
         with self._lock:
-            raw = _read_json(self.projects_path, [])
-            return [dict(x) for x in raw if isinstance(x, Mapping)]
+            return [dict(p) for p in self._projects.values()]
 
     def get_project(self, project_id: str) -> dict[str, Any] | None:
         with self._lock:
-            for item in _read_json(self.projects_path, []):
-                if isinstance(item, Mapping) and item.get("id") == project_id:
-                    return dict(item)
-            return None
+            proj = self._projects.get(project_id)
+            return dict(proj) if proj is not None else None
 
     def create_project(
         self,
@@ -605,30 +609,28 @@ class ApiProjectStore:
             "updated_at": _utc_now(),
         }
         with self._lock:
-            items = [dict(x) for x in _read_json(self.projects_path, []) if isinstance(x, Mapping)]
-            items.append(proj)
-            _atomic_write_json(self.projects_path, items)
-        return proj
+            self._projects[proj["id"]] = proj
+            _atomic_write_json(self.projects_path, list(self._projects.values()))
+        return dict(proj)
 
     def update_project(self, project_id: str, patch: Mapping[str, Any]) -> dict[str, Any]:
         with self._lock:
-            items = [dict(x) for x in _read_json(self.projects_path, []) if isinstance(x, Mapping)]
-            for idx, item in enumerate(items):
-                if item.get("id") != project_id:
-                    continue
-                updated = {**item, **dict(patch), "id": project_id, "updated_at": _utc_now()}
-                items[idx] = updated
-                _atomic_write_json(self.projects_path, items)
-                return updated
-        raise KeyError(project_id)
+            cur = self._projects.get(project_id)
+            if cur is None:
+                raise KeyError(project_id)
+            updated = {**cur, **dict(patch), "id": project_id, "updated_at": _utc_now()}
+            self._projects[project_id] = updated
+            _atomic_write_json(self.projects_path, list(self._projects.values()))
+            return dict(updated)
 
     def delete_project(self, project_id: str) -> bool:
         with self._lock:
-            items = [dict(x) for x in _read_json(self.projects_path, []) if isinstance(x, Mapping)]
-            remaining = [x for x in items if x.get("id") != project_id]
-            if len(remaining) == len(items):
+            if project_id not in self._projects:
                 return False
-            _atomic_write_json(self.projects_path, remaining)
+            del self._projects[project_id]
+            self._cases.pop(project_id, None)
+            self._runs.pop(project_id, None)
+            _atomic_write_json(self.projects_path, list(self._projects.values()))
             for p in (self.root / f"cases_{project_id}.json", self.root / f"runs_{project_id}.json"):
                 if p.is_file():
                     p.unlink()
@@ -636,26 +638,34 @@ class ApiProjectStore:
 
     def get_cases(self, project_id: str) -> list[dict[str, Any]]:
         with self._lock:
-            raw = _read_json(self.root / f"cases_{project_id}.json", [])
-            return [dict(x) for x in raw if isinstance(x, Mapping)]
+            if project_id not in self._cases:
+                raw = _read_json(self.root / f"cases_{project_id}.json", [])
+                self._cases[project_id] = [dict(x) for x in raw if isinstance(x, Mapping)]
+            return [dict(c) for c in self._cases[project_id]]
 
     def save_cases(self, project_id: str, cases: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
         cleaned = [dict(c) for c in cases]
         with self._lock:
             _atomic_write_json(self.root / f"cases_{project_id}.json", cleaned)
-        return cleaned
+            self._cases[project_id] = cleaned
+        return [dict(c) for c in cleaned]
+
+    def _runs_of_unlocked(self, project_id: str) -> list[dict[str, Any]]:
+        if project_id not in self._runs:
+            raw = _read_json(self.root / f"runs_{project_id}.json", [])
+            self._runs[project_id] = [dict(x) for x in raw if isinstance(x, Mapping)]
+        return self._runs[project_id]
 
     def list_runs(self, project_id: str) -> list[dict[str, Any]]:
         with self._lock:
-            raw = _read_json(self.root / f"runs_{project_id}.json", [])
-            return [dict(x) for x in raw if isinstance(x, Mapping)]
+            return [dict(r) for r in self._runs_of_unlocked(project_id)]
 
     def save_run(self, run: Mapping[str, Any]) -> dict[str, Any]:
         pid = str(run.get("project_id") or "")
         rid = str(run.get("run_id") or "")
         entry = dict(run)
         with self._lock:
-            runs = [dict(x) for x in _read_json(self.root / f"runs_{pid}.json", []) if isinstance(x, Mapping)]
+            runs = self._runs_of_unlocked(pid)
             replaced = False
             for idx, item in enumerate(runs):
                 if item.get("run_id") == rid:
@@ -664,19 +674,18 @@ class ApiProjectStore:
                     break
             if not replaced:
                 runs.insert(0, entry)
-            _atomic_write_json(self.root / f"runs_{pid}.json", runs[:100])
-            index = _read_json(self.root / "run_index.json", {})
-            index[rid] = pid
-            _atomic_write_json(self.root / "run_index.json", index)
-        return entry
+            self._runs[pid] = runs[:100]
+            _atomic_write_json(self.root / f"runs_{pid}.json", self._runs[pid])
+            self._run_index[rid] = pid
+            _atomic_write_json(self.root / "run_index.json", self._run_index)
+        return dict(entry)
 
     def get_run(self, run_id: str) -> dict[str, Any] | None:
         with self._lock:
-            index = _read_json(self.root / "run_index.json", {})
-            pid = str(index.get(run_id) or "")
+            pid = str(self._run_index.get(run_id) or "")
             if not pid:
                 return None
-            for item in _read_json(self.root / f"runs_{pid}.json", []):
-                if isinstance(item, Mapping) and item.get("run_id") == run_id:
+            for item in self._runs_of_unlocked(pid):
+                if item.get("run_id") == run_id:
                     return dict(item)
             return None

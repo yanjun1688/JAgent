@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import uuid
 from collections.abc import Mapping
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
@@ -124,9 +125,13 @@ class IncidentEngine:
             if (svc.runtime_mode == "local_process" and self.local_runtime is not None)
             else self.runtime
         )
-        ps = rt.container_status(ws, svc.compose_file)
-        logs = rt.container_logs(ws, svc.compose_file, tail=60)
-        probe = self.telemetry.probe_http(svc.health_url) if svc.health_url else {"ok": True, "status_code": 200}
+        with ThreadPoolExecutor(max_workers=3) as pool:
+            f_ps = pool.submit(rt.container_status, ws, svc.compose_file)
+            f_logs = pool.submit(rt.container_logs, ws, svc.compose_file, tail=60)
+            f_probe = pool.submit(self.telemetry.probe_http, svc.health_url) if svc.health_url else None
+            ps = f_ps.result()
+            logs = f_logs.result()
+            probe = f_probe.result() if f_probe is not None else {"ok": True, "status_code": 200}
         now = utc_now()
         timeline: list[dict[str, Any]] = [
             {
