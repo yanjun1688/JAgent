@@ -6,15 +6,24 @@ import sqlite3
 import tempfile
 from pathlib import Path
 
+import httpx
 import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
+from jagent.pes.api_studio_runner import _redact, _resolve_openapi_path_params, _subst_vars, build_execution_plan
 from jagent.pes.compat import messages_page, runs_page
 from jagent.pes.contracts import EventDraft, EventType, payload_run_id
 from jagent.pes.harness.sandbox import check_command
 from jagent.pes.harness.store import EventStore, SeqConflictError, TamperedHistoryError
 from jagent.pes.harness.writer import RUN_TERMINAL, Writer
+from jagent.pes.llm_providers import _mask_key
+from jagent.pes.ops.docker_adapter import validate_compose_path
+from jagent.pes.ops.models import IncidentStatus, assert_incident_transition
+from jagent.pes.ops.monitor import ProactiveMonitor
+from jagent.pes.ops.ports import RuntimeCommandResult
+from jagent.pes.ops.store import OpsStore
+from jagent.pes.ops.telemetry import diff_openapi_operations
 from jagent.pes.projection import project
 
 
@@ -236,3 +245,180 @@ def test_prop_projection_invariants_and_artifact_order(art_ids: list[str], drop_
 def test_prop_compat_bounds(limit: int) -> None:
     assert messages_page({}, session_id="s1", limit=limit) == {"messages": []}
     assert runs_page({}, limit=limit) == {"runs": []}
+
+
+@given(
+    rel=st.sampled_from(["../evil.yml", "../../etc/passwd", "/abs/outside.yml", "sub/../../escape.yml"]),
+)
+@settings(max_examples=20)
+def test_prop_validate_compose_path_rejects_traversal(rel: str) -> None:
+    with tempfile.TemporaryDirectory() as td:
+        ws = Path(td) / "ws"
+        ws.mkdir()
+        (ws / "docker-compose.yml").write_text("services: {}\n", encoding="utf-8")
+        with pytest.raises(ValueError):
+            validate_compose_path(ws, rel)
+
+
+@given(
+    seq=st.lists(st.sampled_from(list(IncidentStatus)), min_size=1, max_size=12),
+)
+@settings(max_examples=60)
+def test_prop_incident_state_machine_safety(seq: list[IncidentStatus]) -> None:
+    cur = IncidentStatus.OPEN
+    for nxt in seq:
+        try:
+            assert_incident_transition(cur, nxt)
+            cur = nxt
+        except ValueError:
+            assert cur in set(IncidentStatus)
+
+
+@given(
+    ops_a=st.lists(
+        st.tuples(st.sampled_from(["GET", "POST", "PUT", "DELETE"]), st.from_regex(r"/[a-z]{1,6}", fullmatch=True)),
+        max_size=8,
+    ),
+    ops_b=st.lists(
+        st.tuples(st.sampled_from(["GET", "POST", "PUT", "DELETE"]), st.from_regex(r"/[a-z]{1,6}", fullmatch=True)),
+        max_size=8,
+    ),
+)
+@settings(max_examples=60)
+def test_prop_diff_openapi_symmetry_and_reflexivity(ops_a: list[tuple[str, str]], ops_b: list[tuple[str, str]]) -> None:
+    a = [{"method": m, "path": p} for m, p in ops_a]
+    b = [{"method": m, "path": p} for m, p in ops_b]
+    self_diff = diff_openapi_operations(a, a)
+    assert self_diff["has_drift"] is False
+    assert self_diff["added"] == [] and self_diff["removed"] == []
+
+    ab = diff_openapi_operations(a, b)
+    ba = diff_openapi_operations(b, a)
+    assert ab["added"] == ba["removed"]
+    assert ab["removed"] == ba["added"]
+
+
+@given(
+    status_or_err=st.sampled_from(["connect_error", "timeout", "bad_yaml", "os_error"]),
+)
+@settings(max_examples=20)
+def test_prop_drift_never_raises_unhandled_500_class_errors(status_or_err: str) -> None:
+    class _Rt:
+        def compose_up(self, *a: object, **kw: object) -> RuntimeCommandResult:
+            return RuntimeCommandResult(True, 0, "", "")
+
+        def compose_down(self, *a: object, **kw: object) -> RuntimeCommandResult:
+            return RuntimeCommandResult(True, 0, "", "")
+
+        def compose_restart(self, *a: object, **kw: object) -> RuntimeCommandResult:
+            return RuntimeCommandResult(True, 0, "", "")
+
+        def container_status(self, *a: object, **kw: object) -> RuntimeCommandResult:
+            return RuntimeCommandResult(True, 0, "", "")
+
+        def container_logs(self, *a: object, **kw: object) -> RuntimeCommandResult:
+            return RuntimeCommandResult(True, 0, "", "")
+
+        def exec_in_container(self, *a: object, **kw: object) -> RuntimeCommandResult:
+            return RuntimeCommandResult(True, 0, "", "")
+
+    class _Tel:
+        def probe_http(self, url: str, *, timeout_s: float = 5.0) -> dict[str, object]:
+            return {"ok": False}
+
+        def fetch_schema(self, url: str, *, timeout_s: float = 10.0) -> str:
+            if status_or_err == "connect_error":
+                raise httpx.ConnectError("refused")
+            if status_or_err == "timeout":
+                raise httpx.ReadTimeout("timeout")
+            if status_or_err == "os_error":
+                raise OSError("network down")
+            return "not: valid: openapi: ]["
+
+    with tempfile.TemporaryDirectory() as td:
+        ws = Path(td) / "ws"
+        ws.mkdir()
+        (ws / "docker-compose.yml").write_text("services: {}\n", encoding="utf-8")
+        store = OpsStore(Path(td) / "ops")
+        svc = store.create_service(name="s", workspace_path=str(ws), openapi_url="http://127.0.0.1:8100/api/schema/")
+        mon = ProactiveMonitor(store=store, runtime=_Rt(), telemetry=_Tel())
+        with pytest.raises(ValueError, match="无法拉取线上 OpenAPI 契约"):
+            mon.check_schema_drift(svc.service_id)
+
+
+@given(
+    segments=st.lists(st.from_regex(r"[a-z]{1,6}|\{[a-z_]{1,8}\}", fullmatch=True), min_size=1, max_size=5),
+    val=st.from_regex(r"[a-z0-9]{1,8}", fullmatch=True),
+)
+@settings(max_examples=80)
+def test_prop_path_params_leave_no_braces(segments: list[str], val: str) -> None:
+    path = "/" + "/".join(segments)
+    resolved = _resolve_openapi_path_params(path, {"id": val, "item_id": val})
+    assert "{" not in resolved and "}" not in resolved
+
+
+@given(
+    cases_spec=st.lists(
+        st.tuples(
+            st.sampled_from(["c1", "c2", "c1", ""]),
+            st.sampled_from(["GET", "POST", "PUT", "PATCH", "DELETE"]),
+            st.booleans(),
+            st.lists(st.sampled_from(["c1", "c2", "missing"]), max_size=2),
+        ),
+        min_size=1,
+        max_size=10,
+    ),
+)
+@settings(max_examples=80)
+def test_prop_plan_preserves_all_enabled_cases_and_write_gate(
+    cases_spec: list[tuple[str, str, bool, list[str]]],
+) -> None:
+    cases = [
+        {
+            "id": cid,
+            "method": method,
+            "path": "/x",
+            "is_write": False,
+            "enabled": enabled,
+            "depends_on": deps,
+        }
+        for cid, method, enabled, deps in cases_spec
+    ]
+    enabled_cnt = sum(1 for c in cases if c["enabled"])
+    steps = build_execution_plan(cases, base_url="http://127.0.0.1:8100", require_write_approval=True)
+    assert len(steps) == enabled_cnt
+    for s in steps:
+        if s["method"] in ("POST", "PUT", "PATCH", "DELETE"):
+            assert s["is_write"] is True
+            assert s["needs_approval"] is True
+
+
+@given(
+    secret=st.text(alphabet=st.characters(min_codepoint=33, max_codepoint=126), min_size=12, max_size=40),
+    var_val=st.from_regex(r"[a-z0-9]{2,12}", fullmatch=True),
+)
+@settings(max_examples=60)
+def test_prop_secret_redaction_and_subst_vars(secret: str, var_val: str) -> None:
+    assert secret not in _mask_key(secret)
+    assert secret not in _redact(f"error: {secret} failed", [secret])
+    substituted = _subst_vars({"a": "{{tok}}", "b": ["x-{{tok}}"]}, {"tok": var_val})
+    assert substituted == {"a": var_val, "b": [f"x-{var_val}"]}
+
+
+@given(
+    names=st.lists(st.from_regex(r"svc_[a-z0-9]{1,8}", fullmatch=True), min_size=1, max_size=6, unique=True),
+)
+@settings(max_examples=30, deadline=None)
+def test_prop_ops_store_write_through_matches_disk(names: list[str]) -> None:
+    with tempfile.TemporaryDirectory() as td:
+        ws = Path(td) / "ws"
+        ws.mkdir()
+        (ws / "docker-compose.yml").write_text("services: {}\n", encoding="utf-8")
+        ops_dir = Path(td) / "ops"
+        store1 = OpsStore(ops_dir)
+        for idx, name in enumerate(names):
+            svc = store1.create_service(name=name, workspace_path=str(ws))
+            if idx % 2 == 1:
+                store1.delete_service(svc.service_id)
+        store2 = OpsStore(ops_dir)
+        assert [s.to_dict() for s in store1.list_services()] == [s.to_dict() for s in store2.list_services()]

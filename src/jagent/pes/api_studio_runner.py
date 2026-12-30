@@ -156,7 +156,11 @@ def build_execution_plan(
 ) -> list[dict[str, Any]]:
     """按依赖与只读/写操作生成可控预演计划（Plan-as-Contract）。"""
     enabled = [dict(c) for c in cases if c.get("enabled", True)]
-    by_id = {str(c.get("id") or f"s{i}"): c for i, c in enumerate(enabled)}
+    by_id: dict[str, dict[str, Any]] = {}
+    for i, c in enumerate(enabled):
+        raw_id = str(c.get("id") or f"s{i}")
+        key = raw_id if raw_id not in by_id else f"{raw_id}#{i}"
+        by_id[key] = c
     ordered: list[dict[str, Any]] = []
     visited: set[str] = set()
 
