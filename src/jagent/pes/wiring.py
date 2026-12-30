@@ -55,6 +55,10 @@ from .job_stream import iter_job_sse
 from .llm_providers import LlmProviderStore
 from .logs import LogBuffer, install
 from .model import from_env
+from .ops.docker_adapter import DockerComposeAdapter
+from .ops.runbooks import RunbookEngine
+from .ops.store import OpsStore
+from .ops.telemetry import HttpTelemetryAdapter
 from .pipeline import PesOutcome, PesPipeline, PipelineDeps, RequestSpec
 from .ports import ModelPort, NoModel
 from .projection import project
@@ -68,6 +72,7 @@ from .providers import (
 from .routes_analytics import register_analytics_routes
 from .routes_api_studio import register_api_studio_routes
 from .routes_domain import register_domain_routes
+from .routes_ops import register_ops_routes
 from .skills import SkillStore
 from .state import PesState
 from .subagents.bounded import build_explore_bundle, explore_capability_entry
@@ -180,6 +185,8 @@ class PesApp:
     llm_providers: LlmProviderStore | None = None
     api_projects: ApiProjectStore | None = None
     api_studio_runner: ApiStudioRunner | None = None
+    ops_store: OpsStore | None = None
+    runbook_engine: RunbookEngine | None = None
     _lock: Any = field(default_factory=threading.Lock, repr=False)
 
     def apply_default_llm(self) -> str:
@@ -289,6 +296,13 @@ def build_pes(
     llm_providers = LlmProviderStore(root / "llm_providers.json")
     api_projects = ApiProjectStore(root)
     api_studio_runner = ApiStudioRunner(projects=api_projects, store=store, credentials=credentials)
+    ops_store = OpsStore(root / "ops")
+    runbook_engine = RunbookEngine(
+        store=ops_store,
+        runtime=DockerComposeAdapter(),
+        telemetry=HttpTelemetryAdapter(),
+        event_store=store,
+    )
 
     if model is None:
         llm_providers.seed_from_env(env_map)
@@ -355,6 +369,8 @@ def build_pes(
         llm_providers=llm_providers,
         api_projects=api_projects,
         api_studio_runner=api_studio_runner,
+        ops_store=ops_store,
+        runbook_engine=runbook_engine,
     )
 
 
@@ -814,6 +830,7 @@ def create_app(app: PesApp) -> FastAPI:  # noqa: C901 - 10 个端点集中注册
     register_analytics_routes(api, app, repo_root=repo_root)
     register_domain_routes(api, app)
     register_api_studio_routes(api, app)
+    register_ops_routes(api, app)
 
     @api.get("/api/runs/{run_id}/console")
     def run_console(run_id: str) -> dict[str, Any]:
