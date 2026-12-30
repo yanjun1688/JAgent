@@ -494,8 +494,9 @@ class ApiStudioRunner:
                 body_json = resp.json()
             except ValueError:
                 body_json = None
+            assertions = _subst_vars(step.get("assertions") or (), variables)
             failures = _eval_assertions(
-                step.get("assertions") or (),
+                assertions if isinstance(assertions, Sequence) else (),
                 status_code=resp.status_code,
                 body_json=body_json,
                 latency_ms=latency_ms,

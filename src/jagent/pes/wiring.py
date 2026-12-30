@@ -57,6 +57,7 @@ from .logs import LogBuffer, install
 from .model import from_env
 from .ops.docker_adapter import DockerComposeAdapter
 from .ops.incident import IncidentEngine
+from .ops.local_adapter import LocalProcessAdapter
 from .ops.monitor import ProactiveMonitor
 from .ops.runbooks import RunbookEngine
 from .ops.store import OpsStore
@@ -309,18 +310,21 @@ def build_pes(
         ops_store=ops_store,
     )
     docker_adapter = DockerComposeAdapter()
+    local_adapter = LocalProcessAdapter()
     telemetry_adapter = HttpTelemetryAdapter()
     runbook_engine = RunbookEngine(
         store=ops_store,
         runtime=docker_adapter,
         telemetry=telemetry_adapter,
         event_store=store,
+        local_runtime=local_adapter,
     )
     proactive_monitor = ProactiveMonitor(
         store=ops_store,
         runtime=docker_adapter,
         telemetry=telemetry_adapter,
         projects=api_projects,
+        local_runtime=local_adapter,
     )
 
     if model is None:
@@ -371,6 +375,7 @@ def build_pes(
         telemetry=telemetry_adapter,
         runbooks=runbook_engine,
         model=model,
+        local_runtime=local_adapter,
     )
     return PesApp(
         root=root,

@@ -90,12 +90,14 @@ class IncidentEngine:
         telemetry: TelemetryProbePort,
         runbooks: RunbookEngine,
         model: ModelPort | None = None,
+        local_runtime: OpsRuntimePort | None = None,
     ) -> None:
         self.store = store
         self.runtime = runtime
         self.telemetry = telemetry
         self.runbooks = runbooks
         self.model: ModelPort = model or NoModel()
+        self.local_runtime = local_runtime
 
     def create_incident(self, service_id: str, *, title: str, severity: str = "warn") -> IncidentRecord:
         if self.store.get_service(service_id) is None:
@@ -117,8 +119,13 @@ class IncidentEngine:
 
     def _collect_timeline(self, svc: ServiceRecord) -> list[dict[str, Any]]:
         ws = Path(svc.workspace_path)
-        ps = self.runtime.container_status(ws, svc.compose_file)
-        logs = self.runtime.container_logs(ws, svc.compose_file, tail=60)
+        rt = (
+            self.local_runtime
+            if (svc.runtime_mode == "local_process" and self.local_runtime is not None)
+            else self.runtime
+        )
+        ps = rt.container_status(ws, svc.compose_file)
+        logs = rt.container_logs(ws, svc.compose_file, tail=60)
         probe = self.telemetry.probe_http(svc.health_url) if svc.health_url else {"ok": True, "status_code": 200}
         now = utc_now()
         timeline: list[dict[str, Any]] = [

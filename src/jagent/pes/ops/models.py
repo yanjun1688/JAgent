@@ -67,6 +67,8 @@ class ServiceRecord:
     openapi_url: str = ""
     api_project_id: str = ""
     sla_latency_ms: int = 1000
+    runtime_mode: str = "docker"
+    port: int = 8100
     created_at: str = ""
 
     def to_dict(self) -> dict[str, Any]:
@@ -84,6 +86,8 @@ class ServiceRecord:
             openapi_url=str(raw.get("openapi_url") or ""),
             api_project_id=str(raw.get("api_project_id") or ""),
             sla_latency_ms=int(raw.get("sla_latency_ms") or 1000),
+            runtime_mode=str(raw.get("runtime_mode") or "docker"),
+            port=int(raw.get("port") or 8100),
             created_at=str(raw.get("created_at") or ""),
         )
 

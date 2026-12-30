@@ -24,7 +24,7 @@ from jagent.pes.api_studio_runner import (
 )
 from jagent.pes.auth import CredentialStore
 from jagent.pes.harness.store import EventStore
-from jagent.pes.ports import ModelReply
+from jagent.pes.ports import ModelReply, NoModel
 from jagent.pes.wiring import build_pes, create_app
 
 STORE_SPEC_PATH = Path(r"D:\Project\JAgent_store\openapi.yaml")
@@ -373,7 +373,7 @@ def test_dynamic_placeholders_multi_role_and_ops_signal(tmp_path: Path, monkeypa
 
 
 def test_generate_flow_endpoint(tmp_path: Path) -> None:
-    pes = build_pes(tmp_path / "ws", with_mcp=False)
+    pes = build_pes(tmp_path / "ws", model=NoModel(), with_mcp=False)
     client = TestClient(create_app(pes))
     pid = client.post("/api/studio/projects", json={"name": "FlowDemo"}).json()["id"]
     spec = {

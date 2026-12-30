@@ -119,11 +119,18 @@ class RunbookEngine:
         runtime: OpsRuntimePort,
         telemetry: TelemetryProbePort,
         event_store: EventStore | None = None,
+        local_runtime: OpsRuntimePort | None = None,
     ) -> None:
         self.store = store
         self.runtime = runtime
         self.telemetry = telemetry
         self.event_store = event_store
+        self.local_runtime = local_runtime
+
+    def _runtime_for(self, svc: ServiceRecord) -> OpsRuntimePort:
+        if svc.runtime_mode == "local_process" and self.local_runtime is not None:
+            return self.local_runtime
+        return self.runtime
 
     def list_specs(self) -> list[dict[str, Any]]:
         return [spec.to_dict() for spec in BUILTIN_RUNBOOKS.values()]
@@ -228,32 +235,33 @@ class RunbookEngine:
         self, svc: ServiceRecord, runbook_id: str, params: Mapping[str, Any]
     ) -> tuple[bool, dict[str, Any], str]:
         ws = Path(svc.workspace_path)
+        rt = self._runtime_for(svc)
         if runbook_id == "health_check":
-            ps = self.runtime.container_status(ws, svc.compose_file)
+            ps = rt.container_status(ws, svc.compose_file)
             probe = self.telemetry.probe_http(svc.health_url) if svc.health_url else {"ok": True, "skipped": True}
             ok = ps.ok and bool(probe.get("ok", False))
             err = "" if ok else (ps.stderr or f"health probe failed: {probe.get('status_code')}")
             return ok, {"containers": ps.to_dict(), "http_probe": probe}, err
         if runbook_id == "collect_logs":
-            logs = self.runtime.container_logs(ws, svc.compose_file, tail=int(params.get("tail") or 80))
+            logs = rt.container_logs(ws, svc.compose_file, tail=int(params.get("tail") or 80))
             return logs.ok, {"logs": logs.to_dict()}, logs.stderr
         if runbook_id == "deploy_compose":
-            res = self.runtime.compose_up(ws, svc.compose_file, build=bool(params.get("build", True)))
+            res = rt.compose_up(ws, svc.compose_file, build=bool(params.get("build", True)))
             return res.ok, {"runtime": res.to_dict()}, res.stderr
         if runbook_id == "restart_service":
-            res = self.runtime.compose_restart(ws, svc.compose_file, service=str(params.get("service") or ""))
+            res = rt.compose_restart(ws, svc.compose_file, service=str(params.get("service") or ""))
             return res.ok, {"runtime": res.to_dict()}, res.stderr
         if runbook_id == "stop_service":
-            res = self.runtime.compose_down(ws, svc.compose_file, volumes=False)
+            res = rt.compose_down(ws, svc.compose_file, volumes=False)
             return res.ok, {"runtime": res.to_dict()}, res.stderr
         if runbook_id == "reset_compose":
-            down = self.runtime.compose_down(ws, svc.compose_file, volumes=True)
+            down = rt.compose_down(ws, svc.compose_file, volumes=True)
             if not down.ok:
                 return False, {"down": down.to_dict()}, down.stderr
-            up = self.runtime.compose_up(ws, svc.compose_file, build=True)
+            up = rt.compose_up(ws, svc.compose_file, build=True)
             return up.ok, {"down": down.to_dict(), "up": up.to_dict()}, up.stderr
         cmd = _ALLOWED_CONTAINER_COMMANDS[str(params["command"])]
-        res = self.runtime.exec_in_container(ws, svc.compose_file, service=str(params["service"]), cmd=cmd)
+        res = rt.exec_in_container(ws, svc.compose_file, service=str(params["service"]), cmd=cmd)
         return res.ok, {"runtime": res.to_dict()}, res.stderr
 
     def _audit(self, ex: RunbookExecution, event_type: EventType, payload: dict[str, Any]) -> None:

@@ -17,6 +17,8 @@ class ServiceIn(BaseModel):
     openapi_url: str = ""
     api_project_id: str = ""
     sla_latency_ms: int = 1000
+    runtime_mode: str = "docker"
+    port: int = 8100
 
 
 class TriggerRunbookIn(BaseModel):

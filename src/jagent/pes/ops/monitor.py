@@ -23,17 +23,24 @@ class ProactiveMonitor:
         runtime: OpsRuntimePort,
         telemetry: TelemetryProbePort,
         projects: ApiProjectStore | None = None,
+        local_runtime: OpsRuntimePort | None = None,
     ) -> None:
         self.store = store
         self.runtime = runtime
         self.telemetry = telemetry
         self.projects = projects
+        self.local_runtime = local_runtime
 
     def inspect_service(self, service_id: str) -> dict[str, Any]:
         svc = self.store.get_service(service_id)
         if svc is None:
             raise KeyError(f"service not found: {service_id}")
-        ps = self.runtime.container_status(Path(svc.workspace_path), svc.compose_file)
+        rt = (
+            self.local_runtime
+            if (svc.runtime_mode == "local_process" and self.local_runtime is not None)
+            else self.runtime
+        )
+        ps = rt.container_status(Path(svc.workspace_path), svc.compose_file)
         probe = self.telemetry.probe_http(svc.health_url) if svc.health_url else {"ok": True, "latency_ms": 0}
         healthy = bool(ps.ok and probe.get("ok", False))
         latency = float(probe.get("latency_ms") or 0.0)

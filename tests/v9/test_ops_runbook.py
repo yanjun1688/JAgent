@@ -200,3 +200,24 @@ def test_ops_http_routes_end_to_end(tmp_path: Path) -> None:
     dec_resp = client.post(f"/api/ops/executions/{exec_id}/decision", json={"decision": "approve"})
     assert dec_resp.status_code == 200
     assert dec_resp.json()["status"] == "succeeded"
+
+
+def test_local_process_service_validation_and_dispatch(tmp_path: Path) -> None:
+    ws = tmp_path / "local_svc"
+    ws.mkdir()
+    store = OpsStore(tmp_path / "ops")
+    with pytest.raises(ValueError, match="manage.py"):
+        store.create_service(name="bad_local", workspace_path=str(ws), runtime_mode="local_process")
+    (ws / "manage.py").write_text("print('ok')\n", encoding="utf-8")
+    svc = store.create_service(name="good_local", workspace_path=str(ws), runtime_mode="local_process", port=8100)
+    assert svc.runtime_mode == "local_process"
+    local_rt = _FakeRuntime()
+    engine = RunbookEngine(
+        store=store,
+        runtime=_FakeRuntime(),
+        telemetry=_FakeTelemetry(),
+        local_runtime=local_rt,
+    )
+    ex = engine.trigger(svc.service_id, "health_check", {})
+    assert ex.status == "succeeded"
+    assert len(local_rt.calls) == 1
