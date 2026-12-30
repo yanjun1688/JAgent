@@ -1037,6 +1037,7 @@ export const api = {
     name: string
     base_url?: string
     credential_id?: string
+    service_id?: string
   }) => post<StudioProject>('/api/studio/projects', payload),
   deleteStudioProject: (projectId: string) =>
     del<{ ok: boolean }>(
@@ -1136,6 +1137,88 @@ export const api = {
         if (!r.ok) throw new ApiError(await r.text(), r.status)
         return r.text()
       }
+    ),
+  generateStudioFlow: (projectId: string, payload: { goal?: string }) =>
+    post<{ cases: StudioTestCase[] }>(
+      `/api/studio/projects/${encodeURIComponent(projectId)}/generate-flow`,
+      payload
+    ),
+  getOpsOverview: () => request<OpsOverview>('/api/ops/overview'),
+  listOpsServices: () =>
+    request<{ services: OpsService[] }>('/api/ops/services'),
+  createOpsService: (payload: {
+    name: string
+    workspace_path: string
+    compose_file?: string
+    base_url?: string
+    health_url?: string
+    openapi_url?: string
+    api_project_id?: string
+    sla_latency_ms?: number
+  }) => post<OpsService>('/api/ops/services', payload),
+  deleteOpsService: (serviceId: string) =>
+    del<{ ok: boolean }>(`/api/ops/services/${encodeURIComponent(serviceId)}`),
+  inspectOpsService: (serviceId: string) =>
+    post<OpsInspectResult>(
+      `/api/ops/services/${encodeURIComponent(serviceId)}/inspect`,
+      {}
+    ),
+  checkOpsDrift: (serviceId: string) =>
+    post<OpsDriftResult>(
+      `/api/ops/services/${encodeURIComponent(serviceId)}/drift`,
+      {}
+    ),
+  listOpsSignals: (serviceId: string, limit = 50) =>
+    request<{ signals: OpsSignal[] }>(
+      `/api/ops/services/${encodeURIComponent(serviceId)}/signals?limit=${limit}`
+    ),
+  listOpsRunbooks: () =>
+    request<{ runbooks: OpsRunbookSpec[] }>('/api/ops/runbooks'),
+  listOpsExecutions: (serviceId = '') =>
+    request<{ executions: OpsExecution[] }>(
+      serviceId
+        ? `/api/ops/executions?service_id=${encodeURIComponent(serviceId)}`
+        : '/api/ops/executions'
+    ),
+  triggerOpsExecution: (payload: {
+    service_id: string
+    runbook_id: string
+    params?: Record<string, unknown>
+  }) => post<OpsExecution>('/api/ops/executions', payload),
+  decideOpsExecution: (
+    execId: string,
+    decision: 'approve' | 'reject',
+    comment = ''
+  ) =>
+    post<OpsExecution>(
+      `/api/ops/executions/${encodeURIComponent(execId)}/decision`,
+      { decision, comment }
+    ),
+  listOpsIncidents: (serviceId = '') =>
+    request<{ incidents: OpsIncident[] }>(
+      serviceId
+        ? `/api/ops/incidents?service_id=${encodeURIComponent(serviceId)}`
+        : '/api/ops/incidents'
+    ),
+  createOpsIncident: (payload: {
+    service_id: string
+    title: string
+    severity?: string
+  }) => post<OpsIncident>('/api/ops/incidents', payload),
+  investigateOpsIncident: (incidentId: string) =>
+    post<OpsIncident>(
+      `/api/ops/incidents/${encodeURIComponent(incidentId)}/investigate`,
+      {}
+    ),
+  remediateOpsIncident: (incidentId: string) =>
+    post<OpsIncident>(
+      `/api/ops/incidents/${encodeURIComponent(incidentId)}/remediate`,
+      {}
+    ),
+  resolveOpsIncident: (incidentId: string) =>
+    post<OpsIncident>(
+      `/api/ops/incidents/${encodeURIComponent(incidentId)}/resolve`,
+      {}
     ),
 }
 
@@ -1621,4 +1704,118 @@ export function friendlyErrorMessage(error: unknown): string {
     return '服务内部异常（500），请查看运行日志定位原因'
   }
   return trimmed
+}
+
+export interface OpsService {
+  service_id: string
+  name: string
+  workspace_path: string
+  compose_file: string
+  base_url: string
+  health_url: string
+  openapi_url: string
+  api_project_id: string
+  sla_latency_ms: number
+  created_at: string
+}
+
+export interface OpsRunbookSpec {
+  runbook_id: string
+  version: string
+  title: string
+  description: string
+  risk_level: 'low' | 'medium' | 'high'
+  rollback_runbook_id: string
+  impact_summary: string
+}
+
+export interface OpsExecution {
+  exec_id: string
+  service_id: string
+  runbook_id: string
+  version: string
+  risk_level: string
+  status: string
+  params: Record<string, unknown>
+  rollback_runbook_id: string
+  impact_summary: string
+  approval_comment: string
+  output: Record<string, unknown>
+  error: string
+  created_at: string
+  updated_at: string
+}
+
+export interface OpsSignal {
+  signal_id: string
+  service_id: string
+  source: string
+  severity: string
+  summary: string
+  metric_value: number | null
+  details: Record<string, unknown>
+  ts: string
+}
+
+export interface OpsIncident {
+  incident_id: string
+  service_id: string
+  title: string
+  severity: string
+  status: string
+  analysis_mode: string
+  evidence_timeline: Array<{
+    ts: string
+    source: string
+    severity: string
+    summary: string
+  }>
+  root_causes: Array<{
+    rank: number
+    cause: string
+    confidence: number
+    evidence: string
+  }>
+  blast_radius: string
+  plain_summary: string
+  proposed_runbook: {
+    runbook_id?: string
+    params?: Record<string, unknown>
+    reason?: string
+  }
+  remediation_exec_id: string
+  created_at: string
+  updated_at: string
+}
+
+export interface OpsInspectResult {
+  service_id: string
+  healthy: boolean
+  containers_ok: boolean
+  probe: Record<string, unknown>
+  forecast: {
+    at_risk: boolean
+    reason: string
+    recent_latencies_ms: number[]
+    sla_latency_ms: number
+  }
+}
+
+export interface OpsDriftResult {
+  service_id: string
+  has_drift: boolean
+  baseline_count: number
+  live_count: number
+  added: string[]
+  removed: string[]
+}
+
+export interface OpsOverview {
+  services_total: number
+  pending_approvals_count: number
+  active_incidents_count: number
+  services: OpsService[]
+  pending_approvals: OpsExecution[]
+  active_incidents: OpsIncident[]
+  recent_api_signals: OpsSignal[]
 }

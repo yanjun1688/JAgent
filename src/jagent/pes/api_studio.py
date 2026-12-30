@@ -523,6 +523,43 @@ def generate_test_cases(
     return out
 
 
+def generate_flow_cases(
+    project: Mapping[str, Any],
+    *,
+    goal: str = "",
+    model: ModelPort | None = None,
+) -> list[dict[str, Any]]:
+    """生成端到端业务链路用例（认证前置 + 依赖串联 + 断言）。"""
+    ops = [dict(o) for o in (project.get("operations") or ()) if isinstance(o, Mapping)]
+    if not ops:
+        return []
+    if model is not None:
+        prompt = json.dumps(
+            {"goal": goal or "端到端业务链路验真", "operations": ops[:30]},
+            ensure_ascii=False,
+        )
+        try:
+            reply = model.complete(
+                system="根据 OpenAPI 生成带 depends_on 与 extract 的端到端业务链路用例 JSON 数组。",
+                prompt=prompt,
+                temperature=0.1,
+            )
+            cleaned = (reply.text or "").strip().strip("`").removeprefix("json").strip()
+            parsed = json.loads(cleaned)
+            if isinstance(parsed, list) and parsed:
+                return [dict(c) for c in parsed if isinstance(c, Mapping)]
+        except (ModelUnavailable, RuntimeError, ValueError):
+            pass
+    auth_ops = [
+        o for o in ops if "auth" in str(o.get("path") or "").lower() or "login" in str(o.get("path") or "").lower()
+    ]
+    rest_ops = [o for o in ops if o not in auth_ops]
+    cases: list[dict[str, Any]] = []
+    for op in [*auth_ops, *rest_ops]:
+        cases.extend(_build_deterministic_cases(op, ["positive"]))
+    return cases
+
+
 class ApiProjectStore:
     """API Studio 项目、用例集与运行历史持久化存储。"""
 
@@ -543,7 +580,14 @@ class ApiProjectStore:
                     return dict(item)
             return None
 
-    def create_project(self, *, name: str, base_url: str = "", credential_id: str = "") -> dict[str, Any]:
+    def create_project(
+        self,
+        *,
+        name: str,
+        base_url: str = "",
+        credential_id: str = "",
+        service_id: str = "",
+    ) -> dict[str, Any]:
         clean_name = name.strip()
         if not clean_name:
             raise ValueError("项目名称不能为空")
@@ -552,6 +596,7 @@ class ApiProjectStore:
             "name": clean_name,
             "base_url": base_url.strip().rstrip("/"),
             "credential_id": credential_id.strip(),
+            "service_id": service_id.strip(),
             "title": clean_name,
             "version": "",
             "servers": [],

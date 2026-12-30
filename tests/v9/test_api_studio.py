@@ -277,3 +277,114 @@ def test_studio_http_routes_end_to_end(tmp_path: Path) -> None:
     plan = client.post(f"/api/studio/projects/{pid}/plan-run", json={})
     assert plan.status_code == 200
     assert len(plan.json()["steps"]) >= 1
+
+
+def test_dynamic_placeholders_multi_role_and_ops_signal(tmp_path: Path, monkeypatch: Any) -> None:
+    ws = tmp_path / "sut"
+    ws.mkdir()
+    (ws / "docker-compose.yml").write_text("services:\n  api:\n    image: alpine\n", encoding="utf-8")
+
+    pes = build_pes(tmp_path / "data", with_mcp=False)
+    svc = pes.ops_store.create_service(name="store", workspace_path=str(ws))  # type: ignore[union-attr]
+    pes.credentials.upsert(cred_id="default-tok", name="default-tok", scheme="bearer", secret="default-secret-999")
+    proj = pes.api_projects.create_project(  # type: ignore[union-attr]
+        name="store-api",
+        base_url="http://127.0.0.1:8100",
+        credential_id="default-tok",
+        service_id=svc.service_id,
+    )
+
+    seen_auth: list[str] = []
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        seen_auth.append(req.headers.get("authorization", ""))
+        if req.url.path == "/public":
+            return httpx.Response(401, json={"error": {"code": "not_authenticated"}})
+        if req.url.path == "/login":
+            body = json.loads(req.content)
+            assert "@example.com" in body["email"]
+            return httpx.Response(200, json={"access": "admin-jwt-123", "items": [1, 2, 3], "count": 5})
+        if req.url.path == "/admin":
+            assert req.headers.get("authorization") == "Bearer admin-jwt-123"
+            assert req.headers.get("idempotency-key", "") != ""
+            return httpx.Response(200, json={"role": "admin", "status": "shipped_ok"})
+        return httpx.Response(404)
+
+    transport = httpx.MockTransport(handler)
+    orig_client = httpx.Client
+    monkeypatch.setattr(
+        "jagent.pes.api_studio_runner.httpx.Client",
+        lambda **kw: orig_client(transport=transport, **kw),
+    )
+
+    cases = [
+        {
+            "id": "c_unauth",
+            "name": "未认证返回401",
+            "method": "GET",
+            "path": "/public",
+            "requires_auth": True,
+            "skip_auth": True,
+            "assertions": [{"type": "status_equals", "expected": 401}],
+        },
+        {
+            "id": "c_login",
+            "name": "管理员登录",
+            "method": "POST",
+            "path": "/login",
+            "requires_auth": False,
+            "body": {"email": "{{$random_email}}"},
+            "extract": {"admin_token": "$.access"},
+            "assertions": [
+                {"type": "status_equals", "expected": 200},
+                {"type": "json_path_gt", "path": "$.count", "expected": 3},
+                {"type": "json_path_len_gte", "path": "$.items", "expected": 3},
+            ],
+        },
+        {
+            "id": "c_admin",
+            "name": "管理员写操作",
+            "method": "POST",
+            "path": "/admin",
+            "requires_auth": True,
+            "depends_on": ["c_login"],
+            "headers": {
+                "Authorization": "Bearer {{admin_token}}",
+                "Idempotency-Key": "{{$idempotency_key}}",
+            },
+            "assertions": [
+                {"type": "status_in", "expected": [200]},
+                {"type": "json_path_contains", "path": "$.status", "expected": "shipped"},
+            ],
+        },
+    ]
+    run_doc = pes.api_studio_runner.start_run(  # type: ignore[union-attr]
+        proj["id"],
+        base_url="http://127.0.0.1:8100",
+        cases=cases,
+        credential_id="default-tok",
+        require_write_approval=False,
+    )
+    assert run_doc["status"] == "completed"
+    assert seen_auth[0] == ""
+    assert seen_auth[2] == "Bearer admin-jwt-123"
+    signals = pes.ops_store.list_signals(service_id=svc.service_id)  # type: ignore[union-attr]
+    assert any(s.source == "api_test" and "3/3" in s.summary for s in signals)
+
+
+def test_generate_flow_endpoint(tmp_path: Path) -> None:
+    pes = build_pes(tmp_path / "ws", with_mcp=False)
+    client = TestClient(create_app(pes))
+    pid = client.post("/api/studio/projects", json={"name": "FlowDemo"}).json()["id"]
+    spec = {
+        "openapi": "3.0.3",
+        "info": {"title": "Flow", "version": "1.0"},
+        "paths": {
+            "/auth/login": {"post": {"operationId": "login", "responses": {"200": {"description": "ok"}}}},
+            "/orders": {"post": {"operationId": "createOrder", "responses": {"201": {"description": "ok"}}}},
+        },
+    }
+    client.post(f"/api/studio/projects/{pid}/import-spec", json={"mode": "paste", "content": json.dumps(spec)})
+    resp = client.post(f"/api/studio/projects/{pid}/generate-flow", json={"goal": "登录并下单"})
+    assert resp.status_code == 200
+    assert len(resp.json()["cases"]) >= 2

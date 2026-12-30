@@ -301,8 +301,13 @@ def build_pes(
 
     llm_providers = LlmProviderStore(root / "llm_providers.json")
     api_projects = ApiProjectStore(root)
-    api_studio_runner = ApiStudioRunner(projects=api_projects, store=store, credentials=credentials)
     ops_store = OpsStore(root / "ops")
+    api_studio_runner = ApiStudioRunner(
+        projects=api_projects,
+        store=store,
+        credentials=credentials,
+        ops_store=ops_store,
+    )
     docker_adapter = DockerComposeAdapter()
     telemetry_adapter = HttpTelemetryAdapter()
     runbook_engine = RunbookEngine(

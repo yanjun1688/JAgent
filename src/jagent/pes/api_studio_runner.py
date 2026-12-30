@@ -20,7 +20,7 @@ from .harness.store import EventStore, replay_digest
 from .harness.writer import Writer
 from .ports import ModelPort, ModelUnavailable
 
-_VAR_RE = re.compile(r"\{\{\s*([a-zA-Z0-9_.-]+)\s*\}\}")
+_VAR_RE = re.compile(r"\{\{\s*(\$?[a-zA-Z0-9_.-]+)\s*\}\}")
 _WRITE_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
 
 
@@ -45,12 +45,31 @@ def _extract_json_path(data: Any, expr: str) -> Any:
     return cur
 
 
+def _resolve_token(key: str, variables: Mapping[str, Any]) -> Any:
+    if key == "$uuid":
+        return uuid.uuid4().hex
+    if key == "$run_id":
+        return str(variables.get("_run_id") or "")
+    if key == "$timestamp":
+        return str(int(time.time()))
+    if key == "$random_email":
+        return f"qa+{uuid.uuid4().hex[:10]}@example.com"
+    if key == "$idempotency_key":
+        return f"idem-{uuid.uuid4().hex[:12]}"
+    return variables.get(key)
+
+
 def _subst_vars(value: Any, variables: Mapping[str, Any]) -> Any:
     if isinstance(value, str):
         full = _VAR_RE.fullmatch(value.strip())
-        if full and full.group(1) in variables:
-            return variables[full.group(1)]
-        return _VAR_RE.sub(lambda m: str(variables.get(m.group(1), m.group(0))), value)
+        if full:
+            resolved = _resolve_token(full.group(1), variables)
+            if resolved is not None:
+                return resolved
+        return _VAR_RE.sub(
+            lambda m: str(val) if (val := _resolve_token(m.group(1), variables)) is not None else m.group(0),
+            value,
+        )
     if isinstance(value, list):
         return [_subst_vars(item, variables) for item in value]
     if isinstance(value, Mapping):
@@ -66,6 +85,47 @@ def _redact(text: str, secrets: Sequence[str]) -> str:
     return out
 
 
+def _eval_single_assertion(
+    item: Mapping[str, Any],
+    *,
+    status_code: int,
+    body_json: Any,
+    latency_ms: int,
+) -> str | None:
+    kind = str(item.get("type") or "")
+    expected = item.get("expected")
+    if kind == "status_equals":
+        want = int(expected or 200)
+        return None if status_code == want else f"状态码 {status_code} != 期望 {want}"
+    if kind == "status_in":
+        allowed = [int(x) for x in expected] if isinstance(expected, list) else [int(expected or 200)]
+        return None if status_code in allowed else f"状态码 {status_code} 不在期望 {allowed} 内"
+    if kind == "json_path_exists":
+        val = _extract_json_path(body_json, str(item.get("path") or expected or ""))
+        return None if val is not None else f"响应缺少字段 {item.get('path') or expected}"
+    if kind == "json_path_equals":
+        actual = _extract_json_path(body_json, str(item.get("path") or ""))
+        return None if actual == expected else f"字段 {item.get('path')} 期望 {expected!r}，实际 {actual!r}"
+    if kind in ("json_path_gt", "json_path_gte"):
+        actual = _extract_json_path(body_json, str(item.get("path") or ""))
+        ok = isinstance(actual, (int, float)) and (
+            actual > float(expected or 0) if kind == "json_path_gt" else actual >= float(expected or 0)
+        )
+        return None if ok else f"字段 {item.get('path')}={actual!r} 不满足 {kind} {expected!r}"
+    if kind == "json_path_len_gte":
+        actual = _extract_json_path(body_json, str(item.get("path") or ""))
+        ok = isinstance(actual, (list, dict, str)) and len(actual) >= int(expected or 0)
+        return None if ok else f"字段 {item.get('path')} 长度不满足 >= {expected}"
+    if kind == "json_path_contains":
+        actual = _extract_json_path(body_json, str(item.get("path") or ""))
+        ok = actual is not None and str(expected or "") in str(actual)
+        return None if ok else f"字段 {item.get('path')}={actual!r} 不包含 {expected!r}"
+    if kind == "max_latency_ms":
+        limit = int(expected or 5000)
+        return None if latency_ms <= limit else f"耗时 {latency_ms}ms 超过阈值 {limit}ms"
+    return None
+
+
 def _eval_assertions(
     assertions: Sequence[Mapping[str, Any]],
     *,
@@ -75,24 +135,9 @@ def _eval_assertions(
 ) -> list[str]:
     failures: list[str] = []
     for item in assertions:
-        kind = str(item.get("type") or "")
-        expected = item.get("expected")
-        if kind == "status_in":
-            allowed = [int(x) for x in expected] if isinstance(expected, list) else [int(expected or 200)]
-            if status_code not in allowed:
-                failures.append(f"状态码 {status_code} 不在期望 {allowed} 内")
-        elif kind == "json_path_exists":
-            val = _extract_json_path(body_json, str(item.get("path") or expected or ""))
-            if val is None:
-                failures.append(f"响应缺少字段 {item.get('path') or expected}")
-        elif kind == "json_path_equals":
-            actual = _extract_json_path(body_json, str(item.get("path") or ""))
-            if actual != expected:
-                failures.append(f"字段 {item.get('path')} 期望 {expected!r}，实际 {actual!r}")
-        elif kind == "max_latency_ms":
-            limit = int(expected or 5000)
-            if latency_ms > limit:
-                failures.append(f"耗时 {latency_ms}ms 超过阈值 {limit}ms")
+        msg = _eval_single_assertion(item, status_code=status_code, body_json=body_json, latency_ms=latency_ms)
+        if msg:
+            failures.append(msg)
     return failures
 
 
@@ -140,6 +185,7 @@ def build_execution_plan(
                 "base_url": base_url.strip().rstrip("/"),
                 "credential_id": credential_id.strip(),
                 "requires_auth": bool(c.get("requires_auth", False)),
+                "skip_auth": bool(c.get("skip_auth", False)),
                 "headers": dict(c.get("headers") or {}) if isinstance(c.get("headers"), Mapping) else {},
                 "query_params": dict(c.get("query_params") or {}) if isinstance(c.get("query_params"), Mapping) else {},
                 "body": copy.deepcopy(c.get("body")),
@@ -168,10 +214,12 @@ class ApiStudioRunner:
         projects: ApiProjectStore,
         store: EventStore,
         credentials: CredentialStore,
+        ops_store: Any = None,
     ) -> None:
         self.projects = projects
         self.store = store
         self.credentials = credentials
+        self.ops_store = ops_store
 
     def start_run(
         self,
@@ -224,7 +272,7 @@ class ApiStudioRunner:
             "require_write_approval": require_write_approval,
             "status": "running",
             "cursor": 0,
-            "vars": {},
+            "vars": {"_run_id": run_id},
             "steps": steps,
             "pending_approval": None,
             "diagnosis": "",
@@ -417,16 +465,20 @@ class ApiStudioRunner:
         params = dict(_subst_vars(step.get("query_params") or {}, variables))
         body = _subst_vars(step.get("body"), variables)
 
-        cred_id = str(step.get("credential_id") or run_doc.get("credential_id") or "").strip()
-        if step.get("requires_auth") and cred_id:
-            auth = self.credentials.resolve(cred_id)
-            if auth is not None:
-                secrets.append(auth.secret)
-                raw_url, headers = apply_auth(raw_url, headers, auth)
-        if step.get("requires_auth") and "Authorization" not in headers and variables.get("access_token"):
-            tok = str(variables["access_token"])
-            secrets.append(tok)
-            headers["Authorization"] = f"Bearer {tok}"
+        explicit_auth = next((v for k, v in headers.items() if k.lower() == "authorization"), None)
+        if not step.get("skip_auth") and step.get("requires_auth"):
+            cred_id = str(step.get("credential_id") or run_doc.get("credential_id") or "").strip()
+            if cred_id:
+                auth = self.credentials.resolve(cred_id)
+                if auth is not None:
+                    secrets.append(auth.secret)
+                    raw_url, headers = apply_auth(raw_url, headers, auth)
+            if explicit_auth is not None:
+                headers["Authorization"] = explicit_auth
+            elif not any(k.lower() == "authorization" for k in headers) and variables.get("access_token"):
+                tok = str(variables["access_token"])
+                secrets.append(tok)
+                headers["Authorization"] = f"Bearer {tok}"
 
         t0 = time.monotonic()
         try:
@@ -511,7 +563,31 @@ class ApiStudioRunner:
         else:
             writer.emit(EventType.RUN_FAILED, {"reason": reason or "api_studio_failed"}, run_id=run_id)
         run_doc["audit_digest"] = replay_digest(self.store.read(run_id=run_id))
-        return self.projects.save_run(run_doc)
+        saved = self.projects.save_run(run_doc)
+        self._emit_ops_signal(run_doc, passed_cnt=passed_cnt, total=len(steps), status=status)
+        return saved
+
+    def _emit_ops_signal(self, run_doc: Mapping[str, Any], *, passed_cnt: int, total: int, status: str) -> None:
+        if self.ops_store is None:
+            return
+        proj = self.projects.get_project(str(run_doc.get("project_id") or ""))
+        service_id = str((proj or {}).get("service_id") or "").strip()
+        if not service_id:
+            return
+        from .ops.models import SignalEvent
+
+        self.ops_store.append_signal(
+            SignalEvent(
+                signal_id=f"sig_{uuid.uuid4().hex[:10]}",
+                service_id=service_id,
+                source="api_test",
+                severity="info" if passed_cnt == total else "critical",
+                summary=f"API 验真 {passed_cnt}/{total} 通过 ({status})",
+                metric_value=round(passed_cnt / max(1, total), 4),
+                details={"run_id": run_doc.get("run_id"), "project_id": run_doc.get("project_id")},
+                ts=_utc_now(),
+            )
+        )
 
 
 def diagnose_run(run_doc: Mapping[str, Any], model: ModelPort | None) -> str:

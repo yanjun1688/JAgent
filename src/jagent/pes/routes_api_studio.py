@@ -12,6 +12,7 @@ from pydantic import BaseModel
 from .api_studio import (
     ApiProjectStore,
     fetch_spec_from_url,
+    generate_flow_cases,
     generate_test_cases,
     parse_openapi_spec,
     run_compliance_audit,
@@ -36,6 +37,7 @@ class StudioProjectIn(BaseModel):
     name: str
     base_url: str = ""
     credential_id: str = ""
+    service_id: str = ""
 
 
 class ImportSpecIn(BaseModel):
@@ -49,6 +51,10 @@ class GenerateCasesIn(BaseModel):
     operation_ids: list[str] = []
     categories: list[str] = ["positive", "negative", "boundary", "security"]
     custom_instructions: str = ""
+
+
+class GenerateFlowIn(BaseModel):
+    goal: str = ""
 
 
 class SaveCasesIn(BaseModel):
@@ -155,6 +161,7 @@ def _register_studio_project_routes(router: APIRouter, projects: ApiProjectStore
                 name=payload.name,
                 base_url=payload.base_url,
                 credential_id=payload.credential_id,
+                service_id=payload.service_id,
             )
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -211,6 +218,11 @@ def _register_studio_spec_and_case_routes(router: APIRouter, app: Any, projects:
             model=app.model,
         )
         return {"cases": generated}
+
+    @router.post("/api/studio/projects/{project_id}/generate-flow")
+    def gen_flow(project_id: str, payload: GenerateFlowIn) -> dict[str, Any]:
+        proj = _require_project(projects, project_id)
+        return {"cases": generate_flow_cases(proj, goal=payload.goal, model=app.model)}
 
 
 def _register_studio_plan_and_start_routes(
