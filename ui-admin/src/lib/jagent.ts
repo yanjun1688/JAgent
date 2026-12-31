@@ -476,6 +476,8 @@ export interface EnvironmentRow {
   bridge_status?: string
   tools_count?: number
   status_detail?: string
+  /** 后端按 127.0.0.1 / localhost / ::1 判定；前端禁止再解析 base_url。 */
+  is_local: boolean
   /** 仅 invalid 行携带原因。 */
   reason?: string
 }
@@ -776,6 +778,16 @@ export const api = {
       offline: number
       total: number
       started: string[]
+      skipped: { env_id: string; reason: string }[]
+      health: Record<
+        string,
+        {
+          status: string
+          tools_count: number
+          detail: string
+          checked_at: number
+        }
+      >
     }>('/api/environments/probe-all', {}),
   deactivateEnvironment: () =>
     post<{ status: string }>('/api/environments/deactivate', {}),

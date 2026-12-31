@@ -11,7 +11,6 @@ import {
   Search,
   Server,
   Trash2,
-  Wifi,
   Wrench,
 } from 'lucide-react'
 import { toast } from 'sonner'
@@ -89,15 +88,6 @@ const EMPTY_FORM: FormState = {
   headers_text: '',
   start_command: '',
   note: '',
-}
-
-function isLocalUrl(url: string): boolean {
-  try {
-    const host = new URL(url).hostname.toLowerCase()
-    return host === 'localhost' || host === '127.0.0.1' || host === '::1' || host === '[::1]'
-  } catch {
-    return false
-  }
 }
 
 export function Environments() {
@@ -200,9 +190,16 @@ export function Environments() {
     onSuccess: (res) => {
       const startedHint =
         res.started.length > 0 ? `；已自动拉起 ${res.started.join('、')}` : ''
-      toast.success(
-        `探测完成：${res.online} 个在线，${res.offline} 个未连接${startedHint}`
-      )
+      if (res.skipped.length > 0) {
+        const first = res.skipped[0]
+        toast.error(
+          `已探测 ${res.online}/${res.total}，${res.skipped.length} 条未启动：${first.env_id} ${first.reason}${startedHint}`
+        )
+      } else {
+        toast.success(
+          `探测完成：${res.online} 个在线，${res.offline} 个未连接${startedHint}`
+        )
+      }
       refresh()
     },
     onError: (error) => toast.error(errorText(error)),
@@ -334,6 +331,16 @@ export function Environments() {
               <TableBody>
                 {environments.map((row) => {
                   const isEnabled = row.status === 'active'
+                  const isOffline = row.bridge_status === 'offline'
+                  const canStartLocally =
+                    isEnabled && isOffline && Boolean(row.start_command)
+                  const needsStartCommand =
+                    isEnabled && isOffline && !row.start_command && row.is_local
+                  const probeGuidesRemote =
+                    isEnabled &&
+                    isOffline &&
+                    !row.start_command &&
+                    !row.is_local
                   return (
                     <TableRow key={row.env_id}>
                       <TableCell>
@@ -372,7 +379,7 @@ export function Environments() {
                                 className='text-[10px]'
                               >
                                 {row.bridge_status === 'online'
-                                  ? `已连接 · ${row.tools_count ?? 0} 工具`
+                                  ? (row.status_detail ?? '已连接')
                                   : '未连接'}
                               </Badge>
                             ) : null}
@@ -390,56 +397,45 @@ export function Environments() {
                       </TableCell>
                       <TableCell>
                         <div className='flex justify-end gap-1 whitespace-nowrap'>
-                          {isEnabled && row.bridge_status === 'offline' ? (
-                            row.start_command ? (
-                              <Button
-                                variant='outline'
-                                size='sm'
-                                onClick={() => startEnv.mutate(row.env_id)}
-                                disabled={startEnv.isPending}
-                                title='一键启动本机桥接服务'
-                              >
-                                <Play className='size-3.5' />
-                                一键启动
-                              </Button>
-                            ) : isLocalUrl(row.base_url) ? (
-                              <Button
-                                variant='outline'
-                                size='sm'
-                                onClick={() => openEdit(row)}
-                                title='配置本地启动命令以便一键启动'
-                              >
-                                <Play className='size-3.5' />
-                                配置并启动
-                              </Button>
-                            ) : null
-                          ) : null}
-                          {isEnabled &&
-                          row.bridge_status === 'offline' &&
-                          !row.start_command &&
-                          !isLocalUrl(row.base_url) ? (
+                          {canStartLocally ? (
                             <Button
                               variant='outline'
                               size='sm'
-                              onClick={() => ping.mutate(row.env_id)}
-                              disabled={ping.isPending}
-                              title='重新探测远程 MCP 端点连通性'
+                              onClick={() => startEnv.mutate(row.env_id)}
+                              disabled={startEnv.isPending}
+                              title='一键启动本机桥接服务'
                             >
-                              <RefreshCw className='size-3.5' />
-                              重新探测
+                              <Play className='size-3.5' />
+                              一键启动
                             </Button>
-                          ) : (
+                          ) : null}
+                          {needsStartCommand ? (
                             <Button
-                              variant='ghost'
+                              variant='outline'
                               size='sm'
-                              onClick={() => ping.mutate(row.env_id)}
-                              disabled={ping.isPending}
-                              title='测试 MCP 端点连通性'
+                              onClick={() => openEdit(row)}
+                              title='配置本地启动命令以便一键启动（仅支持本机地址）'
                             >
-                              <Wifi className='size-4' />
-                              测试
+                              <Play className='size-3.5' />
+                              配置启动命令
                             </Button>
-                          )}
+                          ) : null}
+                          <Button
+                            variant={probeGuidesRemote ? 'outline' : 'ghost'}
+                            size='sm'
+                            onClick={() => ping.mutate(row.env_id)}
+                            disabled={
+                              ping.isPending && ping.variables === row.env_id
+                            }
+                            title={
+                              probeGuidesRemote
+                                ? '重新探测远程 MCP 端点连通性'
+                                : '重新探测 MCP 端点连通性'
+                            }
+                          >
+                            <RefreshCw className='size-3.5' />
+                            重新探测
+                          </Button>
                           {isEnabled ? (
                             <Button
                               variant='ghost'

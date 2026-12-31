@@ -11,7 +11,8 @@ from fastapi import APIRouter, FastAPI, HTTPException
 from pydantic import BaseModel
 
 from .adapters.mcp import MCPClient
-from .copilot.mcp_bridge import friendly_mcp_error, is_local_url
+from .copilot.mcp_bridge import connected_detail, friendly_mcp_error
+from .net import is_local_url
 
 
 class EnvironmentIn(BaseModel):
@@ -163,7 +164,7 @@ def _ping_mcp_server(app: Any, env_id: str) -> dict[str, Any]:
             server,
             ok=True,
             tools_count=len(tools),
-            detail=f"已连接 · {len(tools)} 工具",
+            detail=connected_detail(len(tools)),
         )
         return {
             "ok": True,
@@ -205,7 +206,9 @@ def _start_mcp_server(app: Any, env_id: str) -> dict[str, Any]:
     except OSError as exc:
         raise HTTPException(status_code=500, detail=f"启动进程失败: {exc}") from exc
 
-    app.environments.set_enabled(env_id, True)
+    if entry.enabled is False:
+        app.environments.set_enabled(env_id, True)
+
     deadline = time.monotonic() + 4.0
     while time.monotonic() < deadline:
         try:
@@ -224,7 +227,7 @@ def _start_mcp_server(app: Any, env_id: str) -> dict[str, Any]:
                 server,
                 ok=True,
                 tools_count=len(tools),
-                detail=f"已连接 · {len(tools)} 工具",
+                detail=connected_detail(len(tools)),
             )
             return {
                 "ok": True,
@@ -243,35 +246,42 @@ def _start_mcp_server(app: Any, env_id: str) -> dict[str, Any]:
     }
 
 
+def _require_mcp_registry(app: Any) -> Any:
+    """取 MCP 健康注册表；未装配时 fail-closed 抛 503，不得静默返回全 0 成功。"""
+    registry = getattr(getattr(app, "copilot_engine", None), "registry", None)
+    if registry is None:
+        raise HTTPException(status_code=503, detail="MCP 健康注册表未装配，无法探测（copilot_engine 缺失）")
+    return registry
+
+
 def _probe_all_mcp_servers(app: Any) -> dict[str, Any]:
-    engine = getattr(app, "copilot_engine", None)
-    registry = getattr(engine, "registry", None)
-    snapshot = registry.mcp_health_snapshot() if registry is not None else {}
+    registry = _require_mcp_registry(app)
+    snapshot = registry.mcp_health_snapshot()
     started: list[str] = []
+    skipped: list[dict[str, str]] = []
     for entry in app.environments.entries():
         if not entry.enabled or not (entry.start_command or "").strip():
             continue
-        cur = snapshot.get(entry.name) or {}
-        if cur.get("status") == "online":
+        if (snapshot.get(entry.name) or {}).get("status") == "online":
             continue
         try:
             res = _start_mcp_server(app, entry.name)
-            if res.get("ok"):
-                started.append(entry.name)
-        except HTTPException:
+        except HTTPException as exc:
+            skipped.append({"env_id": entry.name, "reason": str(exc.detail)})
             continue
+        if res.get("ok"):
+            started.append(entry.name)
     app.reload()
-    if registry is not None:
-        registry.list_specs()
-    health = registry.mcp_health_snapshot() if registry is not None else {}
+    registry.list_specs()
+    health = registry.mcp_health_snapshot()
     online_cnt = sum(1 for item in health.values() if item.get("status") == "online")
-    offline_cnt = len(health) - online_cnt
     return {
-        "ok": True,
+        "ok": not skipped,
         "online": online_cnt,
-        "offline": offline_cnt,
+        "offline": len(health) - online_cnt,
         "total": len(health),
         "started": started,
+        "skipped": skipped,
         "health": health,
     }
 
