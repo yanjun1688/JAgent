@@ -140,7 +140,7 @@ class CopilotEngine:
         history_lines = [f"[{m['role']}] {m['content']}" for m in derived[-10:]]
         obs_lines = [
             f"- 工具 {t['tool']}({json.dumps(t['args'], ensure_ascii=False)})"
-            f" => {json.dumps(t['raw'], ensure_ascii=False)[:1200]}"
+            f" => {json.dumps(t['raw'], ensure_ascii=False)}"
             for t in traces
         ]
         parts = ["历史对话：\n" + "\n".join(history_lines)]

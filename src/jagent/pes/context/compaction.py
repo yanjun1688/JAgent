@@ -42,9 +42,7 @@ def project_derived_history(events: Sequence[ContextEvent]) -> list[dict[str, st
 
 
 def _deterministic_summary(turn_events: Sequence[ContextEvent]) -> str:
-    snippets = [
-        f"[{ev.kind.removeprefix('turn/')}] {str(ev.payload.get('content') or '')[:120]}" for ev in turn_events[:6]
-    ]
+    snippets = [f"[{ev.kind.removeprefix('turn/')}] {str(ev.payload.get('content') or '')}" for ev in turn_events]
     return f"确定性摘要（压缩 {len(turn_events)} 条历史消息）：\n" + "\n".join(snippets)
 
 
@@ -127,7 +125,7 @@ class CompactionService:
     def _summarize(self, turn_events: Sequence[ContextEvent]) -> str:
         if isinstance(self.model, NoModel):
             return _deterministic_summary(turn_events)
-        body = "\n".join(f"{ev.kind}: {str(ev.payload.get('content') or '')[:500]}" for ev in turn_events)
+        body = "\n".join(f"{ev.kind}: {str(ev.payload.get('content') or '')}" for ev in turn_events)
         try:
             reply = self.model.complete(
                 system="你是上下文压缩器。请将以下对话历史浓缩为保留关键实体、决策与未完成目标的简明摘要。",
@@ -136,7 +134,7 @@ class CompactionService:
             )
             text = (reply.text or "").strip()
             if text:
-                return text[:1500]
+                return text
         except (ModelUnavailable, RuntimeError, ValueError):
             pass
         return _deterministic_summary(turn_events)

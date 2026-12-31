@@ -365,7 +365,7 @@ def _studio_gen_cases(app: Any, args: Mapping[str, Any]) -> dict[str, Any]:
         assembler=getattr(app, "context_assembler", None),
     )
     app.api_projects.save_cases(pid, cases)
-    return {"count": len(cases), "cases": cases[:10]}
+    return {"count": len(cases), "cases": cases}
 
 
 def _studio_gen_flow(app: Any, args: Mapping[str, Any]) -> dict[str, Any]:
@@ -380,7 +380,7 @@ def _studio_gen_flow(app: Any, args: Mapping[str, Any]) -> dict[str, Any]:
         assembler=getattr(app, "context_assembler", None),
     )
     app.api_projects.save_cases(pid, cases)
-    return {"count": len(cases), "cases": cases[:10]}
+    return {"count": len(cases), "cases": cases}
 
 
 def _studio_diagnose(app: Any, run_id: str) -> dict[str, Any]:
@@ -469,5 +469,4 @@ def summarize_tool_result(result: Mapping[str, Any]) -> str:
             return f"共纳管 {len(data['services'])} 个服务。"
         if "projects" in data and isinstance(data["projects"], list):
             return f"共 {len(data['projects'])} 个 API 项目。"
-    raw = json.dumps(data, ensure_ascii=False)
-    return raw[:140] + ("..." if len(raw) > 140 else "")
+    return json.dumps(data, ensure_ascii=False)
