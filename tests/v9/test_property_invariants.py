@@ -14,6 +14,10 @@ from hypothesis import strategies as st
 from jagent.pes.api_studio_runner import _redact, _resolve_openapi_path_params, _subst_vars, build_execution_plan
 from jagent.pes.compat import messages_page, runs_page
 from jagent.pes.contracts import EventDraft, EventType, payload_run_id
+from jagent.pes.context.compaction import CompactionService
+from jagent.pes.context.log_store import ContextLogStore
+from jagent.pes.context.models import PromptSection
+from jagent.pes.context.registry import render_prompt
 from jagent.pes.harness.sandbox import check_command
 from jagent.pes.harness.store import EventStore, SeqConflictError, TamperedHistoryError
 from jagent.pes.harness.writer import RUN_TERMINAL, Writer
@@ -422,3 +426,41 @@ def test_prop_ops_store_write_through_matches_disk(names: list[str]) -> None:
                 store1.delete_service(svc.service_id)
         store2 = OpsStore(ops_dir)
         assert [s.to_dict() for s in store1.list_services()] == [s.to_dict() for s in store2.list_services()]
+
+
+@given(
+    dyn_a=st.text(min_size=1, max_size=30),
+    dyn_b=st.text(min_size=1, max_size=30),
+)
+@settings(max_examples=50)
+def test_prop_dsh_prefix_hash_invariant_under_dynamic_suffix(dyn_a: str, dyn_b: str) -> None:
+    sections = [
+        PromptSection(name="harness:id", order=-1000, template="Static Core", is_dynamic=False),
+        PromptSection(name="dyn:tail", order=2000, template="Dyn={{dyn}}", is_dynamic=True),
+    ]
+    r1 = render_prompt(sections, {"dyn": dyn_a})
+    r2 = render_prompt(sections, {"dyn": dyn_b})
+    assert r1.prefix_hash == r2.prefix_hash
+
+
+@given(
+    bad_var=st.sampled_from(["__class__", "__dict__", "constructor", "prototype", "__proto__", "unknown_x"]),
+)
+@settings(max_examples=20)
+def test_prop_dsh_render_prompt_fail_closed_on_invalid_vars(bad_var: str) -> None:
+    with pytest.raises(ValueError):
+        render_prompt([PromptSection(name="s", order=0, template=f"X {{{{{bad_var}}}}}")], {"ok": "1"})
+
+
+@given(n_turns=st.integers(min_value=3, max_value=10))
+@settings(max_examples=25, deadline=None)
+def test_prop_dsh_compaction_is_append_only_monotonic(n_turns: int) -> None:
+    with tempfile.TemporaryDirectory() as td:
+        logs = ContextLogStore(Path(td))
+        for i in range(n_turns):
+            logs.append("s", "turn/user", {"content": f"u{i} " + ("x" * 60)})
+        before = len(logs.read_events("s"))
+        svc = CompactionService(log_store=logs, token_threshold=10, keep_tail=1)
+        svc.compact_now("s")
+        after = len(logs.read_events("s"))
+        assert after >= before
