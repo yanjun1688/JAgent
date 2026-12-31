@@ -1275,6 +1275,8 @@ export const api = {
       `/api/copilot/sessions/${encodeURIComponent(sessionId)}/messages`,
       { content }
     ),
+  workbenchSummary: () =>
+    request<WorkbenchSummary>('/api/workbench/summary'),
 }
 
 export interface JobCheckpointStep {
@@ -1951,4 +1953,36 @@ export interface CopilotTurnResponse {
   reply: string
   tool_calls: CopilotToolTrace[]
   context: ContextSessionInspect
+}
+
+export interface WorkbenchSummary {
+  copilot: {
+    sessions_count: number
+    messages_count: number
+    tools_count: number
+  }
+  context: {
+    sessions_count: number
+    total_tokens_est: number
+    compactions_count: number
+  }
+  ops: {
+    services_total: number
+    pending_approvals_count: number
+    active_incidents_count: number
+    executions_total: number
+  }
+  api_studio: {
+    projects_count: number
+    operations_count: number
+    runs_count: number
+  }
+  activity: {
+    total?: number
+    completed?: number
+    failed?: number
+    pass_rate?: number
+    total_tokens_in?: number
+    total_tokens_out?: number
+  }
 }

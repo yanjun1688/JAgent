@@ -1,6 +1,6 @@
 import { createFileRoute } from '@tanstack/react-router'
-import { CommandOverview } from '@/features/overview'
+import { ChatPage } from '@/features/chat'
 
 export const Route = createFileRoute('/_authenticated/')({
-  component: CommandOverview,
+  component: ChatPage,
 })

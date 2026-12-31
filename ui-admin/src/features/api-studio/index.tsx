@@ -17,6 +17,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { AppHeader } from '@/components/layout/app-header'
 import { Main } from '@/components/layout/main'
 import { PageHeader } from '@/components/page-header'
+import { UsageGuideCard } from '@/components/usage-guide-card'
 import { CaseStudioTab } from './case-studio-tab'
 import { LlmProvidersTab } from './llm-providers-tab'
 import { RunnerTab } from './runner-tab'
@@ -120,6 +121,16 @@ export function ApiStudioPage() {
               )}
             </div>
           }
+        />
+
+        <UsageGuideCard
+          title='如何使用 API 验真'
+          steps={[
+            '选择或新建测试项目，导入 OpenAPI 契约（支持粘贴、URL 拉取或本地文件）并运行合规审计。',
+            '在“用例工坊”一键生成 4 维接口用例与端到端业务链路用例，支持手动增删改。',
+            '在“受控执行”中发起测试运行，写操作默认触发人工审批门禁；失败步骤支持 AI 根因诊断与单步分叉重跑。',
+          ]}
+          defaultOpen={false}
         />
 
         {showNewForm && (

@@ -21,6 +21,7 @@ import { toast } from 'sonner'
 import { AppHeader } from '@/components/layout/app-header'
 import { Main } from '@/components/layout/main'
 import { PageHeader } from '@/components/page-header'
+import { UsageGuideCard } from '@/components/usage-guide-card'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import {
@@ -296,6 +297,15 @@ export function OpsCenter() {
         <PageHeader
           title='AIOps 运维中心'
           description='双引擎架构：确定性 Runbook 审批执行（支持本地进程 / Docker）+ 非确定性故障调查与前瞻巡检'
+        />
+        <UsageGuideCard
+          title='如何使用运维中心'
+          steps={[
+            '在“纳管服务”中注册目标服务的目录、启动方式（本地进程 / Docker）与健康检查地址。',
+            '点击“巡检”或“漂移检测”可主动探测服务状态与契约一致性；高危运维动作会进入审批流确认后执行。',
+            '发生异常时创建故障单并触发“AI 调查”，系统会聚合日志与指标给出根因定位与自愈建议。',
+          ]}
+          defaultOpen={false}
         />
 
         <Tabs defaultValue='services' className='space-y-4'>

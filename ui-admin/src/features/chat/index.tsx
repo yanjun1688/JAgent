@@ -1,19 +1,15 @@
 import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
+  ArrowUp,
   Bot,
   Check,
   ChevronDown,
   ChevronRight,
-  Layers,
-  MessageSquarePlus,
-  PanelRightClose,
-  PanelRightOpen,
+  Plus,
   Scissors,
-  Send,
   Sparkles,
   Trash2,
-  User,
   Wrench,
   X,
 } from 'lucide-react'
@@ -24,92 +20,110 @@ import {
   type CopilotToolTrace,
 } from '@/lib/jagent'
 import { AppHeader } from '@/components/layout/app-header'
-import { Main } from '@/components/layout/main'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Textarea } from '@/components/ui/textarea'
 
 const STARTER_PROMPTS = [
   '帮我查看当前所有的运维服务和 API 测试项目',
-  '列出目前可用的 BYO-LLM 模型与运维 Runbook',
-  '检查最近一次运维故障或异常，并给出排查建议',
+  '列出目前可用的模型配置与运维脚本',
+  '检查最近一次运维故障，并给出排查建议',
   '为我的 API 项目执行合规审计并生成测试用例',
 ]
 
-function ToolCallCard({
-  trace,
+function ToolExecutionBar({
+  traces,
   onApproveOps,
   onApproveRun,
 }: {
-  trace: CopilotToolTrace
+  traces: CopilotToolTrace[]
   onApproveOps: (execId: string, decision: 'approve' | 'reject') => void
   onApproveRun: (runId: string, decision: 'approve' | 'reject') => void
 }) {
-  const [open, setOpen] = useState(false)
-  const data = trace.data ?? undefined
-  const awaitingApproval = data?.status === 'awaiting_approval'
-  const execId = typeof data?.exec_id === 'string' ? data.exec_id : ''
-  const runId = typeof data?.run_id === 'string' ? data.run_id : ''
+  const [expanded, setExpanded] = useState(false)
+  const pendingItems = traces.filter((t) => {
+    const d = t.data ?? undefined
+    return (
+      d?.status === 'awaiting_approval' &&
+      (typeof d?.exec_id === 'string' || typeof d?.run_id === 'string')
+    )
+  })
 
   return (
-    <div className='rounded-md border bg-muted/30 p-2 text-xs'>
-      <div className='flex items-center justify-between gap-2'>
-        <button
-          type='button'
-          onClick={() => setOpen((v) => !v)}
-          className='flex items-center gap-1.5 text-left font-mono font-medium hover:underline'
-        >
-          {open ? (
-            <ChevronDown className='size-3.5' />
-          ) : (
-            <ChevronRight className='size-3.5' />
-          )}
-          <Wrench className='size-3 text-primary' />
-          <span>{trace.tool}</span>
-        </button>
-        <Badge variant={trace.ok ? 'secondary' : 'destructive'}>
-          {trace.ok ? '成功' : '失败'}
-        </Badge>
-      </div>
-      <p className='mt-1 text-[11px] text-muted-foreground'>{trace.summary}</p>
-      {awaitingApproval && (execId || runId) ? (
-        <div className='mt-2 flex items-center gap-2'>
-          <Button
-            size='sm'
-            className='h-7 text-xs'
-            onClick={() =>
-              execId
-                ? onApproveOps(execId, 'approve')
-                : onApproveRun(runId, 'approve')
-            }
+    <div className='mb-2 space-y-2'>
+      <button
+        type='button'
+        onClick={() => setExpanded((v) => !v)}
+        className='inline-flex items-center gap-1.5 rounded-full border bg-muted/40 px-3 py-1 text-[11px] text-muted-foreground transition-colors hover:bg-muted hover:text-foreground'
+      >
+        <Wrench className='size-3 text-primary' />
+        <span>已调用 {traces.length} 项业务能力</span>
+        {expanded ? (
+          <ChevronDown className='size-3' />
+        ) : (
+          <ChevronRight className='size-3' />
+        )}
+      </button>
+
+      {pendingItems.map((tc, idx) => {
+        const execId = typeof tc.data?.exec_id === 'string' ? tc.data.exec_id : ''
+        const runId = typeof tc.data?.run_id === 'string' ? tc.data.run_id : ''
+        return (
+          <div
+            key={`pending-${tc.tool}-${idx}`}
+            className='flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-500/30 bg-amber-500/5 px-3 py-2 text-xs'
           >
-            <Check className='size-3' />
-            批准执行
-          </Button>
-          <Button
-            size='sm'
-            variant='outline'
-            className='h-7 text-xs'
-            onClick={() =>
-              execId
-                ? onApproveOps(execId, 'reject')
-                : onApproveRun(runId, 'reject')
-            }
-          >
-            <X className='size-3' />
-            拒绝
-          </Button>
+            <span>{tc.summary}</span>
+            <div className='flex items-center gap-2'>
+              <Button
+                size='sm'
+                className='h-7 text-xs'
+                onClick={() =>
+                  execId
+                    ? onApproveOps(execId, 'approve')
+                    : onApproveRun(runId, 'approve')
+                }
+              >
+                <Check className='size-3' />
+                批准执行
+              </Button>
+              <Button
+                size='sm'
+                variant='outline'
+                className='h-7 text-xs'
+                onClick={() =>
+                  execId
+                    ? onApproveOps(execId, 'reject')
+                    : onApproveRun(runId, 'reject')
+                }
+              >
+                <X className='size-3' />
+                拒绝
+              </Button>
+            </div>
+          </div>
+        )
+      })}
+
+      {expanded ? (
+        <div className='space-y-1.5 rounded-lg border bg-muted/20 p-2.5 text-xs'>
+          {traces.map((tc, idx) => (
+            <div key={`${tc.tool}-${idx}`} className='space-y-1'>
+              <div className='flex items-center justify-between gap-2'>
+                <span className='font-mono text-[11px] font-medium'>
+                  {tc.tool}
+                </span>
+                <Badge
+                  variant={tc.ok ? 'secondary' : 'destructive'}
+                  className='text-[10px]'
+                >
+                  {tc.ok ? '成功' : '失败'}
+                </Badge>
+              </div>
+              <p className='text-[11px] text-muted-foreground'>{tc.summary}</p>
+            </div>
+          ))}
         </div>
-      ) : null}
-      {open ? (
-        <pre className='mt-2 max-h-48 overflow-auto rounded bg-background p-2 font-mono text-[10px]'>
-          {JSON.stringify(
-            { args: trace.args, data: trace.data, error: trace.error },
-            null,
-            2
-          )}
-        </pre>
       ) : null}
     </div>
   )
@@ -119,7 +133,6 @@ export function ChatPage() {
   const queryClient = useQueryClient()
   const [activeId, setActiveId] = useState('')
   const [input, setInput] = useState('')
-  const [showContext, setShowContext] = useState(true)
 
   const sessionsQuery = useQuery({
     queryKey: ['copilot-sessions'],
@@ -182,8 +195,8 @@ export function ChatPage() {
     onSuccess: (res) => {
       toast.success(
         res.compacted
-          ? `压缩完成：折叠 ${res.compacted_events} 条事件`
-          : '当前会话尚无需要压缩的历史事件'
+          ? `已压缩 ${res.compacted_events} 条历史消息，节省上下文空间`
+          : '当前对话较短，暂无需压缩'
       )
       void queryClient.invalidateQueries({
         queryKey: ['copilot-session', currentSessionId],
@@ -223,293 +236,204 @@ export function ChatPage() {
   }
 
   const messages = detailQuery.data?.messages ?? []
-  const ctx = detailQuery.data?.context
+  const currentTitle = detailQuery.data?.title || '新对话'
 
   return (
-    <>
+    <div className='flex h-screen flex-col overflow-hidden bg-background'>
       <AppHeader />
-      <Main fluid className='flex h-[calc(100vh-4rem)] flex-col gap-3'>
-        <div className='flex items-center justify-between'>
-          <div>
-            <h1 className='flex items-center gap-2 text-lg font-semibold'>
-              <Sparkles className='size-5 text-primary' />
-              AI 对话控制台
-            </h1>
-            <p className='text-xs text-muted-foreground'>
-              用自然语言调用运维巡检、故障排查、API 验真与 DSH 上下文压缩
-            </p>
+      <div className='flex min-h-0 flex-1'>
+        {/* 左侧轻量会话栏 */}
+        <aside className='hidden w-64 shrink-0 flex-col border-r bg-muted/20 md:flex'>
+          <div className='p-3'>
+            <Button
+              variant='outline'
+              className='w-full justify-start gap-2 rounded-xl bg-background shadow-xs'
+              onClick={() => createMutation.mutate('新对话')}
+              disabled={createMutation.isPending}
+            >
+              <Plus className='size-4' />
+              新对话
+            </Button>
           </div>
-          <Button
-            size='sm'
-            variant='outline'
-            onClick={() => setShowContext((v) => !v)}
-          >
-            {showContext ? (
-              <PanelRightClose className='size-4' />
+          <div className='min-h-0 flex-1 space-y-1 overflow-y-auto px-2 pb-3'>
+            {sessions.length === 0 ? (
+              <p className='px-2 py-4 text-center text-xs text-muted-foreground'>
+                暂无历史会话
+              </p>
             ) : (
-              <PanelRightOpen className='size-4' />
+              sessions.map((item) => {
+                const active = item.session_id === currentSessionId
+                return (
+                  <div
+                    key={item.session_id}
+                    className={`group flex items-center justify-between rounded-lg px-2.5 py-2 text-xs transition-colors ${
+                      active
+                        ? 'bg-accent font-medium text-accent-foreground'
+                        : 'text-muted-foreground hover:bg-muted/60 hover:text-foreground'
+                    }`}
+                  >
+                    <button
+                      type='button'
+                      onClick={() => setActiveId(item.session_id)}
+                      className='min-w-0 flex-1 truncate text-left'
+                    >
+                      {item.title}
+                    </button>
+                    <button
+                      type='button'
+                      onClick={() => deleteMutation.mutate(item.session_id)}
+                      title='删除会话'
+                      className='ml-1 rounded p-1 opacity-0 transition-opacity hover:bg-background group-hover:opacity-100'
+                    >
+                      <Trash2 className='size-3.5 text-muted-foreground' />
+                    </button>
+                  </div>
+                )
+              })
             )}
-            {showContext ? '隐藏 DSH 上下文' : '显示 DSH 上下文'}
-          </Button>
-        </div>
+          </div>
+        </aside>
 
-        <div className='grid min-h-0 flex-1 grid-cols-1 gap-3 lg:grid-cols-12'>
-          {/* 左侧会话列表 */}
-          <Card className='flex min-h-0 flex-col lg:col-span-3'>
-            <CardHeader className='flex flex-row items-center justify-between pb-2'>
-              <CardTitle className='text-sm'>会话列表</CardTitle>
+        {/* 右侧居中通用对话区 */}
+        <main className='flex min-w-0 flex-1 flex-col'>
+          <div className='flex h-11 shrink-0 items-center justify-between border-b px-4'>
+            <div className='flex items-center gap-2 truncate text-sm font-medium'>
+              <Sparkles className='size-4 text-primary' />
+              <span className='truncate'>{currentTitle}</span>
+            </div>
+            <div className='flex items-center gap-2'>
               <Button
                 size='sm'
+                variant='ghost'
+                className='h-7 gap-1 text-xs md:hidden'
                 onClick={() => createMutation.mutate('新对话')}
-                disabled={createMutation.isPending}
               >
-                <MessageSquarePlus className='size-3.5' />
-                新建对话
+                <Plus className='size-3.5' />
+                新对话
               </Button>
-            </CardHeader>
-            <CardContent className='min-h-0 flex-1 space-y-1.5 overflow-y-auto'>
-              {sessions.length === 0 ? (
-                <p className='text-xs text-muted-foreground'>
-                  点击“新建对话”或直接发送消息即可开始。
-                </p>
-              ) : (
-                sessions.map((item) => {
-                  const active = item.session_id === currentSessionId
-                  return (
-                    <div
-                      key={item.session_id}
-                      className={`group flex items-center justify-between rounded-md border p-2 transition-colors ${
-                        active
-                          ? 'border-primary bg-primary/5'
-                          : 'border-border hover:bg-muted/50'
-                      }`}
-                    >
-                      <button
-                        type='button'
-                        onClick={() => setActiveId(item.session_id)}
-                        className='min-w-0 flex-1 text-left'
-                      >
-                        <div className='truncate text-xs font-medium'>
-                          {item.title}
-                        </div>
-                        <div className='mt-0.5 flex items-center gap-2 text-[10px] text-muted-foreground'>
-                          <span>{item.message_count} 条消息</span>
-                          {item.latest_prefix_hash ? (
-                            <span className='font-mono'>
-                              #{item.latest_prefix_hash.slice(0, 8)}
-                            </span>
-                          ) : null}
-                        </div>
-                      </button>
-                      <Button
-                        size='icon'
-                        variant='ghost'
-                        className='size-6 opacity-0 group-hover:opacity-100'
-                        onClick={() => deleteMutation.mutate(item.session_id)}
-                        title='删除会话'
-                      >
-                        <Trash2 className='size-3.5 text-muted-foreground' />
-                      </Button>
-                    </div>
-                  )
-                })
-              )}
-            </CardContent>
-          </Card>
+              {currentSessionId ? (
+                <Button
+                  size='sm'
+                  variant='ghost'
+                  className='h-7 gap-1.5 text-xs text-muted-foreground'
+                  disabled={compactMutation.isPending}
+                  onClick={() => compactMutation.mutate(currentSessionId)}
+                >
+                  <Scissors className='size-3.5' />
+                  压缩历史
+                </Button>
+              ) : null}
+            </div>
+          </div>
 
-          {/* 中间对话区 */}
-          <Card
-            className={`flex min-h-0 flex-col ${
-              showContext ? 'lg:col-span-6' : 'lg:col-span-9'
-            }`}
-          >
-            <CardContent className='flex min-h-0 flex-1 flex-col gap-3 pt-4'>
-              <div className='min-h-0 flex-1 space-y-3 overflow-y-auto pr-1'>
-                {messages.length === 0 ? (
-                  <div className='flex h-full flex-col items-center justify-center gap-4 text-center'>
-                    <div className='rounded-full bg-primary/10 p-3 text-primary'>
-                      <Bot className='size-6' />
-                    </div>
-                    <div>
-                      <p className='text-sm font-medium'>
-                        你好，我是 JAgent AI Copilot
-                      </p>
-                      <p className='mt-1 text-xs text-muted-foreground'>
-                        可以直接用自然语言执行运维巡检、故障调查、OpenAPI 审计与接口测试
-                      </p>
-                    </div>
-                    <div className='grid max-w-xl grid-cols-1 gap-2 sm:grid-cols-2'>
-                      {STARTER_PROMPTS.map((p) => (
-                        <button
-                          key={p}
-                          type='button'
-                          onClick={() => sendMutation.mutate(p)}
-                          className='rounded-md border p-2.5 text-left text-xs transition-colors hover:bg-muted/60'
-                        >
-                          {p}
-                        </button>
-                      ))}
-                    </div>
+          <div className='min-h-0 flex-1 overflow-y-auto'>
+            <div className='mx-auto flex min-h-full w-full max-w-3xl flex-col px-4 py-6'>
+              {messages.length === 0 ? (
+                <div className='my-auto flex flex-col items-center justify-center gap-6 py-8 text-center'>
+                  <div className='flex size-12 items-center justify-center rounded-2xl bg-primary/10 text-primary'>
+                    <Bot className='size-6' />
                   </div>
-                ) : (
-                  messages.map((m, idx) => (
-                    <div
-                      key={`${m.role}-${idx}`}
-                      className={`flex gap-2.5 ${
-                        m.role === 'user' ? 'justify-end' : 'justify-start'
-                      }`}
-                    >
-                      {m.role === 'assistant' ? (
-                        <div className='mt-0.5 flex size-7 shrink-0 items-center justify-center rounded-full bg-primary/10 text-primary'>
+                  <div className='space-y-1.5'>
+                    <h1 className='text-xl font-semibold tracking-tight'>
+                      有什么可以帮您？
+                    </h1>
+                    <p className='text-xs text-muted-foreground'>
+                      支持直接用自然语言完成服务巡检、故障定位、OpenAPI 审计与接口测试
+                    </p>
+                  </div>
+                  <div className='flex max-w-2xl flex-wrap justify-center gap-2'>
+                    {STARTER_PROMPTS.map((p) => (
+                      <button
+                        key={p}
+                        type='button'
+                        onClick={() => sendMutation.mutate(p)}
+                        className='rounded-full border bg-background px-3.5 py-2 text-xs text-muted-foreground transition-colors hover:border-primary/40 hover:bg-muted/50 hover:text-foreground'
+                      >
+                        {p}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              ) : (
+                <div className='space-y-6'>
+                  {messages.map((m, idx) =>
+                    m.role === 'user' ? (
+                      <div key={`u-${idx}`} className='flex justify-end'>
+                        <div className='max-w-[80%] rounded-2xl bg-primary px-4 py-2.5 text-sm leading-relaxed text-primary-foreground'>
+                          <p className='whitespace-pre-wrap'>{m.content}</p>
+                        </div>
+                      </div>
+                    ) : (
+                      <div key={`a-${idx}`} className='flex items-start gap-3'>
+                        <div className='mt-0.5 flex size-7 shrink-0 items-center justify-center rounded-full border bg-background text-primary'>
                           <Bot className='size-4' />
                         </div>
-                      ) : null}
-                      <div
-                        className={`max-w-[85%] space-y-2 rounded-lg px-3 py-2 text-xs ${
-                          m.role === 'user'
-                            ? 'bg-primary text-primary-foreground'
-                            : 'border bg-card'
-                        }`}
-                      >
-                        {m.tool_calls && m.tool_calls.length > 0 ? (
-                          <div className='space-y-1.5'>
-                            {m.tool_calls.map((tc, tIdx) => (
-                              <ToolCallCard
-                                key={`${tc.tool}-${tIdx}`}
-                                trace={tc}
-                                onApproveOps={(execId, decision) =>
-                                  approveOpsMutation.mutate({ execId, decision })
-                                }
-                                onApproveRun={(runId, decision) =>
-                                  approveRunMutation.mutate({ runId, decision })
-                                }
-                              />
-                            ))}
-                          </div>
-                        ) : null}
-                        <p className='whitespace-pre-wrap leading-relaxed'>
-                          {m.content}
-                        </p>
-                      </div>
-                      {m.role === 'user' ? (
-                        <div className='mt-0.5 flex size-7 shrink-0 items-center justify-center rounded-full bg-muted'>
-                          <User className='size-4' />
+                        <div className='min-w-0 flex-1 text-sm leading-relaxed'>
+                          {m.tool_calls && m.tool_calls.length > 0 ? (
+                            <ToolExecutionBar
+                              traces={m.tool_calls}
+                              onApproveOps={(execId, decision) =>
+                                approveOpsMutation.mutate({ execId, decision })
+                              }
+                              onApproveRun={(runId, decision) =>
+                                approveRunMutation.mutate({ runId, decision })
+                              }
+                            />
+                          ) : null}
+                          <p className='whitespace-pre-wrap text-foreground'>
+                            {m.content}
+                          </p>
                         </div>
-                      ) : null}
+                      </div>
+                    )
+                  )}
+                  {sendMutation.isPending ? (
+                    <div className='flex items-center gap-3 text-xs text-muted-foreground'>
+                      <div className='flex size-7 items-center justify-center rounded-full border bg-background text-primary'>
+                        <Bot className='size-4 animate-pulse' />
+                      </div>
+                      <span>正在思考并调度业务能力...</span>
                     </div>
-                  ))
-                )}
-              </div>
+                  ) : null}
+                </div>
+              )}
+            </div>
+          </div>
 
-              <div className='flex items-end gap-2 border-t pt-3'>
-                <Textarea
-                  rows={2}
-                  value={input}
-                  onChange={(e) => setInput(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter' && !e.shiftKey) {
-                      e.preventDefault()
-                      handleSend()
-                    }
-                  }}
-                  placeholder='输入自然语言指令（Enter 发送，Shift+Enter 换行）...'
-                  className='min-h-[56px] resize-none text-xs'
-                />
+          {/* 底部居中通用圆角输入框 */}
+          <div className='shrink-0 px-4 pb-5 pt-2'>
+            <div className='mx-auto w-full max-w-3xl rounded-2xl border bg-background p-2.5 shadow-sm focus-within:ring-1 focus-within:ring-ring'>
+              <Textarea
+                rows={2}
+                value={input}
+                onChange={(e) => setInput(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && !e.shiftKey) {
+                    e.preventDefault()
+                    handleSend()
+                  }
+                }}
+                placeholder='给 JAgent 发送消息，直接调用测试、运维与上下文能力...'
+                className='min-h-[48px] resize-none border-0 bg-transparent p-1.5 text-sm shadow-none focus-visible:ring-0'
+              />
+              <div className='mt-1 flex items-center justify-between px-1'>
+                <span className='text-[11px] text-muted-foreground'>
+                  Enter 发送 · Shift + Enter 换行
+                </span>
                 <Button
+                  size='icon'
+                  className='size-8 rounded-full'
                   onClick={handleSend}
                   disabled={sendMutation.isPending || !input.trim()}
+                  title='发送'
                 >
-                  <Send className='size-4' />
-                  {sendMutation.isPending ? '执行中...' : '发送'}
+                  <ArrowUp className='size-4' />
                 </Button>
               </div>
-            </CardContent>
-          </Card>
-
-          {/* 右侧 DSH 上下文实时面板 */}
-          {showContext ? (
-            <Card className='flex min-h-0 flex-col lg:col-span-3'>
-              <CardHeader className='flex flex-row items-center justify-between pb-2'>
-                <CardTitle className='flex items-center gap-1.5 text-sm'>
-                  <Layers className='size-4 text-primary' />
-                  DSH 上下文
-                </CardTitle>
-                {currentSessionId ? (
-                  <Button
-                    size='sm'
-                    variant='outline'
-                    className='h-7 text-xs'
-                    disabled={compactMutation.isPending}
-                    onClick={() => compactMutation.mutate(currentSessionId)}
-                  >
-                    <Scissors className='size-3' />
-                    /compact
-                  </Button>
-                ) : null}
-              </CardHeader>
-              <CardContent className='min-h-0 flex-1 space-y-3 overflow-y-auto text-xs'>
-                {ctx ? (
-                  <>
-                    <div className='space-y-1 rounded-md border bg-muted/30 p-2.5'>
-                      <div className='flex justify-between'>
-                        <span className='text-muted-foreground'>Prefix Hash</span>
-                        <span className='font-mono font-medium'>
-                          {ctx.latest_prefix_hash || 'N/A'}
-                        </span>
-                      </div>
-                      <div className='flex justify-between'>
-                        <span className='text-muted-foreground'>唯一前缀数</span>
-                        <span className='font-mono'>
-                          {ctx.unique_prefix_hashes}
-                        </span>
-                      </div>
-                      <div className='flex justify-between'>
-                        <span className='text-muted-foreground'>估算 Tokens</span>
-                        <span className='font-mono'>{ctx.total_tokens_est}</span>
-                      </div>
-                      <div className='flex justify-between'>
-                        <span className='text-muted-foreground'>压缩次数</span>
-                        <span className='font-mono'>{ctx.compactions_count}</span>
-                      </div>
-                    </div>
-
-                    <div className='space-y-1.5'>
-                      <div className='font-medium text-muted-foreground'>
-                        Prompt 分段 ({ctx.sections.length})
-                      </div>
-                      {ctx.sections.map((sec) => (
-                        <div
-                          key={`${sec.order}-${sec.name}`}
-                          className='flex items-center justify-between rounded border px-2 py-1.5'
-                        >
-                          <div className='min-w-0 flex-1'>
-                            <div className='truncate font-mono text-[11px]'>
-                              {sec.name}
-                            </div>
-                            <div className='text-[10px] text-muted-foreground'>
-                              order={sec.order} · {sec.tokens_est} tok
-                            </div>
-                          </div>
-                          <Badge
-                            variant={sec.is_dynamic ? 'outline' : 'secondary'}
-                            className='text-[10px]'
-                          >
-                            {sec.is_dynamic ? '动态' : '静态'}
-                          </Badge>
-                        </div>
-                      ))}
-                    </div>
-                  </>
-                ) : (
-                  <p className='text-muted-foreground'>
-                    发送消息后将实时展示 Prefix Hash 与分段构成。
-                  </p>
-                )}
-              </CardContent>
-            </Card>
-          ) : null}
-        </div>
-      </Main>
-    </>
+            </div>
+          </div>
+        </main>
+      </div>
+    </div>
   )
 }

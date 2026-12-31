@@ -63,6 +63,7 @@ import { AppHeader } from '@/components/layout/app-header'
 import { Main } from '@/components/layout/main'
 import { PageHeader } from '@/components/page-header'
 import { StatusBadge } from '@/components/status-badge'
+import { UsageGuideCard } from '@/components/usage-guide-card'
 
 type FormState = {
   env_id: string
@@ -215,6 +216,15 @@ export function Environments() {
               新建 MCP 服务
             </Button>
           }
+        />
+
+        <UsageGuideCard
+          title='如何使用工具与凭据'
+          steps={[
+            '在“MCP 连接”中配置并激活外部工具服务，点击 Ping 可检测连通性。',
+            '在“凭据管理”中保存 API 测试或服务所需的 Bearer Token / Header 密钥，供 API 验真安全引用。',
+          ]}
+          defaultOpen={false}
         />
 
         <Tabs defaultValue='mcp' className='space-y-4'>

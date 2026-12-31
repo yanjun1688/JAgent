@@ -19,7 +19,6 @@ import { Route as AuthenticatedIndexRouteImport } from './routes/_authenticated/
 import { Route as AuthenticatedSettingsRouteRouteImport } from './routes/_authenticated/settings/route'
 import { Route as AuthenticatedAnalyticsIndexRouteImport } from './routes/_authenticated/analytics/index'
 import { Route as AuthenticatedApiStudioIndexRouteImport } from './routes/_authenticated/api-studio/index'
-import { Route as AuthenticatedChatIndexRouteImport } from './routes/_authenticated/chat/index'
 import { Route as AuthenticatedEnvironmentsIndexRouteImport } from './routes/_authenticated/environments/index'
 import { Route as AuthenticatedLogsIndexRouteImport } from './routes/_authenticated/logs/index'
 import { Route as AuthenticatedOpsIndexRouteImport } from './routes/_authenticated/ops/index'
@@ -28,6 +27,7 @@ import { Route as AuthenticatedRunsRunIdRouteImport } from './routes/_authentica
 import { Route as AuthenticatedSettingsIndexRouteImport } from './routes/_authenticated/settings/index'
 import { Route as AuthenticatedSettingsAboutRouteImport } from './routes/_authenticated/settings/about'
 import { Route as AuthenticatedSettingsAppearanceRouteImport } from './routes/_authenticated/settings/appearance'
+import { Route as AuthenticatedWorkbenchIndexRouteImport } from './routes/_authenticated/workbench/index'
 
 const AuthenticatedRouteRoute = AuthenticatedRouteRouteImport.update({
   id: '/_authenticated',
@@ -81,11 +81,6 @@ const AuthenticatedApiStudioIndexRoute =
     path: '/api-studio/',
     getParentRoute: () => AuthenticatedRouteRoute,
   } as any)
-const AuthenticatedChatIndexRoute = AuthenticatedChatIndexRouteImport.update({
-  id: '/chat/',
-  path: '/chat/',
-  getParentRoute: () => AuthenticatedRouteRoute,
-} as any)
 const AuthenticatedEnvironmentsIndexRoute =
   AuthenticatedEnvironmentsIndexRouteImport.update({
     id: '/environments/',
@@ -130,6 +125,12 @@ const AuthenticatedSettingsAppearanceRoute =
     path: '/appearance',
     getParentRoute: () => AuthenticatedSettingsRouteRoute,
   } as any)
+const AuthenticatedWorkbenchIndexRoute =
+  AuthenticatedWorkbenchIndexRouteImport.update({
+    id: '/workbench/',
+    path: '/workbench/',
+    getParentRoute: () => AuthenticatedRouteRoute,
+  } as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof AuthenticatedIndexRoute
@@ -144,12 +145,12 @@ export interface FileRoutesByFullPath {
   '/settings/appearance': typeof AuthenticatedSettingsAppearanceRoute
   '/analytics/': typeof AuthenticatedAnalyticsIndexRoute
   '/api-studio/': typeof AuthenticatedApiStudioIndexRoute
-  '/chat/': typeof AuthenticatedChatIndexRoute
   '/environments/': typeof AuthenticatedEnvironmentsIndexRoute
   '/logs/': typeof AuthenticatedLogsIndexRoute
   '/ops/': typeof AuthenticatedOpsIndexRoute
   '/runs/': typeof AuthenticatedRunsIndexRoute
   '/settings/': typeof AuthenticatedSettingsIndexRoute
+  '/workbench/': typeof AuthenticatedWorkbenchIndexRoute
 }
 export interface FileRoutesByTo {
   '/401': typeof errors401Route
@@ -163,12 +164,12 @@ export interface FileRoutesByTo {
   '/settings/appearance': typeof AuthenticatedSettingsAppearanceRoute
   '/analytics': typeof AuthenticatedAnalyticsIndexRoute
   '/api-studio': typeof AuthenticatedApiStudioIndexRoute
-  '/chat': typeof AuthenticatedChatIndexRoute
   '/environments': typeof AuthenticatedEnvironmentsIndexRoute
   '/logs': typeof AuthenticatedLogsIndexRoute
   '/ops': typeof AuthenticatedOpsIndexRoute
   '/runs': typeof AuthenticatedRunsIndexRoute
   '/settings': typeof AuthenticatedSettingsIndexRoute
+  '/workbench': typeof AuthenticatedWorkbenchIndexRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
@@ -185,12 +186,12 @@ export interface FileRoutesById {
   '/_authenticated/settings/appearance': typeof AuthenticatedSettingsAppearanceRoute
   '/_authenticated/analytics/': typeof AuthenticatedAnalyticsIndexRoute
   '/_authenticated/api-studio/': typeof AuthenticatedApiStudioIndexRoute
-  '/_authenticated/chat/': typeof AuthenticatedChatIndexRoute
   '/_authenticated/environments/': typeof AuthenticatedEnvironmentsIndexRoute
   '/_authenticated/logs/': typeof AuthenticatedLogsIndexRoute
   '/_authenticated/ops/': typeof AuthenticatedOpsIndexRoute
   '/_authenticated/runs/': typeof AuthenticatedRunsIndexRoute
   '/_authenticated/settings/': typeof AuthenticatedSettingsIndexRoute
+  '/_authenticated/workbench/': typeof AuthenticatedWorkbenchIndexRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
@@ -207,12 +208,12 @@ export interface FileRouteTypes {
     | '/settings/appearance'
     | '/analytics/'
     | '/api-studio/'
-    | '/chat/'
     | '/environments/'
     | '/logs/'
     | '/ops/'
     | '/runs/'
     | '/settings/'
+    | '/workbench/'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/401'
@@ -226,12 +227,12 @@ export interface FileRouteTypes {
     | '/settings/appearance'
     | '/analytics'
     | '/api-studio'
-    | '/chat'
     | '/environments'
     | '/logs'
     | '/ops'
     | '/runs'
     | '/settings'
+    | '/workbench'
   id:
     | '__root__'
     | '/_authenticated'
@@ -247,12 +248,12 @@ export interface FileRouteTypes {
     | '/_authenticated/settings/appearance'
     | '/_authenticated/analytics/'
     | '/_authenticated/api-studio/'
-    | '/_authenticated/chat/'
     | '/_authenticated/environments/'
     | '/_authenticated/logs/'
     | '/_authenticated/ops/'
     | '/_authenticated/runs/'
     | '/_authenticated/settings/'
+    | '/_authenticated/workbench/'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
@@ -336,13 +337,6 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthenticatedApiStudioIndexRouteImport
       parentRoute: typeof AuthenticatedRouteRoute
     }
-    '/_authenticated/chat/': {
-      id: '/_authenticated/chat/'
-      path: '/chat'
-      fullPath: '/chat/'
-      preLoaderRoute: typeof AuthenticatedChatIndexRouteImport
-      parentRoute: typeof AuthenticatedRouteRoute
-    }
     '/_authenticated/environments/': {
       id: '/_authenticated/environments/'
       path: '/environments'
@@ -399,6 +393,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthenticatedSettingsAppearanceRouteImport
       parentRoute: typeof AuthenticatedSettingsRouteRoute
     }
+    '/_authenticated/workbench/': {
+      id: '/_authenticated/workbench/'
+      path: '/workbench'
+      fullPath: '/workbench/'
+      preLoaderRoute: typeof AuthenticatedWorkbenchIndexRouteImport
+      parentRoute: typeof AuthenticatedRouteRoute
+    }
   }
 }
 
@@ -426,11 +427,11 @@ interface AuthenticatedRouteRouteChildren {
   AuthenticatedRunsRunIdRoute: typeof AuthenticatedRunsRunIdRoute
   AuthenticatedAnalyticsIndexRoute: typeof AuthenticatedAnalyticsIndexRoute
   AuthenticatedApiStudioIndexRoute: typeof AuthenticatedApiStudioIndexRoute
-  AuthenticatedChatIndexRoute: typeof AuthenticatedChatIndexRoute
   AuthenticatedEnvironmentsIndexRoute: typeof AuthenticatedEnvironmentsIndexRoute
   AuthenticatedLogsIndexRoute: typeof AuthenticatedLogsIndexRoute
   AuthenticatedOpsIndexRoute: typeof AuthenticatedOpsIndexRoute
   AuthenticatedRunsIndexRoute: typeof AuthenticatedRunsIndexRoute
+  AuthenticatedWorkbenchIndexRoute: typeof AuthenticatedWorkbenchIndexRoute
 }
 
 const AuthenticatedRouteRouteChildren: AuthenticatedRouteRouteChildren = {
@@ -439,11 +440,11 @@ const AuthenticatedRouteRouteChildren: AuthenticatedRouteRouteChildren = {
   AuthenticatedRunsRunIdRoute: AuthenticatedRunsRunIdRoute,
   AuthenticatedAnalyticsIndexRoute: AuthenticatedAnalyticsIndexRoute,
   AuthenticatedApiStudioIndexRoute: AuthenticatedApiStudioIndexRoute,
-  AuthenticatedChatIndexRoute: AuthenticatedChatIndexRoute,
   AuthenticatedEnvironmentsIndexRoute: AuthenticatedEnvironmentsIndexRoute,
   AuthenticatedLogsIndexRoute: AuthenticatedLogsIndexRoute,
   AuthenticatedOpsIndexRoute: AuthenticatedOpsIndexRoute,
   AuthenticatedRunsIndexRoute: AuthenticatedRunsIndexRoute,
+  AuthenticatedWorkbenchIndexRoute: AuthenticatedWorkbenchIndexRoute,
 }
 
 const AuthenticatedRouteRouteWithChildren =

@@ -46,7 +46,7 @@ export function ContextWorkbench() {
     return (
       <div className='flex items-center justify-between rounded-md border border-destructive/40 bg-destructive/5 px-3 py-2 text-xs text-destructive'>
         <span>
-          加载 DSH 上下文会话失败：{friendlyErrorMessage(sessionsQuery.error)}
+          加载上下文会话失败：{friendlyErrorMessage(sessionsQuery.error)}
         </span>
         <Button
           size='sm'
@@ -71,7 +71,7 @@ export function ContextWorkbench() {
         <CardContent className='space-y-2'>
           {sessions.length === 0 ? (
             <p className='text-xs text-muted-foreground'>
-              暂无上下文装配记录。触发 API Studio 合规审计 / 用例生成 / AI 诊断或 AIOps 故障调查后，将在此展示 DSH 上下文快照。
+              暂无上下文装配记录。触发 API Studio 合规审计 / 用例生成 / AI 诊断、AI 对话或运维故障调查后，将在此展示上下文快照。
             </p>
           ) : (
             sessions.map((item) => {
@@ -134,7 +134,7 @@ export function ContextWorkbench() {
               <Scissors className='size-3.5' />
               {compactMutation.isPending
                 ? '压缩中...'
-                : '执行非破坏性压缩 (/compact)'}
+                : '压缩历史上下文'}
             </Button>
           ) : null}
         </CardHeader>
