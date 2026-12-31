@@ -3,6 +3,7 @@
   BarChart3,
   FlaskConical,
   LayoutDashboard,
+  MessageSquare,
   ScrollText,
   Server,
   Settings,
@@ -19,6 +20,7 @@ export const navGroups: NavGroup[] = [
     title: '核心',
     items: [
       { title: '总览', url: '/', icon: LayoutDashboard },
+      { title: 'AI 对话', url: '/chat', icon: MessageSquare },
       { title: '运维中心', url: '/ops', icon: ShieldAlert },
       { title: 'API 验真', url: '/api-studio', icon: FlaskConical },
       { title: '执行记录', url: '/runs', icon: Activity },

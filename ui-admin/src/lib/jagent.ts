@@ -1256,6 +1256,25 @@ export const api = {
       `/api/context/sessions/${encodeURIComponent(sessionId)}/compact`,
       {}
     ),
+  copilotTools: () =>
+    request<{ tools: CopilotToolSpec[] }>('/api/copilot/tools'),
+  listCopilotSessions: () =>
+    request<{ sessions: CopilotSessionSummary[] }>('/api/copilot/sessions'),
+  createCopilotSession: (title = '') =>
+    post<CopilotSessionSummary>('/api/copilot/sessions', { title }),
+  getCopilotSession: (sessionId: string) =>
+    request<CopilotSessionDetail>(
+      `/api/copilot/sessions/${encodeURIComponent(sessionId)}`
+    ),
+  deleteCopilotSession: (sessionId: string) =>
+    del<{ ok: boolean }>(
+      `/api/copilot/sessions/${encodeURIComponent(sessionId)}`
+    ),
+  sendCopilotMessage: (sessionId: string, content: string) =>
+    post<CopilotTurnResponse>(
+      `/api/copilot/sessions/${encodeURIComponent(sessionId)}/messages`,
+      { content }
+    ),
 }
 
 export interface JobCheckpointStep {
@@ -1885,4 +1904,51 @@ export interface ContextCompactResponse {
   summary: string
   compacted_events: number
   tokens_saved_est: number
+}
+
+export interface CopilotToolSpec {
+  name: string
+  category: string
+  description: string
+  parameters: Record<string, string>
+  is_write: boolean
+}
+
+export interface CopilotToolTrace {
+  tool: string
+  args: Record<string, unknown>
+  ok: boolean
+  summary: string
+  data?: Record<string, unknown> | null
+  error?: string | null
+}
+
+export interface CopilotMessage {
+  role: 'user' | 'assistant'
+  content: string
+  tool_calls?: CopilotToolTrace[]
+  ts?: string
+}
+
+export interface CopilotSessionSummary {
+  session_id: string
+  title: string
+  created_at: string
+  updated_at: string
+  message_count: number
+  latest_prefix_hash: string
+  compactions_count: number
+  total_tokens_est: number
+}
+
+export interface CopilotSessionDetail extends CopilotSessionSummary {
+  messages: CopilotMessage[]
+  context: ContextSessionInspect
+}
+
+export interface CopilotTurnResponse {
+  session_id: string
+  reply: string
+  tool_calls: CopilotToolTrace[]
+  context: ContextSessionInspect
 }

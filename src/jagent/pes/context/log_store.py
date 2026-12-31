@@ -76,3 +76,17 @@ class ContextLogStore:
     def list_sessions(self) -> list[str]:
         with self._lock:
             return sorted(self._cache.keys())
+
+    def delete_session(self, session_id: str) -> bool:
+        sid = session_id.strip()
+        if not sid:
+            return False
+        with self._lock:
+            existed = sid in self._cache
+            self._cache.pop(sid, None)
+            path = self.root / _safe_filename(sid)
+            self._session_ids.pop(path.stem, None)
+            if path.is_file():
+                path.unlink()
+                existed = True
+            return existed

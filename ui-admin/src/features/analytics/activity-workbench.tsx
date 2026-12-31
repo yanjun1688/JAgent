@@ -505,7 +505,11 @@ export function ActivityWorkbench({
                     </div>
                   </TableCell>
                   <TableCell className='max-w-xs truncate text-xs text-muted-foreground'>
-                    {row.failure_reason || row.summary_text || '-'}
+                    {typeof row.failure_reason === 'string' && row.failure_reason
+                      ? row.failure_reason
+                      : typeof row.summary_text === 'string' && row.summary_text
+                        ? row.summary_text
+                        : '-'}
                   </TableCell>
                 </TableRow>
               ))}

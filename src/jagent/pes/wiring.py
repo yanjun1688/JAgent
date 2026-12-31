@@ -30,6 +30,7 @@ from .context import (
     PromptSection,
     TimeContextContributor,
 )
+from .copilot import CopilotEngine, build_default_registry
 from .environments import EnvironmentStore
 from .harness.artifacts import ArtifactIntegrityError, ArtifactStore
 from .harness.store import EventStore
@@ -47,6 +48,7 @@ from .ports import ModelPort, NoModel
 from .routes_analytics import register_analytics_routes
 from .routes_api_studio import register_api_studio_routes
 from .routes_context import register_context_routes
+from .routes_copilot import register_copilot_routes
 from .routes_domain import register_domain_routes
 from .routes_ops import register_ops_routes
 
@@ -101,6 +103,7 @@ class PesApp:
     context_log_store: ContextLogStore | None = None
     compaction_service: CompactionService | None = None
     context_assembler: ContextAssembler | None = None
+    copilot_engine: CopilotEngine | None = None
     _lock: Any = field(default_factory=threading.Lock, repr=False)
 
     def apply_default_llm(self) -> str:
@@ -116,6 +119,8 @@ class PesApp:
                 self.incident_engine.model = active
             if self.compaction_service is not None:
                 self.compaction_service.model = active
+            if self.copilot_engine is not None:
+                self.copilot_engine.model = active
             return name
 
     def reload(self) -> None:
@@ -213,7 +218,7 @@ def build_pes(
         local_runtime=local_adapter,
         context_assembler=context_assembler,
     )
-    return PesApp(
+    app = PesApp(
         root=root,
         config=config,
         store=store,
@@ -235,6 +240,14 @@ def build_pes(
         compaction_service=compaction_service,
         context_assembler=context_assembler,
     )
+    app.copilot_engine = CopilotEngine(
+        assembler=context_assembler,
+        log_store=context_log_store,
+        compaction=compaction_service,
+        registry=build_default_registry(app),
+        model=model,
+    )
+    return app
 
 
 def _register_run_routes(api: FastAPI, app: PesApp) -> None:
@@ -325,6 +338,7 @@ def create_app(app: PesApp) -> FastAPI:
     register_api_studio_routes(api, app)
     register_ops_routes(api, app)
     register_context_routes(api, app)
+    register_copilot_routes(api, app)
 
     dist = Path(__file__).resolve().parents[3] / "ui-admin" / "dist"
     if (dist / "index.html").is_file():

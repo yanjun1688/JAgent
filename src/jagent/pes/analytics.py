@@ -15,6 +15,14 @@ def _iso_utc(ts: float) -> str:
     return datetime.fromtimestamp(ts, tz=UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
+def _summary_to_str(summary: Any) -> str:
+    if isinstance(summary, str):
+        return summary
+    if isinstance(summary, dict):
+        return str(summary.get("conclusion") or summary.get("summary") or "")
+    return str(summary or "")
+
+
 def group_events_by_run(store: EventStore) -> dict[str, list[Event]]:
     grouped: dict[str, list[Event]] = defaultdict(list)
     for ev in store.read():
@@ -46,8 +54,8 @@ def _build_rows(grouped: dict[str, list[Event]]) -> list[dict[str, Any]]:
                 "epochs_used": 1,
                 "max_epochs": 1,
                 "replans": 0,
-                "failure_reason": view.summary or "" if view.status == "failed" else "",
-                "summary_text": view.summary or "",
+                "failure_reason": _summary_to_str(view.summary) if view.status == "failed" else "",
+                "summary_text": _summary_to_str(view.summary),
                 "tools": [s.tool for s in view.steps.values()],
                 "detail_path": f"/runs/{run_id}",
             }
