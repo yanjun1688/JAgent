@@ -7,6 +7,7 @@ import {
   Play,
   Plus,
   Power,
+  RefreshCw,
   Search,
   Server,
   Trash2,
@@ -88,6 +89,15 @@ const EMPTY_FORM: FormState = {
   headers_text: '',
   start_command: '',
   note: '',
+}
+
+function isLocalUrl(url: string): boolean {
+  try {
+    const host = new URL(url).hostname.toLowerCase()
+    return host === 'localhost' || host === '127.0.0.1' || host === '::1' || host === '[::1]'
+  } catch {
+    return false
+  }
 }
 
 export function Environments() {
@@ -185,6 +195,19 @@ export function Environments() {
     onError: (error) => toast.error(errorText(error)),
   })
 
+  const probeAll = useMutation({
+    mutationFn: () => api.probeAllEnvironments(),
+    onSuccess: (res) => {
+      const startedHint =
+        res.started.length > 0 ? `；已自动拉起 ${res.started.join('、')}` : ''
+      toast.success(
+        `探测完成：${res.online} 个在线，${res.offline} 个未连接${startedHint}`
+      )
+      refresh()
+    },
+    onError: (error) => toast.error(errorText(error)),
+  })
+
   const remove = useMutation({
     mutationFn: (envId: string) => api.deleteEnvironment(envId),
     onSuccess: () => {
@@ -228,10 +251,23 @@ export function Environments() {
           title='工具与 MCP'
           description='管理外部 MCP 工具源连接，并查看 Agent 当前可用的全部内置工具与子代理能力。'
           actions={
-            <Button onClick={openCreate}>
-              <Plus className='size-4' />
-              新建 MCP 服务
-            </Button>
+            <div className='flex items-center gap-2'>
+              <Button
+                variant='outline'
+                onClick={() => probeAll.mutate()}
+                disabled={probeAll.isPending || enabledCount === 0}
+                title='尝试启动已配置启动命令的离线本机服务，并探测全部已启用 MCP 服务'
+              >
+                <RefreshCw
+                  className={probeAll.isPending ? 'size-4 animate-spin' : 'size-4'}
+                />
+                {probeAll.isPending ? '探测中…' : '一键启动 / 探测全部'}
+              </Button>
+              <Button onClick={openCreate}>
+                <Plus className='size-4' />
+                新建 MCP 服务
+              </Button>
+            </div>
           }
         />
 
@@ -292,7 +328,7 @@ export function Environments() {
                   <TableHead>凭据</TableHead>
                   <TableHead>状态</TableHead>
                   <TableHead>备注</TableHead>
-                  <TableHead className='w-40 text-right'>操作</TableHead>
+                  <TableHead className='w-56 text-right'>操作</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
@@ -353,30 +389,57 @@ export function Environments() {
                         {row.note || '—'}
                       </TableCell>
                       <TableCell>
-                        <div className='flex justify-end gap-1'>
-                          {row.start_command &&
-                          row.bridge_status !== 'online' ? (
+                        <div className='flex justify-end gap-1 whitespace-nowrap'>
+                          {isEnabled && row.bridge_status === 'offline' ? (
+                            row.start_command ? (
+                              <Button
+                                variant='outline'
+                                size='sm'
+                                onClick={() => startEnv.mutate(row.env_id)}
+                                disabled={startEnv.isPending}
+                                title='一键启动本机桥接服务'
+                              >
+                                <Play className='size-3.5' />
+                                一键启动
+                              </Button>
+                            ) : isLocalUrl(row.base_url) ? (
+                              <Button
+                                variant='outline'
+                                size='sm'
+                                onClick={() => openEdit(row)}
+                                title='配置本地启动命令以便一键启动'
+                              >
+                                <Play className='size-3.5' />
+                                配置并启动
+                              </Button>
+                            ) : null
+                          ) : null}
+                          {isEnabled &&
+                          row.bridge_status === 'offline' &&
+                          !row.start_command &&
+                          !isLocalUrl(row.base_url) ? (
                             <Button
                               variant='outline'
                               size='sm'
-                              onClick={() => startEnv.mutate(row.env_id)}
-                              disabled={startEnv.isPending}
-                              title='一键启动本地桥接服务'
+                              onClick={() => ping.mutate(row.env_id)}
+                              disabled={ping.isPending}
+                              title='重新探测远程 MCP 端点连通性'
                             >
-                              <Play className='size-3.5' />
-                              启动服务
+                              <RefreshCw className='size-3.5' />
+                              重新探测
                             </Button>
-                          ) : null}
-                          <Button
-                            variant='ghost'
-                            size='sm'
-                            onClick={() => ping.mutate(row.env_id)}
-                            disabled={ping.isPending}
-                            title='测试 MCP 端点连通性'
-                          >
-                            <Wifi className='size-4' />
-                            测试
-                          </Button>
+                          ) : (
+                            <Button
+                              variant='ghost'
+                              size='sm'
+                              onClick={() => ping.mutate(row.env_id)}
+                              disabled={ping.isPending}
+                              title='测试 MCP 端点连通性'
+                            >
+                              <Wifi className='size-4' />
+                              测试
+                            </Button>
+                          )}
                           {isEnabled ? (
                             <Button
                               variant='ghost'
@@ -585,17 +648,6 @@ export function Environments() {
                 className='font-mono text-xs'
                 onChange={(event) =>
                   setForm({ ...form, headers_text: event.target.value })
-                }
-              />
-            </Field>
-
-            <Field label='本地启动命令（可选，支持一键拉起本机桥接服务）'>
-              <Input
-                value={form.start_command}
-                placeholder='例如：ego-browser mcp'
-                className='font-mono text-xs'
-                onChange={(event) =>
-                  setForm({ ...form, start_command: event.target.value })
                 }
               />
             </Field>

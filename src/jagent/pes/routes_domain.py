@@ -122,6 +122,18 @@ def _register_env_action_routes(router: APIRouter, app: Any) -> None:
     def environment_start(env_id: str) -> dict[str, Any]:
         return _start_mcp_server(app, env_id)
 
+    @router.post("/api/environments/probe-all")
+    def environments_probe_all() -> dict[str, Any]:
+        return _probe_all_mcp_servers(app)
+
+
+def _record_bridge_probe(app: Any, server: Any, *, ok: bool, tools_count: int, detail: str) -> None:
+    engine = getattr(app, "copilot_engine", None)
+    registry = getattr(engine, "registry", None)
+    if registry is not None:
+        registry.record_mcp_probe(server.name, ok=ok, tools_count=tools_count, detail=detail, url=server.url)
+        registry.invalidate_dynamic()
+
 
 def _ping_mcp_server(app: Any, env_id: str) -> dict[str, Any]:
     server = app.environments.server_of(env_id)
@@ -146,6 +158,13 @@ def _ping_mcp_server(app: Any, env_id: str) -> dict[str, Any]:
         ) as client:
             client.initialize(timeout=5.0)
             tools = client.list_tools(timeout=5.0)
+        _record_bridge_probe(
+            app,
+            server,
+            ok=True,
+            tools_count=len(tools),
+            detail=f"已连接 · {len(tools)} 工具",
+        )
         return {
             "ok": True,
             "env_id": env_id,
@@ -158,6 +177,7 @@ def _ping_mcp_server(app: Any, env_id: str) -> dict[str, Any]:
         for sec in (server.api_key, server.resolved_auth.secret if server.resolved_auth is not None else ""):
             if sec:
                 msg = msg.replace(sec, "***")
+        _record_bridge_probe(app, server, ok=False, tools_count=0, detail=msg)
         return {
             "ok": False,
             "env_id": env_id,
@@ -197,6 +217,13 @@ def _start_mcp_server(app: Any, env_id: str) -> dict[str, Any]:
                 client.initialize(timeout=1.0)
                 tools = client.list_tools(timeout=1.0)
             app.reload()
+            _record_bridge_probe(
+                app,
+                server,
+                ok=True,
+                tools_count=len(tools),
+                detail=f"已连接 · {len(tools)} 工具",
+            )
             return {
                 "ok": True,
                 "env_id": env_id,
@@ -211,6 +238,39 @@ def _start_mcp_server(app: Any, env_id: str) -> dict[str, Any]:
         "env_id": env_id,
         "tools_count": 0,
         "detail": "进程已拉起，服务仍在初始化，请稍后点击测试确认",
+    }
+
+
+def _probe_all_mcp_servers(app: Any) -> dict[str, Any]:
+    engine = getattr(app, "copilot_engine", None)
+    registry = getattr(engine, "registry", None)
+    snapshot = registry.mcp_health_snapshot() if registry is not None else {}
+    started: list[str] = []
+    for entry in app.environments.entries():
+        if not entry.enabled or not (entry.start_command or "").strip():
+            continue
+        cur = snapshot.get(entry.name) or {}
+        if cur.get("status") == "online":
+            continue
+        try:
+            res = _start_mcp_server(app, entry.env_id)
+            if res.get("ok"):
+                started.append(entry.name or entry.env_id)
+        except HTTPException:
+            continue
+    app.reload()
+    if registry is not None:
+        registry.list_specs()
+    health = registry.mcp_health_snapshot() if registry is not None else {}
+    online_cnt = sum(1 for item in health.values() if item.get("status") == "online")
+    offline_cnt = len(health) - online_cnt
+    return {
+        "ok": True,
+        "online": online_cnt,
+        "offline": offline_cnt,
+        "total": len(health),
+        "started": started,
+        "health": health,
     }
 
 

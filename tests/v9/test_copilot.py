@@ -305,3 +305,40 @@ def test_friendly_mcp_error_and_health_snapshot(tmp_path: Path) -> None:
     snap = bridge.health_snapshot()
     assert snap["ego_demo"]["status"] == "offline"
     assert "ego_demo" in bridge.offline_summary_text()
+
+    bridge.record_probe(
+        "ego_demo",
+        ok=True,
+        tools_count=3,
+        detail="已连接 · 3 工具",
+        url="http://127.0.0.1:59999/mcp",
+    )
+    assert bridge.health_snapshot()["ego_demo"]["status"] == "online"
+    assert bridge.health_snapshot()["ego_demo"]["tools_count"] == 3
+
+
+def test_probe_all_environments_endpoint(tmp_path: Path) -> None:
+    app = build_pes(tmp_path, model=_ScriptedCopilotModel(), with_mcp=False)
+    client = TestClient(create_app(app))
+    assert client.post("/api/environments/deactivate").status_code == 200
+    assert (
+        client.post(
+            "/api/environments",
+            json={
+                "env_id": "local_unstarted",
+                "name": "local_unstarted",
+                "base_url": "http://127.0.0.1:59998/mcp",
+            },
+        ).status_code
+        == 200
+    )
+    assert client.post("/api/environments/local_unstarted/activate").status_code == 200
+
+    res = client.post("/api/environments/probe-all")
+    assert res.status_code == 200
+    body = res.json()
+    assert body["ok"] is True
+    assert body["total"] >= 1
+    assert body["offline"] >= 1
+    assert body["health"]["local_unstarted"]["status"] == "offline"
+    assert "59998" in body["health"]["local_unstarted"]["detail"]

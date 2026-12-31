@@ -78,6 +78,16 @@ class McpToolBridge:
         with self._lock:
             return {k: dict(v) for k, v in self._health.items()}
 
+    def record_probe(self, name: str, *, ok: bool, tools_count: int, detail: str, url: str) -> None:
+        """写入单次探测结果，供单行测试或启动后即时刷新健康快照。"""
+        self._record_health(
+            name,
+            status="online" if ok else "offline",
+            tools_count=tools_count if ok else 0,
+            detail=detail,
+            is_local=_is_local_url(url),
+        )
+
     def offline_summary_text(self) -> str:
         with self._lock:
             items = [

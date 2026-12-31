@@ -48,6 +48,10 @@ class CopilotToolRegistry:
     def mcp_health_snapshot(self) -> dict[str, dict[str, Any]]:
         return self._mcp_bridge.health_snapshot() if self._mcp_bridge is not None else {}
 
+    def record_mcp_probe(self, name: str, *, ok: bool, tools_count: int, detail: str, url: str) -> None:
+        if self._mcp_bridge is not None:
+            self._mcp_bridge.record_probe(name, ok=ok, tools_count=tools_count, detail=detail, url=url)
+
     def mcp_offline_summary(self) -> str:
         return self._mcp_bridge.offline_summary_text() if self._mcp_bridge is not None else ""
 

@@ -769,6 +769,14 @@ export const api = {
       tools_count: number
       detail: string
     }>(`/api/environments/${encodeURIComponent(envId)}/start`, {}),
+  probeAllEnvironments: () =>
+    post<{
+      ok: boolean
+      online: number
+      offline: number
+      total: number
+      started: string[]
+    }>('/api/environments/probe-all', {}),
   deactivateEnvironment: () =>
     post<{ status: string }>('/api/environments/deactivate', {}),
 
