@@ -337,15 +337,29 @@ class CopilotEngine:
 
         use_native = isinstance(self.model, ToolCallingModelPort)
         yield {"event": "status", "data": {"message": "正在装配上下文并分析意图..."}}
+        extra: list[PromptSection] = [
+            PromptSection(
+                name="role:copilot", order=100, template=self._role_prompt(native=use_native), interpolate=False
+            )
+        ]
+        if offline := self.registry.mcp_offline_summary():
+            extra.append(
+                PromptSection(
+                    name="context:mcp_offline",
+                    order=2100,
+                    template=(
+                        "当前离线扩展服务（若涉及这些能力，请用通俗中文提示其原因并建议前往"
+                        f"「工具与凭据 → MCP 连接」启动或重试）：{offline}"
+                    ),
+                    is_dynamic=True,
+                    interpolate=False,
+                )
+            )
         assembled = assemble_context_for(
             self.assembler,
             session_id=session_id,
             purpose="copilot_chat",
-            extra_sections=(
-                PromptSection(
-                    name="role:copilot", order=100, template=self._role_prompt(native=use_native), interpolate=False
-                ),
-            ),
+            extra_sections=extra,
         )
 
         traces: list[dict[str, Any]] = []

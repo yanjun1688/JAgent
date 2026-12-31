@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import shlex
+import subprocess
 import time
 from typing import Any
 
@@ -9,6 +11,7 @@ from fastapi import APIRouter, FastAPI, HTTPException
 from pydantic import BaseModel
 
 from .adapters.mcp import MCPClient
+from .copilot.mcp_bridge import friendly_mcp_error
 
 
 class EnvironmentIn(BaseModel):
@@ -19,6 +22,7 @@ class EnvironmentIn(BaseModel):
     headers: dict[str, str] | None = None
     credential_id: str | None = None
     note: str = ""
+    start_command: str | None = None
 
 
 class CredentialIn(BaseModel):
@@ -36,7 +40,16 @@ class CredentialIn(BaseModel):
 def _register_env_crud_routes(router: APIRouter, app: Any) -> None:
     @router.get("/api/environments")
     def environments() -> dict[str, Any]:
-        return {"environments": app.environments.rows(), "active": app.environments.active()}
+        rows = app.environments.rows()
+        copilot = getattr(app, "copilot_engine", None)
+        health = copilot.registry.mcp_health_snapshot() if copilot is not None else {}
+        for row in rows:
+            info = health.get(str(row.get("env_id") or ""))
+            if info:
+                row["bridge_status"] = info["status"]
+                row["tools_count"] = info["tools_count"]
+                row["status_detail"] = info["detail"]
+        return {"environments": rows, "active": app.environments.active()}
 
     def _upsert(env_id: str, payload: EnvironmentIn) -> dict[str, Any]:
         key = (payload.env_id or env_id or payload.name).strip()
@@ -55,6 +68,7 @@ def _register_env_crud_routes(router: APIRouter, app: Any) -> None:
                 auth_type=(payload.auth or {}).get("type"),
                 headers=payload.headers,
                 credential_id=payload.credential_id,
+                start_command=payload.start_command,
             )
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -102,18 +116,76 @@ def _register_env_action_routes(router: APIRouter, app: Any) -> None:
 
     @router.post("/api/environments/{env_id}/ping")
     def environment_ping(env_id: str) -> dict[str, Any]:
-        server = app.environments.server_of(env_id)
-        if server is None:
-            raise HTTPException(status_code=404, detail="unknown environment")
-        if not server.url.startswith(("http://", "https://")):
-            return {
-                "ok": False,
-                "env_id": env_id,
-                "tools_count": 0,
-                "latency_ms": 0,
-                "error": "base_url 必须是 http(s):// 开头",
-            }
-        t0 = time.monotonic()
+        return _ping_mcp_server(app, env_id)
+
+    @router.post("/api/environments/{env_id}/start")
+    def environment_start(env_id: str) -> dict[str, Any]:
+        return _start_mcp_server(app, env_id)
+
+
+def _ping_mcp_server(app: Any, env_id: str) -> dict[str, Any]:
+    server = app.environments.server_of(env_id)
+    if server is None:
+        raise HTTPException(status_code=404, detail="unknown environment")
+    if not server.url.startswith(("http://", "https://")):
+        return {
+            "ok": False,
+            "env_id": env_id,
+            "tools_count": 0,
+            "latency_ms": 0,
+            "error": "base_url 必须是 http(s):// 开头",
+        }
+    t0 = time.monotonic()
+    try:
+        with MCPClient(
+            server.url,
+            server.api_key,
+            auth_type=server.auth_type,
+            headers=server.headers,
+            resolved_auth=server.resolved_auth,
+        ) as client:
+            client.initialize(timeout=5.0)
+            tools = client.list_tools(timeout=5.0)
+        return {
+            "ok": True,
+            "env_id": env_id,
+            "tools_count": len(tools),
+            "latency_ms": int((time.monotonic() - t0) * 1000),
+            "error": "",
+        }
+    except Exception as exc:  # noqa: BLE001
+        msg = friendly_mcp_error(exc, server.url)
+        for sec in (server.api_key, server.resolved_auth.secret if server.resolved_auth is not None else ""):
+            if sec:
+                msg = msg.replace(sec, "***")
+        return {
+            "ok": False,
+            "env_id": env_id,
+            "tools_count": 0,
+            "latency_ms": int((time.monotonic() - t0) * 1000),
+            "error": msg,
+        }
+
+
+def _start_mcp_server(app: Any, env_id: str) -> dict[str, Any]:
+    entry = app.environments.get(env_id)
+    server = app.environments.server_of(env_id)
+    if entry is None or server is None:
+        raise HTTPException(status_code=404, detail="unknown environment")
+    cmd = (entry.start_command or "").strip()
+    if not cmd:
+        raise HTTPException(status_code=400, detail="该服务未配置本地启动命令（start_command）")
+    argv = [part.strip("\"'") for part in shlex.split(cmd, posix=False) if part.strip("\"'")]
+    if not argv:
+        raise HTTPException(status_code=400, detail="启动命令格式无效")
+    try:
+        subprocess.Popen(argv, shell=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)  # noqa: S603
+    except OSError as exc:
+        raise HTTPException(status_code=500, detail=f"启动进程失败: {exc}") from exc
+
+    app.environments.set_enabled(env_id, True)
+    deadline = time.monotonic() + 4.0
+    while time.monotonic() < deadline:
         try:
             with MCPClient(
                 server.url,
@@ -122,27 +194,24 @@ def _register_env_action_routes(router: APIRouter, app: Any) -> None:
                 headers=server.headers,
                 resolved_auth=server.resolved_auth,
             ) as client:
-                client.initialize(timeout=5.0)
-                tools = client.list_tools(timeout=5.0)
+                client.initialize(timeout=1.0)
+                tools = client.list_tools(timeout=1.0)
+            app.reload()
             return {
                 "ok": True,
                 "env_id": env_id,
                 "tools_count": len(tools),
-                "latency_ms": int((time.monotonic() - t0) * 1000),
-                "error": "",
+                "detail": f"已启动并发现 {len(tools)} 个工具",
             }
-        except Exception as exc:  # noqa: BLE001
-            msg = str(exc) or exc.__class__.__name__
-            for sec in (server.api_key, server.resolved_auth.secret if server.resolved_auth is not None else ""):
-                if sec:
-                    msg = msg.replace(sec, "***")
-            return {
-                "ok": False,
-                "env_id": env_id,
-                "tools_count": 0,
-                "latency_ms": int((time.monotonic() - t0) * 1000),
-                "error": msg,
-            }
+        except Exception:  # noqa: BLE001
+            time.sleep(0.4)
+    app.reload()
+    return {
+        "ok": False,
+        "env_id": env_id,
+        "tools_count": 0,
+        "detail": "进程已拉起，服务仍在初始化，请稍后点击测试确认",
+    }
 
 
 def _register_credential_routes(router: APIRouter, app: Any) -> None:

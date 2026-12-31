@@ -236,6 +236,7 @@ def _exercise_platform_and_studio(
     assert call_t("PUT", "/api/environments/{env_id}", "/api/environments/e1", json={"name": "E1b", "base_url": target_url}).status_code == 200
     assert call_t("POST", "/api/environments/{env_id}/activate", "/api/environments/e1/activate").status_code == 200
     assert call_t("POST", "/api/environments/{env_id}/ping", "/api/environments/e1/ping").status_code == 200
+    assert call_t("POST", "/api/environments/{env_id}/start", "/api/environments/e1/start").status_code == 400
     assert call_t("POST", "/api/environments/{env_id}/deactivate", "/api/environments/e1/deactivate").status_code == 200
     assert call("POST", "/api/environments/deactivate").status_code == 200
     assert call_t("DELETE", "/api/environments/{env_id}", "/api/environments/e1").status_code == 200

@@ -32,14 +32,24 @@ class CopilotToolRegistry:
         self._specs: dict[str, ToolSpec] = {}
         self._dynamic_provider = dynamic_provider
         self._on_invalidate = on_invalidate
+        self._mcp_bridge: McpToolBridge | None = None
 
     def set_dynamic_provider(
         self,
         provider: Callable[[], list[ToolSpec]] | None,
         on_invalidate: Callable[[], None] | None = None,
+        *,
+        bridge: McpToolBridge | None = None,
     ) -> None:
         self._dynamic_provider = provider
         self._on_invalidate = on_invalidate
+        self._mcp_bridge = bridge
+
+    def mcp_health_snapshot(self) -> dict[str, dict[str, Any]]:
+        return self._mcp_bridge.health_snapshot() if self._mcp_bridge is not None else {}
+
+    def mcp_offline_summary(self) -> str:
+        return self._mcp_bridge.offline_summary_text() if self._mcp_bridge is not None else ""
 
     def invalidate_dynamic(self) -> None:
         if self._on_invalidate is not None:
@@ -517,7 +527,7 @@ def build_default_registry(app: Any) -> CopilotToolRegistry:
     register_fs_tools(reg, Path.cwd())
     if getattr(app, "environments", None) is not None:
         bridge = McpToolBridge(app.environments)
-        reg.set_dynamic_provider(bridge.list_specs, bridge.invalidate)
+        reg.set_dynamic_provider(bridge.list_specs, bridge.invalidate, bridge=bridge)
     return reg
 
 

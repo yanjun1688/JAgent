@@ -9,12 +9,33 @@ import time
 from collections.abc import Mapping
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any
+from urllib.parse import urlparse
 
 from ..adapters.mcp import MCPClient, MCPError
 from .spec import ToolSpec
 
 _SAFE_NAME_RE = re.compile(r"[^a-zA-Z0-9_]+")
 _LOG = logging.getLogger(__name__)
+
+
+def _is_local_url(url: str) -> bool:
+    host = (urlparse(url).hostname or "").lower()
+    return host in ("127.0.0.1", "localhost", "::1")
+
+
+def friendly_mcp_error(exc: Exception, url: str = "") -> str:
+    """将底层网络/HTTP 异常翻译为用户可读的中文状态说明。"""
+    raw = str(exc) or exc.__class__.__name__
+    low = raw.lower()
+    parsed = urlparse(url)
+    port_hint = f"（端口 {parsed.port} 未监听）" if parsed.port else ""
+    if "10061" in raw or "connection refused" in low or "积极拒绝" in raw:
+        return f"本机服务未启动{port_hint}" if _is_local_url(url) else "目标服务拒绝连接"
+    if "timed out" in low or "timeout" in low:
+        return "连接超时，请检查网络或代理"
+    if "401" in raw or "403" in raw or "unauthorized" in low or "forbidden" in low:
+        return "认证失败，请检查凭据或 API Key"
+    return raw[:120]
 
 
 def _normalize_tool_name(server_name: str, raw_name: str) -> str:
@@ -36,7 +57,7 @@ def _extract_params(schema: Any) -> dict[str, str]:
 
 
 class McpToolBridge:
-    """从已启用 MCP 服务动态拉取工具列表并桥接 tools/call。"""
+    """从已启用 MCP 服务动态拉取工具列表并桥接 tools/call（带人话健康快照与日志降噪）。"""
 
     def __init__(self, environments: Any, *, ttl_s: float = 30.0, timeout_s: float = 3.0) -> None:
         self.environments = environments
@@ -45,11 +66,43 @@ class McpToolBridge:
         self._lock = threading.Lock()
         self._cached_at = 0.0
         self._cached_specs: list[ToolSpec] = []
+        self._health: dict[str, dict[str, Any]] = {}
+        self._last_logged: dict[str, tuple[str, str]] = {}
 
     def invalidate(self) -> None:
         with self._lock:
             self._cached_at = 0.0
             self._cached_specs = []
+
+    def health_snapshot(self) -> dict[str, dict[str, Any]]:
+        with self._lock:
+            return {k: dict(v) for k, v in self._health.items()}
+
+    def offline_summary_text(self) -> str:
+        with self._lock:
+            items = [
+                f"{name}（{info['detail']}）"
+                for name, info in sorted(self._health.items())
+                if info["status"] != "online"
+            ]
+        return "；".join(items)
+
+    def _record_health(self, name: str, *, status: str, tools_count: int, detail: str, is_local: bool) -> None:
+        with self._lock:
+            self._health[name] = {
+                "status": status,
+                "tools_count": tools_count,
+                "detail": detail,
+                "checked_at": time.time(),
+            }
+            prev = self._last_logged.get(name)
+            cur = (status, detail)
+            if prev == cur:
+                return
+            self._last_logged[name] = cur
+        if status == "offline":
+            log_fn = _LOG.info if is_local else _LOG.warning
+            log_fn("MCP 服务 [%s] 当前离线：%s", name, detail)
 
     def _call_remote(self, server: Any, raw_name: str, args: Mapping[str, Any]) -> Any:
         with MCPClient(
@@ -63,11 +116,13 @@ class McpToolBridge:
             return client.call(raw_name, dict(args), timeout=max(10.0, self.timeout_s))
 
     def _fetch_server_specs(self, server: Any) -> list[ToolSpec]:
-        if not str(getattr(server, "url", "")).startswith(("http://", "https://")):
+        url = str(getattr(server, "url", "") or "")
+        name = str(getattr(server, "name", "") or "unknown")
+        if not url.startswith(("http://", "https://")):
             return []
         try:
             with MCPClient(
-                server.url,
+                url,
                 server.api_key,
                 auth_type=server.auth_type,
                 headers=server.headers,
@@ -76,7 +131,8 @@ class McpToolBridge:
                 client.initialize(timeout=self.timeout_s)
                 tools = client.list_tools(timeout=self.timeout_s)
         except (MCPError, OSError, RuntimeError, ValueError) as exc:
-            _LOG.warning("MCP 工具发现跳过 [%s]: %s", getattr(server, "name", "unknown"), exc)
+            detail = friendly_mcp_error(exc, url)
+            self._record_health(name, status="offline", tools_count=0, detail=detail, is_local=_is_local_url(url))
             return []
 
         out: list[ToolSpec] = []
@@ -86,14 +142,17 @@ class McpToolBridge:
             raw_name = str(item["name"])
             out.append(
                 ToolSpec(
-                    name=_normalize_tool_name(str(server.name), raw_name),
+                    name=_normalize_tool_name(name, raw_name),
                     category="mcp",
-                    description=str(item.get("description") or f"MCP 工具 ({server.name}/{raw_name})"),
+                    description=str(item.get("description") or f"MCP 工具 ({name}/{raw_name})"),
                     parameters=_extract_params(item.get("inputSchema") or item.get("input_schema")),
                     is_write=True,
                     handler=lambda a, srv=server, rn=raw_name: self._call_remote(srv, rn, a),  # type: ignore[misc]
                 )
             )
+        self._record_health(
+            name, status="online", tools_count=len(out), detail=f"已连接 · {len(out)} 工具", is_local=_is_local_url(url)
+        )
         return out
 
     def list_specs(self) -> list[ToolSpec]:
@@ -105,12 +164,20 @@ class McpToolBridge:
                 return list(self._cached_specs)
         servers = list(self.environments.servers())
         if not servers:
+            with self._lock:
+                self._health.clear()
+                self._cached_specs = []
+                self._cached_at = time.monotonic()
             return []
         specs: list[ToolSpec] = []
         with ThreadPoolExecutor(max_workers=min(6, len(servers))) as pool:
             for batch in pool.map(self._fetch_server_specs, servers):
                 specs.extend(batch)
+        active_names = {str(getattr(s, "name", "") or "") for s in servers}
         with self._lock:
+            for k in list(self._health):
+                if k not in active_names:
+                    self._health.pop(k, None)
             self._cached_specs = specs
             self._cached_at = time.monotonic()
         return list(specs)

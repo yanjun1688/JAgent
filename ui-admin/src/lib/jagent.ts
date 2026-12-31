@@ -472,6 +472,10 @@ export interface EnvironmentRow {
   credential_id?: string
   note: string
   status: string
+  start_command?: string
+  bridge_status?: string
+  tools_count?: number
+  status_detail?: string
   /** 仅 invalid 行携带原因。 */
   reason?: string
 }
@@ -490,6 +494,7 @@ export interface EnvironmentUpsert {
   headers?: Record<string, string>
   credential_id?: string
   note: string
+  start_command?: string
 }
 
 export interface CredentialRow {
@@ -757,6 +762,13 @@ export const api = {
       latency_ms: number
       error: string
     }>(`/api/environments/${encodeURIComponent(envId)}/ping`, {}),
+  startEnvironment: (envId: string) =>
+    post<{
+      ok: boolean
+      env_id: string
+      tools_count: number
+      detail: string
+    }>(`/api/environments/${encodeURIComponent(envId)}/start`, {}),
   deactivateEnvironment: () =>
     post<{ status: string }>('/api/environments/deactivate', {}),
 

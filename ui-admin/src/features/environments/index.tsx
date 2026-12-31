@@ -4,6 +4,7 @@ import { Link } from '@tanstack/react-router'
 import {
   KeyRound,
   Pencil,
+  Play,
   Plus,
   Power,
   Search,
@@ -73,6 +74,7 @@ type FormState = {
   auth_value: string
   credential_id: string
   headers_text: string
+  start_command: string
   note: string
 }
 
@@ -84,6 +86,7 @@ const EMPTY_FORM: FormState = {
   auth_value: '',
   credential_id: '',
   headers_text: '',
+  start_command: '',
   note: '',
 }
 
@@ -114,8 +117,7 @@ export function Environments() {
   const refresh = () => {
     void queryClient.invalidateQueries({ queryKey: ['environments'] })
     void queryClient.invalidateQueries({ queryKey: ['credentials'] })
-    void queryClient.invalidateQueries({ queryKey: ['capabilities'] })
-    void queryClient.invalidateQueries({ queryKey: ['planner-capabilities'] })
+    void queryClient.invalidateQueries({ queryKey: ['copilot-tools'] })
   }
 
   const save = useMutation({
@@ -165,6 +167,20 @@ export function Environments() {
       } else {
         toast.error(`连接失败：${res.error || '未知错误'}`)
       }
+      refresh()
+    },
+    onError: (error) => toast.error(errorText(error)),
+  })
+
+  const startEnv = useMutation({
+    mutationFn: (envId: string) => api.startEnvironment(envId),
+    onSuccess: (res) => {
+      if (res.ok) {
+        toast.success(res.detail || `已启动（${res.tools_count} 个工具）`)
+      } else {
+        toast.info(res.detail || '已拉起进程，请稍后点击测试确认')
+      }
+      refresh()
     },
     onError: (error) => toast.error(errorText(error)),
   })
@@ -197,6 +213,7 @@ export function Environments() {
       headers_text: Object.entries(row.headers ?? {})
         .map(([k, v]) => `${k}: ${v}`)
         .join('\n'),
+      start_command: row.start_command || '',
       note: row.note,
     })
     setFormError(null)
@@ -306,13 +323,50 @@ export function Environments() {
                         )}
                       </TableCell>
                       <TableCell>
-                        <StatusBadge status={row.status} />
+                        <div className='flex flex-col gap-1'>
+                          <div className='flex items-center gap-1.5'>
+                            <StatusBadge status={row.status} />
+                            {row.bridge_status ? (
+                              <Badge
+                                variant={
+                                  row.bridge_status === 'online'
+                                    ? 'secondary'
+                                    : 'outline'
+                                }
+                                className='text-[10px]'
+                              >
+                                {row.bridge_status === 'online'
+                                  ? `已连接 · ${row.tools_count ?? 0} 工具`
+                                  : '未连接'}
+                              </Badge>
+                            ) : null}
+                          </div>
+                          {row.status_detail &&
+                          row.bridge_status === 'offline' ? (
+                            <span className='text-[11px] text-amber-600 dark:text-amber-400'>
+                              {row.status_detail}
+                            </span>
+                          ) : null}
+                        </div>
                       </TableCell>
                       <TableCell className='max-w-[220px] truncate text-sm text-muted-foreground'>
                         {row.note || '—'}
                       </TableCell>
                       <TableCell>
                         <div className='flex justify-end gap-1'>
+                          {row.start_command &&
+                          row.bridge_status !== 'online' ? (
+                            <Button
+                              variant='outline'
+                              size='sm'
+                              onClick={() => startEnv.mutate(row.env_id)}
+                              disabled={startEnv.isPending}
+                              title='一键启动本地桥接服务'
+                            >
+                              <Play className='size-3.5' />
+                              启动服务
+                            </Button>
+                          ) : null}
                           <Button
                             variant='ghost'
                             size='sm'
@@ -535,6 +589,28 @@ export function Environments() {
               />
             </Field>
 
+            <Field label='本地启动命令（可选，支持一键拉起本机桥接服务）'>
+              <Input
+                value={form.start_command}
+                placeholder='例如：ego-browser mcp'
+                className='font-mono text-xs'
+                onChange={(event) =>
+                  setForm({ ...form, start_command: event.target.value })
+                }
+              />
+            </Field>
+
+            <Field label='本地启动命令（可选，支持一键拉起本机桥接服务）'>
+              <Input
+                value={form.start_command}
+                placeholder='例如：ego-browser mcp'
+                className='font-mono text-xs'
+                onChange={(event) =>
+                  setForm({ ...form, start_command: event.target.value })
+                }
+              />
+            </Field>
+
             <Field label='备注'>
               <Textarea
                 rows={2}
@@ -623,6 +699,7 @@ function toPayload(form: FormState, isEditing: boolean): EnvironmentUpsert {
     },
     credential_id: form.credential_id,
     headers: parseHeaders(form.headers_text),
+    start_command: form.start_command.trim(),
     note: form.note,
   }
 }

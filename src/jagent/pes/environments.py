@@ -34,6 +34,7 @@ class McpEntry:
     auth_type: str = ""
     headers: dict[str, str] = field(default_factory=dict)
     credential_id: str = ""
+    start_command: str = ""
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -55,6 +56,7 @@ class McpEntry:
             auth_type=str(raw.get("auth_type") or ""),
             headers=clean_headers,
             credential_id=str(raw.get("credential_id") or "").strip(),
+            start_command=str(raw.get("start_command") or "").strip(),
         )
 
 
@@ -178,6 +180,8 @@ class EnvironmentStore:
                 row["credential_id"] = entry.credential_id
             if entry.headers:
                 row["headers"] = dict(entry.headers)
+            if entry.start_command:
+                row["start_command"] = entry.start_command
             if status == "invalid":
                 row["reason"] = "url 必须是 http(s):// 开头"
             rows.append(row)
@@ -231,6 +235,7 @@ class EnvironmentStore:
         auth_type: str | None = None,
         headers: dict[str, str] | None = None,
         credential_id: str | None = None,
+        start_command: str | None = None,
     ) -> None:
         key = (env_id or name).strip()
         if not key:
@@ -261,6 +266,7 @@ class EnvironmentStore:
                     auth_type=next_auth,
                     headers=entry.headers if sanitized_headers is None else sanitized_headers,
                     credential_id=next_cred,
+                    start_command=entry.start_command if start_command is None else start_command.strip(),
                 )
                 self._write()
                 return
@@ -277,6 +283,7 @@ class EnvironmentStore:
                     auth_type=next_auth,
                     headers=sanitized_headers or {},
                     credential_id=next_cred,
+                    start_command=(start_command or "").strip(),
                 )
             )
             self._write()

@@ -12,6 +12,7 @@ from fastapi.testclient import TestClient
 
 from jagent.pes.copilot.engine import guard_final_reply
 from jagent.pes.copilot.fs_tools import register_fs_tools
+from jagent.pes.copilot.mcp_bridge import McpToolBridge, friendly_mcp_error
 from jagent.pes.copilot.tools import CopilotToolRegistry
 from jagent.pes.ports import ModelReply, ToolCall
 from jagent.pes.wiring import build_pes, create_app
@@ -273,3 +274,34 @@ def test_copilot_post_verify_stop_guard_native_fc_and_sse(tmp_path: Path) -> Non
     assert '"verified": true' in body
     assert (Path.cwd() / "out.txt").is_file()
     (Path.cwd() / "out.txt").unlink(missing_ok=True)
+
+
+def test_friendly_mcp_error_and_health_snapshot(tmp_path: Path) -> None:
+    assert (
+        friendly_mcp_error(OSError("[WinError 10061] 由于目标计算机积极拒绝，无法连接。"), "http://127.0.0.1:8932/mcp")
+        == "本机服务未启动（端口 8932 未监听）"
+    )
+    assert "连接超时" in friendly_mcp_error(TimeoutError("timed out"), "https://example.com/mcp")
+    assert "认证失败" in friendly_mcp_error(RuntimeError("HTTP 401 Unauthorized"), "https://example.com/mcp")
+
+    app = build_pes(tmp_path, model=_ScriptedCopilotModel(), with_mcp=False)
+    client = TestClient(create_app(app))
+    assert client.post("/api/environments/deactivate").status_code == 200
+    assert (
+        client.post(
+            "/api/environments",
+            json={
+                "env_id": "ego_demo",
+                "name": "ego_demo",
+                "base_url": "http://127.0.0.1:59999/mcp",
+                "start_command": "echo demo",
+            },
+        ).status_code
+        == 200
+    )
+    assert client.post("/api/environments/ego_demo/activate").status_code == 200
+    bridge = McpToolBridge(app.environments, timeout_s=0.6)
+    assert bridge.list_specs() == []
+    snap = bridge.health_snapshot()
+    assert snap["ego_demo"]["status"] == "offline"
+    assert "ego_demo" in bridge.offline_summary_text()
