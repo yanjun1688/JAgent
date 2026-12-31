@@ -11,7 +11,7 @@ from fastapi import APIRouter, FastAPI, HTTPException
 from pydantic import BaseModel
 
 from .adapters.mcp import MCPClient
-from .copilot.mcp_bridge import friendly_mcp_error
+from .copilot.mcp_bridge import friendly_mcp_error, is_local_url
 
 
 class EnvironmentIn(BaseModel):
@@ -192,6 +192,8 @@ def _start_mcp_server(app: Any, env_id: str) -> dict[str, Any]:
     server = app.environments.server_of(env_id)
     if entry is None or server is None:
         raise HTTPException(status_code=404, detail="unknown environment")
+    if not is_local_url(server.url):
+        raise HTTPException(status_code=403, detail="一键启动仅支持本机 MCP 服务（127.0.0.1 / localhost / ::1）")
     cmd = (entry.start_command or "").strip()
     if not cmd:
         raise HTTPException(status_code=400, detail="该服务未配置本地启动命令（start_command）")
@@ -253,9 +255,9 @@ def _probe_all_mcp_servers(app: Any) -> dict[str, Any]:
         if cur.get("status") == "online":
             continue
         try:
-            res = _start_mcp_server(app, entry.env_id)
+            res = _start_mcp_server(app, entry.name)
             if res.get("ok"):
-                started.append(entry.name or entry.env_id)
+                started.append(entry.name)
         except HTTPException:
             continue
     app.reload()

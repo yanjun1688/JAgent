@@ -18,7 +18,8 @@ _SAFE_NAME_RE = re.compile(r"[^a-zA-Z0-9_]+")
 _LOG = logging.getLogger(__name__)
 
 
-def _is_local_url(url: str) -> bool:
+def is_local_url(url: str) -> bool:
+    """唯一本机判定实现：仅 127.0.0.1 / localhost / ::1 视为本机服务（供日志分级与启动白名单复用）。"""
     host = (urlparse(url).hostname or "").lower()
     return host in ("127.0.0.1", "localhost", "::1")
 
@@ -30,7 +31,7 @@ def friendly_mcp_error(exc: Exception, url: str = "") -> str:
     parsed = urlparse(url)
     port_hint = f"（端口 {parsed.port} 未监听）" if parsed.port else ""
     if "10061" in raw or "connection refused" in low or "积极拒绝" in raw:
-        return f"本机服务未启动{port_hint}" if _is_local_url(url) else "目标服务拒绝连接"
+        return f"本机服务未启动{port_hint}" if is_local_url(url) else "目标服务拒绝连接"
     if "timed out" in low or "timeout" in low:
         return "连接超时，请检查网络或代理"
     if "401" in raw or "403" in raw or "unauthorized" in low or "forbidden" in low:
@@ -85,7 +86,7 @@ class McpToolBridge:
             status="online" if ok else "offline",
             tools_count=tools_count if ok else 0,
             detail=detail,
-            is_local=_is_local_url(url),
+            is_local=is_local_url(url),
         )
 
     def offline_summary_text(self) -> str:
@@ -142,7 +143,7 @@ class McpToolBridge:
                 tools = client.list_tools(timeout=self.timeout_s)
         except (MCPError, OSError, RuntimeError, ValueError) as exc:
             detail = friendly_mcp_error(exc, url)
-            self._record_health(name, status="offline", tools_count=0, detail=detail, is_local=_is_local_url(url))
+            self._record_health(name, status="offline", tools_count=0, detail=detail, is_local=is_local_url(url))
             return []
 
         out: list[ToolSpec] = []
@@ -161,7 +162,7 @@ class McpToolBridge:
                 )
             )
         self._record_health(
-            name, status="online", tools_count=len(out), detail=f"已连接 · {len(out)} 工具", is_local=_is_local_url(url)
+            name, status="online", tools_count=len(out), detail=f"已连接 · {len(out)} 工具", is_local=is_local_url(url)
         )
         return out
 

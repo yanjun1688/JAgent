@@ -311,6 +311,7 @@ class EnvironmentStore:
                     auth_type=entry.auth_type,
                     headers=entry.headers,
                     credential_id=entry.credential_id,
+                    start_command=entry.start_command,
                 )
                 self._write()
                 return True
@@ -328,6 +329,7 @@ class EnvironmentStore:
                     auth_type=e.auth_type,
                     headers=e.headers,
                     credential_id=e.credential_id,
+                    start_command=e.start_command,
                 )
                 for e in self._entries
             ]
