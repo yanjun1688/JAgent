@@ -7,13 +7,17 @@ from typing import Any
 
 from fastapi.testclient import TestClient
 
-from jagent.pes.copilot.mcp_bridge import McpToolBridge, is_local_url
+from jagent.pes.adapters.mcp import MCPError
+from jagent.pes.copilot.mcp_bridge import McpToolBridge
 from jagent.pes.environments import EnvironmentStore
 from jagent.pes.model import ScriptedModel
+from jagent.pes.net import is_local_url
 from jagent.pes.wiring import build_pes, create_app
 
 LOCAL_URL = "http://127.0.0.1:8931/mcp"
 LOCAL_CMD = 'python -m mock_mcp --port 8931'
+REMOTE_URL = "https://example.com/mcp"
+PROBE_ALL_KEYS = {"ok", "online", "offline", "total", "started", "skipped", "health"}
 
 
 class _FakeMcpClient:
@@ -91,7 +95,8 @@ def test_probe_all_starts_enabled_local_entry_and_returns_full_keys(tmp_path: Pa
         probe = client.post("/api/environments/probe-all")
         assert probe.status_code == 200, probe.text
         body = probe.json()
-        assert set(body.keys()) == {"ok", "online", "offline", "total", "started", "health"}
+        assert set(body.keys()) == PROBE_ALL_KEYS
+        assert body["skipped"] == []
         assert body["ok"] is True
         assert "local_srv" in body["started"]
         assert body["total"] == len(body["health"])
@@ -141,7 +146,7 @@ def test_start_route_forbids_remote_url_before_spawning(tmp_path: Path, monkeypa
             json={
                 "env_id": "remote_srv",
                 "name": "remote_srv",
-                "base_url": "https://example.com/mcp",
+                "base_url": REMOTE_URL,
                 "start_command": "calc.exe",
             },
         )
@@ -153,8 +158,108 @@ def test_start_route_forbids_remote_url_before_spawning(tmp_path: Path, monkeypa
 
         probe = client.post("/api/environments/probe-all")
         assert probe.status_code == 200, probe.text
-        assert probe.json()["started"] == []
+        body = probe.json()
+        assert body["started"] == []
+        assert body["ok"] is False
+        assert len(body["skipped"]) == 1
+        assert body["skipped"][0]["env_id"] == "remote_srv"
         assert spawned == []
+    finally:
+        app.close()
+
+
+def test_probe_all_fails_closed_and_records_skipped_entry(tmp_path: Path, monkeypatch: Any) -> None:
+    """单条被拒（403 远程）时：ok 必须为 False，skipped 记录原因，本机条目仍照常拉起。"""
+    spawned = _stub_process_and_mcp(monkeypatch)
+    app = build_pes(tmp_path, model=ScriptedModel([]), with_mcp=False)
+    try:
+        client = TestClient(create_app(app))
+        client.post(
+            "/api/environments",
+            json={"env_id": "local_srv", "name": "local_srv", "base_url": LOCAL_URL, "start_command": LOCAL_CMD},
+        )
+        client.post(
+            "/api/environments",
+            json={"env_id": "remote_srv", "name": "remote_srv", "base_url": REMOTE_URL, "start_command": "calc.exe"},
+        )
+
+        probe = client.post("/api/environments/probe-all")
+        assert probe.status_code == 200, probe.text
+        body = probe.json()
+        assert set(body.keys()) == PROBE_ALL_KEYS
+        assert body["ok"] is False
+        assert body["started"] == ["local_srv"]
+        assert len(body["skipped"]) == 1
+        item = body["skipped"][0]
+        assert set(item.keys()) == {"env_id", "reason"}
+        assert item["env_id"] == "remote_srv"
+        assert "本机" in item["reason"]
+        assert spawned == [["python", "-m", "mock_mcp", "--port", "8931"]]
+    finally:
+        app.close()
+
+
+def test_probe_all_returns_503_when_registry_missing(tmp_path: Path, monkeypatch: Any) -> None:
+    """registry 缺失时 probe-all 必须 fail-closed 返回 503，不得静默返回全 0 成功。"""
+    _stub_process_and_mcp(monkeypatch)
+    app = build_pes(tmp_path, model=ScriptedModel([]), with_mcp=False)
+    try:
+        client = TestClient(create_app(app))
+        app.copilot_engine = None
+        probe = client.post("/api/environments/probe-all")
+        assert probe.status_code == 503, probe.text
+        assert "注册表" in probe.json()["detail"]
+    finally:
+        app.close()
+
+
+def test_start_route_retries_until_mcp_client_succeeds(tmp_path: Path, monkeypatch: Any) -> None:
+    """_start_mcp_server 重试分支：首次 MCPError、二次成功 → ok True 且 tools_count 正确。"""
+    spawned = _stub_process_and_mcp(monkeypatch)
+    attempts: list[int] = []
+
+    class _FlakyClient(_FakeMcpClient):
+        def initialize(self, *, timeout: float | None = None) -> dict[str, Any]:
+            attempts.append(timeout or 0)
+            if len(attempts) == 1:
+                raise MCPError("transient failure")
+            return {"protocolVersion": "2025-06-18"}
+
+    monkeypatch.setattr("jagent.pes.routes_domain.MCPClient", _FlakyClient)
+    app = build_pes(tmp_path, model=ScriptedModel([]), with_mcp=False)
+    try:
+        client = TestClient(create_app(app))
+        client.post(
+            "/api/environments",
+            json={"env_id": "local_srv", "name": "local_srv", "base_url": LOCAL_URL, "start_command": LOCAL_CMD},
+        )
+        resp = client.post("/api/environments/local_srv/start")
+        assert resp.status_code == 200, resp.text
+        data = resp.json()
+        assert data["ok"] is True
+        assert data["tools_count"] == 1
+        assert len(attempts) == 2
+        assert spawned == [["python", "-m", "mock_mcp", "--port", "8931"]]
+    finally:
+        app.close()
+
+
+def test_environment_rows_expose_is_local_flag(tmp_path: Path) -> None:
+    """GET /api/environments 每个条目必须由后端下发 is_local（前端不再自行判定）。"""
+    app = build_pes(tmp_path, model=ScriptedModel([]), with_mcp=False)
+    try:
+        client = TestClient(create_app(app))
+        client.post(
+            "/api/environments",
+            json={"env_id": "local_srv", "name": "local_srv", "base_url": LOCAL_URL},
+        )
+        client.post(
+            "/api/environments",
+            json={"env_id": "remote_srv", "name": "remote_srv", "base_url": REMOTE_URL},
+        )
+        rows = {row["env_id"]: row for row in client.get("/api/environments").json()["environments"]}
+        assert rows["local_srv"]["is_local"] is True
+        assert rows["remote_srv"]["is_local"] is False
     finally:
         app.close()
 

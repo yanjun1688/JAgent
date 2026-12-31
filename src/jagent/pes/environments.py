@@ -20,6 +20,7 @@ from typing import Any
 from .adapters.mcp import McpServer
 from .auth import CredentialStore, ResolvedAuth
 from .contracts import McpServerConfig
+from .net import is_local_url
 
 MASK = "***"
 
@@ -175,6 +176,7 @@ class EnvironmentStore:
                 },
                 "note": entry.note,
                 "status": status,
+                "is_local": is_local_url(entry.url),
             }
             if entry.credential_id:
                 row["credential_id"] = entry.credential_id

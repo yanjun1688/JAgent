@@ -12,16 +12,18 @@ from typing import Any
 from urllib.parse import urlparse
 
 from ..adapters.mcp import MCPClient, MCPError
+from ..net import is_local_url
 from .spec import ToolSpec
 
 _SAFE_NAME_RE = re.compile(r"[^a-zA-Z0-9_]+")
 _LOG = logging.getLogger(__name__)
 
+__all__ = ["McpToolBridge", "connected_detail", "friendly_mcp_error", "is_local_url"]
 
-def is_local_url(url: str) -> bool:
-    """唯一本机判定实现：仅 127.0.0.1 / localhost / ::1 视为本机服务（供日志分级与启动白名单复用）。"""
-    host = (urlparse(url).hostname or "").lower()
-    return host in ("127.0.0.1", "localhost", "::1")
+
+def connected_detail(tools_count: int) -> str:
+    """在线状态文案唯一实现：`已连接 · N 工具`（桥接器与路由共用）。"""
+    return f"已连接 · {tools_count} 工具"
 
 
 def friendly_mcp_error(exc: Exception, url: str = "") -> str:
@@ -162,7 +164,7 @@ class McpToolBridge:
                 )
             )
         self._record_health(
-            name, status="online", tools_count=len(out), detail=f"已连接 · {len(out)} 工具", is_local=is_local_url(url)
+            name, status="online", tools_count=len(out), detail=connected_detail(len(out)), is_local=is_local_url(url)
         )
         return out
 
