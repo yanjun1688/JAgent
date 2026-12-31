@@ -112,3 +112,32 @@ def assemble_context_for(
         variables=variables,
         extra_sections=extra_sections,
     )
+
+
+def resolve_system_prompt(
+    assembler: ContextAssembler | None,
+    *,
+    session_id: str,
+    purpose: str,
+    role_text: str,
+    variables: Mapping[str, str] | None = None,
+    order: int = 100,
+) -> str:
+    """若注入了 ContextAssembler 则走 DSH 上下文装配与日志落盘，否则退化为纯 role_text。"""
+    if assembler is None:
+        return role_text
+    assembled = assemble_context_for(
+        assembler,
+        session_id=session_id,
+        purpose=purpose,
+        variables=variables,
+        extra_sections=(
+            PromptSection(
+                name=f"role:{purpose}",
+                order=order,
+                template=role_text,
+                interpolate=bool(variables),
+            ),
+        ),
+    )
+    return assembled.system_prompt

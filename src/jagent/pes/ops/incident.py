@@ -10,6 +10,7 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
+from ..context.assembler import ContextAssembler, resolve_system_prompt
 from ..ports import ModelPort, ModelUnavailable, NoModel
 from .models import (
     IncidentRecord,
@@ -92,6 +93,7 @@ class IncidentEngine:
         runbooks: RunbookEngine,
         model: ModelPort | None = None,
         local_runtime: OpsRuntimePort | None = None,
+        context_assembler: ContextAssembler | None = None,
     ) -> None:
         self.store = store
         self.runtime = runtime
@@ -99,6 +101,7 @@ class IncidentEngine:
         self.runbooks = runbooks
         self.model: ModelPort = model or NoModel()
         self.local_runtime = local_runtime
+        self.context_assembler = context_assembler
 
     def create_incident(self, service_id: str, *, title: str, severity: str = "warn") -> IncidentRecord:
         if self.store.get_service(service_id) is None:
@@ -171,9 +174,15 @@ class IncidentEngine:
         if isinstance(self.model, NoModel):
             return "heuristic", _heuristic_analysis(timeline, svc)
         prompt = json.dumps({"service": svc.name, "base_url": svc.base_url, "timeline": timeline}, ensure_ascii=False)
+        system = resolve_system_prompt(
+            self.context_assembler,
+            session_id=f"ops_incident:{svc.service_id}",
+            purpose="incident_analysis",
+            role_text=_INCIDENT_SYSTEM_PROMPT,
+        )
         try:
             reply = self.model.complete(
-                system=_INCIDENT_SYSTEM_PROMPT,
+                system=system,
                 prompt=prompt,
                 temperature=0.1,
             )

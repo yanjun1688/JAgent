@@ -54,7 +54,7 @@ def render_prompt(sections: Sequence[PromptSection], variables: Mapping[str, str
     breakdown: list[SectionBreakdown] = []
 
     for sec in ordered:
-        rendered = _interpolate_strict(sec.template, var_map).strip()
+        rendered = (_interpolate_strict(sec.template, var_map) if sec.interpolate else sec.template).strip()
         if not rendered:
             continue
         all_parts.append(rendered)

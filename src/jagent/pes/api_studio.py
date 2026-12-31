@@ -15,6 +15,7 @@ from typing import Any
 
 import yaml
 
+from .context.assembler import ContextAssembler, resolve_system_prompt
 from .ports import ModelPort, ModelUnavailable
 
 _HTTP_METHODS = frozenset({"get", "post", "put", "patch", "delete", "head", "options"})
@@ -249,7 +250,12 @@ def _audit_single_operation(op: Mapping[str, Any]) -> tuple[list[dict[str, str]]
     return issues, passed
 
 
-def run_compliance_audit(project: Mapping[str, Any], model: ModelPort | None = None) -> dict[str, Any]:
+def run_compliance_audit(
+    project: Mapping[str, Any],
+    model: ModelPort | None = None,
+    *,
+    assembler: ContextAssembler | None = None,
+) -> dict[str, Any]:
     """执行确定性 OpenAPI 合规检查，并可选叠加 BYO-LLM 语义审查建议。"""
     ops = list(project.get("operations") or ())
     issues: list[dict[str, str]] = []
@@ -264,9 +270,16 @@ def run_compliance_audit(project: Mapping[str, Any], model: ModelPort | None = N
     llm_notes = ""
     if model is not None:
         brief = "\n".join(f"- {o['method']} {o['path']} ({o.get('summary') or 'no summary'})" for o in ops[:30])
+        project_id = str(project.get("id") or project.get("project_id") or "default")
+        system = resolve_system_prompt(
+            assembler,
+            session_id=f"api_studio:{project_id}",
+            purpose="compliance_audit",
+            role_text="你是资深 API 架构师。用不超过 3 条简明中文要点指出这组接口契约最关键的设计改进点。",
+        )
         try:
             reply = model.complete(
-                system="你是资深 API 架构师。用不超过 3 条简明中文要点指出这组接口契约最关键的设计改进点。",
+                system=system,
                 prompt=f"接口列表：\n{brief}",
                 temperature=0.1,
                 thinking="disabled",
@@ -433,6 +446,8 @@ def _try_llm_cases(
     categories: Sequence[str],
     custom_instructions: str,
     model: ModelPort,
+    assembler: ContextAssembler | None = None,
+    session_id: str = "api_studio:default",
 ) -> list[dict[str, Any]] | None:
     compact_ops = [
         {
@@ -452,9 +467,15 @@ def _try_llm_cases(
         f'每条结构：{{"operation_id","name","category","method","path","query_params","body","requires_auth","is_write","assertions":[{{"type":"status_in","expected":[200]}}]}}\n'
         f"接口定义：\n{json.dumps(compact_ops, ensure_ascii=False)}"
     )
+    system = resolve_system_prompt(
+        assembler,
+        session_id=session_id,
+        purpose="generate_cases",
+        role_text="你是专业 API 测试工程师。严格输出合法 JSON 数组。",
+    )
     try:
         reply = model.complete(
-            system="你是专业 API 测试工程师。严格输出合法 JSON 数组。",
+            system=system,
             prompt=prompt,
             temperature=0.1,
             thinking="disabled",
@@ -507,6 +528,7 @@ def generate_test_cases(
     categories: Sequence[str] = _VALID_CATEGORIES,
     custom_instructions: str = "",
     model: ModelPort | None = None,
+    assembler: ContextAssembler | None = None,
 ) -> list[dict[str, Any]]:
     """批量生成 4 维 API 测试用例（优先调用 BYO-LLM，不可用时无缝回退契约生成器）。"""
     all_ops = list(project.get("operations") or ())
@@ -514,7 +536,15 @@ def generate_test_cases(
     ops = [o for o in all_ops if not selected or str(o.get("operation_id")) in selected]
     cats = [c for c in categories if c in _VALID_CATEGORIES] or list(_VALID_CATEGORIES)
     if model is not None:
-        llm_cases = _try_llm_cases(ops, categories=cats, custom_instructions=custom_instructions, model=model)
+        project_id = str(project.get("id") or project.get("project_id") or "default")
+        llm_cases = _try_llm_cases(
+            ops,
+            categories=cats,
+            custom_instructions=custom_instructions,
+            model=model,
+            assembler=assembler,
+            session_id=f"api_studio:{project_id}",
+        )
         if llm_cases is not None:
             return llm_cases
     out: list[dict[str, Any]] = []
@@ -528,6 +558,7 @@ def generate_flow_cases(
     *,
     goal: str = "",
     model: ModelPort | None = None,
+    assembler: ContextAssembler | None = None,
 ) -> list[dict[str, Any]]:
     """生成端到端业务链路用例（认证前置 + 依赖串联 + 断言）。"""
     ops = [dict(o) for o in (project.get("operations") or ()) if isinstance(o, Mapping)]
@@ -538,9 +569,16 @@ def generate_flow_cases(
             {"goal": goal or "端到端业务链路验真", "operations": ops[:30]},
             ensure_ascii=False,
         )
+        project_id = str(project.get("id") or project.get("project_id") or "default")
+        system = resolve_system_prompt(
+            assembler,
+            session_id=f"api_studio:{project_id}",
+            purpose="generate_flow",
+            role_text="根据 OpenAPI 生成带 depends_on 与 extract 的端到端业务链路用例 JSON 数组。",
+        )
         try:
             reply = model.complete(
-                system="根据 OpenAPI 生成带 depends_on 与 extract 的端到端业务链路用例 JSON 数组。",
+                system=system,
                 prompt=prompt,
                 temperature=0.1,
             )

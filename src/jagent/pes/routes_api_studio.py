@@ -193,7 +193,7 @@ def _register_studio_spec_and_case_routes(router: APIRouter, app: Any, projects:
     @router.post("/api/studio/projects/{project_id}/compliance")
     def compliance_audit(project_id: str) -> dict[str, Any]:
         proj = _require_project(projects, project_id)
-        report = run_compliance_audit(proj, model=app.model)
+        report = run_compliance_audit(proj, model=app.model, assembler=getattr(app, "context_assembler", None))
         projects.update_project(project_id, {"compliance": report})
         return report
 
@@ -216,13 +216,21 @@ def _register_studio_spec_and_case_routes(router: APIRouter, app: Any, projects:
             categories=payload.categories,
             custom_instructions=payload.custom_instructions,
             model=app.model,
+            assembler=getattr(app, "context_assembler", None),
         )
         return {"cases": generated}
 
     @router.post("/api/studio/projects/{project_id}/generate-flow")
     def gen_flow(project_id: str, payload: GenerateFlowIn) -> dict[str, Any]:
         proj = _require_project(projects, project_id)
-        return {"cases": generate_flow_cases(proj, goal=payload.goal, model=app.model)}
+        return {
+            "cases": generate_flow_cases(
+                proj,
+                goal=payload.goal,
+                model=app.model,
+                assembler=getattr(app, "context_assembler", None),
+            )
+        }
 
 
 def _register_studio_plan_and_start_routes(
@@ -301,7 +309,7 @@ def _register_studio_run_control_routes(
     @router.post("/api/studio/runs/{run_id}/diagnose")
     def diagnose(run_id: str) -> dict[str, Any]:
         doc = _require_run(projects, run_id)
-        text = diagnose_run(doc, model=app.model)
+        text = diagnose_run(doc, model=app.model, assembler=getattr(app, "context_assembler", None))
         updated = projects.save_run({**doc, "diagnosis": text})
         return {"run_id": run_id, "diagnosis": updated["diagnosis"]}
 

@@ -27,6 +27,7 @@ class PromptSection:
     order: int
     template: str
     is_dynamic: bool = False
+    interpolate: bool = True
 
 
 @dataclass(frozen=True)

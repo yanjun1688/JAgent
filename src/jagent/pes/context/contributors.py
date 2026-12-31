@@ -50,7 +50,7 @@ class AgentInstructionsContributor:
         if len(encoded) > self.byte_budget:
             clipped = encoded[: self.byte_budget].decode("utf-8", errors="ignore").rstrip()
             raw = f"{clipped}\n...[truncated by byte_budget={self.byte_budget}]"
-        return [PromptSection(name="workspace:agents_md", order=500, template=raw, is_dynamic=False)]
+        return [PromptSection(name="workspace:agents_md", order=500, template=raw, is_dynamic=False, interpolate=False)]
 
 
 class TimeContextContributor:

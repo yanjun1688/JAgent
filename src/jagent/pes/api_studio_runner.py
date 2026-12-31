@@ -15,6 +15,7 @@ import httpx
 
 from .api_studio import ApiProjectStore
 from .auth import CredentialStore, apply_auth
+from .context.assembler import ContextAssembler, resolve_system_prompt
 from .contracts import EventType, digest_of
 from .harness.store import EventStore, replay_digest
 from .harness.writer import Writer
@@ -602,7 +603,12 @@ class ApiStudioRunner:
         )
 
 
-def diagnose_run(run_doc: Mapping[str, Any], model: ModelPort | None) -> str:
+def diagnose_run(
+    run_doc: Mapping[str, Any],
+    model: ModelPort | None,
+    *,
+    assembler: ContextAssembler | None = None,
+) -> str:
     """使用当前 BYO-LLM 对失败步骤进行根因定位与修复建议。"""
     failed = [s for s in (run_doc.get("steps") or ()) if s.get("status") == "failed"]
     if not failed:
@@ -623,9 +629,16 @@ def diagnose_run(run_doc: Mapping[str, Any], model: ModelPort | None) -> str:
         ensure_ascii=False,
     )
     if model is not None:
+        project_id = str(run_doc.get("project_id") or run_doc.get("run_id") or "default")
+        system = resolve_system_prompt(
+            assembler,
+            session_id=f"api_studio:{project_id}",
+            purpose="diagnose_run",
+            role_text="你是资深后端与 API 测试专家。根据失败证据直接给出：1) 根因定位 2) 修复建议。",
+        )
         try:
             reply = model.complete(
-                system="你是资深后端与 API 测试专家。根据失败证据直接给出：1) 根因定位 2) 修复建议。",
+                system=system,
                 prompt=f"目标地址：{run_doc.get('base_url')}\n失败步骤详情：\n{brief}",
                 temperature=0.1,
                 thinking="disabled",

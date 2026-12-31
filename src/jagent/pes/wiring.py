@@ -21,6 +21,15 @@ from .api_studio_runner import ApiStudioRunner
 from .auth import CredentialStore
 from .compat import console_view, export_view, run_view, runs_page, verify_view
 from .config import Config, load_config, load_mcp_servers
+from .context import (
+    AgentInstructionsContributor,
+    CompactionService,
+    ContextAssembler,
+    ContextLogStore,
+    PromptRegistry,
+    PromptSection,
+    TimeContextContributor,
+)
 from .environments import EnvironmentStore
 from .harness.artifacts import ArtifactIntegrityError, ArtifactStore
 from .harness.store import EventStore
@@ -37,6 +46,7 @@ from .ops.telemetry import HttpTelemetryAdapter
 from .ports import ModelPort, NoModel
 from .routes_analytics import register_analytics_routes
 from .routes_api_studio import register_api_studio_routes
+from .routes_context import register_context_routes
 from .routes_domain import register_domain_routes
 from .routes_ops import register_ops_routes
 
@@ -88,6 +98,9 @@ class PesApp:
     runbook_engine: RunbookEngine | None = None
     incident_engine: IncidentEngine | None = None
     proactive_monitor: ProactiveMonitor | None = None
+    context_log_store: ContextLogStore | None = None
+    compaction_service: CompactionService | None = None
+    context_assembler: ContextAssembler | None = None
     _lock: Any = field(default_factory=threading.Lock, repr=False)
 
     def apply_default_llm(self) -> str:
@@ -101,6 +114,8 @@ class PesApp:
             self.model_name = name
             if self.incident_engine is not None:
                 self.incident_engine.model = active
+            if self.compaction_service is not None:
+                self.compaction_service.model = active
             return name
 
     def reload(self) -> None:
@@ -166,6 +181,29 @@ def build_pes(
         projects=api_projects,
         local_runtime=local_adapter,
     )
+    context_log_store = ContextLogStore(root / "context_logs")
+    compaction_service = CompactionService(log_store=context_log_store, model=model)
+    registry = PromptRegistry(
+        [
+            PromptSection(
+                name="system:identity",
+                order=-1000,
+                template="你是 JAgent 工程平台智能体，遵循确定性契约与最小化幻觉原则。",
+            ),
+            PromptSection(
+                name="system:runtime_env",
+                order=2000,
+                template=f"工作区根目录：{Path.cwd()}",
+                is_dynamic=True,
+            ),
+        ]
+    )
+    context_assembler = ContextAssembler(
+        log_store=context_log_store,
+        registry=registry,
+        contributors=(AgentInstructionsContributor(workspace=Path.cwd()), TimeContextContributor()),
+        compaction=compaction_service,
+    )
     incident_engine = IncidentEngine(
         store=ops_store,
         runtime=docker_adapter,
@@ -173,6 +211,7 @@ def build_pes(
         runbooks=runbook_engine,
         model=model,
         local_runtime=local_adapter,
+        context_assembler=context_assembler,
     )
     return PesApp(
         root=root,
@@ -192,6 +231,9 @@ def build_pes(
         runbook_engine=runbook_engine,
         incident_engine=incident_engine,
         proactive_monitor=proactive_monitor,
+        context_log_store=context_log_store,
+        compaction_service=compaction_service,
+        context_assembler=context_assembler,
     )
 
 
@@ -282,6 +324,7 @@ def create_app(app: PesApp) -> FastAPI:
     register_domain_routes(api, app)
     register_api_studio_routes(api, app)
     register_ops_routes(api, app)
+    register_context_routes(api, app)
 
     dist = Path(__file__).resolve().parents[3] / "ui-admin" / "dist"
     if (dist / "index.html").is_file():
