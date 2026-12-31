@@ -15,6 +15,19 @@ from ..ports import ModelPort, ModelUnavailable, NoModel
 from .tools import CopilotToolRegistry, summarize_tool_result
 
 
+def _derive_session_title(content: str) -> str:
+    """从首条用户消息提炼简洁的任务标题（<=20 字）。"""
+    text = " ".join((content or "").split())
+    for prefix in ("请帮我", "帮我", "请问", "麻烦", "给我", "能不能", "可以"):
+        if text.startswith(prefix) and len(text) > len(prefix):
+            text = text[len(prefix) :].strip()
+            break
+    text = text.strip("，。！？：:,.!? ")
+    if not text:
+        text = " ".join((content or "").split())
+    return text[:20] if len(text) <= 20 else f"{text[:19]}…"
+
+
 def _extract_json_action(text: str) -> dict[str, Any] | None:
     cleaned = (text or "").strip()
     if cleaned.startswith("```"):
@@ -63,8 +76,13 @@ class CopilotEngine:
 
     def _session_summary(self, session_id: str) -> dict[str, Any]:
         events = self.log_store.read_events(session_id)
-        meta = next((e for e in events if e.kind == "copilot/meta"), None)
-        title = str((meta.payload if meta else {}).get("title") or session_id)
+        meta = next((e for e in reversed(events) if e.kind == "copilot/meta"), None)
+        title = str((meta.payload if meta else {}).get("title") or "").strip()
+        if not title or title == "新对话":
+            first_user = next((e for e in events if e.kind == "turn/user"), None)
+            if first_user is not None:
+                title = _derive_session_title(str(first_user.payload.get("content") or ""))
+        title = title or session_id
         created_at = events[0].ts if events else utc_now()
         updated_at = events[-1].ts if events else created_at
         msg_count = sum(1 for e in events if e.kind in ("turn/user", "turn/assistant"))
@@ -173,8 +191,10 @@ class CopilotEngine:
         if not cleaned:
             raise ValueError("消息内容不能为空")
         events = self.log_store.read_events(session_id)
-        if not any(e.kind == "copilot/meta" for e in events):
-            self.log_store.append(session_id, "copilot/meta", {"title": cleaned[:28]})
+        latest_meta = next((e for e in reversed(events) if e.kind == "copilot/meta"), None)
+        cur_title = str((latest_meta.payload if latest_meta else {}).get("title") or "").strip()
+        if not cur_title or cur_title == "新对话":
+            self.log_store.append(session_id, "copilot/meta", {"title": _derive_session_title(cleaned)})
         self.log_store.append(session_id, "turn/user", {"content": cleaned})
 
         assembled = assemble_context_for(

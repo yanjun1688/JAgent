@@ -158,6 +158,19 @@ class _TargetHandler(BaseHTTPRequestHandler):
         if "chat/completions" in self.path:
             body = json.dumps({"choices": [{"message": {"content": "ok"}}]}).encode("utf-8")
             self.send_response(200)
+        elif self.path == "/":
+            body = json.dumps(
+                {
+                    "jsonrpc": "2.0",
+                    "id": 1,
+                    "result": {
+                        "protocolVersion": "2024-11-05",
+                        "capabilities": {},
+                        "serverInfo": {"name": "mock", "version": "1.0"},
+                    },
+                }
+            ).encode("utf-8")
+            self.send_response(200)
         else:
             body = json.dumps({"id": 1, "created": True}).encode("utf-8")
             self.send_response(201)

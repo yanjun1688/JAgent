@@ -395,13 +395,15 @@ def _register_platform_tools(reg: CopilotToolRegistry, app: Any) -> None:
             is_write=False,
             handler=lambda _a: {
                 "active_model": app.model_name or "none",
-                "providers": app.llm_providers.list_providers() if app.llm_providers else [],
+                "providers": [p.to_public_dict() for p in app.llm_providers.list_providers()]
+                if app.llm_providers
+                else [],
             },
         ),
         ToolSpec(
             name="context_inspect_session",
             category="context",
-            description="查看指定会话的 DSH 上下文分段构成、Prefix Hash 与 Token 估算。",
+            description="查看指定会话的上下文分段构成、前缀哈希与 Token 估算。",
             parameters={"session_id": "会话 ID"},
             is_write=False,
             handler=lambda a: dict(app.context_assembler.inspect_session(_require_str(a, "session_id"))),
@@ -409,7 +411,7 @@ def _register_platform_tools(reg: CopilotToolRegistry, app: Any) -> None:
         ToolSpec(
             name="context_compact_session",
             category="context",
-            description="对指定会话执行 DSH 非破坏性历史压缩（/compact）。",
+            description="对指定会话执行非破坏性历史压缩。",
             parameters={"session_id": "会话 ID"},
             is_write=True,
             handler=lambda a: _compact_session(app, _require_str(a, "session_id")),

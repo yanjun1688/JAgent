@@ -87,5 +87,14 @@ def test_copilot_multi_step_tool_dispatch_and_dsh_prefix_stability(tmp_path: Pat
     bad_tool = app.copilot_engine.registry.execute("nonexistent_tool", {})
     assert bad_tool["ok"] is False
 
+    # platform_list_llms 序列化回归：包含 LlmProviderEntry 时必须可 JSON 序列化
+    assert app.llm_providers is not None
+    app.llm_providers.upsert(
+        {"name": "TestLLM", "provider_type": "custom", "base_url": "http://127.0.0.1:1", "api_key": "sk-1", "model": "m1"}
+    )
+    llm_res = app.copilot_engine.registry.execute("platform_list_llms", {})
+    assert llm_res["ok"] is True
+    assert json.dumps(llm_res, ensure_ascii=False)
+
     # 空消息 Fail-Closed 400
     assert client.post(f"/api/copilot/sessions/{sid}/messages", json={"content": "   "}).status_code == 400

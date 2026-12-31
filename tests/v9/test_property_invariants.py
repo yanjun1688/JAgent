@@ -11,13 +11,17 @@ import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
+from jagent.pes.analytics import _summary_to_str
 from jagent.pes.api_studio_runner import _redact, _resolve_openapi_path_params, _subst_vars, build_execution_plan
 from jagent.pes.compat import messages_page, runs_page
 from jagent.pes.contracts import EventDraft, EventType, payload_run_id
+from jagent.pes.context.assembler import ContextAssembler
 from jagent.pes.context.compaction import CompactionService
 from jagent.pes.context.log_store import ContextLogStore
 from jagent.pes.context.models import PromptSection
 from jagent.pes.context.registry import render_prompt
+from jagent.pes.copilot.engine import CopilotEngine, _derive_session_title
+from jagent.pes.copilot.tools import CopilotToolRegistry
 from jagent.pes.harness.sandbox import check_command
 from jagent.pes.harness.store import EventStore, SeqConflictError, TamperedHistoryError
 from jagent.pes.harness.writer import RUN_TERMINAL, Writer
@@ -464,3 +468,66 @@ def test_prop_dsh_compaction_is_append_only_monotonic(n_turns: int) -> None:
         svc.compact_now("s")
         after = len(logs.read_events("s"))
         assert after >= before
+
+
+@given(
+    val=st.one_of(
+        st.none(),
+        st.text(max_size=40),
+        st.integers(),
+        st.dictionaries(st.text(min_size=1, max_size=10), st.text(max_size=20), max_size=4),
+        st.lists(st.text(max_size=10), max_size=3),
+    )
+)
+@settings(max_examples=40)
+def test_prop_analytics_summary_to_str_always_str(val: object) -> None:
+    out = _summary_to_str(val)
+    assert isinstance(out, str)
+
+
+@given(raw=st.text(min_size=1, max_size=60))
+@settings(max_examples=35)
+def test_prop_prompt_section_interpolate_false_never_fails_on_braces(raw: str) -> None:
+    text = f'{{"json": "{{{{{raw}}}}}"}}'
+    rendered = render_prompt([PromptSection(name="lit", order=0, template=text, interpolate=False)], {})
+    assert isinstance(rendered.system_prompt, str)
+
+
+@given(msg=st.text(min_size=1, max_size=60).filter(lambda s: bool(s.strip())))
+@settings(max_examples=35, deadline=None)
+def test_prop_copilot_auto_title_never_stuck_on_default(msg: str) -> None:
+    title = _derive_session_title(msg)
+    assert title
+    assert len(title) <= 20
+    assert "\n" not in title
+    with tempfile.TemporaryDirectory() as td:
+        logs = ContextLogStore(Path(td))
+        comp = CompactionService(log_store=logs)
+        asm = ContextAssembler(log_store=logs, compaction=comp)
+        eng = CopilotEngine(assembler=asm, log_store=logs, compaction=comp, registry=CopilotToolRegistry())
+        sid = eng.create_session("新对话")["session_id"]
+        eng.send_message(sid, msg)
+        sessions = eng.list_sessions()
+        assert sessions and sessions[0]["title"] == title
+
+
+@given(n_events=st.integers(min_value=1, max_value=5))
+@settings(max_examples=20, deadline=None)
+def test_prop_context_log_store_delete_idempotent(n_events: int) -> None:
+    with tempfile.TemporaryDirectory() as td:
+        logs = ContextLogStore(Path(td))
+        for i in range(n_events):
+            logs.append("chat_del", "turn/user", {"content": f"m{i}"})
+        assert "chat_del" in logs.list_sessions()
+        assert logs.delete_session("chat_del") is True
+        assert "chat_del" not in logs.list_sessions()
+        assert logs.read_events("chat_del") == []
+        assert logs.delete_session("chat_del") is False
+
+
+@given(tool_name=st.text(min_size=1, max_size=30))
+@settings(max_examples=30)
+def test_prop_copilot_registry_fail_closed_unknown_tool(tool_name: str) -> None:
+    reg = CopilotToolRegistry()
+    res = reg.execute(tool_name, {})
+    assert res["ok"] is False

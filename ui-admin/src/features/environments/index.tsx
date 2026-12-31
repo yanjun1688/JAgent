@@ -15,11 +15,11 @@ import {
 import { toast } from 'sonner'
 import {
   api,
+  type CopilotToolSpec,
   type CredentialRow,
   type CredentialUpsert,
   type EnvironmentRow,
   type EnvironmentUpsert,
-  type PlannerCapability,
 } from '@/lib/jagent'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -632,58 +632,58 @@ function errorText(error: unknown): string {
   return '操作失败，请重试。'
 }
 
-type ToolGroupKey = 'local' | 'subagent' | 'mcp'
+type ToolGroupKey = 'ops' | 'api_studio' | 'platform' | 'context'
 
 const GROUP_LABELS: Record<ToolGroupKey, { title: string; desc: string }> = {
-  subagent: {
-    title: '子代理能力',
-    desc: '支持自主多步探索或沙箱写-跑-修的高阶能力',
+  ops: {
+    title: '运维中心能力',
+    desc: '服务巡检、契约漂移检测、Runbook 审批执行与故障调查自愈',
   },
-  local: {
-    title: '内置本地工具',
-    desc: '工作区文件读写、目录列表与命令执行',
+  api_studio: {
+    title: 'API 验真能力',
+    desc: 'OpenAPI 导入、合规审计、4 维用例生成、链路测试与失败诊断',
   },
-  mcp: {
-    title: 'MCP 外部工具',
-    desc: '通过已启用 MCP 服务发现的外部能力',
+  platform: {
+    title: '平台与模型能力',
+    desc: 'BYO-LLM 模型查看与平台运行状态检查',
+  },
+  context: {
+    title: '上下文管理能力',
+    desc: '查看会话上下文分段构成与执行历史消息压缩',
   },
 }
 
-function classifyTool(name: string): ToolGroupKey {
-  if (name === 'code_runner' || name === 'explore') return 'subagent'
-  if (name.startsWith('fs_') || name.startsWith('shell_')) return 'local'
-  return 'mcp'
-}
-
-function paramCount(cap: PlannerCapability): number {
-  const props = cap.input_schema?.properties
-  if (!props || typeof props !== 'object') return 0
-  return Object.keys(props as Record<string, unknown>).length
+function classifyTool(category: string): ToolGroupKey {
+  if (category === 'ops') return 'ops'
+  if (category === 'api_studio') return 'api_studio'
+  if (category === 'context') return 'context'
+  return 'platform'
 }
 
 function AvailableToolsPanel() {
   const [keyword, setKeyword] = useState('')
   const query = useQuery({
-    queryKey: ['planner-capabilities'],
-    queryFn: () => api.plannerCapabilities(),
+    queryKey: ['copilot-tools'],
+    queryFn: () => api.copilotTools(),
     retry: false,
   })
 
   const grouped = useMemo(() => {
     const q = keyword.trim().toLowerCase()
-    const items = (query.data?.capabilities ?? []).filter(
-      (cap) =>
+    const items = (query.data?.tools ?? []).filter(
+      (t) =>
         !q ||
-        cap.name.toLowerCase().includes(q) ||
-        cap.when_to_use.toLowerCase().includes(q)
+        t.name.toLowerCase().includes(q) ||
+        t.description.toLowerCase().includes(q)
     )
-    const groups: Record<ToolGroupKey, PlannerCapability[]> = {
-      subagent: [],
-      local: [],
-      mcp: [],
+    const groups: Record<ToolGroupKey, CopilotToolSpec[]> = {
+      ops: [],
+      api_studio: [],
+      platform: [],
+      context: [],
     }
-    for (const cap of items) {
-      groups[classifyTool(cap.name)].push(cap)
+    for (const tool of items) {
+      groups[classifyTool(tool.category)].push(tool)
     }
     return groups
   }, [query.data, keyword])
@@ -703,7 +703,7 @@ function AvailableToolsPanel() {
     return <p className='text-sm text-muted-foreground'>读取可用工具中…</p>
   }
 
-  const total = query.data?.count ?? 0
+  const total = query.data?.tools.length ?? 0
 
   return (
     <div className='space-y-4'>
@@ -718,50 +718,60 @@ function AvailableToolsPanel() {
           />
         </div>
         <span className='text-xs text-muted-foreground'>
-          共 {total} 个已注册能力
+          共 {total} 个已注册业务工具
         </span>
       </div>
 
-      {(['subagent', 'local', 'mcp'] as const).map((groupKey) => {
-        const list = grouped[groupKey]
-        if (list.length === 0) return null
-        const meta = GROUP_LABELS[groupKey]
-        return (
-          <Card key={groupKey}>
-            <CardHeader className='pb-3'>
-              <div className='flex items-center justify-between'>
-                <div>
-                  <CardTitle className='text-base'>{meta.title}</CardTitle>
-                  <CardDescription>{meta.desc}</CardDescription>
-                </div>
-                <Badge variant='secondary'>{list.length}</Badge>
-              </div>
-            </CardHeader>
-            <CardContent className='grid gap-3 md:grid-cols-2 lg:grid-cols-3'>
-              {list.map((cap) => (
-                <div
-                  key={cap.name}
-                  className='flex flex-col justify-between gap-2 rounded-lg border p-3'
-                >
-                  <div className='space-y-1'>
-                    <div className='flex items-center justify-between gap-2'>
-                      <span className='truncate font-mono text-xs font-semibold'>
-                        {cap.name}
-                      </span>
-                      <Badge variant='outline' className='shrink-0 text-[10px]'>
-                        {paramCount(cap)} 参数
-                      </Badge>
-                    </div>
-                    <p className='line-clamp-3 text-xs text-muted-foreground'>
-                      {cap.when_to_use || '无说明'}
-                    </p>
+      {(['ops', 'api_studio', 'platform', 'context'] as const).map(
+        (groupKey) => {
+          const list = grouped[groupKey]
+          if (list.length === 0) return null
+          const meta = GROUP_LABELS[groupKey]
+          return (
+            <Card key={groupKey}>
+              <CardHeader className='pb-3'>
+                <div className='flex items-center justify-between'>
+                  <div>
+                    <CardTitle className='text-base'>{meta.title}</CardTitle>
+                    <CardDescription>{meta.desc}</CardDescription>
                   </div>
+                  <Badge variant='secondary'>{list.length}</Badge>
                 </div>
-              ))}
-            </CardContent>
-          </Card>
-        )
-      })}
+              </CardHeader>
+              <CardContent className='grid gap-3 md:grid-cols-2 lg:grid-cols-3'>
+                {list.map((tool) => (
+                  <div
+                    key={tool.name}
+                    className='flex flex-col justify-between gap-2 rounded-lg border p-3'
+                  >
+                    <div className='space-y-1.5'>
+                      <div className='flex items-center justify-between gap-2'>
+                        <span className='truncate font-mono text-xs font-semibold'>
+                          {tool.name}
+                        </span>
+                        <div className='flex shrink-0 items-center gap-1'>
+                          <Badge
+                            variant={tool.is_write ? 'outline' : 'secondary'}
+                            className='text-[10px]'
+                          >
+                            {tool.is_write ? '需审批' : '只读'}
+                          </Badge>
+                          <Badge variant='outline' className='text-[10px]'>
+                            {Object.keys(tool.parameters ?? {}).length} 参数
+                          </Badge>
+                        </div>
+                      </div>
+                      <p className='line-clamp-3 text-xs text-muted-foreground'>
+                        {tool.description || '无说明'}
+                      </p>
+                    </div>
+                  </div>
+                ))}
+              </CardContent>
+            </Card>
+          )
+        }
+      )}
     </div>
   )
 }
