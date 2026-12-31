@@ -9,11 +9,12 @@ import { Main } from '@/components/layout/main'
 import { Button } from '@/components/ui/button'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { ActivityWorkbench } from './activity-workbench'
+import { ContextWorkbench } from './context-workbench'
 import { EvalWorkbench } from './eval-workbench'
 
 export function AnalyticsPage() {
   const navigate = useNavigate()
-  const [tab, setTab] = useState<'activity' | 'evals'>('activity')
+  const [tab, setTab] = useState<'activity' | 'evals' | 'context'>('activity')
 
   // Tab 1: 真实运行过滤与分页状态
   const [actQ, setActQ] = useState('')
@@ -112,7 +113,8 @@ export function AnalyticsPage() {
             size='sm'
             onClick={() => {
               if (tab === 'activity') activityQuery.refetch()
-              else evalsQuery.refetch()
+              else if (tab === 'evals') evalsQuery.refetch()
+              else void queryClient.invalidateQueries({ queryKey: ['context-sessions'] })
             }}
           >
             <RefreshCw className='size-3.5' />
@@ -122,11 +124,12 @@ export function AnalyticsPage() {
 
         <Tabs
           value={tab}
-          onValueChange={(v) => setTab(v as 'activity' | 'evals')}
+          onValueChange={(v) => setTab(v as 'activity' | 'evals' | 'context')}
         >
           <TabsList>
             <TabsTrigger value='activity'>真实运行（线上账本）</TabsTrigger>
             <TabsTrigger value='evals'>评测体系（标准考题）</TabsTrigger>
+            <TabsTrigger value='context'>DSH 上下文</TabsTrigger>
           </TabsList>
 
           <TabsContent value='activity'>
@@ -196,6 +199,10 @@ export function AnalyticsPage() {
               isRunningMutation={runEvalMutation.isPending}
               onRunEval={(mode) => runEvalMutation.mutate(mode)}
             />
+          </TabsContent>
+
+          <TabsContent value='context'>
+            <ContextWorkbench />
           </TabsContent>
         </Tabs>
       </Main>

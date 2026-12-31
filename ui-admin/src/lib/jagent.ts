@@ -1245,6 +1245,17 @@ export const api = {
     del<{ ok: boolean }>(
       `/api/ops/incidents/${encodeURIComponent(incidentId)}`
     ),
+  contextSessions: () =>
+    request<{ sessions: ContextSessionInspect[] }>('/api/context/sessions'),
+  inspectContextSession: (sessionId: string) =>
+    request<ContextSessionInspect>(
+      `/api/context/sessions/${encodeURIComponent(sessionId)}/inspect`
+    ),
+  compactContextSession: (sessionId: string) =>
+    post<ContextCompactResponse>(
+      `/api/context/sessions/${encodeURIComponent(sessionId)}/compact`,
+      {}
+    ),
 }
 
 export interface JobCheckpointStep {
@@ -1845,4 +1856,33 @@ export interface OpsOverview {
   pending_approvals: OpsExecution[]
   active_incidents: OpsIncident[]
   recent_api_signals: OpsSignal[]
+}
+
+export interface ContextSectionBreakdown {
+  name: string
+  order: number
+  is_dynamic: boolean
+  chars: number
+  tokens_est: number
+}
+
+export interface ContextSessionInspect {
+  session_id: string
+  events_count: number
+  requests_count: number
+  compactions_count: number
+  latest_prefix_hash: string
+  unique_prefix_hashes: number
+  total_tokens_est: number
+  sections: ContextSectionBreakdown[]
+  derived_messages_count: number
+  derived_preview: Array<{ role: string; content: string }>
+}
+
+export interface ContextCompactResponse {
+  session_id: string
+  compacted: boolean
+  summary: string
+  compacted_events: number
+  tokens_saved_est: number
 }
