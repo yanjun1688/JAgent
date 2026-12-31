@@ -42,7 +42,9 @@ def project_derived_history(events: Sequence[ContextEvent]) -> list[dict[str, st
 
 
 def _deterministic_summary(turn_events: Sequence[ContextEvent]) -> str:
-    snippets = [f"[{ev.kind.removeprefix('turn/')}] {str(ev.payload.get('content') or '')}" for ev in turn_events]
+    snippets = [
+        f"[{ev.kind.removeprefix('turn/')}] {str(ev.payload.get('content') or '')[:160]}" for ev in turn_events[:8]
+    ]
     return f"确定性摘要（压缩 {len(turn_events)} 条历史消息）：\n" + "\n".join(snippets)
 
 

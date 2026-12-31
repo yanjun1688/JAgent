@@ -180,3 +180,44 @@ def test_copilot_dynamic_mcp_tool_bridge(tmp_path: Path) -> None:
     finally:
         server.shutdown()
         server.server_close()
+
+
+def test_copilot_artifact_offload_and_context_overflow_retry(tmp_path: Path) -> None:
+    class _OverflowRetryModel:
+        def __init__(self) -> None:
+            self.prompts: list[str] = []
+            self.calls = 0
+
+        def complete(
+            self,
+            *,
+            system: str,
+            prompt: str,
+            temperature: float = 0.0,
+            thinking: str | None = None,
+        ) -> ModelReply:
+            self.prompts.append(prompt)
+            self.calls += 1
+            if self.calls == 1:
+                raise RuntimeError("context_length_exceeded: maximum context tokens reached")
+            return ModelReply(text=json.dumps({"action": "final", "reply": "压缩后重试成功"}, ensure_ascii=False))
+
+    model = _OverflowRetryModel()
+    app = build_pes(tmp_path, model=model, with_mcp=False)
+    assert app.copilot_engine is not None and app.context_log_store is not None
+    app.copilot_engine.obs_char_budget = 300
+
+    # 1) 超大工具输出自动外置 ArtifactStore，正常输出不截断
+    small = app.copilot_engine._format_observation({"ok": True, "items": [1, 2, 3]})
+    assert "外置" not in small
+    big = app.copilot_engine._format_observation({"ok": True, "blob": "A" * 600})
+    assert "/api/artifacts/" in big
+
+    # 2) context-overflow 异常触发自动压缩并重试成功
+    sid = app.copilot_engine.create_session("溢出测试")["session_id"]
+    for i in range(6):
+        app.context_log_store.append(sid, "turn/user", {"content": f"历史问题 {i} " + ("x" * 120)})
+        app.context_log_store.append(sid, "turn/assistant", {"content": f"历史回答 {i} " + ("y" * 120)})
+    res = app.copilot_engine.send_message(sid, "请总结")
+    assert res["reply"] == "压缩后重试成功"
+    assert res["context"]["compactions_count"] >= 1

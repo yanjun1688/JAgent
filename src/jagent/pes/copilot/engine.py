@@ -8,7 +8,7 @@ from collections.abc import Mapping
 from typing import Any
 
 from ..context.assembler import ContextAssembler, assemble_context_for
-from ..context.compaction import CompactionService
+from ..context.compaction import CompactionService, project_derived_history
 from ..context.log_store import ContextLogStore
 from ..context.models import PromptSection, utc_now
 from ..ports import ModelPort, ModelUnavailable, NoModel
@@ -55,6 +55,8 @@ class CopilotEngine:
         registry: CopilotToolRegistry,
         model: ModelPort | None = None,
         max_steps: int = 6,
+        artifacts: Any = None,
+        obs_char_budget: int = 32_000,
     ) -> None:
         self.assembler = assembler
         self.log_store = log_store
@@ -62,6 +64,8 @@ class CopilotEngine:
         self.registry = registry
         self.model: ModelPort = model or NoModel()
         self.max_steps = max(1, int(max_steps))
+        self.artifacts = artifacts
+        self.obs_char_budget = max(256, int(obs_char_budget))
 
     def _role_prompt(self) -> str:
         return (
@@ -136,11 +140,22 @@ class CopilotEngine:
     def delete_session(self, session_id: str) -> bool:
         return self.log_store.delete_session(session_id)
 
+    def _format_observation(self, raw: Mapping[str, Any]) -> str:
+        text = json.dumps(raw, ensure_ascii=False)
+        if len(text) <= self.obs_char_budget:
+            return text
+        head_len = min(16_000, self.obs_char_budget // 2)
+        tail_len = min(4_000, self.obs_char_budget // 4)
+        note = f"完整输出共 {len(text)} 字符已截断"
+        if self.artifacts is not None:
+            ref = self.artifacts.put_text(text, mime="application/json")
+            note = f"完整输出共 {len(text)} 字符已外置至 /api/artifacts/{ref.artifact_id}"
+        return f"{text[:head_len]}\n...[{note}]...\n{text[-tail_len:]}"
+
     def _build_loop_prompt(self, derived: list[dict[str, str]], traces: list[dict[str, Any]]) -> str:
-        history_lines = [f"[{m['role']}] {m['content']}" for m in derived[-10:]]
+        history_lines = [f"[{m['role']}] {m['content']}" for m in derived]
         obs_lines = [
-            f"- 工具 {t['tool']}({json.dumps(t['args'], ensure_ascii=False)})"
-            f" => {json.dumps(t['raw'], ensure_ascii=False)}"
+            f"- 工具 {t['tool']}({json.dumps(t['args'], ensure_ascii=False)}) => {self._format_observation(t['raw'])}"
             for t in traces
         ]
         parts = ["历史对话：\n" + "\n".join(history_lines)]
@@ -149,14 +164,29 @@ class CopilotEngine:
         parts.append("请输出下一步 JSON 决策（call_tool 或 final）：")
         return "\n\n".join(parts)
 
+    def _complete_with_overflow_retry(
+        self, session_id: str, system_prompt: str, derived: list[dict[str, str]], traces: list[dict[str, Any]]
+    ) -> tuple[Any, list[dict[str, str]]]:
+        prompt = self._build_loop_prompt(derived, traces)
+        try:
+            return self.model.complete(system=system_prompt, prompt=prompt, temperature=0.1), derived
+        except (ModelUnavailable, RuntimeError, ValueError) as exc:
+            msg = str(exc).lower()
+            if not any(k in msg for k in ("context", "token", "too long", "maximum", "overflow")):
+                raise
+            self.compaction.compact_if_needed(session_id, trigger="context-overflow")
+            refreshed = project_derived_history(self.log_store.read_events(session_id))
+            retry_prompt = self._build_loop_prompt(refreshed, traces)
+            return self.model.complete(system=system_prompt, prompt=retry_prompt, temperature=0.1), refreshed
+
     def _run_react_loop(
         self, session_id: str, system_prompt: str, derived: list[dict[str, str]]
     ) -> tuple[str, list[dict[str, Any]]]:
         traces: list[dict[str, Any]] = []
+        cur_derived = derived
         for _ in range(self.max_steps):
-            prompt = self._build_loop_prompt(derived, traces)
             try:
-                reply = self.model.complete(system=system_prompt, prompt=prompt, temperature=0.1)
+                reply, cur_derived = self._complete_with_overflow_retry(session_id, system_prompt, cur_derived, traces)
             except (ModelUnavailable, RuntimeError, ValueError) as exc:
                 return f"模型调用失败：{exc}", traces
             action_obj = _extract_json_action(reply.text or "")

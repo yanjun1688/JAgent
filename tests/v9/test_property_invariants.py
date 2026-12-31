@@ -544,3 +544,16 @@ def test_prop_fs_path_guard_blocks_traversal(seg: str) -> None:
             resolve_safe_path(ws, f"../{seg}")
         with pytest.raises(ValueError):
             resolve_safe_path(ws, ".env")
+
+
+@given(n_turns=st.integers(min_value=6, max_value=14))
+@settings(max_examples=20, deadline=None)
+def test_prop_deterministic_compaction_strictly_reduces_large_history(n_turns: int) -> None:
+    with tempfile.TemporaryDirectory() as td:
+        logs = ContextLogStore(Path(td))
+        for i in range(n_turns):
+            logs.append("s_red", "turn/user", {"content": f"msg-{i} " + ("Z" * 300)})
+        svc = CompactionService(log_store=logs, token_threshold=50, keep_tail=2)
+        res = svc.compact_now("s_red")
+        assert res is not None
+        assert res.saved_tokens_est > 0

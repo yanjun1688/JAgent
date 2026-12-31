@@ -248,6 +248,7 @@ def build_pes(
         compaction=compaction_service,
         registry=build_default_registry(app),
         model=model,
+        artifacts=artifacts,
     )
     return app
 
