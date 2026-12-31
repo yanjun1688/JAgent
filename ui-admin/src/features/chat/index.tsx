@@ -114,13 +114,25 @@ function ToolExecutionBar({
                   {tc.tool}
                 </span>
                 <Badge
-                  variant={tc.ok ? 'secondary' : 'destructive'}
+                  variant={
+                    !tc.ok
+                      ? 'destructive'
+                      : tc.verified === false
+                        ? 'outline'
+                        : 'secondary'
+                  }
                   className='text-[10px]'
                 >
-                  {tc.ok ? '成功' : '失败'}
+                  {!tc.ok
+                    ? '失败'
+                    : tc.verified === false
+                      ? '待审批'
+                      : '已验证'}
                 </Badge>
               </div>
-              <p className='text-[11px] text-muted-foreground'>{tc.summary}</p>
+              <p className='text-[11px] text-muted-foreground'>
+                {tc.verification_detail || tc.summary}
+              </p>
             </div>
           ))}
         </div>
@@ -133,6 +145,10 @@ export function ChatPage() {
   const queryClient = useQueryClient()
   const [activeId, setActiveId] = useState('')
   const [input, setInput] = useState('')
+  const [streamUserText, setStreamUserText] = useState('')
+  const [streamStatus, setStreamStatus] = useState('')
+  const [streamTools, setStreamTools] = useState<CopilotToolTrace[]>([])
+  const [streamReply, setStreamReply] = useState('')
 
   const sessionsQuery = useQuery({
     queryKey: ['copilot-sessions'],
@@ -171,23 +187,51 @@ export function ChatPage() {
 
   const sendMutation = useMutation({
     mutationFn: async (text: string) => {
+      setStreamUserText(text)
+      setStreamStatus('正在装配上下文并分析意图...')
+      setStreamTools([])
+      setStreamReply('')
+      setInput('')
       let sid = currentSessionId
       if (!sid) {
-        const created = await api.createCopilotSession(text.slice(0, 28))
+        const created = await api.createCopilotSession('新对话')
         sid = created.session_id
         setActiveId(sid)
       }
-      return api.sendCopilotMessage(sid, text)
+      return api.streamCopilotMessage(sid, text, ({ event, data }) => {
+        if (event === 'status') {
+          setStreamStatus(String(data.message ?? '处理中...'))
+        } else if (event === 'tool_start') {
+          setStreamStatus(`正在调用 ${String(data.tool ?? '')}...`)
+        } else if (event === 'tool_end') {
+          setStreamTools((prev) => [
+            ...prev,
+            data as unknown as CopilotToolTrace,
+          ])
+        } else if (event === 'delta') {
+          setStreamStatus('')
+          setStreamReply((prev) => prev + String(data.text ?? ''))
+        }
+      })
     },
     onSuccess: (res) => {
-      setInput('')
+      setStreamUserText('')
+      setStreamStatus('')
+      setStreamTools([])
+      setStreamReply('')
       void queryClient.invalidateQueries({ queryKey: ['copilot-sessions'] })
       void queryClient.invalidateQueries({
         queryKey: ['copilot-session', res.session_id],
       })
       void queryClient.invalidateQueries({ queryKey: ['context-sessions'] })
     },
-    onError: (err) => toast.error(friendlyErrorMessage(err)),
+    onError: (err) => {
+      setStreamUserText('')
+      setStreamStatus('')
+      setStreamTools([])
+      setStreamReply('')
+      toast.error(friendlyErrorMessage(err))
+    },
   })
 
   const compactMutation = useMutation({
@@ -328,7 +372,7 @@ export function ChatPage() {
 
           <div className='min-h-0 flex-1 overflow-y-auto'>
             <div className='mx-auto flex min-h-full w-full max-w-3xl flex-col px-4 py-6'>
-              {messages.length === 0 ? (
+              {messages.length === 0 && !sendMutation.isPending ? (
                 <div className='my-auto flex flex-col items-center justify-center gap-6 py-8 text-center'>
                   <div className='flex size-12 items-center justify-center rounded-2xl bg-primary/10 text-primary'>
                     <Bot className='size-6' />
@@ -388,11 +432,41 @@ export function ChatPage() {
                     )
                   )}
                   {sendMutation.isPending ? (
-                    <div className='flex items-center gap-3 text-xs text-muted-foreground'>
-                      <div className='flex size-7 items-center justify-center rounded-full border bg-background text-primary'>
-                        <Bot className='size-4 animate-pulse' />
+                    <div className='space-y-4'>
+                      {streamUserText ? (
+                        <div className='flex justify-end'>
+                          <div className='max-w-[80%] rounded-2xl bg-primary px-4 py-2.5 text-sm leading-relaxed text-primary-foreground'>
+                            <p className='whitespace-pre-wrap'>{streamUserText}</p>
+                          </div>
+                        </div>
+                      ) : null}
+                      <div className='flex items-start gap-3'>
+                        <div className='mt-0.5 flex size-7 shrink-0 items-center justify-center rounded-full border bg-background text-primary'>
+                          <Bot className='size-4 animate-pulse' />
+                        </div>
+                        <div className='min-w-0 flex-1 text-sm leading-relaxed'>
+                          {streamTools.length > 0 ? (
+                            <ToolExecutionBar
+                              traces={streamTools}
+                              onApproveOps={(execId, decision) =>
+                                approveOpsMutation.mutate({ execId, decision })
+                              }
+                              onApproveRun={(runId, decision) =>
+                                approveRunMutation.mutate({ runId, decision })
+                              }
+                            />
+                          ) : null}
+                          {streamReply ? (
+                            <p className='whitespace-pre-wrap text-foreground'>
+                              {streamReply}
+                            </p>
+                          ) : (
+                            <span className='text-xs text-muted-foreground'>
+                              {streamStatus || '正在思考并调度业务能力...'}
+                            </span>
+                          )}
+                        </div>
                       </div>
-                      <span>正在思考并调度业务能力...</span>
                     </div>
                   ) : null}
                 </div>

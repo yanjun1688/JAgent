@@ -77,11 +77,23 @@ def _fs_write(workspace: Path, args: Mapping[str, Any]) -> dict[str, Any]:
     if len(encoded) > _MAX_WRITE_BYTES:
         raise ValueError(f"写入内容超过 {_MAX_WRITE_BYTES} 字节上限")
     target.parent.mkdir(parents=True, exist_ok=True)
-    target.write_text(content, encoding="utf-8")
+    target.write_bytes(encoded)
     return {
         "path": str(target.relative_to(workspace.resolve())).replace("\\", "/"),
         "bytes_written": len(encoded),
     }
+
+
+def _verify_fs_write(workspace: Path, args: Mapping[str, Any], data: Any) -> tuple[bool, str]:
+    """写后读回校验：确认目标文件真实落盘且字节数与写入一致。"""
+    target = resolve_safe_path(workspace, require_str(args, "path"))
+    if not target.is_file():
+        return False, f"文件写入后未在磁盘找到: {target.name}"
+    expected = int(data.get("bytes_written") or 0) if isinstance(data, Mapping) else 0
+    actual = len(target.read_bytes())
+    if actual != expected:
+        return False, f"读回字节数不一致: expected={expected}, actual={actual}"
+    return True, f"已读回校验落盘 {actual} 字节"
 
 
 def register_fs_tools(registry: Any, workspace: Path) -> None:
@@ -110,6 +122,7 @@ def register_fs_tools(registry: Any, workspace: Path) -> None:
             parameters={"path": "相对文件路径", "content": "完整文本内容"},
             is_write=True,
             handler=lambda a: _fs_write(workspace, a),
+            post_verify=lambda a, d: _verify_fs_write(workspace, a, d),
         ),
     ]
     for spec in specs:

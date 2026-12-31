@@ -10,9 +10,10 @@ from typing import Any
 
 from fastapi.testclient import TestClient
 
+from jagent.pes.copilot.engine import guard_final_reply
 from jagent.pes.copilot.fs_tools import register_fs_tools
 from jagent.pes.copilot.tools import CopilotToolRegistry
-from jagent.pes.ports import ModelReply
+from jagent.pes.ports import ModelReply, ToolCall
 from jagent.pes.wiring import build_pes, create_app
 
 
@@ -221,3 +222,54 @@ def test_copilot_artifact_offload_and_context_overflow_retry(tmp_path: Path) -> 
     res = app.copilot_engine.send_message(sid, "请总结")
     assert res["reply"] == "压缩后重试成功"
     assert res["context"]["compactions_count"] >= 1
+
+
+def test_copilot_post_verify_stop_guard_native_fc_and_sse(tmp_path: Path) -> None:
+    class _NativeFcModel:
+        def __init__(self) -> None:
+            self.step = 0
+
+        def complete(self, *, system: str, prompt: str, temperature: float = 0.0, thinking: str | None = None) -> ModelReply:
+            return ModelReply(text="fallback")
+
+        def complete_messages(
+            self,
+            *,
+            messages: Any,
+            tools: Any = None,
+            tool_choice: Any = None,
+            temperature: float = 0.0,
+            thinking: str | None = None,
+        ) -> ModelReply:
+            self.step += 1
+            if self.step == 1:
+                return ModelReply(
+                    text="",
+                    tool_calls=(
+                        ToolCall(id="tc_1", name="fs_write", arguments=json.dumps({"path": "out.txt", "content": "abc"})),
+                    ),
+                )
+            return ModelReply(text="已写入 out.txt 并通过读回校验。")
+
+    # 1) Stop Guard：0 工具调用却宣称“已重启”必被标记
+    guarded, meta = guard_final_reply("已经为您重启了 store 服务。", [])
+    assert meta["grounded"] is False
+    assert "未调用任何业务工具" in guarded
+
+    # 2) 原生 Function Calling + Post-Tool Verifier + SSE 流式接口
+    app = build_pes(tmp_path, model=_NativeFcModel(), with_mcp=False)
+    client = TestClient(create_app(app))
+    sid = client.post("/api/copilot/sessions", json={"title": "SSE 测试"}).json()["session_id"]
+
+    with client.stream("POST", f"/api/copilot/sessions/{sid}/messages/stream", json={"content": "写入 out.txt"}) as resp:
+        assert resp.status_code == 200
+        body = resp.read().decode("utf-8")
+
+    assert "event: status" in body
+    assert "event: tool_start" in body
+    assert "event: tool_end" in body
+    assert "event: delta" in body
+    assert "event: done" in body
+    assert '"verified": true' in body
+    assert (Path.cwd() / "out.txt").is_file()
+    (Path.cwd() / "out.txt").unlink(missing_ok=True)

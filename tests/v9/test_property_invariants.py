@@ -20,7 +20,7 @@ from jagent.pes.context.compaction import CompactionService
 from jagent.pes.context.log_store import ContextLogStore
 from jagent.pes.context.models import PromptSection
 from jagent.pes.context.registry import render_prompt
-from jagent.pes.copilot.engine import CopilotEngine, _derive_session_title
+from jagent.pes.copilot.engine import CopilotEngine, _derive_session_title, guard_final_reply
 from jagent.pes.copilot.fs_tools import resolve_safe_path
 from jagent.pes.copilot.tools import CopilotToolRegistry
 from jagent.pes.harness.sandbox import check_command
@@ -557,3 +557,11 @@ def test_prop_deterministic_compaction_strictly_reduces_large_history(n_turns: i
         res = svc.compact_now("s_red")
         assert res is not None
         assert res.saved_tokens_est > 0
+
+
+@given(verb=st.sampled_from(["重启", "部署", "删除", "修改", "写入", "创建", "执行", "修复", "解决"]))
+@settings(max_examples=20)
+def test_prop_stop_guard_blocks_ungrounded_action_claims(verb: str) -> None:
+    guarded, meta = guard_final_reply(f"已经为您{verb}完成了。", [])
+    assert meta["grounded"] is False
+    assert "未调用任何业务工具" in guarded

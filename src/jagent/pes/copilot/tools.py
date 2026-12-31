@@ -70,18 +70,80 @@ class CopilotToolRegistry:
             lines.append(f"- {s.name} ({s.category}) {tag}: {s.description} | 参数: {params}")
         return "\n".join(lines)
 
+    def to_openai_tools(self) -> list[dict[str, Any]]:
+        specs = self._all_specs()
+        out: list[dict[str, Any]] = []
+        for k in sorted(specs):
+            s = specs[k]
+            props = {pk: {"type": "string", "description": pv} for pk, pv in s.parameters.items()}
+            out.append(
+                {
+                    "type": "function",
+                    "function": {
+                        "name": s.name,
+                        "description": s.description,
+                        "parameters": {"type": "object", "properties": props},
+                    },
+                }
+            )
+        return out
+
     def execute(self, name: str, args: Mapping[str, Any] | None = None) -> dict[str, Any]:
         spec = self._all_specs().get(name.strip())
         if spec is None:
-            return {"ok": False, "tool": name, "error": f"未知工具: {name}"}
+            return {
+                "ok": False,
+                "verified": False,
+                "verification_detail": "未知工具",
+                "tool": name,
+                "error": f"未知工具: {name}",
+            }
+        arg_map = dict(args or {})
         try:
-            data = spec.handler(dict(args or {}))
-            return {"ok": True, "tool": spec.name, "data": data}
+            data = spec.handler(arg_map)
         except (KeyError, ValueError, RuntimeError, OSError, TypeError) as exc:
-            return {"ok": False, "tool": spec.name, "error": str(exc)}
+            return {
+                "ok": False,
+                "verified": False,
+                "verification_detail": str(exc),
+                "tool": spec.name,
+                "error": str(exc),
+            }
+        if spec.post_verify is not None:
+            verified, detail = spec.post_verify(arg_map, data)
+            out: dict[str, Any] = {
+                "ok": bool(verified),
+                "verified": bool(verified),
+                "verification_detail": detail,
+                "tool": spec.name,
+                "data": data,
+            }
+            if not verified:
+                out["error"] = detail
+            return out
+        if isinstance(data, Mapping) and data.get("status") == "awaiting_approval":
+            return {
+                "ok": True,
+                "verified": False,
+                "verification_detail": "等待人工审批确认",
+                "tool": spec.name,
+                "data": data,
+            }
+        return {"ok": True, "verified": True, "verification_detail": "执行成功", "tool": spec.name, "data": data}
 
 
 _require_str = require_str
+
+
+def _verify_exec_or_run(_args: Mapping[str, Any], data: Any) -> tuple[bool, str]:
+    if not isinstance(data, Mapping):
+        return False, "返回格式非映射"
+    status = str(data.get("status") or "").lower()
+    if status == "awaiting_approval":
+        return False, "等待人工审批确认"
+    if status in ("failed", "rejected", "cancelled"):
+        return False, f"执行未成功 (status={status})"
+    return True, f"状态核验通过 (status={status or 'ok'})"
 
 
 def _register_ops_tools(reg: CopilotToolRegistry, app: Any) -> None:
@@ -139,6 +201,7 @@ def _register_ops_tools(reg: CopilotToolRegistry, app: Any) -> None:
                     dict(a.get("params") or {}),
                 ).to_dict()
             ),
+            post_verify=_verify_exec_or_run,
         ),
         ToolSpec(
             name="ops_list_executions",
@@ -165,6 +228,7 @@ def _register_ops_tools(reg: CopilotToolRegistry, app: Any) -> None:
                     comment=str(a.get("comment") or ""),
                 ).to_dict()
             ),
+            post_verify=_verify_exec_or_run,
         ),
     ]
     for spec in ops_specs:
@@ -320,6 +384,7 @@ def _register_studio_tools(reg: CopilotToolRegistry, app: Any) -> None:
             parameters={"project_id": "项目 ID", "require_write_approval": "可选 bool，默认 true"},
             is_write=True,
             handler=lambda a: _studio_start_run_handler(app, a),
+            post_verify=_verify_exec_or_run,
         ),
         ToolSpec(
             name="studio_decide_run",
@@ -330,6 +395,7 @@ def _register_studio_tools(reg: CopilotToolRegistry, app: Any) -> None:
             handler=lambda a: dict(
                 app.api_studio_runner.decide_run(_require_str(a, "run_id"), decision=_require_str(a, "decision"))
             ),
+            post_verify=_verify_exec_or_run,
         ),
         ToolSpec(
             name="studio_diagnose_run",

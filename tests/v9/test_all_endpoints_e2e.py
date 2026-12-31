@@ -307,6 +307,7 @@ def _exercise_ops_and_copilot(
     chat_id = chat["session_id"]
     assert call("GET", "/api/copilot/sessions").status_code == 200
     assert call_t("POST", "/api/copilot/sessions/{session_id}/messages", f"/api/copilot/sessions/{chat_id}/messages", json={"content": "检查运维总览"}).status_code == 200
+    assert call_t("POST", "/api/copilot/sessions/{session_id}/messages/stream", f"/api/copilot/sessions/{chat_id}/messages/stream", json={"content": "再次汇总"}).status_code == 200
     assert call_t("GET", "/api/copilot/sessions/{session_id}", f"/api/copilot/sessions/{chat_id}").status_code == 200
     assert call("GET", "/api/context/sessions").status_code == 200
     assert call_t("GET", "/api/context/sessions/{session_id}/inspect", f"/api/context/sessions/{chat_id}/inspect").status_code == 200

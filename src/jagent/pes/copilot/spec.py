@@ -17,6 +17,7 @@ class ToolSpec:
     parameters: dict[str, str]
     is_write: bool
     handler: Callable[[Mapping[str, Any]], Any]
+    post_verify: Callable[[Mapping[str, Any], Any], tuple[bool, str]] | None = None
 
     def to_public_dict(self) -> dict[str, Any]:
         return {

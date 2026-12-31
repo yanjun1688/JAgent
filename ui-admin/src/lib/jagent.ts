@@ -1275,6 +1275,56 @@ export const api = {
       `/api/copilot/sessions/${encodeURIComponent(sessionId)}/messages`,
       { content }
     ),
+  streamCopilotMessage: async (
+    sessionId: string,
+    content: string,
+    onEvent: (ev: { event: string; data: Record<string, unknown> }) => void
+  ): Promise<CopilotTurnResponse> => {
+    const res = await fetch(
+      `/api/copilot/sessions/${encodeURIComponent(sessionId)}/messages/stream`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ content }),
+      }
+    )
+    if (!res.ok || !res.body) {
+      throw new ApiError(await res.text(), res.status)
+    }
+    const reader = res.body.getReader()
+    const decoder = new TextDecoder()
+    let buffer = ''
+    let donePayload: CopilotTurnResponse | null = null
+    while (true) {
+      const { value, done } = await reader.read()
+      if (done) break
+      buffer += decoder.decode(value, { stream: true })
+      const blocks = buffer.split('\n\n')
+      buffer = blocks.pop() ?? ''
+      for (const block of blocks) {
+        const lines = block.split('\n')
+        let event = 'message'
+        let rawData = '{}'
+        for (const line of lines) {
+          if (line.startsWith('event:')) event = line.slice(6).trim()
+          else if (line.startsWith('data:')) rawData = line.slice(5).trim()
+        }
+        try {
+          const data = JSON.parse(rawData) as Record<string, unknown>
+          onEvent({ event, data })
+          if (event === 'done') {
+            donePayload = data as unknown as CopilotTurnResponse
+          }
+        } catch {
+          // ignore malformed keep-alive frames
+        }
+      }
+    }
+    if (!donePayload) {
+      throw new Error('流式响应未正常结束')
+    }
+    return donePayload
+  },
   workbenchSummary: () =>
     request<WorkbenchSummary>('/api/workbench/summary'),
 }
@@ -1920,6 +1970,8 @@ export interface CopilotToolTrace {
   tool: string
   args: Record<string, unknown>
   ok: boolean
+  verified?: boolean
+  verification_detail?: string
   summary: string
   data?: Record<string, unknown> | null
   error?: string | null
