@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
 from ..api_studio import (
@@ -15,52 +15,63 @@ from ..api_studio import (
     run_compliance_audit,
 )
 from ..api_studio_runner import build_execution_plan, diagnose_run
-
-
-@dataclass(frozen=True)
-class ToolSpec:
-    """单个可被 Copilot 调度的确定性业务工具契约。"""
-
-    name: str
-    category: str
-    description: str
-    parameters: dict[str, str]
-    is_write: bool
-    handler: Callable[[Mapping[str, Any]], Any]
-
-    def to_public_dict(self) -> dict[str, Any]:
-        return {
-            "name": self.name,
-            "category": self.category,
-            "description": self.description,
-            "parameters": dict(self.parameters),
-            "is_write": self.is_write,
-        }
+from .fs_tools import register_fs_tools
+from .mcp_bridge import McpToolBridge
+from .spec import ToolSpec, require_str
 
 
 class CopilotToolRegistry:
-    """Fail-Closed 工具白名单注册表。"""
+    """Fail-Closed 工具白名单注册表（支持静态内置工具 + 动态 MCP 外部工具）。"""
 
-    def __init__(self) -> None:
+    def __init__(
+        self,
+        *,
+        dynamic_provider: Callable[[], list[ToolSpec]] | None = None,
+        on_invalidate: Callable[[], None] | None = None,
+    ) -> None:
         self._specs: dict[str, ToolSpec] = {}
+        self._dynamic_provider = dynamic_provider
+        self._on_invalidate = on_invalidate
+
+    def set_dynamic_provider(
+        self,
+        provider: Callable[[], list[ToolSpec]] | None,
+        on_invalidate: Callable[[], None] | None = None,
+    ) -> None:
+        self._dynamic_provider = provider
+        self._on_invalidate = on_invalidate
+
+    def invalidate_dynamic(self) -> None:
+        if self._on_invalidate is not None:
+            self._on_invalidate()
 
     def register(self, spec: ToolSpec) -> None:
         self._specs[spec.name] = spec
 
+    def _all_specs(self) -> dict[str, ToolSpec]:
+        merged: dict[str, ToolSpec] = {}
+        if self._dynamic_provider is not None:
+            for item in self._dynamic_provider():
+                merged[item.name] = item
+        merged.update(self._specs)
+        return merged
+
     def list_specs(self) -> list[dict[str, Any]]:
-        return [self._specs[k].to_public_dict() for k in sorted(self._specs)]
+        specs = self._all_specs()
+        return [specs[k].to_public_dict() for k in sorted(specs)]
 
     def catalog_text(self) -> str:
+        specs = self._all_specs()
         lines: list[str] = []
-        for k in sorted(self._specs):
-            s = self._specs[k]
+        for k in sorted(specs):
+            s = specs[k]
             params = ", ".join(f"{pk}: {pv}" for pk, pv in s.parameters.items()) or "无参数"
             tag = "[需审批/写操作]" if s.is_write else "[只读]"
             lines.append(f"- {s.name} ({s.category}) {tag}: {s.description} | 参数: {params}")
         return "\n".join(lines)
 
     def execute(self, name: str, args: Mapping[str, Any] | None = None) -> dict[str, Any]:
-        spec = self._specs.get(name.strip())
+        spec = self._all_specs().get(name.strip())
         if spec is None:
             return {"ok": False, "tool": name, "error": f"未知工具: {name}"}
         try:
@@ -70,11 +81,7 @@ class CopilotToolRegistry:
             return {"ok": False, "tool": spec.name, "error": str(exc)}
 
 
-def _require_str(args: Mapping[str, Any], key: str) -> str:
-    val = str(args.get(key) or "").strip()
-    if not val:
-        raise ValueError(f"缺少必填参数: {key}")
-    return val
+_require_str = require_str
 
 
 def _register_ops_tools(reg: CopilotToolRegistry, app: Any) -> None:
@@ -435,12 +442,16 @@ def _compact_session(app: Any, session_id: str) -> dict[str, Any]:
 
 
 def build_default_registry(app: Any) -> CopilotToolRegistry:
-    """构建并注册全量 JAgent 业务能力工具。"""
+    """构建并注册全量 JAgent 业务能力工具（Ops + API Studio + 文件系统 + MCP + 平台上下文）。"""
     reg = CopilotToolRegistry()
     _register_ops_tools(reg, app)
     _register_ops_incident_tools(reg, app)
     _register_studio_tools(reg, app)
     _register_platform_tools(reg, app)
+    register_fs_tools(reg, Path.cwd())
+    if getattr(app, "environments", None) is not None:
+        bridge = McpToolBridge(app.environments)
+        reg.set_dynamic_provider(bridge.list_specs, bridge.invalidate)
     return reg
 
 

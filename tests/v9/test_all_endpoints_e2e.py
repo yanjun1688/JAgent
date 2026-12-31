@@ -301,6 +301,7 @@ def _exercise_ops_and_copilot(
     assert call_t("DELETE", "/api/studio/projects/{project_id}", f"/api/studio/projects/{proj_id}").status_code == 200
 
     # Copilot + Context
+    assert call("POST", "/api/environments/deactivate").status_code == 200
     assert call("GET", "/api/copilot/tools").status_code == 200
     chat = call("POST", "/api/copilot/sessions", json={"title": "E2E"}).json()
     chat_id = chat["session_id"]

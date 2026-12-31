@@ -124,7 +124,9 @@ class PesApp:
             return name
 
     def reload(self) -> None:
-        """热重载占位，环境与凭据已直接持久化在 Store 中实时生效。"""
+        """热重载：环境变更时刷新动态 MCP 工具缓存。"""
+        if self.copilot_engine is not None:
+            self.copilot_engine.registry.invalidate_dynamic()
 
     def close(self) -> None:
         self.store.close_waiters()

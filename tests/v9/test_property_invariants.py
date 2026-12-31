@@ -21,6 +21,7 @@ from jagent.pes.context.log_store import ContextLogStore
 from jagent.pes.context.models import PromptSection
 from jagent.pes.context.registry import render_prompt
 from jagent.pes.copilot.engine import CopilotEngine, _derive_session_title
+from jagent.pes.copilot.fs_tools import resolve_safe_path
 from jagent.pes.copilot.tools import CopilotToolRegistry
 from jagent.pes.harness.sandbox import check_command
 from jagent.pes.harness.store import EventStore, SeqConflictError, TamperedHistoryError
@@ -531,3 +532,15 @@ def test_prop_copilot_registry_fail_closed_unknown_tool(tool_name: str) -> None:
     reg = CopilotToolRegistry()
     res = reg.execute(tool_name, {})
     assert res["ok"] is False
+
+
+@given(seg=st.text(min_size=1, max_size=20).filter(lambda s: "/" not in s and "\\" not in s and s not in (".", "..")))
+@settings(max_examples=25, deadline=None)
+def test_prop_fs_path_guard_blocks_traversal(seg: str) -> None:
+    with tempfile.TemporaryDirectory() as td:
+        ws = Path(td) / "ws"
+        ws.mkdir()
+        with pytest.raises(ValueError):
+            resolve_safe_path(ws, f"../{seg}")
+        with pytest.raises(ValueError):
+            resolve_safe_path(ws, ".env")

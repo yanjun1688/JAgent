@@ -632,7 +632,14 @@ function errorText(error: unknown): string {
   return '操作失败，请重试。'
 }
 
-type ToolGroupKey = 'ops' | 'api_studio' | 'platform' | 'context'
+type ToolGroupKey = (
+  | 'ops'
+  | 'api_studio'
+  | 'filesystem'
+  | 'mcp'
+  | 'platform'
+  | 'context'
+)
 
 const GROUP_LABELS: Record<ToolGroupKey, { title: string; desc: string }> = {
   ops: {
@@ -642,6 +649,14 @@ const GROUP_LABELS: Record<ToolGroupKey, { title: string; desc: string }> = {
   api_studio: {
     title: 'API 验真能力',
     desc: 'OpenAPI 导入、合规审计、4 维用例生成、链路测试与失败诊断',
+  },
+  filesystem: {
+    title: '本地文件能力',
+    desc: '受控工作区目录浏览、文件读取与安全写入',
+  },
+  mcp: {
+    title: 'MCP 外部工具',
+    desc: '从已激活的 MCP 服务动态发现与调用的外部工具',
   },
   platform: {
     title: '平台与模型能力',
@@ -656,6 +671,8 @@ const GROUP_LABELS: Record<ToolGroupKey, { title: string; desc: string }> = {
 function classifyTool(category: string): ToolGroupKey {
   if (category === 'ops') return 'ops'
   if (category === 'api_studio') return 'api_studio'
+  if (category === 'filesystem') return 'filesystem'
+  if (category === 'mcp') return 'mcp'
   if (category === 'context') return 'context'
   return 'platform'
 }
@@ -679,6 +696,8 @@ function AvailableToolsPanel() {
     const groups: Record<ToolGroupKey, CopilotToolSpec[]> = {
       ops: [],
       api_studio: [],
+      filesystem: [],
+      mcp: [],
       platform: [],
       context: [],
     }
@@ -722,7 +741,9 @@ function AvailableToolsPanel() {
         </span>
       </div>
 
-      {(['ops', 'api_studio', 'platform', 'context'] as const).map(
+      {(
+        ['ops', 'api_studio', 'filesystem', 'mcp', 'platform', 'context'] as const
+      ).map(
         (groupKey) => {
           const list = grouped[groupKey]
           if (list.length === 0) return null
