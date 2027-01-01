@@ -18,6 +18,7 @@ from ..api_studio_runner import build_execution_plan, diagnose_run
 from .control_tools import register_control_tools
 from .fs_tools import register_fs_tools
 from .mcp_bridge import McpToolBridge
+from .observability_tools import register_observability_tools
 from .spec import ToolSpec, coerce_bool, coerce_mapping, require_str
 
 _PENDING_APPROVAL_STATUSES = frozenset({"awaiting_approval", "pending_approval", "waiting_human"})
@@ -580,6 +581,7 @@ def build_default_registry(app: Any) -> CopilotToolRegistry:
     _register_studio_tools(reg, app)
     _register_platform_tools(reg, app)
     register_control_tools(reg, app)
+    register_observability_tools(reg, app)
     register_fs_tools(reg, Path.cwd())
     if getattr(app, "environments", None) is not None:
         bridge = McpToolBridge(app.environments)
