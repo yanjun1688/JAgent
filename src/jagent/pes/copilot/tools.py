@@ -15,9 +15,30 @@ from ..api_studio import (
     run_compliance_audit,
 )
 from ..api_studio_runner import build_execution_plan, diagnose_run
+from .control_tools import register_control_tools
 from .fs_tools import register_fs_tools
 from .mcp_bridge import McpToolBridge
-from .spec import ToolSpec, require_str
+from .spec import ToolSpec, coerce_bool, coerce_mapping, require_str
+
+_PENDING_APPROVAL_STATUSES = frozenset({"awaiting_approval", "pending_approval", "waiting_human"})
+
+
+def _normalize_pending_result(result: Any) -> Any:
+    """Present every pending-approval state with one model/UI-friendly status."""
+    if not isinstance(result, Mapping):
+        return result
+    data = result.get("data")
+    if not isinstance(data, Mapping) or str(data.get("status") or "") not in _PENDING_APPROVAL_STATUSES:
+        return result
+    original = str(data.get("status") or "")
+    normalized = {**dict(data), "status": "awaiting_approval", "original_status": original}
+    return {
+        **dict(result),
+        "ok": True,
+        "verified": False,
+        "verification_detail": "等待人工审批确认",
+        "data": normalized,
+    }
 
 
 class CopilotToolRegistry:
@@ -89,7 +110,9 @@ class CopilotToolRegistry:
         out: list[dict[str, Any]] = []
         for k in sorted(specs):
             s = specs[k]
-            props = {pk: {"type": "string", "description": pv} for pk, pv in s.parameters.items()}
+            props = {
+                pk: {"type": s.parameter_types.get(pk, "string"), "description": pv} for pk, pv in s.parameters.items()
+            }
             out.append(
                 {
                     "type": "function",
@@ -123,6 +146,16 @@ class CopilotToolRegistry:
                 "tool": spec.name,
                 "error": str(exc),
             }
+        pending = _normalize_pending_result({"ok": True, "data": data})
+        pending_data = pending.get("data")
+        if isinstance(pending_data, Mapping) and pending_data.get("status") == "awaiting_approval":
+            return {
+                "ok": True,
+                "verified": False,
+                "verification_detail": "等待人工审批确认",
+                "tool": spec.name,
+                "data": pending_data,
+            }
         if spec.post_verify is not None:
             verified, detail = spec.post_verify(arg_map, data)
             out: dict[str, Any] = {
@@ -153,7 +186,7 @@ def _verify_exec_or_run(_args: Mapping[str, Any], data: Any) -> tuple[bool, str]
     if not isinstance(data, Mapping):
         return False, "返回格式非映射"
     status = str(data.get("status") or "").lower()
-    if status == "awaiting_approval":
+    if status in _PENDING_APPROVAL_STATUSES:
         return False, "等待人工审批确认"
     if status in ("failed", "rejected", "cancelled"):
         return False, f"执行未成功 (status={status})"
@@ -207,12 +240,13 @@ def _register_ops_tools(reg: CopilotToolRegistry, app: Any) -> None:
             category="ops",
             description="触发运维 Runbook（写操作会进入待审批状态并返回 exec_id）。",
             parameters={"service_id": "服务 ID", "runbook_id": "Runbook ID", "params": "可选参数字典"},
+            parameter_types={"params": "object"},
             is_write=True,
             handler=lambda a: dict(
                 app.runbook_engine.trigger(
                     _require_str(a, "service_id"),
                     _require_str(a, "runbook_id"),
-                    dict(a.get("params") or {}),
+                    coerce_mapping(a.get("params"), "params"),
                 ).to_dict()
             ),
             post_verify=_verify_exec_or_run,
@@ -232,7 +266,10 @@ def _register_ops_tools(reg: CopilotToolRegistry, app: Any) -> None:
         ToolSpec(
             name="ops_decide_execution",
             category="ops",
-            description="审批或拒绝待确认的 Runbook 执行。",
+            description=(
+                "审批或拒绝待确认的 Runbook 执行。只有用户当前消息明确回复「批准」或「拒绝」后，"
+                "引擎才会放行；模型不得自行决定。"
+            ),
             parameters={"exec_id": "执行 ID", "decision": "approve 或 reject", "comment": "可选备注"},
             is_write=True,
             handler=lambda a: dict(
@@ -329,7 +366,7 @@ def _studio_start_run_handler(app: Any, args: Mapping[str, Any]) -> dict[str, An
     if proj is None:
         raise KeyError(f"project not found: {pid}")
     cases = app.api_projects.get_cases(pid)
-    require_approval = bool(args.get("require_write_approval", True))
+    require_approval = coerce_bool(args.get("require_write_approval"), True)
     plan = build_execution_plan(
         cases,
         base_url=str(proj.get("base_url") or ""),
@@ -353,10 +390,20 @@ def _register_studio_tools(reg: CopilotToolRegistry, app: Any) -> None:
             name="studio_create_project",
             category="api_studio",
             description="创建新的 API 测试项目。",
-            parameters={"name": "项目名称", "base_url": "目标服务基地址"},
+            parameters={
+                "name": "项目名称",
+                "base_url": "目标服务基地址",
+                "credential_id": "可选，鉴权凭据 ID",
+                "service_id": "可选，关联的 Ops 服务 ID",
+            },
             is_write=True,
             handler=lambda a: dict(
-                app.api_projects.create_project(name=_require_str(a, "name"), base_url=str(a.get("base_url") or ""))
+                app.api_projects.create_project(
+                    name=_require_str(a, "name"),
+                    base_url=str(a.get("base_url") or ""),
+                    credential_id=str(a.get("credential_id") or ""),
+                    service_id=str(a.get("service_id") or ""),
+                )
             ),
         ),
         ToolSpec(
@@ -396,6 +443,7 @@ def _register_studio_tools(reg: CopilotToolRegistry, app: Any) -> None:
             category="api_studio",
             description="启动 API 测试运行（写用例默认触发人工审批门禁）。",
             parameters={"project_id": "项目 ID", "require_write_approval": "可选 bool，默认 true"},
+            parameter_types={"require_write_approval": "boolean"},
             is_write=True,
             handler=lambda a: _studio_start_run_handler(app, a),
             post_verify=_verify_exec_or_run,
@@ -403,7 +451,10 @@ def _register_studio_tools(reg: CopilotToolRegistry, app: Any) -> None:
         ToolSpec(
             name="studio_decide_run",
             category="api_studio",
-            description="审批或拒绝暂停中的 API 测试运行。",
+            description=(
+                "审批或拒绝暂停中的 API 测试运行。只有用户当前消息明确回复「批准」或「拒绝」后，"
+                "引擎才会放行；模型不得自行决定。"
+            ),
             parameters={"run_id": "运行 ID", "decision": "approve 或 reject"},
             is_write=True,
             handler=lambda a: dict(
@@ -528,6 +579,7 @@ def build_default_registry(app: Any) -> CopilotToolRegistry:
     _register_ops_incident_tools(reg, app)
     _register_studio_tools(reg, app)
     _register_platform_tools(reg, app)
+    register_control_tools(reg, app)
     register_fs_tools(reg, Path.cwd())
     if getattr(app, "environments", None) is not None:
         bridge = McpToolBridge(app.environments)

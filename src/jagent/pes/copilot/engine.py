@@ -35,6 +35,62 @@ _OVERFLOW_MARKERS = (
     "上下文长度",
     "超过上下文",
 )
+_SECRET_ARG_KEYS = frozenset(
+    {"secret", "api_key", "password", "token", "access_token", "refresh_token", "authorization"}
+)
+_APPROVAL_TOOLS = frozenset({"ops_decide_execution", "studio_decide_run"})
+_APPROVE_COMMAND_RE = re.compile(
+    r"^(?:请|好的|好|那就|那)?[，,\s]*(?:批准|同意|确认|确认执行|批准执行|同意执行|按计划执行|继续执行|执行吧|"
+    r"全部批准|批准全部|都批准|同意全部|approve|approved|yes|ok)(?:执行)?(?:吧|啊|呀)?[。.!！~\s]*$",
+    re.IGNORECASE,
+)
+_REJECT_COMMAND_RE = re.compile(
+    r"^(?:请|好的|好|那就|那)?[，,\s]*(?:拒绝|不同意|不批准|取消|不要执行|reject|rejected|no|cancel)"
+    r"(?:执行|这个|它|吧|啊|呀)?[。.!！~\s]*$",
+    re.IGNORECASE,
+)
+
+
+def _redact_sensitive(value: Any) -> Any:
+    """Mask secret-bearing tool arguments before they enter model-facing logs/traces."""
+    if isinstance(value, Mapping):
+        return {
+            key: "***" if str(key).strip().lower() in _SECRET_ARG_KEYS else _redact_sensitive(item)
+            for key, item in value.items()
+        }
+    if isinstance(value, (list, tuple)):
+        return [_redact_sensitive(item) for item in value]
+    return value
+
+
+def _redact_arguments_json(arguments: str) -> str:
+    """Redact secret fields inside a tool-call arguments JSON string before persisting it."""
+    try:
+        parsed = json.loads(arguments)
+    except (TypeError, ValueError):
+        return arguments
+    if not isinstance(parsed, Mapping):
+        return arguments
+    return json.dumps(_redact_sensitive(dict(parsed)), ensure_ascii=False, separators=(",", ":"))
+
+
+def requested_approval_action(message: str) -> str | None:
+    """Deterministically recognize an explicit user confirmation/rejection message."""
+    text = (message or "").strip()
+    if _APPROVE_COMMAND_RE.fullmatch(text):
+        return "approve"
+    if _REJECT_COMMAND_RE.fullmatch(text):
+        return "reject"
+    return None
+
+
+def _decision_category(decision: Any) -> str:
+    text = str(decision or "").strip().lower()
+    if text in ("approve", "approved", "yes", "ok", "1", "true"):
+        return "approve"
+    if text in ("reject", "rejected", "no", "0", "false", "cancel"):
+        return "reject"
+    return ""
 
 
 def _derive_session_title(content: str) -> str:
@@ -85,7 +141,10 @@ def guard_final_reply(reply: str, traces: Sequence[Mapping[str, Any]]) -> tuple[
         if isinstance(t.get("data"), Mapping) and t["data"].get("status") == "awaiting_approval"
     ]
     if awaiting:
-        note = f"[系统核验] 存在待人工审批的高危操作（{', '.join(awaiting)}），尚未实际执行，请在卡片中确认或拒绝。"
+        note = (
+            f"[系统核验] 存在待人工审批的高危操作（{', '.join(awaiting)}），尚未实际执行；"
+            "请回复「批准」或「拒绝」（也可以在卡片中操作）。"
+        )
         if note not in text:
             text = f"{text}\n\n{note}"
         return text, {"grounded": True, "status": "awaiting_approval"}
@@ -111,7 +170,7 @@ class CopilotEngine:
         compaction: CompactionService,
         registry: CopilotToolRegistry,
         model: ModelPort | None = None,
-        max_steps: int = 6,
+        max_steps: int = 12,
         artifacts: Any = None,
         obs_char_budget: int = 32_000,
     ) -> None:
@@ -129,7 +188,13 @@ class CopilotEngine:
             "你是 JAgent 工程平台总控 AI Copilot，负责通过工具编排帮用户完成 API 测试、AIOps 运维与工作区文件操作。\n"
             "可用工具目录如下（严禁编造目录外工具名）：\n"
             f"{self.registry.catalog_text()}\n\n"
-            "规则：优先只读探测，再按需执行；若工具返回 awaiting_approval 或 failed，请如实告知用户。"
+            "规则：优先只读探测，再按需执行；若工具返回 awaiting_approval 或 failed，请如实告知用户。\n"
+            "遇到 awaiting_approval：把 exec_id/run_id 和影响告诉用户，并请用户回复「批准」或「拒绝」；"
+            "只有用户当前消息明确是批准/拒绝后，才可调用对应 decide 工具，绝不能自行审批或绕过。\n"
+            "用户要启动服务但 ops_list_services 找不到时：先询问必要的工作区路径等信息，"
+            "再 ops_register_service 登记并 ops_start_service 启动。\n"
+            "用户一句话要求把 OpenAPI 接入并跑测试时：优先调用 studio_onboard_and_run 完成整条链路；"
+            "缺少 spec_url/spec_content 或 base_url 时先向用户确认。"
         )
         if native:
             return base + "\n请直接通过工具调用完成操作，并在最后直接用清晰自然的中文回复用户（不要包裹 JSON）。"
@@ -240,6 +305,47 @@ class CopilotEngine:
         history = "\n".join(lines) if lines else "(无)"
         return f"历史对话（含工具调用与结果）：\n{history}\n\n请输出下一步 JSON 决策（call_tool 或 final）："
 
+    def _pending_approval_targets(self, session_id: str) -> set[str]:
+        """IDs of approval-gated work previously surfaced in this chat session."""
+        targets: set[str] = set()
+        for event in self.log_store.read_events(session_id):
+            if event.kind != "copilot/tool_result":
+                continue
+            result = event.payload.get("result")
+            if not isinstance(result, Mapping):
+                continue
+            data = result.get("data")
+            if not isinstance(data, Mapping):
+                continue
+            if str(data.get("status") or "") not in ("awaiting_approval", "pending_approval", "waiting_human"):
+                continue
+            for key in ("exec_id", "run_id"):
+                value = data.get(key)
+                if value:
+                    targets.add(str(value))
+        return targets
+
+    def _approval_scope(self, session_id: str, user_message: str) -> dict[str, str]:
+        action = requested_approval_action(user_message)
+        if action is None:
+            return {}
+        return {target: action for target in self._pending_approval_targets(session_id)}
+
+    @staticmethod
+    def _approval_block_reason(
+        tool_name: str, args: Mapping[str, Any], approval_scope: Mapping[str, str]
+    ) -> str | None:
+        """Deny approval decisions unless the current user message explicitly granted them."""
+        if tool_name not in _APPROVAL_TOOLS:
+            return None
+        target = str(args.get("exec_id") or args.get("run_id") or "").strip()
+        category = _decision_category(args.get("decision"))
+        if not target or category not in ("approve", "reject"):
+            return "审批工具需要有效的目标 ID（exec_id/run_id）和 decision=approve/reject"
+        if approval_scope.get(target) != category:
+            return "需要用户在当前消息中明确回复「批准」或「拒绝」后才能执行该审批；模型不得自行批准或拒绝待审操作。"
+        return None
+
     def _record_tool_exec(
         self,
         session_id: str,
@@ -248,9 +354,24 @@ class CopilotEngine:
         traces: list[dict[str, Any]],
         *,
         call_id: str,
+        approval_scope: Mapping[str, str] | None = None,
     ) -> tuple[dict[str, Any], dict[str, Any]]:
-        self.log_store.append(session_id, "copilot/tool_call", {"tool": tool_name, "args": args, "call_id": call_id})
-        res = self.registry.execute(tool_name, args)
+        logged_args = _redact_sensitive(dict(args))
+        self.log_store.append(
+            session_id, "copilot/tool_call", {"tool": tool_name, "args": logged_args, "call_id": call_id}
+        )
+        block_reason = self._approval_block_reason(tool_name, args, approval_scope or {})
+        if block_reason is not None:
+            res = {
+                "ok": False,
+                "verified": False,
+                "verification_detail": block_reason,
+                "tool": tool_name,
+                "error": block_reason,
+                "data": {"status": "awaiting_user_confirmation"},
+            }
+        else:
+            res = self.registry.execute(tool_name, args)
         observation = self._format_observation(res)
         # Persist both the raw result (audit / UI) and the exact model-facing
         # observation, linked to the assistant tool call by call_id.
@@ -260,7 +381,7 @@ class CopilotEngine:
             {
                 "call_id": call_id,
                 "tool": tool_name,
-                "args": args,
+                "args": logged_args,
                 "result": res,
                 "observation": observation,
             },
@@ -268,7 +389,7 @@ class CopilotEngine:
         trace = {
             "call_id": call_id,
             "tool": tool_name,
-            "args": args,
+            "args": logged_args,
             "ok": bool(res.get("ok")),
             "verified": bool(res.get("verified", res.get("ok"))),
             "verification_detail": str(res.get("verification_detail") or ""),
@@ -320,6 +441,7 @@ class CopilotEngine:
         system_prompt: str,
         runtime_context: Sequence[RuntimeContextItem],
         traces: list[dict[str, Any]],
+        approval_scope: Mapping[str, str],
     ) -> Iterator[dict[str, Any]]:
         tools_schema = self.registry.to_openai_tools()
         for _ in range(self.max_steps):
@@ -363,13 +485,16 @@ class CopilotEngine:
                 {
                     "content": reply.text or "",
                     "tool_calls": [
-                        {"id": tc.id, "name": tc.name, "arguments": tc.arguments} for tc, _args in parsed_calls
+                        {"id": tc.id, "name": tc.name, "arguments": _redact_arguments_json(tc.arguments)}
+                        for tc, _args in parsed_calls
                     ],
                 },
             )
             for tc, args in parsed_calls:
-                yield {"event": "tool_start", "data": {"tool": tc.name, "args": args}}
-                _res, public = self._record_tool_exec(session_id, tc.name, args, traces, call_id=tc.id)
+                yield {"event": "tool_start", "data": {"tool": tc.name, "args": _redact_sensitive(args)}}
+                _res, public = self._record_tool_exec(
+                    session_id, tc.name, args, traces, call_id=tc.id, approval_scope=approval_scope
+                )
                 yield {"event": "tool_end", "data": public}
         yield {"event": "_reply", "data": {"reply": "已达到单轮最大工具调用步数，请根据以上执行结果继续提问。"}}
 
@@ -380,6 +505,7 @@ class CopilotEngine:
         derived: list[dict[str, Any]],
         traces: list[dict[str, Any]],
         runtime_context: Sequence[RuntimeContextItem],
+        approval_scope: Mapping[str, str],
     ) -> Iterator[dict[str, Any]]:
         cur_derived = derived
         for _ in range(self.max_steps):
@@ -411,13 +537,17 @@ class CopilotEngine:
                             {
                                 "id": call_id,
                                 "name": tool_name or "unknown_tool",
-                                "arguments": json.dumps(args, ensure_ascii=False, separators=(",", ":")),
+                                "arguments": _redact_arguments_json(
+                                    json.dumps(args, ensure_ascii=False, separators=(",", ":"))
+                                ),
                             }
                         ],
                     },
                 )
-                yield {"event": "tool_start", "data": {"tool": tool_name, "args": args}}
-                _res, public = self._record_tool_exec(session_id, tool_name, args, traces, call_id=call_id)
+                yield {"event": "tool_start", "data": {"tool": tool_name, "args": _redact_sensitive(args)}}
+                _res, public = self._record_tool_exec(
+                    session_id, tool_name, args, traces, call_id=call_id, approval_scope=approval_scope
+                )
                 yield {"event": "tool_end", "data": public}
                 cur_derived = project_derived_history(self.log_store.read_events(session_id))
                 continue
@@ -436,6 +566,7 @@ class CopilotEngine:
         if not cur_title or cur_title == "新对话":
             self.log_store.append(session_id, "copilot/meta", {"title": _derive_session_title(cleaned)})
         self.log_store.append(session_id, "turn/user", {"content": cleaned})
+        approval_scope = self._approval_scope(session_id, cleaned)
 
         use_native = isinstance(self.model, ToolCallingModelPort)
         yield {"event": "status", "data": {"message": "正在装配上下文并分析意图..."}}
@@ -475,10 +606,22 @@ class CopilotEngine:
         else:
             try:
                 gen = (
-                    self._run_native_loop(self.model, session_id, assembled.system_prompt, extra_runtime, traces)
+                    self._run_native_loop(
+                        self.model,
+                        session_id,
+                        assembled.system_prompt,
+                        extra_runtime,
+                        traces,
+                        approval_scope,
+                    )
                     if isinstance(self.model, ToolCallingModelPort)
                     else self._run_json_loop(
-                        session_id, assembled.system_prompt, assembled.derived_messages, traces, extra_runtime
+                        session_id,
+                        assembled.system_prompt,
+                        assembled.derived_messages,
+                        traces,
+                        extra_runtime,
+                        approval_scope,
                     )
                 )
                 for ev in gen:
@@ -489,7 +632,12 @@ class CopilotEngine:
             except (ModelCallFailed, ModelUnavailable, RuntimeError, ValueError) as exc:
                 if use_native and not traces:
                     for ev in self._run_json_loop(
-                        session_id, assembled.system_prompt, assembled.derived_messages, traces, extra_runtime
+                        session_id,
+                        assembled.system_prompt,
+                        assembled.derived_messages,
+                        traces,
+                        extra_runtime,
+                        approval_scope,
                     ):
                         if ev["event"] == "_reply":
                             raw_reply = str(ev["data"].get("reply") or "")
