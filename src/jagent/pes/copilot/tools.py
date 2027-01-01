@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Callable, Mapping
+import re
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -17,6 +18,7 @@ from ..api_studio import (
 from ..api_studio_runner import build_execution_plan, diagnose_run
 from .control_tools import register_control_tools
 from .fs_tools import register_fs_tools
+from .hooks import PostToolHook, PreToolHook, ToolCallContext, ToolHookDecision
 from .mcp_bridge import McpToolBridge
 from .observability_tools import register_observability_tools
 from .spec import ToolSpec, coerce_bool, coerce_mapping, require_str
@@ -55,6 +57,16 @@ class CopilotToolRegistry:
         self._dynamic_provider = dynamic_provider
         self._on_invalidate = on_invalidate
         self._mcp_bridge: McpToolBridge | None = None
+        self._pre_hooks: list[PreToolHook] = []
+        self._post_hooks: list[PostToolHook] = []
+
+    def add_pre_hook(self, hook: PreToolHook) -> None:
+        """Register a global pre hook, run before every concrete tool handler."""
+        self._pre_hooks.append(hook)
+
+    def add_post_hook(self, hook: PostToolHook) -> None:
+        """Register a global post hook, run after handler + post_verify."""
+        self._post_hooks.append(hook)
 
     def set_dynamic_provider(
         self,
@@ -96,8 +108,85 @@ class CopilotToolRegistry:
         specs = self._all_specs()
         return [specs[k].to_public_dict() for k in sorted(specs)]
 
-    def catalog_text(self) -> str:
+    def known_tool_names(self) -> set[str]:
+        return set(self._all_specs())
+
+    def category_map(self) -> dict[str, str]:
+        return {name: spec.category for name, spec in self._all_specs().items()}
+
+    def search_tools(self, query: str, *, category: str = "", limit: int = 8) -> dict[str, Any]:  # noqa: C901
+        """Small deterministic tool search used by tool_search / on-demand loading."""
         specs = self._all_specs()
+        category = str(category or "").strip().lower()
+        q = str(query or "").strip().lower()
+        limit = max(1, min(20, int(limit)))
+        if not q and not category:
+            counts: dict[str, int] = {}
+            for spec in specs.values():
+                if spec.name in ("tool_search", "tool_load"):
+                    continue
+                counts[spec.category] = counts.get(spec.category, 0) + 1
+            return {
+                "categories": dict(sorted(counts.items())),
+                "hint": "传入 query 或 category 以搜索工具；结果会自动加载到当前会话。",
+                "results": [],
+            }
+        ascii_tokens = re.findall(r"[a-z0-9_]+", q)
+        cjk_runs = re.findall(r"[\u4e00-\u9fff]+", q)
+        grams = set(ascii_tokens)
+        grams.update(cjk_runs)
+        grams.update(run[index : index + 2] for run in cjk_runs for index in range(len(run) - 1))
+        scored: list[tuple[float, str, ToolSpec]] = []
+        for name, spec in specs.items():
+            if name in ("tool_search", "tool_load"):
+                continue
+            if category and spec.category.lower() != category:
+                continue
+            haystack = " ".join(
+                [name, spec.category, spec.description, *spec.parameters.keys(), *spec.parameters.values()]
+            ).lower()
+            name_low = name.lower()
+            score = 0.0
+            if q:
+                if q == name_low:
+                    score += 100
+                elif q in name_low:
+                    score += 20
+                if q in haystack:
+                    score += 8
+                for gram in grams:
+                    if len(gram) < 2:
+                        continue
+                    if gram in name_low:
+                        score += 5
+                    elif gram in haystack:
+                        score += 1
+            else:
+                score = 1.0
+            if score > 0:
+                scored.append((score, name, spec))
+        scored.sort(key=lambda item: (-item[0], item[1]))
+        return {
+            "query": q,
+            "category": category,
+            "count": len(scored),
+            "results": [
+                {
+                    "name": name,
+                    "category": spec.category,
+                    "description": spec.description,
+                    "is_write": spec.is_write,
+                    "score": round(score, 2),
+                }
+                for score, name, spec in scored[:limit]
+            ],
+        }
+
+    def catalog_text(self, tool_names: Iterable[str] | None = None) -> str:
+        specs = self._all_specs()
+        if tool_names is not None:
+            wanted = set(tool_names)
+            specs = {name: spec for name, spec in specs.items() if name in wanted}
         lines: list[str] = []
         for k in sorted(specs):
             s = specs[k]
@@ -106,8 +195,11 @@ class CopilotToolRegistry:
             lines.append(f"- {s.name} ({s.category}) {tag}: {s.description} | 参数: {params}")
         return "\n".join(lines)
 
-    def to_openai_tools(self) -> list[dict[str, Any]]:
+    def to_openai_tools(self, tool_names: Iterable[str] | None = None) -> list[dict[str, Any]]:
         specs = self._all_specs()
+        if tool_names is not None:
+            wanted = set(tool_names)
+            specs = {name: spec for name, spec in specs.items() if name in wanted}
         out: list[dict[str, Any]] = []
         for k in sorted(specs):
             s = specs[k]
@@ -126,27 +218,20 @@ class CopilotToolRegistry:
             )
         return out
 
-    def execute(self, name: str, args: Mapping[str, Any] | None = None) -> dict[str, Any]:
-        spec = self._all_specs().get(name.strip())
-        if spec is None:
-            return {
-                "ok": False,
-                "verified": False,
-                "verification_detail": "未知工具",
-                "tool": name,
-                "error": f"未知工具: {name}",
-            }
-        arg_map = dict(args or {})
-        try:
-            data = spec.handler(arg_map)
-        except (KeyError, ValueError, RuntimeError, OSError, TypeError) as exc:
-            return {
-                "ok": False,
-                "verified": False,
-                "verification_detail": str(exc),
-                "tool": spec.name,
-                "error": str(exc),
-            }
+    @staticmethod
+    def _hook_blocked(tool_name: str, reason: str) -> dict[str, Any]:
+        return {
+            "ok": False,
+            "verified": False,
+            "verification_detail": reason,
+            "tool": tool_name,
+            "error": reason,
+            "blocked_by_hook": True,
+            "executed": False,
+        }
+
+    @staticmethod
+    def _result_for_data(spec: ToolSpec, arg_map: Mapping[str, Any], data: Any) -> dict[str, Any]:
         pending = _normalize_pending_result({"ok": True, "data": data})
         pending_data = pending.get("data")
         if isinstance(pending_data, Mapping) and pending_data.get("status") == "awaiting_approval":
@@ -156,6 +241,7 @@ class CopilotToolRegistry:
                 "verification_detail": "等待人工审批确认",
                 "tool": spec.name,
                 "data": pending_data,
+                "executed": True,
             }
         if spec.post_verify is not None:
             verified, detail = spec.post_verify(arg_map, data)
@@ -165,6 +251,7 @@ class CopilotToolRegistry:
                 "verification_detail": detail,
                 "tool": spec.name,
                 "data": data,
+                "executed": True,
             }
             if not verified:
                 out["error"] = detail
@@ -176,8 +263,85 @@ class CopilotToolRegistry:
                 "verification_detail": "等待人工审批确认",
                 "tool": spec.name,
                 "data": data,
+                "executed": True,
             }
-        return {"ok": True, "verified": True, "verification_detail": "执行成功", "tool": spec.name, "data": data}
+        return {
+            "ok": True,
+            "verified": True,
+            "verification_detail": "执行成功",
+            "tool": spec.name,
+            "data": data,
+            "executed": True,
+        }
+
+    def execute(  # noqa: C901
+        self,
+        name: str,
+        args: Mapping[str, Any] | None = None,
+        *,
+        context: ToolCallContext | None = None,
+    ) -> dict[str, Any]:
+        spec = self._all_specs().get(name.strip())
+        if spec is None:
+            return {
+                "ok": False,
+                "verified": False,
+                "verification_detail": "未知工具",
+                "tool": name,
+                "error": f"未知工具: {name}",
+                "executed": False,
+            }
+        arg_map = dict(args or {})
+        ctx = context or ToolCallContext(session_id="", call_id="", tool_name=spec.name, args=dict(arg_map))
+        ctx.tool_name = spec.name
+        ctx.args = dict(arg_map)
+        for pre_hook in [*self._pre_hooks, *spec.pre_hooks]:
+            try:
+                decision = pre_hook(ctx)
+            except Exception as exc:  # noqa: BLE001 - tool hooks must fail closed
+                return self._hook_blocked(spec.name, f"前置钩子异常: {exc}")
+            if decision is None:
+                continue
+            if not isinstance(decision, ToolHookDecision):
+                return self._hook_blocked(spec.name, "前置钩子返回值非法")
+            if not decision.allow:
+                return self._hook_blocked(spec.name, decision.reason or "前置钩子拒绝执行")
+            if decision.updated_args is not None:
+                if not isinstance(decision.updated_args, Mapping):
+                    return self._hook_blocked(spec.name, "前置钩子返回的参数必须是对象")
+                arg_map = dict(decision.updated_args)
+                ctx.args = dict(arg_map)
+        try:
+            data = spec.handler(arg_map)
+        except (KeyError, ValueError, RuntimeError, OSError, TypeError) as exc:
+            result: dict[str, Any] = {
+                "ok": False,
+                "verified": False,
+                "verification_detail": str(exc),
+                "tool": spec.name,
+                "error": str(exc),
+                "executed": True,
+            }
+        else:
+            result = self._result_for_data(spec, arg_map, data)
+        for post_hook in [*self._post_hooks, *spec.post_hooks]:
+            try:
+                updated = post_hook(ctx, result)
+            except Exception as exc:  # noqa: BLE001 - hooks must not leak a fake success
+                return {
+                    "ok": False,
+                    "verified": False,
+                    "verification_detail": f"后置钩子异常: {exc}",
+                    "tool": spec.name,
+                    "error": f"后置钩子异常: {exc}",
+                    "blocked_by_hook": True,
+                    "executed": True,
+                }
+            if updated is not None:
+                if not isinstance(updated, Mapping):
+                    return self._hook_blocked(spec.name, "后置钩子返回值非法")
+                result = dict(updated)
+        return result
 
 
 _require_str = require_str
@@ -573,6 +737,70 @@ def _compact_session(app: Any, session_id: str) -> dict[str, Any]:
     }
 
 
+def _register_tool_discovery_tools(reg: CopilotToolRegistry) -> None:
+    def _search(args: Mapping[str, Any]) -> dict[str, Any]:
+        raw_limit = args.get("limit", 8)
+        if raw_limit in (None, ""):
+            raw_limit = 8
+        try:
+            limit = int(raw_limit)
+        except (TypeError, ValueError) as exc:
+            raise ValueError("limit 必须是整数") from exc
+        return reg.search_tools(
+            str(args.get("query") or ""),
+            category=str(args.get("category") or ""),
+            limit=limit,
+        )
+
+    def _load(args: Mapping[str, Any]) -> dict[str, Any]:
+        raw = args.get("tool_names", args.get("names", args.get("name")))
+        if isinstance(raw, str):
+            names = [part.strip() for part in raw.replace("，", ",").split(",") if part.strip()]
+        elif isinstance(raw, Sequence) and not isinstance(raw, (str, bytes)):
+            names = [str(part).strip() for part in raw if str(part).strip()]
+        else:
+            raise ValueError("tool_names 必须是工具名数组或逗号分隔字符串")
+        if not names:
+            raise ValueError("至少提供一个工具名")
+        known = reg.known_tool_names()
+        unknown = sorted({name for name in names if name not in known})
+        if unknown:
+            raise ValueError(f"未知工具: {', '.join(unknown)}")
+        return {"loaded": sorted(set(names)), "count": len(set(names))}
+
+    for spec in (
+        ToolSpec(
+            name="tool_search",
+            category="meta",
+            description=(
+                "按需搜索工具目录。query 用中文/英文关键词，category 可限定类别；"
+                "返回匹配工具的 name/category/description/is_write。搜索结果会在当前会话自动加载，"
+                "下一步即可直接调用；也可稍后调用 tool_load 显式加载。不要假设目录之外的任何工具。"
+            ),
+            parameters={
+                "query": "关键词（可空：配合 category）",
+                "category": (
+                    "可选类别：ops/api_studio/environment/credential/llm/context/analytics/runs/platform/filesystem/mcp"
+                ),
+                "limit": "可选返回数量，默认 8，最大 20",
+            },
+            parameter_types={"limit": "integer"},
+            is_write=False,
+            handler=lambda a: _search(a),
+        ),
+        ToolSpec(
+            name="tool_load",
+            category="meta",
+            description="显式按名加载工具到当前会话（通常只需 tool_search，其结果会自动加载）。",
+            parameters={"tool_names": "工具名数组，如 ['ops_start_service']"},
+            parameter_types={"tool_names": "array"},
+            is_write=False,
+            handler=lambda a: _load(a),
+        ),
+    ):
+        reg.register(spec)
+
+
 def build_default_registry(app: Any) -> CopilotToolRegistry:
     """构建并注册全量 JAgent 业务能力工具（Ops + API Studio + 文件系统 + MCP + 平台上下文）。"""
     reg = CopilotToolRegistry()
@@ -582,6 +810,7 @@ def build_default_registry(app: Any) -> CopilotToolRegistry:
     _register_platform_tools(reg, app)
     register_control_tools(reg, app)
     register_observability_tools(reg, app)
+    _register_tool_discovery_tools(reg)
     register_fs_tools(reg, Path.cwd())
     if getattr(app, "environments", None) is not None:
         bridge = McpToolBridge(app.environments)

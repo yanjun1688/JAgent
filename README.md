@@ -88,6 +88,7 @@ flowchart LR
 - **受控文件与动态 MCP 工具**：内置 `fs_list`、`fs_read`、`fs_write`（严格限制在工作区安全路径内，拦截 `../`、`.git` 与 `.env`），并实时并发拉取「工具与凭据」中已启用的 MCP 外部工具。
 - **自然语言全控台**：对话可直接登记/修改/启动服务、查看并审批 Runbook 执行；管理 MCP 环境与凭据、增删改并切换 BYO-LLM 提供方；读取/修改/删除 API 项目、用例、运行记录与报告。服务未注册时会先通过 `ops_register_service` 登记再启动；一句话导入 OpenAPI 并生成、保存、执行用例可直接调用高层工具 `studio_onboard_and_run`（`generate_flow=true` 可追加业务链路用例）。观测与只读能力也全部可问：工作台聚合、活动账本、统一运行账本（列表/详情/Console/校验/导出）、平台日志游标、产物文本读取，以及上下文与 Copilot 会话查询。
 - **对话内人工审批**：高风险操作统一返回 `status=awaiting_approval`；只有用户当前消息明确回复「批准」或「拒绝」时，引擎才放行 `ops_decide_execution` / `studio_decide_run`，模型不能自行批准；工具参数中的密钥字段在日志与前端 trace 中脱敏。
+- **按需工具加载 / 钩子 / 证据**：每轮只向模型暴露与当前任务相关的工具子集，需要更多能力时用 `tool_search` 搜索（结果下一步自动加载）或 `tool_load` 显式加载；未加载的工具调用会被引擎拦截。注册表支持全局/单工具的 pre_hooks（可拦截、改写参数）与 post_hooks（可观察、改写结果），钩子异常 fail-closed。每次真实执行生成服务端 `executed` 与 `evidence`（call_id / args_digest / result_digest）回执；Stop Guard 对无工具证据的操作/状态声明标记 grounded=false。
 - **上下文装配与非破坏性压缩**：稳定 system 指令与运行时事实分离（时间/cwd/MCP 状态以追加式 user 快照进入历史，不反复改写系统前缀）；工具调用与结果进入持久派生历史；压缩用 user 检查点替换旧区间，只有摘要确实更短才提交，无摘要模型时保持原历史不动；展示与自动触发共用完整请求预算（system + 工具 schema + 历史，按 `contextWindow × ratio − 输出预留` 计算阈值，可用 `JAGENT_CONTEXT_*` 环境变量配置）。全量会话事件追加写入 JSONL 日志，支持按阈值自动压缩或一键执行「压缩历史」。
 
 ### 2. 全业务工作台（`/workbench`）

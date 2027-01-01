@@ -21,6 +21,9 @@ class ToolSpec:
     post_verify: Callable[[Mapping[str, Any], Any], tuple[bool, str]] | None = None
     #: Optional JSON Schema primitive type per parameter (defaults to string).
     parameter_types: dict[str, str] = field(default_factory=dict)
+    #: Per-tool pre/post hooks, in addition to registry-level hooks.
+    pre_hooks: tuple[Callable[..., Any], ...] = ()
+    post_hooks: tuple[Callable[..., Any], ...] = ()
 
     def to_public_dict(self) -> dict[str, Any]:
         return {

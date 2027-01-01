@@ -40,6 +40,7 @@ def register_analytics_routes(api: FastAPI, app: Any, *, repo_root: Any = None) 
                 "sessions_count": len(chat_sessions),
                 "messages_count": sum(int(s.get("message_count") or 0) for s in chat_sessions),
                 "tools_count": len(app.copilot_engine.registry.list_specs()) if app.copilot_engine else 0,
+                "tools_count_note": "tools_count 是注册工具总数；每轮实际按需加载给模型的只是相关子集",
             },
             "context": {
                 "sessions_count": len(ctx_sessions),

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 import uuid
@@ -15,10 +16,19 @@ from ..context.log_store import ContextLogStore
 from ..context.models import PromptSection, estimate_tokens, utc_now
 from ..model import ModelCallFailed
 from ..ports import ModelPort, ModelUnavailable, NoModel, ToolCallingModelPort
+from .hooks import ToolCallContext
+from .tool_routing import initial_tool_names
 from .tools import CopilotToolRegistry, summarize_tool_result
 
 _UNGROUNDED_CLAIM_RE = re.compile(
-    r"已(?:经)?(?:为您|帮你|帮您)?(?:重启|部署|删除|修改|写入|创建|执行|修复|解决|完成(?:了)?(?:重启|部署|删除|修改|写入|创建|操作))"
+    r"已(?:经)?(?:为您|帮你|帮您)?(?:查看|检查|读取|查询|列出|保存|打开|写入|创建|注册|启动|停止|部署|重启|"
+    r"删除|修改|更新|执行|运行|测试|生成|导入|诊断|审批|批准|拒绝|确认|设置|切换|修复|解决|完成|同步|"
+    r"推送|提交|合并|调用|分析|汇总|验证|通过)"
+)
+_IMPERATIVE_RE = re.compile(r"帮我|请|麻烦|给我|替我|立即|直接|现在|开始|继续|我要|需要你|能不能|可以帮")
+_ACTION_WORD_RE = re.compile(
+    r"启动|注册|删除|创建|保存|修改|更新|导入|运行|执行|批准|拒绝|生成|读取|查看|查询|列出|"
+    r"汇总|检查|诊断|部署|重启|停止|切换|设置|日志|结果|状态|用例|服务|项目|凭据|模型提供方"
 )
 _OVERFLOW_MARKERS = (
     "context_length_exceeded",
@@ -74,6 +84,12 @@ def _redact_arguments_json(arguments: str) -> str:
     return json.dumps(_redact_sensitive(dict(parsed)), ensure_ascii=False, separators=(",", ":"))
 
 
+def _stable_digest(value: Any) -> str:
+    """Stable digest for server-side tool evidence receipts."""
+    text = json.dumps(value, ensure_ascii=False, sort_keys=True, default=str)
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
 def requested_approval_action(message: str) -> str | None:
     """Deterministically recognize an explicit user confirmation/rejection message."""
     text = (message or "").strip()
@@ -126,13 +142,18 @@ def _is_overflow_error(exc: Exception) -> bool:
     return any(marker in msg for marker in _OVERFLOW_MARKERS)
 
 
-def guard_final_reply(reply: str, traces: Sequence[Mapping[str, Any]]) -> tuple[str, dict[str, Any]]:
+def guard_final_reply(
+    reply: str, traces: Sequence[Mapping[str, Any]], *, user_message: str = ""
+) -> tuple[str, dict[str, Any]]:
     """Stop / Completion Guard：出口核验本轮工具证据，防止把未做/待审/失败说成已完成。"""
     text = (reply or "").strip() or "已完成。"
     if not traces:
         if _UNGROUNDED_CLAIM_RE.search(text):
             note = "[系统核验] 本轮未调用任何业务工具，以上仅为文本说明，未产生实际变更。"
             return f"{text}\n\n{note}", {"grounded": False, "status": "ungrounded_claim"}
+        if user_message and _IMPERATIVE_RE.search(user_message) and _ACTION_WORD_RE.search(user_message):
+            note = "[系统核验] 本轮未调用任何工具，无法确认或执行该请求；以上仅为文本说明，不代表已查询或已操作。"
+            return f"{text}\n\n{note}", {"grounded": False, "status": "ungrounded_no_tool"}
         return text, {"grounded": True, "status": "no_tools"}
 
     awaiting = [
@@ -182,12 +203,17 @@ class CopilotEngine:
         self.max_steps = max(1, int(max_steps))
         self.artifacts = artifacts
         self.obs_char_budget = max(256, int(obs_char_budget))
+        self._loaded_tools: dict[str, set[str]] = {}
+        self._turn_user_messages: dict[str, str] = {}
 
     def _role_prompt(self, *, native: bool = False) -> str:
         base = (
             "你是 JAgent 工程平台总控 AI Copilot，负责通过工具编排帮用户完成 API 测试、AIOps 运维与工作区文件操作。\n"
-            "可用工具目录如下（严禁编造目录外工具名）：\n"
-            f"{self.registry.catalog_text()}\n\n"
+            "工具按需加载：本轮只提供与当前任务相关的一小部分工具（Native 见 tools 参数，"
+            "JSON 模式见每步的「本轮可用工具」目录）。严禁调用未提供的工具名，"
+            "严禁编造参数、exec_id/run_id 或执行结果。\n"
+            "需要更多能力时，先调用 tool_search(query, category) 搜索；返回的工具会在下一步自动加载，"
+            "也可用 tool_load(tool_names) 显式加载。\n"
             "规则：优先只读探测，再按需执行；若工具返回 awaiting_approval 或 failed，请如实告知用户。\n"
             "遇到 awaiting_approval：把 exec_id/run_id 和影响告诉用户，并请用户回复「批准」或「拒绝」；"
             "只有用户当前消息明确是批准/拒绝后，才可调用对应 decide 工具，绝不能自行审批或绕过。\n"
@@ -203,6 +229,56 @@ class CopilotEngine:
             '1) 调用工具：{"action": "call_tool", "tool": "工具名", "args": {...}}\n'
             '2) 给出最终答复：{"action": "final", "reply": "面向用户的清晰中文答复"}'
         )
+
+    def _used_tool_names(self, session_id: str) -> set[str]:
+        names: set[str] = set()
+        for event in self.log_store.read_events(session_id):
+            if event.kind == "copilot/tool_result":
+                result = event.payload.get("result")
+                if isinstance(result, Mapping) and result.get("executed") is not True:
+                    continue
+                name = str(event.payload.get("tool") or "").strip()
+                if name:
+                    names.add(name)
+        return names
+
+    def _prepare_tool_loading(self, session_id: str, user_message: str) -> set[str]:
+        """Compute the per-session exposed tool set (intent bundle + prior usage + pending approvals)."""
+        known = self.registry.known_tool_names()
+        loaded = set(self._loaded_tools.get(session_id, set())) | self._used_tool_names(session_id)
+        loaded |= initial_tool_names(user_message, known, self.registry.category_map())
+        if self._pending_approval_targets(session_id):
+            loaded.update({"ops_decide_execution", "studio_decide_run"} & known)
+        loaded &= known
+        loaded.update({"tool_search", "tool_load"} & known)
+        self._loaded_tools[session_id] = loaded
+        return loaded
+
+    def _exposed_tool_names(self, session_id: str) -> set[str]:
+        known = self.registry.known_tool_names()
+        names = set(self._loaded_tools.get(session_id, set())) & known
+        names.update({"tool_search", "tool_load"} & known)
+        return names
+
+    def _apply_tool_discovery_result(self, session_id: str, tool_name: str, result: Mapping[str, Any]) -> None:
+        """tool_search results auto-load for the next step; tool_load validates then loads explicitly."""
+        if not result.get("ok"):
+            return
+        data = result.get("data")
+        if not isinstance(data, Mapping):
+            return
+        names: list[str] = []
+        if tool_name == "tool_search":
+            for item in data.get("results") or ():
+                if isinstance(item, Mapping) and item.get("name"):
+                    names.append(str(item["name"]))
+        elif tool_name == "tool_load":
+            for item in data.get("loaded") or ():
+                names.append(str(item))
+        if names:
+            known = self.registry.known_tool_names()
+            loaded = self._loaded_tools.setdefault(session_id, set())
+            loaded.update(name for name in names if name in known)
 
     def _session_summary(self, session_id: str) -> dict[str, Any]:
         events = self.log_store.read_events(session_id)
@@ -274,7 +350,7 @@ class CopilotEngine:
             note = f"完整输出共 {len(text)} 字符已外置至 /api/artifacts/{ref.artifact_id}"
         return f"{text[:head_len]}\n...[{note}]...\n{text[-tail_len:]}"
 
-    def _build_loop_prompt(self, derived: list[dict[str, Any]]) -> str:
+    def _build_loop_prompt(self, derived: list[dict[str, Any]], tool_catalog: str = "") -> str:
         """Render the log-derived history (including tool calls/results) for JSON mode."""
         lines: list[str] = []
         call_names: dict[str, str] = {}
@@ -303,7 +379,12 @@ class CopilotEngine:
                 continue
             lines.append(f"[{role}] {content}")
         history = "\n".join(lines) if lines else "(无)"
-        return f"历史对话（含工具调用与结果）：\n{history}\n\n请输出下一步 JSON 决策（call_tool 或 final）："
+        parts: list[str] = []
+        if tool_catalog:
+            parts.append("本轮可用工具（按需加载；需要更多先调用 tool_search）：\n" + tool_catalog)
+        parts.append(f"历史对话（含工具调用与结果）：\n{history}")
+        parts.append("请输出下一步 JSON 决策（call_tool 或 final）：")
+        return "\n\n".join(parts)
 
     def _pending_approval_targets(self, session_id: str) -> set[str]:
         """IDs of approval-gated work previously surfaced in this chat session."""
@@ -356,22 +437,49 @@ class CopilotEngine:
         call_id: str,
         approval_scope: Mapping[str, str] | None = None,
     ) -> tuple[dict[str, Any], dict[str, Any]]:
-        logged_args = _redact_sensitive(dict(args))
-        self.log_store.append(
-            session_id, "copilot/tool_call", {"tool": tool_name, "args": logged_args, "call_id": call_id}
+        unloaded_reason: str | None = None
+        if tool_name not in self._exposed_tool_names(session_id):
+            unloaded_reason = (
+                f"工具 {tool_name} 尚未按需加载；请先调用 tool_search(query=...) 或 tool_load(tool_names=[...])。"
+            )
+        block_reason = (
+            None if unloaded_reason is not None else self._approval_block_reason(tool_name, args, approval_scope or {})
         )
-        block_reason = self._approval_block_reason(tool_name, args, approval_scope or {})
-        if block_reason is not None:
+        ctx = ToolCallContext(
+            session_id=session_id,
+            call_id=call_id,
+            tool_name=tool_name,
+            args=dict(args),
+            user_message=self._turn_user_messages.get(session_id, ""),
+        )
+        if unloaded_reason is not None:
+            res = {
+                "ok": False,
+                "verified": False,
+                "verification_detail": unloaded_reason,
+                "tool": tool_name,
+                "error": unloaded_reason,
+                "executed": False,
+                "data": {"status": "tool_not_loaded"},
+            }
+        elif block_reason is not None:
             res = {
                 "ok": False,
                 "verified": False,
                 "verification_detail": block_reason,
                 "tool": tool_name,
                 "error": block_reason,
+                "executed": False,
                 "data": {"status": "awaiting_user_confirmation"},
             }
         else:
-            res = self.registry.execute(tool_name, args)
+            res = self.registry.execute(tool_name, args, context=ctx)
+        # A pre hook may have rewritten arguments; log the effective (redacted) values.
+        logged_args = _redact_sensitive(dict(ctx.args))
+        self.log_store.append(
+            session_id, "copilot/tool_call", {"tool": tool_name, "args": logged_args, "call_id": call_id}
+        )
+        self._apply_tool_discovery_result(session_id, tool_name, res)
         observation = self._format_observation(res)
         # Persist both the raw result (audit / UI) and the exact model-facing
         # observation, linked to the assistant tool call by call_id.
@@ -386,16 +494,26 @@ class CopilotEngine:
                 "observation": observation,
             },
         )
+        executed = bool(res.get("executed", False))
+        evidence = {
+            "call_id": call_id,
+            "tool": tool_name,
+            "executed": executed,
+            "args_digest": _stable_digest(logged_args),
+            "result_digest": _stable_digest(res),
+        }
         trace = {
             "call_id": call_id,
             "tool": tool_name,
             "args": logged_args,
             "ok": bool(res.get("ok")),
             "verified": bool(res.get("verified", res.get("ok"))),
+            "executed": executed,
             "verification_detail": str(res.get("verification_detail") or ""),
             "summary": summarize_tool_result(res),
             "data": res.get("data"),
             "error": res.get("error"),
+            "evidence": evidence,
             "raw": res,
         }
         traces.append(trace)
@@ -422,7 +540,8 @@ class CopilotEngine:
         derived: list[dict[str, Any]],
         runtime_context: Sequence[RuntimeContextItem],
     ) -> tuple[Any, list[dict[str, Any]]]:
-        prompt = self._build_loop_prompt(derived)
+        catalog = self.registry.catalog_text(self._exposed_tool_names(session_id))
+        prompt = self._build_loop_prompt(derived, catalog)
         try:
             return self.model.complete(system=system_prompt, prompt=prompt, temperature=0.1), derived
         except (ModelUnavailable, RuntimeError, ValueError) as exc:
@@ -431,7 +550,7 @@ class CopilotEngine:
             refreshed = self._compact_for_overflow(session_id, runtime_context)
             if refreshed is None:
                 raise
-            retry_prompt = self._build_loop_prompt(refreshed)
+            retry_prompt = self._build_loop_prompt(refreshed, catalog)
             return self.model.complete(system=system_prompt, prompt=retry_prompt, temperature=0.1), refreshed
 
     def _run_native_loop(
@@ -443,8 +562,8 @@ class CopilotEngine:
         traces: list[dict[str, Any]],
         approval_scope: Mapping[str, str],
     ) -> Iterator[dict[str, Any]]:
-        tools_schema = self.registry.to_openai_tools()
         for _ in range(self.max_steps):
+            tools_schema = self.registry.to_openai_tools(self._exposed_tool_names(session_id))
             # Rebuild from the append-only log on every step. Tool calls and
             # results are now first-class model messages, so an overflow retry
             # cannot lose the current turn's evidence.
@@ -566,6 +685,8 @@ class CopilotEngine:
         if not cur_title or cur_title == "新对话":
             self.log_store.append(session_id, "copilot/meta", {"title": _derive_session_title(cleaned)})
         self.log_store.append(session_id, "turn/user", {"content": cleaned})
+        self._turn_user_messages[session_id] = cleaned
+        self._prepare_tool_loading(session_id, cleaned)
         approval_scope = self._approval_scope(session_id, cleaned)
 
         use_native = isinstance(self.model, ToolCallingModelPort)
@@ -587,8 +708,11 @@ class CopilotEngine:
                     ),
                 )
             )
+        initial_tool_names = self._exposed_tool_names(session_id)
         tool_tokens_est = (
-            estimate_tokens(json.dumps(self.registry.to_openai_tools(), ensure_ascii=False)) if use_native else 0
+            estimate_tokens(json.dumps(self.registry.to_openai_tools(initial_tool_names), ensure_ascii=False))
+            if use_native
+            else 0
         )
         assembled = assemble_context_for(
             self.assembler,
@@ -646,7 +770,7 @@ class CopilotEngine:
                 else:
                     raw_reply = f"模型调用失败：{exc}"
 
-        guarded_reply, verification = guard_final_reply(raw_reply, traces)
+        guarded_reply, verification = guard_final_reply(raw_reply, traces, user_message=cleaned)
         public_traces = [{k: v for k, v in t.items() if k != "raw"} for t in traces]
         self.log_store.append(session_id, "turn/assistant", {"content": guarded_reply, "tool_calls": public_traces})
 
@@ -659,6 +783,7 @@ class CopilotEngine:
                 "session_id": session_id,
                 "reply": guarded_reply,
                 "tool_calls": public_traces,
+                "evidence": [trace.get("evidence") for trace in public_traces if trace.get("evidence")],
                 "verification": verification,
                 "context": self.assembler.inspect_session(session_id),
             },
