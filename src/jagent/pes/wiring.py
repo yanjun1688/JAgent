@@ -29,6 +29,7 @@ from .context import (
     PromptRegistry,
     PromptSection,
     TimeContextContributor,
+    WorkingDirectoryContributor,
 )
 from .copilot import CopilotEngine, build_default_registry
 from .environments import EnvironmentStore
@@ -189,7 +190,16 @@ def build_pes(
         local_runtime=local_adapter,
     )
     context_log_store = ContextLogStore(root / "context_logs")
-    compaction_service = CompactionService(log_store=context_log_store, model=model)
+    context_window_tokens = int(env_map.get("JAGENT_CONTEXT_WINDOW_TOKENS") or 128_000)
+    output_reserve_tokens = int(env_map.get("JAGENT_CONTEXT_OUTPUT_RESERVE_TOKENS") or 4096)
+    threshold_ratio = float(env_map.get("JAGENT_CONTEXT_THRESHOLD_RATIO") or 0.8)
+    compaction_service = CompactionService(
+        log_store=context_log_store,
+        model=model,
+        context_window_tokens=context_window_tokens,
+        output_reserve_tokens=output_reserve_tokens,
+        threshold_ratio=threshold_ratio,
+    )
     registry = PromptRegistry(
         [
             PromptSection(
@@ -197,18 +207,13 @@ def build_pes(
                 order=-1000,
                 template="你是 JAgent 工程平台智能体，遵循确定性契约与最小化幻觉原则。",
             ),
-            PromptSection(
-                name="system:runtime_env",
-                order=2000,
-                template=f"工作区根目录：{Path.cwd()}",
-                is_dynamic=True,
-            ),
         ]
     )
     context_assembler = ContextAssembler(
         log_store=context_log_store,
         registry=registry,
-        contributors=(AgentInstructionsContributor(workspace=Path.cwd()), TimeContextContributor()),
+        contributors=(AgentInstructionsContributor(workspace=Path.cwd()),),
+        runtime_contributors=(WorkingDirectoryContributor(Path.cwd()), TimeContextContributor()),
         compaction=compaction_service,
     )
     incident_engine = IncidentEngine(

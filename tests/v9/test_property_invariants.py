@@ -33,7 +33,13 @@ from jagent.pes.ops.monitor import ProactiveMonitor
 from jagent.pes.ops.ports import RuntimeCommandResult
 from jagent.pes.ops.store import OpsStore
 from jagent.pes.ops.telemetry import diff_openapi_operations
+from jagent.pes.ports import ModelReply
 from jagent.pes.projection import project
+
+
+class _TinySummaryModel:
+    def complete(self, **kwargs: object) -> ModelReply:
+        return ModelReply(text="short summary")
 
 
 def _new_store(tmp_path: Path, name: str) -> EventStore:
@@ -465,7 +471,7 @@ def test_prop_dsh_compaction_is_append_only_monotonic(n_turns: int) -> None:
         for i in range(n_turns):
             logs.append("s", "turn/user", {"content": f"u{i} " + ("x" * 60)})
         before = len(logs.read_events("s"))
-        svc = CompactionService(log_store=logs, token_threshold=10, keep_tail=1)
+        svc = CompactionService(log_store=logs, model=_TinySummaryModel(), token_threshold=10, keep_tail=1)
         svc.compact_now("s")
         after = len(logs.read_events("s"))
         assert after >= before
@@ -553,7 +559,7 @@ def test_prop_deterministic_compaction_strictly_reduces_large_history(n_turns: i
         logs = ContextLogStore(Path(td))
         for i in range(n_turns):
             logs.append("s_red", "turn/user", {"content": f"msg-{i} " + ("Z" * 300)})
-        svc = CompactionService(log_store=logs, token_threshold=50, keep_tail=2)
+        svc = CompactionService(log_store=logs, model=_TinySummaryModel(), token_threshold=50, keep_tail=2)
         res = svc.compact_now("s_red")
         assert res is not None
         assert res.saved_tokens_est > 0

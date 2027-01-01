@@ -10,7 +10,7 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
-from ..context.assembler import ContextAssembler, resolve_system_prompt
+from ..context.assembler import ContextAssembler, resolve_model_prompt
 from ..ports import ModelPort, ModelUnavailable, NoModel
 from .models import (
     IncidentRecord,
@@ -174,11 +174,12 @@ class IncidentEngine:
         if isinstance(self.model, NoModel):
             return "heuristic", _heuristic_analysis(timeline, svc)
         prompt = json.dumps({"service": svc.name, "base_url": svc.base_url, "timeline": timeline}, ensure_ascii=False)
-        system = resolve_system_prompt(
+        system, prompt = resolve_model_prompt(
             self.context_assembler,
             session_id=f"ops_incident:{svc.service_id}",
             purpose="incident_analysis",
             role_text=_INCIDENT_SYSTEM_PROMPT,
+            prompt_text=prompt,
         )
         try:
             reply = self.model.complete(

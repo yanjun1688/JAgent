@@ -15,7 +15,7 @@ from typing import Any
 
 import yaml
 
-from .context.assembler import ContextAssembler, resolve_system_prompt
+from .context.assembler import ContextAssembler, resolve_model_prompt
 from .ports import ModelPort, ModelUnavailable
 
 _HTTP_METHODS = frozenset({"get", "post", "put", "patch", "delete", "head", "options"})
@@ -271,16 +271,17 @@ def run_compliance_audit(
     if model is not None:
         brief = "\n".join(f"- {o['method']} {o['path']} ({o.get('summary') or 'no summary'})" for o in ops[:30])
         project_id = str(project.get("id") or project.get("project_id") or "default")
-        system = resolve_system_prompt(
+        system, prompt = resolve_model_prompt(
             assembler,
             session_id=f"api_studio:{project_id}",
             purpose="compliance_audit",
             role_text="你是资深 API 架构师。用不超过 3 条简明中文要点指出这组接口契约最关键的设计改进点。",
+            prompt_text=f"接口列表：\n{brief}",
         )
         try:
             reply = model.complete(
                 system=system,
-                prompt=f"接口列表：\n{brief}",
+                prompt=prompt,
                 temperature=0.1,
                 thinking="disabled",
             )
@@ -467,11 +468,12 @@ def _try_llm_cases(
         f'每条结构：{{"operation_id","name","category","method","path","query_params","body","requires_auth","is_write","assertions":[{{"type":"status_in","expected":[200]}}]}}\n'
         f"接口定义：\n{json.dumps(compact_ops, ensure_ascii=False)}"
     )
-    system = resolve_system_prompt(
+    system, prompt = resolve_model_prompt(
         assembler,
         session_id=session_id,
         purpose="generate_cases",
         role_text="你是专业 API 测试工程师。严格输出合法 JSON 数组。",
+        prompt_text=prompt,
     )
     try:
         reply = model.complete(
@@ -570,11 +572,12 @@ def generate_flow_cases(
             ensure_ascii=False,
         )
         project_id = str(project.get("id") or project.get("project_id") or "default")
-        system = resolve_system_prompt(
+        system, prompt = resolve_model_prompt(
             assembler,
             session_id=f"api_studio:{project_id}",
             purpose="generate_flow",
             role_text="根据 OpenAPI 生成带 depends_on 与 extract 的端到端业务链路用例 JSON 数组。",
+            prompt_text=prompt,
         )
         try:
             reply = model.complete(

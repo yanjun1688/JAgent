@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import threading
+import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
@@ -87,6 +88,11 @@ def test_copilot_multi_step_tool_dispatch_and_dsh_prefix_stability(tmp_path: Pat
     resp2 = client.post(f"/api/copilot/sessions/{sid}/messages", json={"content": "再帮我看一下"})
     assert resp2.status_code == 200
     assert resp2.json()["context"]["unique_prefix_hashes"] == 1
+    # Tool calls/results from the first turn are derived history, not a one-turn prompt hack.
+    second_turn_prompt = model.calls[3]["prompt"]
+    assert "ops_list_services" in second_turn_prompt
+    assert "studio_list_projects" in second_turn_prompt
+    assert "[tool 结果" in second_turn_prompt
 
     # 未知工具 Fail-Closed
     assert app.copilot_engine is not None
@@ -274,6 +280,92 @@ def test_copilot_post_verify_stop_guard_native_fc_and_sse(tmp_path: Path) -> Non
     assert '"verified": true' in body
     assert (Path.cwd() / "out.txt").is_file()
     (Path.cwd() / "out.txt").unlink(missing_ok=True)
+
+
+def test_copilot_native_overflow_retry_keeps_tool_evidence(tmp_path: Path) -> None:
+    sentinel = "TOOL_OBSERVATION_42"
+    probe = Path.cwd() / f"jagent_overflow_probe_{uuid.uuid4().hex[:8]}.txt"
+    probe.write_text(sentinel, encoding="utf-8")
+
+    class _NativeOverflowModel:
+        def __init__(self) -> None:
+            self.native_calls: list[list[dict[str, Any]]] = []
+            self.summary_calls = 0
+
+        def complete(
+            self,
+            *,
+            system: str,
+            prompt: str,
+            temperature: float = 0.0,
+            thinking: str | None = None,
+        ) -> ModelReply:
+            self.summary_calls += 1
+            return ModelReply(text="简短摘要")
+
+        def complete_messages(
+            self,
+            *,
+            messages: Any,
+            tools: Any = None,
+            tool_choice: Any = None,
+            temperature: float = 0.0,
+            thinking: str | None = None,
+        ) -> ModelReply:
+            self.native_calls.append([dict(message) for message in messages])
+            if len(self.native_calls) == 1:
+                return ModelReply(
+                    text="",
+                    tool_calls=(
+                        ToolCall(
+                            id="tc_keep_evidence",
+                            name="fs_read",
+                            arguments=json.dumps({"path": probe.name}),
+                        ),
+                    ),
+                )
+            if len(self.native_calls) == 2:
+                raise RuntimeError("context_length_exceeded: maximum context tokens reached")
+            return ModelReply(text="已读取探针文件。")
+
+    try:
+        model = _NativeOverflowModel()
+        app = build_pes(tmp_path, model=model, with_mcp=False)
+        assert app.copilot_engine is not None and app.context_log_store is not None
+        sid = app.copilot_engine.create_session("原生溢出重试")["session_id"]
+        for i in range(3):
+            app.context_log_store.append(sid, "turn/user", {"content": f"历史问题 {i} " + ("x" * 120)})
+            app.context_log_store.append(sid, "turn/assistant", {"content": f"历史回答 {i} " + ("y" * 120)})
+
+        result = app.copilot_engine.send_message(sid, "请读取上面的探针文件")
+        assert result["reply"] == "已读取探针文件。"
+        assert len(model.native_calls) == 3
+        assert model.summary_calls >= 1
+
+        retry_messages = model.native_calls[2]
+        roles = [message["role"] for message in retry_messages]
+        assert roles[0] == "system"
+        assert roles.count("assistant") >= 1 and "tool" in roles
+        tool_messages = [message for message in retry_messages if message["role"] == "tool"]
+        assert any(sentinel in str(message["content"]) for message in tool_messages)
+        assert any(
+            message.get("tool_calls")
+            and message["tool_calls"][0]["id"] == "tc_keep_evidence"
+            for message in retry_messages
+            if message["role"] == "assistant"
+        )
+        kinds = [event.kind for event in app.context_log_store.read_events(sid)]
+        assert kinds.count("compaction/end") == 1
+        assert "turn/assistant_tool_calls" in kinds
+        latest_request_context = [
+            event.payload
+            for event in app.context_log_store.read_events(sid)
+            if event.kind == "request/context"
+        ][-1]
+        assert latest_request_context.get("repriced_after_compaction") is True
+        assert result["context"]["total_tokens_est"] == latest_request_context["total_tokens_est"]
+    finally:
+        probe.unlink(missing_ok=True)
 
 
 def test_friendly_mcp_error_and_health_snapshot(tmp_path: Path) -> None:

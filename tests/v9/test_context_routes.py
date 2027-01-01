@@ -101,3 +101,37 @@ def test_prompt_section_interpolate_false_preserves_literal_json_braces() -> Non
     sec = PromptSection(name="json_role", order=100, template='输出格式：{"a": {"b": 1}}', interpolate=False)
     rendered = render_prompt([sec], {})
     assert '{"a": {"b": 1}}' in rendered.system_prompt
+
+
+def test_context_compact_route_returns_summary_when_compaction_actually_happens(tmp_path: Path) -> None:
+    class _ShortSummaryModel:
+        def complete(self, **kwargs: Any) -> ModelReply:
+            return ModelReply(text="简短摘要")
+
+    app = build_pes(tmp_path, model=_ShortSummaryModel(), with_mcp=False)
+    client = TestClient(create_app(app))
+    assert app.copilot_engine is not None and app.context_log_store is not None
+    sid = app.copilot_engine.create_session("压缩接口测试")["session_id"]
+    for i in range(6):
+        app.context_log_store.append(sid, "turn/user", {"content": f"历史问题 {i} " + ("x" * 120)})
+        app.context_log_store.append(sid, "turn/assistant", {"content": f"历史回答 {i} " + ("y" * 120)})
+
+    resp = client.post(f"/api/context/sessions/{sid}/compact")
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["session_id"] == sid
+    assert body["compacted"] is True
+    assert body["summary"] == "简短摘要"
+    assert body["compacted_events"] == 8
+    assert body["tokens_saved_est"] > 0
+
+    # The compact endpoint must not leave an unclosed compaction lifecycle.
+    kinds = [event.kind for event in app.context_log_store.read_events(sid)]
+    assert kinds.count("compaction/start") == 1
+    assert kinds.count("compaction/summary") == 1
+    assert kinds.count("compaction/end") == 1
+
+    # A second manual compaction has nothing left above the keep-tail budget.
+    again = client.post(f"/api/context/sessions/{sid}/compact")
+    assert again.status_code == 200
+    assert again.json()["compacted"] is False
