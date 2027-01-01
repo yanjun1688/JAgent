@@ -10,6 +10,7 @@ from pathlib import Path
 
 from jagent.pes.eval import EvalReport, JobMemoryCase, load_job_memory_cases, run_job_memory_suite
 from jagent.pes.eval.contracts import compare_reports, format_report_markdown
+
 from jagent.pes.model import from_env
 from jagent.pes.wiring import load_dotenv
 
